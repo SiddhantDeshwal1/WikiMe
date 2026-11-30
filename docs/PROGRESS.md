@@ -1029,25 +1029,25 @@ The API Gateway injects cryptographically verified JWT context claims directly i
 
 ---
 
-## 8. Multi-Repository Topology, Service Boundaries & Naming Conventions
+## 8. Monorepo Topology, Containerized Service Boundaries & Naming Conventions
 
-To ensure long-term maintainability, isolation of concerns, and clean architectural boundaries, WikiMe adopts a **Multi-Repository Architecture** spanning four active core repositories for the MVP (Stage 1), followed by two specialized repositories in Stage 2 and Stage 3.
+To ensure cohesive development, atomic commits, and clean architectural boundaries, WikiMe adopts a **Single Master Monorepo Architecture** housing four active microservices under `services/` for the MVP (Stage 1), with each service running in its own dedicated, isolated Docker container orchestrated via root `docker-compose.yml`.
 
 ```
 +---------------------------------------------------------------------------------------------------+
-|                                  WIKIME MULTI-REPO TOPOLOGY                                       |
+|                                  WIKIME MONOREPO TOPOLOGY                                         |
 +---------------------------------------------------------------------------------------------------+
-|  [wikime-web]               [wikime-mobile] (Stage 3)                                             |
+|  [wikime-web (Port 3000)]   [wikime-mobile] (Stage 3)                                             |
 |  Presentation & Web Chat    Native OS Share Sheet & App                                            |
 |          |                                                                                        |
 |          v (HTTP/2 SSE / REST)                                                                    |
-|  [wikime-backend] <==========> [Redis / Message Broker]                                           |
-|  API Gateway & Orchestration   (Queues, Semantic Cache, Sessions)                                 |
+|  [wikime-backend (Port 8000)] <=====> [Redis Stack (Port 6379/8001)]                               |
+|  API Gateway & Orchestration         (Queues, Semantic Cache, Sessions)                            |
 |          |                               |                                                        |
 |          +------------+                  |                                                        |
 |          | (gRPC)     | (gRPC)           | (gRPC / RESP3)                                         |
 |          v            v                  v                                                        |
-|  [wikime-extractor]   [wikime-ai] <------+                                                        |
+|  [wikime-extractor]   [wikime-ai (Port 8080)]                                                     |
 |  (Stage 2: Scrapers)  AI Gateway, RAG & Safety                                                    |
 |                               |                                                                   |
 |                               +-------------------+                                               |
@@ -1055,11 +1055,11 @@ To ensure long-term maintainability, isolation of concerns, and clean architectu
 |                               v                   v                                               |
 |                       +-----------------------------------+                                       |
 |                       |            [wikime-db]            |                                       |
-|                       | Shared DB Schemas, DDL & Adapters |                                       |
+|                       | Schema Migrations & Init Daemon   |                                       |
 |                       +-----------------------------------+                                       |
 |                             |                       |                                             |
 |                             v                       v                                             |
-|                       [PostgreSQL]              [Qdrant]                                          |
+|                   [PostgreSQL 16 (Port 5432)]   [Qdrant (Port 6333/6334)]                         |
 +---------------------------------------------------------------------------------------------------+
 ```
 
@@ -1239,80 +1239,55 @@ Environments are dynamic configurations applied to an identical codebase across 
 
 ---
 
-### 8.6 Local Workspace & Multi-Repo Development Workflow (Pattern A: Central Workspace / Umbrella Model)
+### 8.6 Single Master Monorepo & Multi-Container Docker Orchestration
 
-To balance the architectural purity of isolated multi-repositories with the day-to-day productivity of engineers, WikiMe adopts **Pattern A: Central Workspace / Umbrella Model**. 
+WikiMe adopts a **Single Master Monorepo Architecture** where the root `WikiMe/` repository tracks all code, configurations, documentation, and services directly under version control.
 
-Rather than forcing developers to juggle separate terminal windows, disparate IDE instances, and conflicting local Docker stacks for each service, the central `WikiMe/` repository acts as the master developer hub and local orchestration control plane.
+Rather than fragmenting microservices into separate disconnected repositories, all 4 microservices live directly inside `services/`, each completely isolated in its own dedicated Docker container:
 
 ```
 +---------------------------------------------------------------------------------------------------+
-|                        CENTRAL WORKSPACE / UMBRELLA ARCHITECTURE (WikiMe/)                        |
+|                        SINGLE MASTER MONOREPO ARCHITECTURE (WikiMe/)                              |
 +---------------------------------------------------------------------------------------------------+
-|  WikiMe/ (Umbrella Hub - Git: WikiMe)                                                             |
+|  WikiMe/ (Master Monorepo - Git: WikiMe)                                                          |
 |  ├── docs/                     <-- Single Source of Truth (Specs, Schemas, Roadmap, History)       |
 |  ├── SPRINT.md & plan_*.md     <-- Active Task Execution & Sprint Checkpoints                     |
-|  ├── docker-compose.yml        <-- Unified Shared Infrastructure (Postgres, Qdrant, Redis Stack)  |
+|  ├── docker-compose.yml        <-- Root Orchestration: 4 Services + 3 Datastores (PG, Qdrant, Redis)|
 |  ├── .env.example              <-- Master Environment Configuration & Port Manifest               |
-|  ├── .gitignore                <-- Boundary Isolation: Ignores /services/*                        |
-|  └── services/                 <-- Decoupled Child Repositories Container                         |
-|      ├── .gitkeep              <-- Preserves empty directory in Umbrella Git                      |
-|      ├── wikime-web/           <-- Child Git Repo (git@github.com:.../wikime-web.git)             |
-|      ├── wikime-backend/       <-- Child Git Repo (git@github.com:.../wikime-backend.git)         |
-|      ├── wikime-ai/            <-- Child Git Repo (git@github.com:.../wikime-ai.git)              |
-|      └── wikime-db/            <-- Child Git Repo (git@github.com:.../wikime-db.git)              |
+|  ├── .gitignore                <-- Ignores build artifacts (node_modules, .venv, caches)          |
+|  └── services/                 <-- 4 Microservices (Tracked Directly in Master Git)               |
+|      ├── wikime-web/           <-- Presentation Edge: Next.js + Tailwind (Dockerfile, Port 3000)  |
+|      ├── wikime-backend/       <-- Edge API Gateway: FastAPI + Redis (Dockerfile, Port 8000)      |
+|      ├── wikime-ai/            <-- AI Gateway & RAG: LiteLLM + Safety (Dockerfile, Port 8080)     |
+|      └── wikime-db/            <-- Database Migrations & Schemas (Dockerfile, Migration Daemon)   |
 +---------------------------------------------------------------------------------------------------+
 ```
 
 ---
 
-#### 8.6.1 The Umbrella Workspace Pattern
+#### 8.6.1 The Monorepo Workspace Pattern
 
-The Umbrella Workspace pattern establishes `WikiMe/` as the parent administrative hub containing shared governance, documentation, cross-service orchestrations, and container definitions, while housing each microservice under `services/<service-name>`.
+The Monorepo pattern establishes `WikiMe/` as the single authoritative codebase:
 
-| Component / Path | Scope & Purpose | Git Responsibility |
-| :--- | :--- | :--- |
-| **`WikiMe/` (Root)** | Workspace orchestration, unified docker-compose, root scripts, governance. | Tracked by `WikiMe` git repository. |
-| **`docs/`** | System architecture, data flow diagrams, task registry, ADRs, sprint history. | Tracked by `WikiMe` git repository (SSOT). |
-| **`SPRINT.md` & `plan_*.md`** | Active sprint lifecycle, task verification checklists, pre-commit validations. | Tracked by `WikiMe` git repository. |
-| **`docker-compose.yml`** | Local orchestration of shared infrastructure (PostgreSQL, Qdrant, Redis Stack). | Tracked by `WikiMe` git repository. |
-| **`services/`** | Container directory hosting the isolated child git repositories. | Directory skeleton tracked via `services/.gitkeep`. |
-| **`services/<repo>/`** | Individual autonomous microservices (`wikime-web`, `wikime-backend`, etc.). | Tracked exclusively by their respective child git repositories. |
+| Component / Path | Scope & Purpose | Container & Runtime | Git Tracking |
+| :--- | :--- | :--- | :--- |
+| **`WikiMe/` (Root)** | Workspace orchestration, unified docker-compose, root scripts, governance. | Host orchestration (`docker compose`) | Master `WikiMe` git |
+| **`docs/`** | System architecture, data flow diagrams, task registry, ADRs, sprint history. | Documentation (SSOT) | Master `WikiMe` git |
+| **`SPRINT.md` & `plan_*.md`** | Active sprint lifecycle, task verification checklists, pre-commit validations. | Project management | Master `WikiMe` git |
+| **`docker-compose.yml`** | Local multi-container orchestration of 4 services + 3 datastores. | Docker Compose / Podman Compose | Master `WikiMe` git |
+| **`services/wikime-web/`** | Next.js web application (ChatStreamView, QuickCapture, Conflict Drawer). | Container `wikime-web` (Port 3000) | Master `WikiMe` git |
+| **`services/wikime-backend/`** | FastAPI API gateway, JWT auth, URL sanitizer, Redis queue dispatcher. | Container `wikime-backend` (Port 8000) | Master `WikiMe` git |
+| **`services/wikime-ai/`** | AI gateway, LiteLLM router, Prompt Guard, Llama Guard, Presidio PII. | Container `wikime-ai` (Port 8080) | Master `WikiMe` git |
+| **`services/wikime-db/`** | PostgreSQL migrations, Qdrant collection setup, RediSearch index definitions. | Container `wikime-db` (Init/Daemon) | Master `WikiMe` git |
 
 ---
 
-#### 8.6.2 Git Boundary Isolation & The `.gitignore` Decoupling Model
+#### 8.6.2 Containerized Service Separation & Isolation
 
-To guarantee true independence between services without running into git conflicts, the umbrella repository enforces strict **Git boundary isolation** via the root `.gitignore`:
-
-```gitignore
-# -----------------------------------------------------------------------------
-# Git Boundary Isolation: Child Service Repositories
-# -----------------------------------------------------------------------------
-# Ignore all child microservice code trees to allow independent git tracking
-/services/*
-# Preserve the directory structure in the umbrella repository
-!/services/.gitkeep
-```
-
-##### Why Boundary Isolation via `.gitignore` Outperforms Git Submodules & Subtrees
-
-Many enterprise teams initially attempt to link multi-repos via `git submodule` or `git subtree`. WikiMe explicitly rejects submodules in favor of `.gitignore` boundary isolation for the following reasons:
-
-1. **Elimination of the "Detached HEAD" Hazard**:
-   - *Submodule Pitfall*: Git submodules link to specific commit hashes rather than active branches. Checking out a parent repo frequently drops child submodules into a `detached HEAD` state. Unsuspecting engineers commit work locally, switch parent branches, and lose unreferenced child commits.
-   - *Boundary Isolation*: Each child repo inside `services/<repo>` is a standard, fully functional clone. Developers switch branches (`git checkout feature/xyz`), rebase, and commit with standard git behavior.
-
-2. **Zero Commit Lockstep & Pointer Drift**:
-   - *Submodule Pitfall*: In submodule setups, committing changes in `services/wikime-web` requires a secondary "pointer update" commit in the parent repository. If multiple engineers push child changes simultaneously, the parent repository suffers perpetual merge conflicts on submodule SHA pointers.
-   - *Boundary Isolation*: Child repo commits, PRs, and tags are pushed directly to their own remotes (`origin/main`). The parent workspace remains clean and unaffected.
-
-3. **No Accidental Nested Staging**:
-   - If an inner directory containing `.git` is tracked by an unconfigured outer repo, git treats it as an untracked git link (dirty gitlink error: `fatal: Pathspec 'services/wikime-web' is in submodule, but not in .gitmodules`).
-   - The `/services/*` rule guarantees git will never stage or pollute umbrella commits with child repository files.
-
-4. **CI/CD Independence**:
-   - Cloud deployment pipelines (e.g., GitHub Actions building `wikime-ai` container images) clone only `wikime-ai` without needing access tokens or clone overhead for the umbrella repo or unrelated sibling microservices.
+Each service under `services/` contains its own dedicated `Dockerfile`, dependencies manifest, and application code:
+1. **Isolated Environments**: Each service builds and executes within its own container runtime environment, preventing dependency clashes (e.g. Python version conflicts or Node version differences).
+2. **Unified Inter-Service Networking**: All containers connect via a private bridge network (`wikime-network`), allowing seamless inter-service communication via Docker DNS names (`http://wikime-backend:8000`, `http://wikime-ai:8080`, `http://postgres:5432`, `http://redis:6379`, `http://qdrant:6333`).
+3. **Atomic Multi-Service Versioning**: Changes spanning frontend, backend, AI, and DB schemas are committed atomically in single pull requests and commits in the master monorepo.
 
 ---
 
@@ -1770,4 +1745,16 @@ A secure, collaborative enterprise second brain where organizations can create t
   - [x] Author high-level technical architecture summary (Next.js, FastAPI, Redis, Qdrant, PostgreSQL, LiteLLM/AI safety)
   - [x] Update root README.md with balanced technical and non-technical sections
   - [x] Verify clarity, formatting, and file cross-references
+
+- [x] **V1_011: Monorepo Consolidation & Multi-Container Docker Orchestration**
+  - [x] Migrate repository structure from 4 separate repos to single master monorepo
+  - [x] Remove `services/*` from `.gitignore` and remove references to `wikime-web` external URL
+  - [x] Update documentation across `docs/PROGRESS.md`, `README.md`, and architecture diagrams reflecting monorepo with 4 containerized services
+  - [x] Scaffold `services/wikime-web` with Next.js, Tailwind CSS, and `Dockerfile`
+  - [x] Scaffold `services/wikime-backend` with FastAPI, dependencies, and `Dockerfile`
+  - [x] Scaffold `services/wikime-ai` with AI service, dependencies, and `Dockerfile`
+  - [x] Scaffold `services/wikime-db` with database migration/readiness runner and `Dockerfile`
+  - [x] Author root `docker-compose.yml` and `.env.example` orchestrating 4 services and datastores
+  - [x] Verify container builds, compose configuration, and single master git tracking
+
 

@@ -1,9 +1,16 @@
 # Temporary commit change summary file
 GIT.md
 
-# Decoupled nested service repositories
-/services/*
-!/services/.gitkeep
+# Service Build Artifacts & Virtual Environments
+node_modules/
+.next/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+dist/
+build/
+*.egg-info/
 
 # Environment & Secret Files
 .env

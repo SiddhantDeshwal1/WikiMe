@@ -10,16 +10,16 @@ skinparam linetype ortho
 
 title E-Brain: Multi-Layer System Architecture Specification
 
-package "1. Presentation Layer (wikime-web & wikime-mobile)" as L1_Frontend {
-    [Web Chat & Stream View\n(ChatStreamView - SSE)\nwikime-web (MVP)] as FE_Chat
-    [Quick Capture Bar\n(QuickCaptureBar)\nwikime-web (MVP)] as FE_Note
-    [Dead Reports Dashboard\n(TriageDashboard)\nwikime-web (MVP)] as FE_Triage
-    [Conflict Resolution Modal\n(ConflictResolutionModal)\nwikime-web (MVP)] as FE_Conflict
+package "1. Presentation Layer (wikime-web Container :3000 & wikime-mobile)" as L1_Frontend {
+    [Web Chat & Stream View\n(ChatStreamView - SSE)\nwikime-web (Port 3000)] as FE_Chat
+    [Quick Capture Bar\n(QuickCaptureBar)\nwikime-web (Port 3000)] as FE_Note
+    [Dead Reports Dashboard\n(TriageDashboard)\nwikime-web] as FE_Triage
+    [Conflict Resolution Modal\n(ConflictResolutionModal)\nwikime-web] as FE_Conflict
     [OS Share Sheet Target\n(ShareTargetModule)\nwikime-mobile (Stage 3)] as FE_Share
 }
 
-package "2. Backend / Broker Layer (wikime-backend)" as L2_Backend {
-    [API Gateway\n(FastAPI / Node.js)] as BE_Gateway
+package "2. Backend / Broker Layer (wikime-backend Container :8000)" as L2_Backend {
+    [API Gateway\n(FastAPI / Uvicorn)] as BE_Gateway
     [PII Scrubber & Vault\n(Microsoft Presidio)] as BE_PII
     
     database "Redis Engine" as BE_Redis {
@@ -41,7 +41,7 @@ package "3. Microservice Layer (wikime-extractor - Stage 2)" as L3_Microservices
     [DLQ Coordinator\n(dlq-handler)] as MS_DLQ
 }
 
-package "4. AI Layer (wikime-ai)" as L4_AI {
+package "4. AI Layer (wikime-ai Container :8080)" as L4_AI {
     [AI Gateway\n(LiteLLM Proxy Router)] as AI_Gateway
     [AI Structurer &\nHyDE Generator] as AI_Structurer
     [Conflict & Overlap Evaluator\n(k-NN Probe + NLI Contradiction)] as AI_Conflict
@@ -53,10 +53,10 @@ package "4. AI Layer (wikime-ai)" as L4_AI {
     [Streaming Synthesizer\n(SLM / vLLM / Groq)] as AI_Synthesizer
 }
 
-package "5. Database Layer (wikime-db Shared Package)" as L5_DB {
+package "5. Database & Migration Layer (wikime-db Container)" as L5_DB {
     interface "VectorStore Repository\n(Repository Pattern + RBAC Filter)" as DB_Repo
-    database "Vector DB (RAM + NVMe)\n(Pinecone / Qdrant with ACL Metadata)" as DB_Vector
-    database "Audit Logs (Append-Only)\n(PostgreSQL / ClickHouse)" as DB_Audit
+    database "Vector DB (RAM + NVMe)\n(Qdrant :6333/6334)" as DB_Vector
+    database "Relational DB (PostgreSQL 16 :5432)" as DB_Audit
 }
 
 ' --- FLOW A: INGESTION PIPELINE ---

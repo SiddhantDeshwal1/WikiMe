@@ -100,14 +100,14 @@ flowchart TD
 
 ## Workspace & Repository Structure
 
-WikiMe utilizes a decoupled multi-repository workspace pattern:
+WikiMe utilizes a **single master monorepo** architecture housing all 4 microservices under `services/`, each running in its own isolated Docker container orchestrated via root `docker-compose.yml`:
 
-| Repository / Directory | Role | Primary Stack |
+| Service / Directory | Architectural Role | Stack & Container Port |
 | :--- | :--- | :--- |
-| `services/wikime-web` | Client Web Application | Next.js, React, Tailwind CSS |
-| `services/wikime-backend` | Synchronous Edge API Gateway & Broker | FastAPI, Redis, Python |
-| `services/wikime-ai` | RAG Reasoning, Safety & Synthesis Service | Python, LiteLLM, vLLM / Groq |
-| `services/wikime-db` | Shared Data Access Package (Postgres, Qdrant, Redis) | Python, asyncpg, Qdrant Client |
+| `services/wikime-web` | Client Web Application | Next.js, React, Tailwind CSS (Port 3000) |
+| `services/wikime-backend` | Synchronous Edge API Gateway & Broker | FastAPI, Redis, Python (Port 8000) |
+| `services/wikime-ai` | RAG Reasoning, Safety & Synthesis Service | Python, LiteLLM, vLLM / Groq (Port 8080) |
+| `services/wikime-db` | Database Migrations, Schemas & Initialization | Python, asyncpg, Qdrant Client (Migration Container) |
 | `docs/` | System Specifications & Architectural Blueprints | Markdown, PlantUML |
 
 ---
