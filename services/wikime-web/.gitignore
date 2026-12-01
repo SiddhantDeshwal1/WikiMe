@@ -1,0 +1,9 @@
+node_modules/
+.next/
+dist/
+.env*.local
+.env
+.DS_Store
+*.log
+*.tsbuildinfo
+GIT.md

@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+models/
+weights/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+GIT.md

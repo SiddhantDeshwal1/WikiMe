@@ -1,0 +1,21 @@
+version: "3.8"
+
+services:
+  wikime-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: wikime-web
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - NEXT_PUBLIC_API_GATEWAY_URL=http://api-gateway:8000
+      - NEXT_PUBLIC_APP_ENV=production
+    networks:
+      - wikime-net
+
+networks:
+  wikime-net:
+    external: true
