@@ -51,8 +51,8 @@ Master task tracking and implementation roadmap for `wikime-web` (Presentation E
   - [ ] 4 distinct resolution actions: `OVERWRITE_OLD`, `STORE_DUPLICATE`, `SYNTHESIZE_MERGE`, `DISCARD_NEW`
   - [ ] Dispatch to `POST /api/v1/conflicts/:id/resolve` with optimistic updates
 
-- [ ] **V1_008: Client Authentication & Session Persistence (`STEP_07_07`)**
-  - [ ] Client auth and session store managing short-lived access JWT in memory
-  - [ ] Multi-turn conversational `session_id` persistence across browser reloads
-  - [ ] Multi-tenant workspace and organization context tracking (`X-Workspace-Id`, `X-Org-Id`)
-  - [ ] Request interceptors for automated Bearer token attachment and silent refresh coordination
+- [x] **V1_008: Client Authentication & Session Persistence (`STEP_07_07`)**
+  - [x] Client auth and session store managing short-lived access JWT in memory
+  - [x] Multi-turn conversational `session_id` persistence across browser reloads
+  - [x] Multi-tenant workspace and organization context tracking (`X-Workspace-Id`, `X-Org-Id`)
+  - [x] Request interceptors for automated Bearer token attachment and silent refresh coordination

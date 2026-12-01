@@ -72,28 +72,33 @@ services:
       retries: 5
 
   # =========================================================================
-  # 2. Database Migrations & Readiness Daemon (wikime-db)
+  # 2. One-Shot Database Migrations & Owner Seeding (wikime-db)
   # =========================================================================
   wikime-db:
     build:
       context: ./services/wikime-db
       dockerfile: Dockerfile
     container_name: wikime-db
-    restart: on-failure
+    restart: "no"
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        python -u main.py migrate &&
+        if [ -n "$$OWNER_EMAIL" ] && [ -n "$$OWNER_PASSWORD_HASH" ]; then
+          python -u main.py seed-owner
+        else
+          echo "Skipping seed-owner: OWNER_EMAIL or OWNER_PASSWORD_HASH not set"
+        fi
     environment:
       - POSTGRES_URL=postgresql://${POSTGRES_USER:-wikime_dev}:${POSTGRES_PASSWORD:-wikime_dev_secret}@postgres:5432/${POSTGRES_DB:-wikime}
-      - REDIS_URL=redis://redis:6379/0
-      - QDRANT_URL=http://qdrant:6333
+      - OWNER_EMAIL=${OWNER_EMAIL:-}
+      - OWNER_PASSWORD_HASH=${OWNER_PASSWORD_HASH:-}
     volumes:
       - ./services/wikime-db:/app
     networks:
       - wikime-network
     depends_on:
       postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-      qdrant:
         condition: service_healthy
 
   # =========================================================================
@@ -106,13 +111,17 @@ services:
     container_name: wikime-backend
     restart: unless-stopped
     ports:
-      - "${BACKEND_PORT:-8000}:8000"
+      - "${BACKEND_PORT:-8100}:8000"
     environment:
       - PORT=8000
+      - ENVIRONMENT=${ENVIRONMENT:-development}
       - POSTGRES_URL=postgresql://${POSTGRES_USER:-wikime_dev}:${POSTGRES_PASSWORD:-wikime_dev_secret}@postgres:5432/${POSTGRES_DB:-wikime}
       - REDIS_URL=redis://redis:6379/0
       - QDRANT_URL=http://qdrant:6333
       - AI_SERVICE_URL=http://wikime-ai:8080
+      - JWT_SECRET=${JWT_SECRET:-wikime_local_dev_jwt_secret_key_0123456789abcdef}
+      - COOKIE_SECURE=${COOKIE_SECURE:-false}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-http://localhost:3001,http://127.0.0.1:3001}
     volumes:
       - ./services/wikime-backend:/app
     networks:
@@ -125,7 +134,7 @@ services:
       qdrant:
         condition: service_healthy
       wikime-db:
-        condition: service_started
+        condition: service_completed_successfully
 
   # =========================================================================
   # 4. AI & Safety Engine (wikime-ai)
@@ -163,11 +172,11 @@ services:
     container_name: wikime-web
     restart: unless-stopped
     ports:
-      - "${WEB_PORT:-3000}:3000"
+      - "${WEB_PORT:-3001}:3000"
     environment:
       - PORT=3000
       - NODE_ENV=development
-      - NEXT_PUBLIC_BACKEND_URL=http://localhost:8000
+      - BACKEND_INTERNAL_URL=http://wikime-backend:8000
     volumes:
       - ./services/wikime-web:/app
       - /app/node_modules

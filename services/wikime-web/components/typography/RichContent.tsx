@@ -15,7 +15,9 @@ export interface RichContentProps {
 
 export function RichContent({ content, className = '' }: RichContentProps) {
   return (
-    <div className={`prose prose-invert max-w-none text-[#EDEDED] text-[15px] leading-relaxed ${className}`}>
+    <div
+      className={`prose prose-invert max-w-none text-[#EDEDED] text-[15px] leading-relaxed ${className}`}
+    >
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[rehypeKatex]}
@@ -36,12 +38,7 @@ export function RichContent({ content, className = '' }: RichContentProps) {
               );
             }
 
-            return (
-              <CodeBlock
-                language={match ? match[1] : 'text'}
-                code={codeString}
-              />
-            );
+            return <CodeBlock language={match ? match[1] : 'text'} code={codeString} />;
           },
           h1({ children }) {
             return (
@@ -73,9 +70,7 @@ export function RichContent({ content, className = '' }: RichContentProps) {
           },
           p({ children }) {
             return (
-              <p className="text-[15px] leading-7 text-[#EDEDED]/90 mb-3.5 last:mb-0">
-                {children}
-              </p>
+              <p className="text-[15px] leading-7 text-[#EDEDED]/90 mb-3.5 last:mb-0">{children}</p>
             );
           },
           ul({ children }) {
@@ -105,9 +100,7 @@ export function RichContent({ content, className = '' }: RichContentProps) {
           table({ children }) {
             return (
               <div className="my-4 overflow-x-auto rounded-lg border border-[#292929]">
-                <table className="w-full text-left text-sm border-collapse">
-                  {children}
-                </table>
+                <table className="w-full text-left text-sm border-collapse">{children}</table>
               </div>
             );
           },
@@ -123,9 +116,7 @@ export function RichContent({ content, className = '' }: RichContentProps) {
           },
           td({ children }) {
             return (
-              <td className="border-b border-[#202020] px-4 py-2 text-[#EDEDED]/85">
-                {children}
-              </td>
+              <td className="border-b border-[#202020] px-4 py-2 text-[#EDEDED]/85">{children}</td>
             );
           },
           a({ href, children }) {

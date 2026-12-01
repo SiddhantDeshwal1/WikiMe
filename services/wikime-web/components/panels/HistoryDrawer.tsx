@@ -58,7 +58,7 @@ export function HistoryDrawer() {
         setHistoryDrawerOpen(false);
       }
     },
-    [isHistoryDrawerOpen, setHistoryDrawerOpen]
+    [isHistoryDrawerOpen, setHistoryDrawerOpen],
   );
 
   useEffect(() => {

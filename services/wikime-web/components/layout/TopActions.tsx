@@ -41,9 +41,7 @@ export function TopActions() {
         aria-label="Upgrade to Pro"
       >
         <Sparkles className="w-[22px] h-[22px] text-[#63A8F8]" />
-        <span className="text-[18px] font-medium leading-none text-[#63A8F8]">
-          Upgrade
-        </span>
+        <span className="text-[18px] font-medium leading-none text-[#63A8F8]">Upgrade</span>
       </button>
 
       {/* Incognito Mode Control */}
@@ -58,7 +56,7 @@ export function TopActions() {
                 'flex items-center justify-center p-2 rounded-lg transition-all cursor-pointer focus:outline-none',
                 isIncognitoMode
                   ? 'text-[#63A8F8] drop-shadow-[0_0_8px_rgba(99,168,248,0.7)] bg-[#63A8F8]/10 ring-1 ring-[#63A8F8]/30'
-                  : 'text-[#A6A6A6] hover:text-[#EDEDED] hover:bg-white/5'
+                  : 'text-[#A6A6A6] hover:text-[#EDEDED] hover:bg-white/5',
               )}
             >
               <Glasses className="w-[24px] h-[24px]" />

@@ -1,7 +1,15 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import { Search, X, MessageSquare, BookOpen, StickyNote, CornerDownLeft, Sparkles } from 'lucide-react';
+import {
+  Search,
+  X,
+  MessageSquare,
+  BookOpen,
+  StickyNote,
+  CornerDownLeft,
+  Sparkles,
+} from 'lucide-react';
 import { useUIStore } from '@/stores/uiStore';
 import { useChatStore } from '@/stores/chatStore';
 import { toast } from 'sonner';
@@ -22,7 +30,8 @@ export const MOCK_SEARCH_RESULTS: SearchResultItem[] = [
     id: 'res-1',
     category: 'Memories',
     title: 'Distributed Consensus in Multi-Raft Clusters',
-    snippet: 'Evaluation of leader election lease times and heartbeat timeouts under network partition scenarios.',
+    snippet:
+      'Evaluation of leader election lease times and heartbeat timeouts under network partition scenarios.',
     similarity: 96,
     date: '2 hours ago',
   },
@@ -30,7 +39,8 @@ export const MOCK_SEARCH_RESULTS: SearchResultItem[] = [
     id: 'res-2',
     category: 'Chats',
     title: 'PostgreSQL vs Qdrant Vector Setup',
-    snippet: 'Benchmarking pgvector HNSW indexing against native Qdrant collections with payload filtering.',
+    snippet:
+      'Benchmarking pgvector HNSW indexing against native Qdrant collections with payload filtering.',
     similarity: 92,
     date: 'Yesterday',
   },
@@ -38,7 +48,8 @@ export const MOCK_SEARCH_RESULTS: SearchResultItem[] = [
     id: 'res-3',
     category: 'Notes',
     title: 'FastAPI Ingress Routing & SSE Buffering',
-    snippet: 'Must set proxy_buffering off and X-Accel-Buffering no in Nginx reverse proxy configurations.',
+    snippet:
+      'Must set proxy_buffering off and X-Accel-Buffering no in Nginx reverse proxy configurations.',
     similarity: 89,
     date: '3 days ago',
   },
@@ -46,7 +57,8 @@ export const MOCK_SEARCH_RESULTS: SearchResultItem[] = [
     id: 'res-4',
     category: 'Memories',
     title: 'Next.js 15 Standalone Docker Architecture',
-    snippet: 'Multi-stage Dockerfile bundling standalone server.js and public assets copying for low image size.',
+    snippet:
+      'Multi-stage Dockerfile bundling standalone server.js and public assets copying for low image size.',
     similarity: 85,
     date: '5 days ago',
   },
@@ -54,7 +66,8 @@ export const MOCK_SEARCH_RESULTS: SearchResultItem[] = [
     id: 'res-5',
     category: 'Notes',
     title: 'KaTeX Math Rendering Pipeline',
-    snippet: 'Integrate remark-math with rehype-katex and import katex/dist/katex.min.css for mathematical typography.',
+    snippet:
+      'Integrate remark-math with rehype-katex and import katex/dist/katex.min.css for mathematical typography.',
     similarity: 82,
     date: 'Last week',
   },
@@ -62,7 +75,8 @@ export const MOCK_SEARCH_RESULTS: SearchResultItem[] = [
     id: 'res-6',
     category: 'Chats',
     title: 'LaTeX Formula Rendering Engine',
-    snippet: 'Discussion on inline versus block latex expressions and rendering matrix brackets in assistant responses.',
+    snippet:
+      'Discussion on inline versus block latex expressions and rendering matrix brackets in assistant responses.',
     similarity: 78,
     date: '2 weeks ago',
   },
@@ -110,9 +124,7 @@ export function SearchModal() {
       const matchesCategory = activeTab === 'All' || item.category === activeTab;
       const q = query.trim().toLowerCase();
       const matchesQuery =
-        !q ||
-        item.title.toLowerCase().includes(q) ||
-        item.snippet.toLowerCase().includes(q);
+        !q || item.title.toLowerCase().includes(q) || item.snippet.toLowerCase().includes(q);
       return matchesCategory && matchesQuery;
     });
   }, [activeTab, query]);
@@ -147,7 +159,7 @@ export function SearchModal() {
         ]);
       }
     },
-    [setSearchModalOpen, setMessages]
+    [setSearchModalOpen, setMessages],
   );
 
   // Keyboard navigation inside modal
@@ -175,7 +187,7 @@ export function SearchModal() {
         }
       }
     },
-    [filteredResults, selectedIndex, handleSelect, setSearchModalOpen]
+    [filteredResults, selectedIndex, handleSelect, setSearchModalOpen],
   );
 
   if (!isSearchModalOpen) return null;
@@ -278,7 +290,8 @@ export function SearchModal() {
               <Search className="w-8 h-8 mx-auto mb-2 text-[#444444]" />
               <p className="text-sm">No matching memories or chats found</p>
               <p className="text-xs text-[#555555] mt-1">
-                Try searching for keywords like &ldquo;vector&rdquo;, &ldquo;docker&rdquo;, or &ldquo;fastapi&rdquo;
+                Try searching for keywords like &ldquo;vector&rdquo;, &ldquo;docker&rdquo;, or
+                &ldquo;fastapi&rdquo;
               </p>
             </div>
           ) : (

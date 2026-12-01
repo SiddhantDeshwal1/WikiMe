@@ -43,7 +43,8 @@ export const MOCK_KNOWLEDGE_CARDS: KnowledgeItem[] = [
     domain: 'notes.internal',
     savedDate: '2 days ago',
     tags: ['SSE', 'Nginx', 'FastAPI'],
-    snippet: 'Always disable proxy_buffering and set keepalive_timeout to 65s for active SSE streams.',
+    snippet:
+      'Always disable proxy_buffering and set keepalive_timeout to 65s for active SSE streams.',
   },
   {
     id: 'k-4',
@@ -87,7 +88,7 @@ export function LibraryDrawer() {
         setLibraryDrawerOpen(false);
       }
     },
-    [isLibraryDrawerOpen, setLibraryDrawerOpen]
+    [isLibraryDrawerOpen, setLibraryDrawerOpen],
   );
 
   useEffect(() => {
@@ -117,12 +118,7 @@ export function LibraryDrawer() {
     }
   };
 
-  const categories: KnowledgeCategory[] = [
-    'All',
-    'Web Articles',
-    'Manual Notes',
-    'Code Snippets',
-  ];
+  const categories: KnowledgeCategory[] = ['All', 'Web Articles', 'Manual Notes', 'Code Snippets'];
 
   return (
     <>

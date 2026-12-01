@@ -18,9 +18,7 @@ export function ChatMessage({ message, className = '' }: ChatMessageProps) {
     return (
       <div className={`flex justify-end w-full ${className}`}>
         {/* User Message: Right-aligned pill */}
-        <div
-          className="max-w-[85%] md:max-w-[70%] bg-[#1B1B1B] border border-[#292929] text-[#EDEDED] rounded-[18px_18px_4px_18px] px-[18px] py-[12px] text-[15px] leading-relaxed shadow-sm break-words whitespace-pre-wrap select-text"
-        >
+        <div className="max-w-[85%] md:max-w-[70%] bg-[#1B1B1B] border border-[#292929] text-[#EDEDED] rounded-[18px_18px_4px_18px] px-[18px] py-[12px] text-[15px] leading-relaxed shadow-sm break-words whitespace-pre-wrap select-text">
           {message.content}
         </div>
       </div>

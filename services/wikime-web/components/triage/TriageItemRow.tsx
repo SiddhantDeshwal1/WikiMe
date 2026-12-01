@@ -1,7 +1,15 @@
 'use client';
 
 import React from 'react';
-import { ExternalLink, AlertTriangle, ShieldAlert, Clock, AlertCircle, RotateCcw, Wrench } from 'lucide-react';
+import {
+  ExternalLink,
+  AlertTriangle,
+  ShieldAlert,
+  Clock,
+  AlertCircle,
+  RotateCcw,
+  Wrench,
+} from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { DeadReportDTO } from '@/lib/dtos';
 
@@ -106,15 +114,10 @@ export function TriageItemRow({ item, onResolve }: TriageItemRowProps) {
               <ExternalLink className="w-3 h-3" />
             </a>
           </div>
-          <p
-            className="font-mono text-xs text-[#EDEDED] truncate"
-            title={item.source_url}
-          >
+          <p className="font-mono text-xs text-[#EDEDED] truncate" title={item.source_url}>
             {item.source_url}
           </p>
-          <p className="text-[11px] text-[#7A7A7A] line-clamp-1">
-            {item.error_message}
-          </p>
+          <p className="text-[11px] text-[#7A7A7A] line-clamp-1">{item.error_message}</p>
         </div>
       </td>
 
@@ -132,7 +135,9 @@ export function TriageItemRow({ item, onResolve }: TriageItemRowProps) {
           </div>
           <div className="flex items-center gap-1.5 text-[11px] text-[#777777]">
             <RotateCcw className="w-3 h-3 text-[#555555]" />
-            <span>{item.retry_count} {item.retry_count === 1 ? 'attempt' : 'attempts'}</span>
+            <span>
+              {item.retry_count} {item.retry_count === 1 ? 'attempt' : 'attempts'}
+            </span>
           </div>
         </div>
       </td>
@@ -145,7 +150,7 @@ export function TriageItemRow({ item, onResolve }: TriageItemRowProps) {
           className={cn(
             'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium',
             'bg-[#181818] hover:bg-[#222222] text-[#EDEDED] border border-[#2D2D2D] hover:border-[#63A8F8]/50',
-            'transition-all duration-150 cursor-pointer active:scale-95 shadow-sm'
+            'transition-all duration-150 cursor-pointer active:scale-95 shadow-sm',
           )}
         >
           <Wrench className="w-3 h-3 text-[#63A8F8]" />

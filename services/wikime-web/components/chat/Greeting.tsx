@@ -14,7 +14,8 @@ export function Greeting({ className = '' }: GreetingProps) {
     <h1
       className={`text-center select-none ${className}`}
       style={{
-        fontFamily: 'var(--font-mono, "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace)',
+        fontFamily:
+          'var(--font-mono, "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace)',
         fontSize: 'clamp(28px, 2.5vw, 36px)',
         fontWeight: 500,
         color: '#EDEDED',

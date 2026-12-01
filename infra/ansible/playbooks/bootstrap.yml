@@ -1,0 +1,479 @@
+---
+- name: Bootstrap Oracle Linux 9 host for WikiMe production deployment
+  hosts: all
+  become: true
+  gather_facts: true
+
+  handlers:
+    - name: Reload caddy
+      ansible.builtin.systemd:
+        name: caddy
+        state: reloaded
+
+    - name: Reload firewalld
+      ansible.builtin.command:
+        cmd: firewall-cmd --reload
+      changed_when: true
+
+    - name: Reload sshd
+      ansible.builtin.systemd:
+        name: sshd
+        state: reloaded
+
+  tasks:
+    # -----------------------------------------------------------------------
+    # 1. OS & Pre-flight Validation
+    # -----------------------------------------------------------------------
+    - name: Assert target host is Oracle Linux 9
+      ansible.builtin.assert:
+        that:
+          - ansible_distribution == "OracleLinux"
+          - ansible_distribution_major_version == "9"
+        fail_msg: >-
+          Unsupported OS {{ ansible_distribution | default('unknown') }}
+          {{ ansible_distribution_major_version | default('unknown') }}.
+          This playbook requires Oracle Linux 9.
+
+    - name: Validate required vault secrets are configured
+      ansible.builtin.assert:
+        that:
+          - vault_deploy_ssh_public_key is defined
+          - vault_deploy_ssh_public_key | length > 0
+          - "'REPLACE_WITH_' not in vault_deploy_ssh_public_key"
+          - vault_ghcr_username is defined
+          - vault_ghcr_username | length > 0
+          - "'CHANGE_ME_' not in vault_ghcr_username"
+          - vault_ghcr_read_token is defined
+          - vault_ghcr_read_token | length > 0
+          - "'CHANGE_ME_' not in vault_ghcr_read_token"
+          - vault_postgres_password is defined
+          - vault_postgres_password | length > 0
+          - "'CHANGE_ME_' not in vault_postgres_password"
+          - vault_jwt_secret is defined
+          - vault_jwt_secret | length > 0
+          - "'CHANGE_ME_' not in vault_jwt_secret"
+          - vault_owner_email is defined
+          - vault_owner_email | length > 0
+          - vault_owner_password_hash is defined
+          - vault_owner_password_hash | length > 0
+          - "'CHANGE_ME_' not in vault_owner_password_hash"
+        fail_msg: >-
+          Missing or placeholder vault_* variables. Copy group_vars/all/vault.example.yml
+          to group_vars/all/vault.yml, populate secrets, and encrypt with ansible-vault.
+      no_log: true
+
+    # -----------------------------------------------------------------------
+    # 2. Podman & Rootless Host Prerequisites
+    # -----------------------------------------------------------------------
+    - name: Install Podman, rootless networking, SELinux, and host prerequisites
+      ansible.builtin.dnf:
+        name: "{{ wikime_packages }}"
+        state: present
+
+    # -----------------------------------------------------------------------
+    # 3. Deploy User, Subuid/Subgid, Lingering & Restricted Deploy SSH Key
+    # -----------------------------------------------------------------------
+    - name: Ensure deploy group exists
+      ansible.builtin.group:
+        name: "{{ wikime_deploy_group }}"
+        state: present
+
+    - name: Ensure deploy user exists with bash shell
+      ansible.builtin.user:
+        name: "{{ wikime_deploy_user }}"
+        group: "{{ wikime_deploy_group }}"
+        shell: "{{ wikime_deploy_shell }}"
+        create_home: true
+        state: present
+      register: wikime_deploy_user_info
+
+    - name: Check existing subuid allocation for deploy user
+      ansible.builtin.command:
+        cmd: "grep -qE '^{{ wikime_deploy_user }}:' /etc/subuid"
+      register: wikime_subuid_check
+      changed_when: false
+      failed_when: false
+
+    - name: Configure subuid range for deploy user if missing
+      ansible.builtin.command:
+        cmd: >-
+          usermod --add-subuids
+          {{ wikime_deploy_subuid_start }}-{{ wikime_deploy_subuid_start + wikime_deploy_subuid_count - 1 }}
+          {{ wikime_deploy_user }}
+      when: wikime_subuid_check.rc != 0
+      changed_when: true
+
+    - name: Check existing subgid allocation for deploy user
+      ansible.builtin.command:
+        cmd: "grep -qE '^{{ wikime_deploy_user }}:' /etc/subgid"
+      register: wikime_subgid_check
+      changed_when: false
+      failed_when: false
+
+    - name: Configure subgid range for deploy user if missing
+      ansible.builtin.command:
+        cmd: >-
+          usermod --add-subgids
+          {{ wikime_deploy_subuid_start }}-{{ wikime_deploy_subuid_start + wikime_deploy_subuid_count - 1 }}
+          {{ wikime_deploy_user }}
+      when: wikime_subgid_check.rc != 0
+      changed_when: true
+
+    - name: Enable systemd lingering for deploy user
+      ansible.builtin.command:
+        cmd: "loginctl enable-linger {{ wikime_deploy_user }}"
+        creates: "/var/lib/systemd/linger/{{ wikime_deploy_user }}"
+
+    - name: Ensure systemd user instance is active for deploy user
+      ansible.builtin.systemd:
+        name: "user@{{ wikime_deploy_user_info.uid }}.service"
+        state: started
+
+    - name: Ensure deploy user .ssh directory exists
+      ansible.builtin.file:
+        path: "/home/{{ wikime_deploy_user }}/.ssh"
+        state: directory
+        owner: "{{ wikime_deploy_user }}"
+        group: "{{ wikime_deploy_group }}"
+        mode: "0700"
+
+    - name: Install restricted SSH public key for deploy user
+      ansible.builtin.copy:
+        content: >-
+          {{
+            (wikime_deploy_ssh_key_options ~ ' ' ~ (vault_deploy_ssh_public_key | trim))
+            if (wikime_deploy_ssh_key_options | length > 0)
+            else (vault_deploy_ssh_public_key | trim)
+          }}
+        dest: "/home/{{ wikime_deploy_user }}/.ssh/authorized_keys"
+        owner: "{{ wikime_deploy_user }}"
+        group: "{{ wikime_deploy_group }}"
+        mode: "0600"
+
+    # -----------------------------------------------------------------------
+    # 4. Application Directory Layout (/opt/wikime)
+    # -----------------------------------------------------------------------
+    - name: Create WikiMe base directory
+      ansible.builtin.file:
+        path: "{{ wikime_base_dir }}"
+        state: directory
+        owner: "{{ wikime_deploy_user }}"
+        group: "{{ wikime_deploy_group }}"
+        mode: "0750"
+
+    - name: Create WikiMe runtime subdirectories
+      ansible.builtin.file:
+        path: "{{ wikime_base_dir }}/{{ item }}"
+        state: directory
+        owner: "{{ wikime_deploy_user }}"
+        group: "{{ wikime_deploy_group }}"
+        mode: "0750"
+      loop:
+        - bin
+        - config
+        - env
+        - releases
+        - logs
+        - backups
+
+    # -----------------------------------------------------------------------
+    # 5. Caddy Reverse Proxy, TLS, Logrotate & SELinux
+    # -----------------------------------------------------------------------
+    - name: Check if Caddy COPR repository is configured
+      ansible.builtin.find:
+        paths: /etc/yum.repos.d
+        patterns: "*caddy*.repo"
+      register: wikime_caddy_repo_files
+
+    - name: Enable official Caddy COPR repository  # noqa: command-instead-of-module
+      ansible.builtin.command:
+        cmd: dnf copr enable -y @caddy/caddy
+      when: wikime_caddy_repo_files.matched == 0
+      changed_when: true
+
+    - name: Install Caddy web server
+      ansible.builtin.dnf:
+        name: caddy
+        state: present
+
+    - name: Ensure Caddy log directory exists
+      ansible.builtin.file:
+        path: "{{ wikime_caddy_log_dir }}"
+        state: directory
+        owner: caddy
+        group: caddy
+        mode: "0750"
+
+    - name: Deploy Caddyfile for wikime.dev
+      ansible.builtin.template:
+        src: templates/Caddyfile.j2
+        dest: /etc/caddy/Caddyfile
+        owner: root
+        group: caddy
+        mode: "0640"
+      notify: Reload caddy
+
+    - name: Deploy logrotate policy for Caddy access logs
+      ansible.builtin.template:
+        src: templates/logrotate-caddy.j2
+        dest: /etc/logrotate.d/caddy
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Validate Caddyfile configuration
+      ansible.builtin.command:
+        cmd: caddy validate --config /etc/caddy/Caddyfile
+      changed_when: false
+
+    - name: Check SELinux httpd_can_network_connect boolean state
+      ansible.builtin.command:
+        cmd: getsebool httpd_can_network_connect
+      register: wikime_sebool_check
+      changed_when: false
+      failed_when: false
+
+    - name: Enable SELinux httpd_can_network_connect persistently
+      ansible.builtin.command:
+        cmd: setsebool -P httpd_can_network_connect 1
+      when:
+        - wikime_sebool_check.rc == 0
+        - "'--> on' not in wikime_sebool_check.stdout"
+      changed_when: true
+
+    - name: Enable and start Caddy service
+      ansible.builtin.systemd:
+        name: caddy
+        enabled: true
+        state: started
+
+    # -----------------------------------------------------------------------
+    # 6. Host Firewall (firewalld)
+    # Reminder: OCI VCN Security List / NSG ingress rules MUST also allow
+    # TCP 22, TCP 80, TCP 443, and UDP 443 (HTTP/3 QUIC).
+    # -----------------------------------------------------------------------
+    - name: Ensure firewalld service is enabled and running
+      ansible.builtin.systemd:
+        name: firewalld
+        enabled: true
+        state: started
+
+    - name: Query permanent firewalld services
+      ansible.builtin.command:
+        cmd: firewall-cmd --permanent --list-services
+      register: wikime_fw_services_current
+      changed_when: false
+
+    - name: Allow required services permanently in firewalld
+      ansible.builtin.command:
+        cmd: "firewall-cmd --permanent --add-service={{ item }}"
+      loop: "{{ wikime_firewall_services }}"
+      when: item not in wikime_fw_services_current.stdout.split()
+      changed_when: true
+      notify: Reload firewalld
+
+    - name: Query permanent firewalld ports
+      ansible.builtin.command:
+        cmd: firewall-cmd --permanent --list-ports
+      register: wikime_fw_ports_current
+      changed_when: false
+
+    - name: Allow required ports permanently in firewalld
+      ansible.builtin.command:
+        cmd: "firewall-cmd --permanent --add-port={{ item }}"
+      loop: "{{ wikime_firewall_ports }}"
+      when: item not in wikime_fw_ports_current.stdout.split()
+      changed_when: true
+      notify: Reload firewalld
+
+    - name: Remind operator about matching OCI VCN/NSG ingress rules
+      ansible.builtin.debug:
+        msg: >-
+          Verify OCI VCN Security List / NSG ingress rules allow TCP 22,
+          TCP 80, TCP 443, and UDP 443 to match host firewalld configuration.
+
+    # -----------------------------------------------------------------------
+    # 7. SSH Hardening (Verify key-based auth BEFORE disabling passwords)
+    # -----------------------------------------------------------------------
+    - name: Look up admin user home directory
+      ansible.builtin.getent:
+        database: passwd
+        key: "{{ wikime_admin_user }}"
+
+    - name: Stat admin user authorized_keys file
+      ansible.builtin.stat:
+        path: "{{ ansible_facts.getent_passwd[wikime_admin_user][4] }}/.ssh/authorized_keys"
+      register: wikime_admin_auth_keys
+
+    - name: Stat deploy user authorized_keys file
+      ansible.builtin.stat:
+        path: "/home/{{ wikime_deploy_user }}/.ssh/authorized_keys"
+      register: wikime_deploy_auth_keys
+
+    - name: Verify non-empty authorized_keys exist for both admin and deploy users
+      ansible.builtin.assert:
+        that:
+          - wikime_admin_auth_keys.stat.exists
+          - wikime_admin_auth_keys.stat.size > 0
+          - wikime_deploy_auth_keys.stat.exists
+          - wikime_deploy_auth_keys.stat.size > 0
+        fail_msg: >-
+          Refusing to disable SSH password authentication: non-empty authorized_keys
+          must exist for both {{ wikime_admin_user }} and {{ wikime_deploy_user }}.
+
+    - name: Deploy sshd hardening drop-in configuration
+      ansible.builtin.template:
+        src: templates/sshd-hardening.conf.j2
+        dest: /etc/ssh/sshd_config.d/99-wikime-hardening.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload sshd
+
+    - name: Validate sshd configuration before reload
+      ansible.builtin.command:
+        cmd: sshd -t
+      changed_when: false
+
+    # -----------------------------------------------------------------------
+    # 8. Rootless Podman Provisioning under wikime-deploy
+    # -----------------------------------------------------------------------
+    - name: Provision rootless Podman network, volume, PostgreSQL, env, and scripts
+      become: true
+      become_user: "{{ wikime_deploy_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ wikime_deploy_user_info.uid }}"
+      block:
+        - name: Check if Podman network exists
+          ansible.builtin.command:
+            cmd: "podman network exists {{ wikime_podman_network }}"
+          register: wikime_podman_net_exists
+          changed_when: false
+          failed_when: false
+
+        - name: Create rootless Podman network
+          ansible.builtin.command:
+            cmd: "podman network create {{ wikime_podman_network }}"
+          when: wikime_podman_net_exists.rc != 0
+          changed_when: true
+
+        - name: Check if PostgreSQL Podman volume exists
+          ansible.builtin.command:
+            cmd: "podman volume exists {{ wikime_postgres_volume }}"
+          register: wikime_pg_vol_exists
+          changed_when: false
+          failed_when: false
+
+        - name: Create PostgreSQL Podman volume
+          ansible.builtin.command:
+            cmd: "podman volume create {{ wikime_postgres_volume }}"
+          when: wikime_pg_vol_exists.rc != 0
+          changed_when: true
+
+        - name: Check if PostgreSQL container exists
+          ansible.builtin.command:
+            cmd: "podman container exists {{ wikime_postgres_container }}"
+          register: wikime_pg_ctr_exists
+          changed_when: false
+          failed_when: false
+
+        - name: Run internal PostgreSQL container on wikime-net
+          ansible.builtin.command:
+            argv:
+              - podman
+              - run
+              - -d
+              - --name
+              - "{{ wikime_postgres_container }}"
+              - --network
+              - "{{ wikime_podman_network }}"
+              - --restart
+              - unless-stopped
+              - --memory
+              - "{{ wikime_postgres_memory_limit }}"
+              - -v
+              - "{{ wikime_postgres_volume }}:/var/lib/postgresql/data"
+              - -e
+              - "POSTGRES_DB={{ wikime_postgres_db }}"
+              - -e
+              - "POSTGRES_USER={{ wikime_postgres_user }}"
+              - -e
+              - "POSTGRES_PASSWORD={{ vault_postgres_password }}"
+              - --health-cmd
+              - "pg_isready -U {{ wikime_postgres_user }} -d {{ wikime_postgres_db }}"
+              - --health-interval
+              - 10s
+              - --health-timeout
+              - 5s
+              - --health-retries
+              - "5"
+              - "{{ wikime_postgres_image }}"
+          when: wikime_pg_ctr_exists.rc != 0
+          changed_when: true
+          no_log: true
+
+        - name: Check if existing PostgreSQL container is running
+          ansible.builtin.command:
+            cmd: "podman inspect -f {{ '{{.State.Running}}' }} {{ wikime_postgres_container }}"
+          register: wikime_pg_running
+          when: wikime_pg_ctr_exists.rc == 0
+          changed_when: false
+
+        - name: Start PostgreSQL container if stopped
+          ansible.builtin.command:
+            cmd: "podman start {{ wikime_postgres_container }}"
+          when:
+            - wikime_pg_ctr_exists.rc == 0
+            - wikime_pg_running.stdout | trim != "true"
+          changed_when: true
+
+        - name: Write production environment file
+          ansible.builtin.template:
+            src: templates/prod.env.j2
+            dest: "{{ wikime_base_dir }}/env/prod.env"
+            owner: "{{ wikime_deploy_user }}"
+            group: "{{ wikime_deploy_group }}"
+            mode: "0600"
+          no_log: true
+
+        - name: Check existing GHCR login for deploy user
+          ansible.builtin.command:
+            cmd: "podman login --get-login {{ wikime_ghcr_registry }}"
+          register: wikime_ghcr_login_check
+          changed_when: false
+          failed_when: false
+          no_log: true
+
+        - name: Authenticate rootless Podman against GHCR
+          ansible.builtin.command:
+            argv:
+              - podman
+              - login
+              - "{{ wikime_ghcr_registry }}"
+              - -u
+              - "{{ vault_ghcr_username }}"
+              - --password-stdin
+            stdin: "{{ vault_ghcr_read_token }}"
+          when:
+            - wikime_ghcr_login_check.rc != 0 or (wikime_ghcr_login_check.stdout | trim != vault_ghcr_username)
+          changed_when: true
+          no_log: true
+
+        - name: Copy deployment scripts into /opt/wikime/bin
+          ansible.builtin.copy:
+            src: "{{ playbook_dir }}/../../scripts/{{ item }}"
+            dest: "{{ wikime_base_dir }}/bin/{{ item }}"
+            owner: "{{ wikime_deploy_user }}"
+            group: "{{ wikime_deploy_group }}"
+            mode: "0750"
+          loop:
+            - deploy.sh
+            - healthcheck.sh
+
+        - name: Write WikiMe bootstrap version marker
+          ansible.builtin.copy:
+            content: "BOOTSTRAP_VERSION={{ wikime_bootstrap_version }}\n"
+            dest: "{{ wikime_base_dir }}/bootstrap.version"
+            owner: "{{ wikime_deploy_user }}"
+            group: "{{ wikime_deploy_group }}"
+            mode: "0640"

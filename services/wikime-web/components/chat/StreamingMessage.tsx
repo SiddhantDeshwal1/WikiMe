@@ -68,9 +68,7 @@ export function StreamingMessage({
         )}
 
         {/* Collapsible citations tray if citations arrived during stream */}
-        {citations && citations.length > 0 && (
-          <CitationCardsTray citations={citations} />
-        )}
+        {citations && citations.length > 0 && <CitationCardsTray citations={citations} />}
       </div>
     </div>
   );

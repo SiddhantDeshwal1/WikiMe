@@ -19,8 +19,15 @@ build/
 *.pem
 *.key
 *.crt
+infra/ansible/group_vars/all/vault.yml
+infra/ansible/inventory/hosts.yml
+.vault_pass
 
-# Caches & OS
+# Caches, Test Artifacts & OS
+.pytest_cache/
+.ruff_cache/
+playwright-report/
+test-results/
 .DS_Store
 Thumbs.db
 *.log

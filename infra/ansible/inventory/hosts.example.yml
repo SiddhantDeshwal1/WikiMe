@@ -1,0 +1,8 @@
+---
+all:
+  hosts:
+    wikime-prod:
+      ansible_host: 198.51.100.10
+      ansible_user: opc
+      ansible_port: 22
+      ansible_ssh_private_key_file: ~/.ssh/id_ed25519

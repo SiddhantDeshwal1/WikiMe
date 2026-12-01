@@ -1,284 +1,497 @@
-"""WikiMe Database Initialization, Migration, and Readiness Probe Daemon.
+"""WikiMe Database One-Shot Migration and Owner-Seeding CLI (`wikime-db-migrate`).
 
-Performs idempotent datastore initialization:
-1. Waits for PostgreSQL, Redis, and Qdrant to be responsive with configurable retries.
-2. Applies PostgreSQL relational DDL schemas from `schemas/schema.sql`.
-3. Creates default Qdrant collections (e.g. `memories` with 1536-dim Cosine vectors).
-4. Maintains an active periodic health loop as a long-running container service.
+Provides idempotent PostgreSQL lifecycle commands:
+1. `migrate`: Waits for PostgreSQL, acquires an advisory lock, applies unapplied
+   forward-only SQL migrations from `migrations/*.sql` inside transactions, and
+   verifies SHA-256 checksums in `schema_migrations`.
+2. `seed-owner`: Waits for PostgreSQL and idempotently seeds the initial owner
+   organization, workspace, user, Argon2id credentials, and membership without
+   ever overwriting existing user credentials.
 """
 
 from __future__ import annotations
 
+import argparse
 import asyncio
+import hashlib
 import logging
 import os
-import signal
 import sys
 from pathlib import Path
+from typing import Any
 
-# Configure structured logging
 logging.basicConfig(
     level=logging.INFO,
-    format="[%(asctime)s] [%(levelname)s] [wikime-db] %(message)s",
+    format="[%(asctime)s] [%(levelname)s] [wikime-db-migrate] %(message)s",
     datefmt="%Y-%m-%d %H:%M:%S",
     handlers=[logging.StreamHandler(sys.stdout)],
 )
-logger = logging.getLogger("wikime-db")
+logger = logging.getLogger("wikime-db-migrate")
 
-# Load configuration via pydantic-settings when available, falling back to os.environ
+DEFAULT_POSTGRES_URL = "postgresql://wikime_dev:wikime_dev_secret@postgres:5432/wikime"
+DEFAULT_MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
+MIGRATION_ADVISORY_LOCK_ID = 849201736
+
+SCHEMA_MIGRATIONS_DDL = """
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version TEXT PRIMARY KEY,
+    checksum TEXT NOT NULL,
+    applied_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+""".strip()
+
 try:
     from pydantic_settings import BaseSettings, SettingsConfigDict
 
     class Settings(BaseSettings):
+        """Configuration loaded from environment variables."""
+
         model_config = SettingsConfigDict(
             env_prefix="",
             case_sensitive=False,
             extra="ignore",
         )
-        postgres_url: str = (
-            "postgresql://wikime_dev:wikime_dev_secret@postgres:5432/wikime"
-        )
-        redis_url: str = "redis://redis:6379/0"
-        qdrant_url: str = "http://qdrant:6333"
-        health_interval_seconds: int = 60
+        postgres_url: str = DEFAULT_POSTGRES_URL
         max_retries: int = 60
         retry_delay_seconds: float = 2.0
+        owner_email: str | None = None
+        owner_password_hash: str | None = None
+        owner_display_name: str = "Owner"
+        default_org_name: str = "WikiMe"
+        default_workspace_name: str = "Personal"
 
 except ImportError:
 
     class Settings:  # type: ignore[no-redef]
+        """Fallback configuration loader when pydantic-settings is unavailable."""
+
         def __init__(self) -> None:
-            self.postgres_url: str = os.getenv(
-                "POSTGRES_URL",
-                "postgresql://wikime_dev:wikime_dev_secret@postgres:5432/wikime",
-            )
-            self.redis_url: str = os.getenv("REDIS_URL", "redis://redis:6379/0")
-            self.qdrant_url: str = os.getenv(
-                "QDRANT_URL", "http://qdrant:6333"
-            )
-            self.health_interval_seconds: int = int(
-                os.getenv("HEALTH_INTERVAL_SECONDS", "60")
-            )
+            self.postgres_url: str = os.getenv("POSTGRES_URL", DEFAULT_POSTGRES_URL)
             self.max_retries: int = int(os.getenv("MAX_RETRIES", "60"))
             self.retry_delay_seconds: float = float(
                 os.getenv("RETRY_DELAY_SECONDS", "2.0")
             )
+            self.owner_email: str | None = os.getenv("OWNER_EMAIL")
+            self.owner_password_hash: str | None = os.getenv("OWNER_PASSWORD_HASH")
+            self.owner_display_name: str = os.getenv("OWNER_DISPLAY_NAME", "Owner")
+            self.default_org_name: str = os.getenv("DEFAULT_ORG_NAME", "WikiMe")
+            self.default_workspace_name: str = os.getenv(
+                "DEFAULT_WORKSPACE_NAME", "Personal"
+            )
 
 
-async def wait_for_postgres(settings: Settings):
-    """Wait for PostgreSQL database to accept connections."""
+def _redact_postgres_url(postgres_url: str) -> str:
+    """Return PostgreSQL target without embedded credentials for safe logging."""
+    return postgres_url.split("@")[-1]
+
+
+def _normalize_email(owner_email: str | None) -> str:
+    """Validate and normalize the owner email address."""
+    if not owner_email or not isinstance(owner_email, str):
+        raise ValueError("OWNER_EMAIL is required and must be a non-empty string.")
+    normalized = owner_email.strip().lower()
+    local, sep, domain = normalized.partition("@")
+    if not normalized or not sep or not local or not domain or " " in normalized:
+        raise ValueError("OWNER_EMAIL must be a valid email address.")
+    return normalized
+
+
+def _validate_argon2id_hash(password_hash: str | None) -> str:
+    """Validate that the provided password hash uses the Argon2id PHC format."""
+    if not password_hash or not isinstance(password_hash, str):
+        raise ValueError(
+            "OWNER_PASSWORD_HASH is required and must be an Argon2id hash."
+        )
+    normalized = password_hash.strip()
+    if not normalized.startswith("$argon2id$") or any(ch.isspace() for ch in normalized):
+        raise ValueError(
+            "OWNER_PASSWORD_HASH must be a valid '$argon2id$' hash; plaintext passwords are rejected."
+        )
+    return normalized
+
+
+async def wait_for_postgres(
+    postgres_url: str,
+    max_retries: int = 60,
+    retry_delay_seconds: float = 2.0,
+) -> Any:
+    """Wait until PostgreSQL accepts connections and return an open connection."""
     import asyncpg
 
-    attempt = 0
-    while attempt < settings.max_retries:
-        attempt += 1
+    if max_retries < 1:
+        raise ValueError("max_retries must be at least 1.")
+
+    target = _redact_postgres_url(postgres_url)
+    for attempt in range(1, max_retries + 1):
         try:
             logger.info(
-                f"Connecting to PostgreSQL (attempt {attempt}/{settings.max_retries})..."
+                "Connecting to PostgreSQL (%s, attempt %d/%d)...",
+                target,
+                attempt,
+                max_retries,
             )
-            conn = await asyncpg.connect(settings.postgres_url)
-            await conn.execute("SELECT 1;")
+            conn = await asyncpg.connect(postgres_url)
+            try:
+                await conn.execute("SELECT 1;")
+            except Exception:
+                await conn.close()
+                raise
             logger.info("Successfully connected to PostgreSQL.")
             return conn
-        except Exception as exc:
+        except (TimeoutError, OSError, asyncpg.PostgresError) as exc:
+            if attempt >= max_retries:
+                break
             logger.warning(
-                f"PostgreSQL not ready yet: {exc}. Retrying in {settings.retry_delay_seconds}s..."
+                "PostgreSQL not ready yet: %s. Retrying in %ss...",
+                exc,
+                retry_delay_seconds,
             )
-            await asyncio.sleep(settings.retry_delay_seconds)
+            await asyncio.sleep(retry_delay_seconds)
 
     raise RuntimeError("Timed out waiting for PostgreSQL connection.")
 
 
-async def wait_for_redis(settings: Settings) -> None:
-    """Wait for Redis instance to respond to PING."""
-    import redis.asyncio as aioredis
+async def _apply_single_migration(conn: Any, migration_path: Path) -> bool:
+    """Verify checksum or execute a single migration file inside a transaction."""
+    version = migration_path.name
+    sql_script = migration_path.read_text(encoding="utf-8")
+    checksum = hashlib.sha256(sql_script.encode("utf-8")).hexdigest()
 
-    attempt = 0
-    while attempt < settings.max_retries:
-        attempt += 1
-        try:
-            logger.info(
-                f"Connecting to Redis (attempt {attempt}/{settings.max_retries})..."
+    existing = await conn.fetchrow(
+        "SELECT checksum FROM schema_migrations WHERE version = $1;",
+        version,
+    )
+    if existing is not None:
+        if existing["checksum"] != checksum:
+            raise RuntimeError(
+                f"Checksum mismatch for already-applied migration '{version}': "
+                f"recorded={existing['checksum']}, current={checksum}."
             )
-            client = aioredis.from_url(settings.redis_url)
-            pong = await client.ping()
-            await client.aclose()
-            if pong:
-                logger.info("Successfully connected to Redis.")
-                return
-        except Exception as exc:
-            logger.warning(
-                f"Redis not ready yet: {exc}. Retrying in {settings.retry_delay_seconds}s..."
-            )
-            await asyncio.sleep(settings.retry_delay_seconds)
+        logger.info("Migration '%s' already applied (checksum verified).", version)
+        return False
 
-    raise RuntimeError("Timed out waiting for Redis connection.")
-
-
-async def wait_for_qdrant(settings: Settings) -> None:
-    """Wait for Qdrant vector database to respond to cluster/collections probe."""
-    from qdrant_client import AsyncQdrantClient
-
-    attempt = 0
-    while attempt < settings.max_retries:
-        attempt += 1
-        try:
-            logger.info(
-                f"Connecting to Qdrant (attempt {attempt}/{settings.max_retries})..."
-            )
-            client = AsyncQdrantClient(url=settings.qdrant_url)
-            await client.get_collections()
-            await client.close()
-            logger.info("Successfully connected to Qdrant.")
-            return
-        except Exception as exc:
-            logger.warning(
-                f"Qdrant not ready yet: {exc}. Retrying in {settings.retry_delay_seconds}s..."
-            )
-            await asyncio.sleep(settings.retry_delay_seconds)
-
-    raise RuntimeError("Timed out waiting for Qdrant connection.")
+    logger.info("Applying migration '%s'...", version)
+    async with conn.transaction():
+        await conn.execute(sql_script)
+        await conn.execute(
+            "INSERT INTO schema_migrations (version, checksum) VALUES ($1, $2);",
+            version,
+            checksum,
+        )
+    logger.info("Applied migration '%s'.", version)
+    return True
 
 
-async def apply_postgres_schema(conn, schema_path: Path) -> None:
-    """Execute SQL schema against PostgreSQL."""
-    if not schema_path.is_file():
-        raise FileNotFoundError(f"Schema file not found at: {schema_path}")
+async def run_migrations(
+    postgres_url: str,
+    migrations_dir: Path | None = None,
+    max_retries: int = 60,
+    retry_delay_seconds: float = 2.0,
+) -> list[str]:
+    """Run all pending SQL migrations under a PostgreSQL advisory lock.
 
-    logger.info(f"Loading schema SQL from: {schema_path}")
-    sql_script = schema_path.read_text(encoding="utf-8")
-
-    logger.info("Applying PostgreSQL schema...")
-    await conn.execute(sql_script)
-    logger.info("PostgreSQL schema successfully applied.")
-
-
-async def init_qdrant_collections(settings: Settings) -> None:
-    """Ensure required vector collections exist in Qdrant."""
-    from qdrant_client import AsyncQdrantClient
-    from qdrant_client.models import Distance, VectorParams
-
-    logger.info("Checking Qdrant collections...")
-    client = AsyncQdrantClient(url=settings.qdrant_url)
-    try:
-        collections_resp = await client.get_collections()
-        existing_names = {c.name for c in collections_resp.collections}
-
-        # Initialize 'memories' collection with 1536-dim vectors and Cosine distance
-        collection_name = "memories"
-        if collection_name not in existing_names:
-            logger.info(
-                f"Collection '{collection_name}' not found. Creating collection (dim=1536, metric=Cosine)..."
-            )
-            await client.create_collection(
-                collection_name=collection_name,
-                vectors_config=VectorParams(size=1536, distance=Distance.COSINE),
-            )
-            logger.info(f"Collection '{collection_name}' created successfully.")
-        else:
-            logger.info(f"Collection '{collection_name}' already exists.")
-    finally:
-        await client.close()
-
-
-async def check_health(settings: Settings) -> None:
-    """Run a single health check across all datastores."""
+    Returns the list of migration filenames newly applied during this run.
+    """
     import asyncpg
-    import redis.asyncio as aioredis
-    from qdrant_client import AsyncQdrantClient
 
-    # Check PostgreSQL
-    pg_conn = await asyncpg.connect(settings.postgres_url)
+    resolved_dir = (
+        Path(migrations_dir) if migrations_dir is not None else DEFAULT_MIGRATIONS_DIR
+    )
+    if not resolved_dir.is_dir():
+        raise FileNotFoundError(f"Migrations directory not found: {resolved_dir}")
+
+    migration_files = sorted(resolved_dir.glob("*.sql"), key=lambda path: path.name)
+    conn = await wait_for_postgres(
+        postgres_url,
+        max_retries=max_retries,
+        retry_delay_seconds=retry_delay_seconds,
+    )
+    lock_acquired = False
+    applied_versions: list[str] = []
+
     try:
-        await pg_conn.execute("SELECT 1;")
+        logger.info("Acquiring PostgreSQL migration advisory lock...")
+        await conn.execute("SELECT pg_advisory_lock($1);", MIGRATION_ADVISORY_LOCK_ID)
+        lock_acquired = True
+
+        await conn.execute(SCHEMA_MIGRATIONS_DDL)
+
+        for migration_path in migration_files:
+            if await _apply_single_migration(conn, migration_path):
+                applied_versions.append(migration_path.name)
+
+        logger.info(
+            "Migration run complete (%d newly applied, %d total files).",
+            len(applied_versions),
+            len(migration_files),
+        )
+        return applied_versions
     finally:
-        await pg_conn.close()
-
-    # Check Redis
-    r_client = aioredis.from_url(settings.redis_url)
-    try:
-        await r_client.ping()
-    finally:
-        await r_client.aclose()
-
-    # Check Qdrant
-    q_client = AsyncQdrantClient(url=settings.qdrant_url)
-    try:
-        await q_client.get_collections()
-    finally:
-        await q_client.close()
+        if lock_acquired:
+            try:
+                await conn.execute(
+                    "SELECT pg_advisory_unlock($1);", MIGRATION_ADVISORY_LOCK_ID
+                )
+            except (TimeoutError, OSError, asyncpg.PostgresError) as exc:
+                logger.warning("Failed to release advisory lock cleanly: %s", exc)
+        await conn.close()
 
 
-async def run_daemon() -> None:
-    """Main orchestration sequence for wikime-db."""
-    settings = Settings()
-    schema_path = Path(__file__).resolve().parent / "schemas" / "schema.sql"
+async def _get_or_create_organization(conn: Any, org_name: str) -> Any:
+    """Return the existing organization ID matching `org_name` or create one."""
+    row = await conn.fetchrow(
+        "SELECT id FROM organizations WHERE name = $1 ORDER BY created_at ASC LIMIT 1;",
+        org_name,
+    )
+    if row is not None:
+        return row["id"]
 
-    logger.info("Starting WikiMe DB initialization & migration runner...")
-    logger.info(f"PostgreSQL target: {settings.postgres_url.split('@')[-1]}")
-    logger.info(f"Redis target: {settings.redis_url}")
-    logger.info(f"Qdrant target: {settings.qdrant_url}")
+    created = await conn.fetchrow(
+        "INSERT INTO organizations (name) VALUES ($1) RETURNING id;",
+        org_name,
+    )
+    return created["id"]
 
-    # 1. Wait for all datastores
-    pg_conn = await wait_for_postgres(settings)
-    try:
-        await wait_for_redis(settings)
-        await wait_for_qdrant(settings)
 
-        # 2. Execute SQL schema migrations
-        await apply_postgres_schema(pg_conn, schema_path)
+async def _get_or_create_workspace(
+    conn: Any, org_id: Any, workspace_name: str
+) -> Any:
+    """Return an existing workspace ID in `org_id` matching `workspace_name` or create one."""
+    row = await conn.fetchrow(
+        "SELECT id FROM workspaces WHERE org_id = $1 AND name = $2 ORDER BY created_at ASC LIMIT 1;",
+        org_id,
+        workspace_name,
+    )
+    if row is not None:
+        return row["id"]
 
-        # 3. Initialize Qdrant vector collections
-        await init_qdrant_collections(settings)
+    created = await conn.fetchrow(
+        "INSERT INTO workspaces (org_id, name) VALUES ($1, $2) RETURNING id;",
+        org_id,
+        workspace_name,
+    )
+    return created["id"]
 
-    finally:
-        await pg_conn.close()
 
-    logger.info("All datastores initialized and verified successfully.")
-    logger.info(
-        f"Entering periodic health daemon loop (interval: {settings.health_interval_seconds}s)..."
+async def run_seed_owner(
+    postgres_url: str,
+    owner_email: str | None,
+    owner_password_hash: str | None,
+    owner_display_name: str = "Owner",
+    default_org_name: str = "WikiMe",
+    default_workspace_name: str = "Personal",
+    max_retries: int = 60,
+    retry_delay_seconds: float = 2.0,
+) -> bool:
+    """Idempotently seed the initial owner user, credentials, org, and workspace.
+
+    Returns True if a new owner user was created, or False if the owner already existed.
+    Existing user records and credentials are never overwritten.
+    """
+    normalized_email = _normalize_email(owner_email)
+    validated_hash = _validate_argon2id_hash(owner_password_hash)
+    display_name = (owner_display_name or "").strip() or "Owner"
+    org_name = (default_org_name or "").strip() or "WikiMe"
+    workspace_name = (default_workspace_name or "").strip() or "Personal"
+
+    conn = await wait_for_postgres(
+        postgres_url,
+        max_retries=max_retries,
+        retry_delay_seconds=retry_delay_seconds,
     )
 
-    # 4. Periodic health daemon loop
-    stop_event = asyncio.Event()
-
-    def _signal_handler() -> None:
-        logger.info("Termination signal received. Shutting down daemon...")
-        stop_event.set()
-
-    loop = asyncio.get_running_loop()
-    for sig in (signal.SIGTERM, signal.SIGINT):
-        try:
-            loop.add_signal_handler(sig, _signal_handler)
-        except NotImplementedError:
-            # Platform does not support signal handlers (e.g. Windows)
-            pass
-
-    while not stop_event.is_set():
-        try:
-            await asyncio.wait_for(
-                stop_event.wait(), timeout=settings.health_interval_seconds
-            )
-            break
-        except asyncio.TimeoutError:
-            pass
-
-        try:
-            await check_health(settings)
-            logger.info("Health check passed: PostgreSQL, Redis, Qdrant OK.")
-        except Exception as exc:
-            logger.error(f"Periodic health check failed: {exc}")
-
-    logger.info("WikiMe DB daemon stopped.")
-
-
-def main() -> None:
     try:
-        asyncio.run(run_daemon())
-    except (KeyboardInterrupt, SystemExit):
-        logger.info("Shutdown complete.")
+        async with conn.transaction():
+            existing_user = await conn.fetchrow(
+                "SELECT id FROM users WHERE email = $1;",
+                normalized_email,
+            )
+
+            if existing_user is not None:
+                user_id = existing_user["id"]
+                logger.info(
+                    "Owner user '%s' already exists (id=%s); leaving existing credentials untouched.",
+                    normalized_email,
+                    user_id,
+                )
+                membership = await conn.fetchrow(
+                    "SELECT workspace_id FROM workspace_members WHERE user_id = $1 LIMIT 1;",
+                    user_id,
+                )
+                if membership is None:
+                    org_id = await _get_or_create_organization(conn, org_name)
+                    workspace_id = await _get_or_create_workspace(
+                        conn, org_id, workspace_name
+                    )
+                    await conn.execute(
+                        """
+                        INSERT INTO workspace_members (workspace_id, user_id, role)
+                        VALUES ($1, $2, 'owner')
+                        ON CONFLICT (workspace_id, user_id) DO NOTHING;
+                        """,
+                        workspace_id,
+                        user_id,
+                    )
+                    logger.info(
+                        "Added missing default workspace membership for existing owner '%s'.",
+                        normalized_email,
+                    )
+                return False
+
+            org_id = await _get_or_create_organization(conn, org_name)
+            workspace_row = await conn.fetchrow(
+                "INSERT INTO workspaces (org_id, name) VALUES ($1, $2) RETURNING id;",
+                org_id,
+                workspace_name,
+            )
+            workspace_id = workspace_row["id"]
+
+            user_row = await conn.fetchrow(
+                "INSERT INTO users (email, display_name) VALUES ($1, $2) RETURNING id;",
+                normalized_email,
+                display_name,
+            )
+            user_id = user_row["id"]
+
+            await conn.execute(
+                "INSERT INTO user_credentials (user_id, password_hash) VALUES ($1, $2);",
+                user_id,
+                validated_hash,
+            )
+            await conn.execute(
+                "INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'owner');",
+                workspace_id,
+                user_id,
+            )
+
+            logger.info(
+                "Seeded owner user '%s' (id=%s) in organization '%s' and workspace '%s'.",
+                normalized_email,
+                user_id,
+                org_name,
+                workspace_name,
+            )
+            return True
+    finally:
+        await conn.close()
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Construct the CLI argument parser for `wikime-db-migrate`."""
+    parser = argparse.ArgumentParser(
+        prog="wikime-db-migrate",
+        description="WikiMe PostgreSQL migration and idempotent owner-seeding runner.",
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    migrate_parser = subparsers.add_parser(
+        "migrate",
+        help="Wait for PostgreSQL and apply pending SQL migrations.",
+    )
+    migrate_parser.add_argument(
+        "--migrations-dir",
+        type=Path,
+        default=None,
+        help="Optional path to SQL migrations directory (defaults to ./migrations).",
+    )
+
+    seed_parser = subparsers.add_parser(
+        "seed-owner",
+        help="Wait for PostgreSQL and idempotently seed the initial owner account.",
+    )
+    seed_parser.add_argument(
+        "--owner-email",
+        default=None,
+        help="Owner email address (defaults to OWNER_EMAIL env var).",
+    )
+    seed_parser.add_argument(
+        "--owner-password-hash",
+        default=None,
+        help="Argon2id password hash starting with $argon2id$ (defaults to OWNER_PASSWORD_HASH env var).",
+    )
+    seed_parser.add_argument(
+        "--owner-display-name",
+        default=None,
+        help="Owner display name (defaults to OWNER_DISPLAY_NAME env var or 'Owner').",
+    )
+    seed_parser.add_argument(
+        "--default-org-name",
+        default=None,
+        help="Default organization name (defaults to DEFAULT_ORG_NAME env var or 'WikiMe').",
+    )
+    seed_parser.add_argument(
+        "--default-workspace-name",
+        default=None,
+        help="Default workspace name (defaults to DEFAULT_WORKSPACE_NAME env var or 'Personal').",
+    )
+
+    return parser
+
+
+async def async_main(argv: list[str] | None = None) -> int:
+    """Parse CLI arguments and execute the requested one-shot command."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    settings = Settings()
+
+    if args.command == "migrate":
+        await run_migrations(
+            postgres_url=settings.postgres_url,
+            migrations_dir=args.migrations_dir,
+            max_retries=settings.max_retries,
+            retry_delay_seconds=settings.retry_delay_seconds,
+        )
+        return 0
+
+    if args.command == "seed-owner":
+        await run_seed_owner(
+            postgres_url=settings.postgres_url,
+            owner_email=(
+                args.owner_email
+                if args.owner_email is not None
+                else settings.owner_email
+            ),
+            owner_password_hash=(
+                args.owner_password_hash
+                if args.owner_password_hash is not None
+                else settings.owner_password_hash
+            ),
+            owner_display_name=(
+                args.owner_display_name
+                if args.owner_display_name is not None
+                else settings.owner_display_name
+            ),
+            default_org_name=(
+                args.default_org_name
+                if args.default_org_name is not None
+                else settings.default_org_name
+            ),
+            default_workspace_name=(
+                args.default_workspace_name
+                if args.default_workspace_name is not None
+                else settings.default_workspace_name
+            ),
+            max_retries=settings.max_retries,
+            retry_delay_seconds=settings.retry_delay_seconds,
+        )
+        return 0
+
+    parser.error(f"Unknown command: {args.command}")
+    return 2
+
+
+def main(argv: list[str] | None = None) -> None:
+    """CLI entrypoint."""
+    try:
+        exit_code = asyncio.run(async_main(argv))
+        sys.exit(exit_code)
+    except (KeyboardInterrupt, SystemExit) as exc:
+        if isinstance(exc, SystemExit):
+            raise
+        logger.info("Interrupted.")
+        sys.exit(130)
     except Exception as exc:
-        logger.critical(f"Fatal error during initialization: {exc}", exc_info=True)
+        logger.critical("Fatal error: %s", exc, exc_info=True)
         sys.exit(1)
 
 

@@ -1,84 +1,126 @@
 'use client';
 
 import React, { useState } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Brain, AlertCircle, ArrowRight, Loader2 } from 'lucide-react';
-import { authStore } from '@/stores/authStore';
+import { Brain, AlertCircle, ArrowRight, Loader2, Eye, EyeOff } from 'lucide-react';
+import { loginWithPassword, ApiError } from '@/lib/apiClient';
+
+type ErrorField = 'email' | 'password' | 'both' | null;
+
+function formatRetryWindow(seconds: number): string {
+  const totalSeconds = Math.max(1, Math.ceil(seconds));
+  if (totalSeconds < 60) {
+    return `${totalSeconds} ${totalSeconds === 1 ? 'second' : 'seconds'}`;
+  }
+  const minutes = Math.floor(totalSeconds / 60);
+  const remainingSeconds = totalSeconds % 60;
+  if (remainingSeconds === 0) {
+    return `${minutes} ${minutes === 1 ? 'minute' : 'minutes'}`;
+  }
+  return `${minutes} ${minutes === 1 ? 'minute' : 'minutes'} and ${remainingSeconds} ${
+    remainingSeconds === 1 ? 'second' : 'seconds'
+  }`;
+}
 
 export function LoginForm() {
   const router = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorField, setErrorField] = useState<ErrorField>(null);
   const [isLoading, setIsLoading] = useState(false);
 
-  const validateForm = () => {
-    if (!email.trim()) {
-      setError('Email is required');
+  const errorAlertId = 'login-form-error';
+
+  const clearError = () => {
+    if (error) {
+      setError(null);
+      setErrorField(null);
+    }
+  };
+
+  const validateForm = (): boolean => {
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail) {
+      setError('Email is required.');
+      setErrorField('email');
       return false;
     }
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    if (!emailRegex.test(email.trim())) {
-      setError('Please enter a valid email address');
+    if (!emailRegex.test(trimmedEmail)) {
+      setError('Please enter a valid email address.');
+      setErrorField('email');
       return false;
     }
     if (!password) {
-      setError('Password is required');
-      return false;
-    }
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters');
+      setError('Password is required.');
+      setErrorField('password');
       return false;
     }
     setError(null);
+    setErrorField(null);
     return true;
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!validateForm()) return;
+    if (isLoading || !validateForm()) return;
 
     setIsLoading(true);
     try {
-      // Simulate authentication / sign-in
-      await new Promise((resolve) => setTimeout(resolve, 350));
-      authStore.setAuth(
-        'mock_jwt_token',
-        {
-          id: 'usr_' + Math.random().toString(36).substring(2, 9),
-          name: email.split('@')[0],
-        },
-        { id: 'ws_default' }
-      );
-      router.push('/chat');
-    } catch {
-      setError('Authentication failed. Please try again.');
+      await loginWithPassword(email.trim(), password);
+      router.replace('/chat');
+    } catch (err) {
+      if (err instanceof ApiError) {
+        if (err.status === 401) {
+          setError('Invalid email or password.');
+          setErrorField('both');
+        } else if (err.status === 423) {
+          const retryWindow =
+            typeof err.retryAfter === 'number' && err.retryAfter > 0
+              ? ` Try again in ${formatRetryWindow(err.retryAfter)}.`
+              : ' Please try again later.';
+          setError(
+            `Account temporarily locked due to too many failed sign-in attempts.${retryWindow}`,
+          );
+          setErrorField('both');
+        } else if (err.status === 429) {
+          const retryWindow =
+            typeof err.retryAfter === 'number' && err.retryAfter > 0
+              ? ` Please wait ${formatRetryWindow(err.retryAfter)} before trying again.`
+              : ' Please wait a moment and try again.';
+          setError(`Too many sign-in attempts.${retryWindow}`);
+          setErrorField('both');
+        } else {
+          setError(err.message || 'Unable to sign in right now. Please try again.');
+          setErrorField('both');
+        }
+      } else {
+        setError(
+          'Unable to reach the authentication service. Please check your connection and try again.',
+        );
+        setErrorField('both');
+      }
     } finally {
       setIsLoading(false);
     }
   };
 
-  const handleGuestBypass = () => {
-    authStore.setAuth(
-      'mock_jwt_token',
-      { id: 'usr_man37', name: 'Man37' },
-      { id: 'ws_default' }
-    );
-    router.push('/chat');
-  };
+  const isEmailInvalid = errorField === 'email' || errorField === 'both';
+  const isPasswordInvalid = errorField === 'password' || errorField === 'both';
 
   return (
-    <div className="w-full max-w-md bg-[#0D0D0D] border border-[#1A1A1A] rounded-[16px] p-8 shadow-2xl">
+    <div className="w-full max-w-md bg-[#0D0D0D] border border-[#1A1A1A] rounded-[16px] p-6 sm:p-8 shadow-2xl">
       {/* Header */}
       <div className="flex flex-col items-center text-center mb-6">
-        <div className="w-8 h-8 rounded-lg bg-[#161616] border border-[#242424] flex items-center justify-center mb-3 text-[#EDEDED]">
-          <Brain className="w-5 h-5 text-[#EDEDED]" />
+        <div className="w-9 h-9 rounded-lg bg-[#161616] border border-[#242424] flex items-center justify-center mb-3 text-[#EDEDED]">
+          <Brain className="w-5 h-5 text-[#EDEDED]" aria-hidden="true" />
         </div>
-        <h1 className="text-[22px] font-medium text-[#EDEDED] tracking-tight">
+        <h1 className="text-[20px] sm:text-[22px] font-medium text-[#EDEDED] tracking-tight">
           Sign in to WikiMe
         </h1>
-        <p className="text-[14px] text-[#B4B4B4] mt-1">
+        <p className="text-[13px] sm:text-[14px] text-[#B4B4B4] mt-1">
           Access your autonomous second brain
         </p>
       </div>
@@ -86,106 +128,97 @@ export function LoginForm() {
       {/* Inline Error Alert */}
       {error && (
         <div
+          id={errorAlertId}
           role="alert"
-          className="mb-5 p-3 rounded-lg bg-[#1B1212] border border-[#3E1A1A] text-[#F87171] text-xs flex items-center gap-2.5 animate-in fade-in duration-200"
+          aria-live="assertive"
+          className="mb-5 p-3 rounded-lg bg-[#1B1212] border border-[#3E1A1A] text-[#F87171] text-xs flex items-start gap-2.5 animate-in fade-in duration-200"
         >
-          <AlertCircle className="w-4 h-4 shrink-0 text-[#F87171]" />
+          <AlertCircle className="w-4 h-4 shrink-0 text-[#F87171] mt-0.5" aria-hidden="true" />
           <span>{error}</span>
         </div>
       )}
 
       {/* Sign In Form */}
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form onSubmit={handleSubmit} noValidate className="space-y-4">
         <div>
-          <label
-            htmlFor="email"
-            className="block text-xs font-medium text-[#B4B4B4] mb-1.5"
-          >
+          <label htmlFor="email" className="block text-xs font-medium text-[#B4B4B4] mb-1.5">
             Email
           </label>
           <input
             id="email"
+            name="email"
             type="email"
+            autoComplete="email"
+            inputMode="email"
             value={email}
             onChange={(e) => {
               setEmail(e.target.value);
-              if (error) setError(null);
+              clearError();
             }}
             placeholder="name@example.com"
             disabled={isLoading}
-            className="w-full h-11 px-3.5 rounded-lg bg-[#1B1B1B] border border-[#292929] text-[#EDEDED] text-sm placeholder:text-[#666666] focus:border-[#444444] focus:outline-none transition-colors disabled:opacity-50"
+            aria-invalid={isEmailInvalid}
+            aria-describedby={isEmailInvalid && error ? errorAlertId : undefined}
+            className="w-full h-11 px-3.5 rounded-lg bg-[#1B1B1B] border border-[#292929] text-[#EDEDED] text-sm placeholder:text-[#666666] focus:border-[#444444] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#63A8F8]/50 aria-[invalid=true]:border-[#7F2D2D] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           />
         </div>
 
         <div>
-          <label
-            htmlFor="password"
-            className="block text-xs font-medium text-[#B4B4B4] mb-1.5"
-          >
+          <label htmlFor="password" className="block text-xs font-medium text-[#B4B4B4] mb-1.5">
             Password
           </label>
-          <input
-            id="password"
-            type="password"
-            value={password}
-            onChange={(e) => {
-              setPassword(e.target.value);
-              if (error) setError(null);
-            }}
-            placeholder="••••••••"
-            disabled={isLoading}
-            className="w-full h-11 px-3.5 rounded-lg bg-[#1B1B1B] border border-[#292929] text-[#EDEDED] text-sm placeholder:text-[#666666] focus:border-[#444444] focus:outline-none transition-colors disabled:opacity-50"
-          />
+          <div className="relative">
+            <input
+              id="password"
+              name="password"
+              type={showPassword ? 'text' : 'password'}
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                clearError();
+              }}
+              placeholder="••••••••"
+              disabled={isLoading}
+              aria-invalid={isPasswordInvalid}
+              aria-describedby={isPasswordInvalid && error ? errorAlertId : undefined}
+              className="w-full h-11 pl-3.5 pr-11 rounded-lg bg-[#1B1B1B] border border-[#292929] text-[#EDEDED] text-sm placeholder:text-[#666666] focus:border-[#444444] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#63A8F8]/50 aria-[invalid=true]:border-[#7F2D2D] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((prev) => !prev)}
+              disabled={isLoading}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              aria-pressed={showPassword}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-md text-[#888888] hover:text-[#EDEDED] hover:bg-[#252525] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#63A8F8]/60 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {showPassword ? (
+                <EyeOff className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <Eye className="w-4 h-4" aria-hidden="true" />
+              )}
+            </button>
+          </div>
         </div>
 
         <button
           type="submit"
           disabled={isLoading}
-          className="w-full h-[44px] rounded-lg bg-[#EDEDED] text-[#000000] font-semibold text-sm hover:bg-[#D0D0D0] transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed mt-2"
+          className="w-full h-[44px] rounded-lg bg-[#EDEDED] text-[#000000] font-semibold text-sm hover:bg-[#D0D0D0] transition-colors flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#63A8F8] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0D0D0D] disabled:opacity-50 disabled:cursor-not-allowed mt-2"
         >
           {isLoading ? (
             <>
-              <Loader2 className="w-4 h-4 animate-spin" />
+              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
               <span>Signing in...</span>
             </>
           ) : (
             <>
               <span>Sign In</span>
-              <ArrowRight className="w-4 h-4" />
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
             </>
           )}
         </button>
       </form>
-
-      {/* Separator */}
-      <div className="relative my-6 flex items-center justify-center">
-        <div className="absolute inset-0 flex items-center">
-          <div className="w-full border-t border-[#1F1F1F]" />
-        </div>
-        <span className="relative bg-[#0D0D0D] px-3 text-xs uppercase tracking-wider text-[#666666]">
-          or
-        </span>
-      </div>
-
-      {/* Dev Bypass Button */}
-      <button
-        type="button"
-        onClick={handleGuestBypass}
-        className="w-full h-[44px] rounded-lg bg-[#1B1B1B] border border-[#292929] text-[#B4B4B4] font-medium text-sm hover:bg-[#252525] hover:text-[#EDEDED] transition-colors flex items-center justify-center gap-2 cursor-pointer"
-      >
-        Continue as Guest (Dev Bypass)
-      </button>
-
-      {/* Footer Link */}
-      <div className="mt-6 text-center text-xs text-[#666666]">
-        Don&apos;t have an account?{' '}
-        <Link
-          href="/register"
-          className="text-[#EDEDED] font-medium underline underline-offset-4 hover:text-white transition-colors"
-        >
-          Sign up
-        </Link>
-      </div>
     </div>
   );
 }

@@ -1,0 +1,62 @@
+---
+# Domain & reverse proxy routing
+wikime_domain: "wikime.dev"
+
+# Host port bindings (avoid 3000/8000 conflicts with existing host services)
+wikime_web_port: 3001
+wikime_backend_port: 8100
+
+# Admin & deploy user configuration
+wikime_admin_user: "{{ ansible_user | default('opc') }}"
+wikime_deploy_user: "wikime-deploy"
+wikime_deploy_group: "wikime-deploy"
+wikime_deploy_shell: "/bin/bash"
+wikime_deploy_subuid_start: 200000
+wikime_deploy_subuid_count: 65536
+wikime_deploy_ssh_key_options: "no-port-forwarding,no-X11-forwarding,no-agent-forwarding"
+
+# Directory layout & bootstrap marker
+wikime_base_dir: "/opt/wikime"
+wikime_bootstrap_version: 1
+
+# Rootless Podman & PostgreSQL configuration
+wikime_podman_network: "wikime-net"
+wikime_postgres_container: "wikime-postgres"
+wikime_postgres_image: "postgres:16-alpine"
+wikime_postgres_volume: "wikime_postgres_data"
+wikime_postgres_memory_limit: "512m"
+wikime_postgres_db: "wikime"
+wikime_postgres_user: "wikime"
+
+# Runtime application settings written to /opt/wikime/env/prod.env
+wikime_cookie_secure: "true"
+wikime_cors_allowed_origins: "https://wikime.dev"
+
+# Caddy & logging
+wikime_caddy_log_dir: "/var/log/caddy"
+wikime_caddy_access_log: "/var/log/caddy/wikime-access.log"
+
+# Container registry
+wikime_ghcr_registry: "ghcr.io"
+
+# Oracle Linux 9 packages required for rootless Podman, Caddy, SELinux, and Ansible become_user
+wikime_packages:
+  - acl
+  - podman
+  - fuse-overlayfs
+  - slirp4netns
+  - passt
+  - shadow-utils
+  - policycoreutils-python-utils
+  - logrotate
+  - tar
+  - jq
+  - dnf-plugins-core
+
+# Firewalld rules (ensure OCI VCN Security List / NSG ingress rules match)
+wikime_firewall_services:
+  - ssh
+  - http
+  - https
+wikime_firewall_ports:
+  - "443/udp"

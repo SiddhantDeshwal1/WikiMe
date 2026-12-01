@@ -22,9 +22,11 @@ export const INITIAL_MOCK_FAILED_ITEMS: DeadReportDTO[] = [
   {
     id: 'dlq_001',
     user_id: 'usr_man37',
-    source_url: 'https://www.bloomberg.com/news/articles/2026-10-15/deep-learning-advancements-in-reasoning-models',
+    source_url:
+      'https://www.bloomberg.com/news/articles/2026-10-15/deep-learning-advancements-in-reasoning-models',
     error_code: 'HTTP_403_BOT_BLOCK',
-    error_message: 'Cloudflare Turnstile challenge intercepted; automated scraping halted per zero-bypass security rule.',
+    error_message:
+      'Cloudflare Turnstile challenge intercepted; automated scraping halted per zero-bypass security rule.',
     retry_count: 3,
     failed_at: new Date(Date.now() - 1000 * 60 * 18).toISOString(), // 18 mins ago
     status: 'SCRAPE_FAILED',
@@ -34,7 +36,8 @@ export const INITIAL_MOCK_FAILED_ITEMS: DeadReportDTO[] = [
     user_id: 'usr_man37',
     source_url: 'https://twitter.com/karpathy/status/1848123987123948',
     error_code: 'HTTP_429',
-    error_message: 'Rate limit exceeded on upstream platform syndication endpoint. Backoff threshold exhausted.',
+    error_message:
+      'Rate limit exceeded on upstream platform syndication endpoint. Backoff threshold exhausted.',
     retry_count: 5,
     failed_at: new Date(Date.now() - 1000 * 60 * 75).toISOString(), // 1.25 hours ago
     status: 'SCRAPE_FAILED',
@@ -100,21 +103,26 @@ export function TriageDashboard() {
   const count404 = items.filter((i) => i.error_code.includes('404')).length;
 
   return (
-    <div className="min-h-screen bg-black text-[#EDEDED] py-8 px-4 sm:px-8 max-w-7xl mx-auto">
+    <div className="min-h-full bg-black text-[#EDEDED] pt-6 md:pt-16 pb-12 px-4 sm:px-8 max-w-7xl mx-auto">
       {/* Header Section */}
       <div className="pb-6 border-b border-[#1F1F1F]">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               <span className="p-2 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20">
                 <ShieldAlert className="w-5 h-5" />
               </span>
-              <h1 className="text-2xl font-bold tracking-tight text-[#EDEDED]">
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#EDEDED]">
                 Dead-Letter Scraping Triage
               </h1>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#111111] border border-[#242424] text-[11px] font-mono text-[#888888]">
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400/80" aria-hidden="true" />
+                MVP Preview
+              </span>
             </div>
             <p className="mt-1.5 text-sm text-[#888888]">
-              Recover failed scrapes via manual paste without CAPTCHA bypasses
+              Recover failed scrapes via manual paste without CAPTCHA bypasses. Displaying sample
+              items while automated scraping recovery is deferred in this MVP release.
             </p>
           </div>
 
@@ -126,7 +134,7 @@ export function TriageDashboard() {
               className={cn(
                 'inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-xs font-medium',
                 'bg-[#161616] hover:bg-[#202020] text-[#B4B4B4] hover:text-[#EDEDED]',
-                'border border-[#2A2A2A] transition-colors self-start sm:self-center'
+                'border border-[#2A2A2A] transition-colors self-start sm:self-center',
               )}
             >
               <RefreshCw className="w-3.5 h-3.5 text-[#63A8F8]" />
@@ -142,11 +150,15 @@ export function TriageDashboard() {
             <div className="text-xl font-bold text-[#EDEDED] mt-1">{items.length}</div>
           </div>
           <div className="p-3.5 rounded-xl bg-[#0F0F0F] border border-[#1F1F1F]">
-            <span className="text-[11px] font-mono uppercase text-amber-400/80">403 Bot Blocks</span>
+            <span className="text-[11px] font-mono uppercase text-amber-400/80">
+              403 Bot Blocks
+            </span>
             <div className="text-xl font-bold text-amber-400 mt-1">{count403}</div>
           </div>
           <div className="p-3.5 rounded-xl bg-[#0F0F0F] border border-[#1F1F1F]">
-            <span className="text-[11px] font-mono uppercase text-orange-400/80">429 Rate Limits</span>
+            <span className="text-[11px] font-mono uppercase text-orange-400/80">
+              429 Rate Limits
+            </span>
             <div className="text-xl font-bold text-orange-400 mt-1">{count429}</div>
           </div>
           <div className="p-3.5 rounded-xl bg-[#0F0F0F] border border-[#1F1F1F]">
@@ -168,7 +180,7 @@ export function TriageDashboard() {
             placeholder="Search by URL, error code, or message..."
             className={cn(
               'w-full pl-9 pr-3.5 py-1.5 rounded-lg text-xs bg-[#111111] text-[#EDEDED]',
-              'border border-[#242424] placeholder:text-[#555555] focus:outline-none focus:border-[#63A8F8]/60'
+              'border border-[#242424] placeholder:text-[#555555] focus:outline-none focus:border-[#63A8F8]/60',
             )}
           />
         </div>
@@ -184,7 +196,7 @@ export function TriageDashboard() {
                 'px-3 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap',
                 selectedFilter === filter
                   ? 'bg-[#222222] text-[#EDEDED] border border-[#3A3A3A]'
-                  : 'bg-transparent text-[#777777] hover:text-[#B4B4B4] border border-transparent'
+                  : 'bg-transparent text-[#777777] hover:text-[#B4B4B4] border border-transparent',
               )}
             >
               {filter === 'ALL' ? 'All Codes' : `HTTP_${filter}`}
@@ -208,11 +220,7 @@ export function TriageDashboard() {
               </thead>
               <tbody className="divide-y divide-[#161616]">
                 {filteredItems.map((item) => (
-                  <TriageItemRow
-                    key={item.id}
-                    item={item}
-                    onResolve={handleOpenResolve}
-                  />
+                  <TriageItemRow key={item.id} item={item} onResolve={handleOpenResolve} />
                 ))}
               </tbody>
             </table>
@@ -223,11 +231,10 @@ export function TriageDashboard() {
             <div className="w-12 h-12 mx-auto rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center justify-center">
               <CheckCircle2 className="w-6 h-6" />
             </div>
-            <h3 className="text-base font-semibold text-[#EDEDED]">
-              Queue Clean & Triaged
-            </h3>
+            <h3 className="text-base font-semibold text-[#EDEDED]">Queue Clean & Triaged</h3>
             <p className="text-xs text-[#888888] max-w-sm mx-auto">
-              All failed scrapes have been resolved via manual paste or dismissed. No pending dead-letter jobs.
+              All failed scrapes have been resolved via manual paste or dismissed. No pending
+              dead-letter jobs.
             </p>
             {items.length === 0 && (
               <button

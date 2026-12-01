@@ -1,0 +1,29 @@
+# Managed by Ansible - WikiMe reverse proxy configuration
+{{ wikime_domain }} {
+    encode zstd gzip
+
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+        -Server
+    }
+
+    # Disable Caddy's internal log roller so /etc/logrotate.d/caddy owns rotation cleanly
+    log {
+        output file {{ wikime_caddy_access_log }} {
+            roll_disabled
+        }
+        format json
+    }
+
+    handle /api/v1/* {
+        reverse_proxy 127.0.0.1:{{ wikime_backend_port }}
+    }
+
+    handle {
+        reverse_proxy 127.0.0.1:{{ wikime_web_port }}
+    }
+}

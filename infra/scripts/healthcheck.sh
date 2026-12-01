@@ -1,0 +1,208 @@
+#!/usr/bin/env bash
+# Reusable HTTP and JSON health probe helpers for WikiMe deployments.
+# Can be sourced by deploy.sh or executed directly for ad-hoc checks.
+
+set -euo pipefail
+
+hc_timestamp() {
+  date -u +"%Y-%m-%dT%H:%M:%SZ"
+}
+
+hc_log() {
+  printf '[%s] [healthcheck] %s\n' "$(hc_timestamp)" "$*"
+}
+
+hc_err() {
+  printf '[%s] [healthcheck] ERROR: %s\n' "$(hc_timestamp)" "$*" >&2
+}
+
+# Validate that a file contains a JSON object and optionally matches key/value checks.
+# Usage: hc_assert_json_file <file> [required_key] [expected_value]
+hc_assert_json_file() {
+  local body_file="$1"
+  local required_key="${2:-}"
+  local expected_value="${3:-}"
+
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$body_file" "$required_key" "$expected_value" <<'PY'
+import json
+import sys
+
+body_path, req_key, exp_val = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    with open(body_path, "r", encoding="utf-8") as fh:
+        data = json.load(fh)
+except Exception as exc:
+    sys.stderr.write(f"Invalid JSON payload: {exc}\n")
+    sys.exit(1)
+
+if not isinstance(data, dict):
+    sys.stderr.write("Expected JSON object response\n")
+    sys.exit(1)
+
+if req_key:
+    if req_key not in data:
+        sys.stderr.write(f"Missing expected JSON key: {req_key}\n")
+        sys.exit(1)
+    if exp_val and str(data[req_key]) != exp_val:
+        sys.stderr.write(
+            f"Unexpected JSON value for '{req_key}': got '{data[req_key]}', expected '{exp_val}'\n"
+        )
+        sys.exit(1)
+PY
+    return $?
+  fi
+
+  if command -v jq >/dev/null 2>&1; then
+    if ! jq -e 'type == "object"' "$body_file" >/dev/null 2>&1; then
+      return 1
+    fi
+    if [[ -n "$required_key" ]]; then
+      if ! jq -e --arg k "$required_key" 'has($k)' "$body_file" >/dev/null 2>&1; then
+        return 1
+      fi
+      if [[ -n "$expected_value" ]]; then
+        if ! jq -e --arg k "$required_key" --arg v "$expected_value" '.[$k] | tostring == $v' "$body_file" >/dev/null 2>&1; then
+          return 1
+        fi
+      fi
+    fi
+    return 0
+  fi
+
+  hc_err "Neither python3 nor jq is available to parse JSON responses."
+  return 1
+}
+
+# Wait until an HTTP endpoint returns an expected status code (and optional JSON assertion).
+# Usage: hc_wait_for_http <method> <url> <expected_statuses_csv> [timeout_s] [interval_s] [post_body] [json_key] [json_val]
+hc_wait_for_http() {
+  local method="$1"
+  local url="$2"
+  local expected_csv="$3"
+  local timeout_s="${4:-60}"
+  local interval_s="${5:-2}"
+  local post_body="${6:-}"
+  local json_key="${7:-}"
+  local json_val="${8:-}"
+
+  local start_ts now_ts elapsed status body_file curl_rc matched
+  start_ts="$(date +%s)"
+  body_file="$(mktemp)"
+
+  while true; do
+    status=""
+    curl_rc=0
+    if [[ "$method" == "POST" ]]; then
+      status="$(curl -sS --max-time 5 -o "$body_file" -w '%{http_code}' \
+        -X POST -H "Content-Type: application/json" -d "$post_body" "$url")" || curl_rc=$?
+    else
+      status="$(curl -sS --max-time 5 -o "$body_file" -w '%{http_code}' \
+        -X "$method" "$url")" || curl_rc=$?
+    fi
+
+    matched=0
+    if [[ "$curl_rc" -eq 0 ]]; then
+      local IFS=','
+      local code
+      for code in $expected_csv; do
+        if [[ "$status" == "$code" ]]; then
+          matched=1
+          break
+        fi
+      done
+    fi
+
+    if [[ "$matched" -eq 1 ]]; then
+      if [[ -z "$json_key" ]] && [[ -z "$json_val" ]]; then
+        rm -f "$body_file"
+        hc_log "PASS $method $url -> HTTP $status"
+        return 0
+      fi
+      if hc_assert_json_file "$body_file" "$json_key" "$json_val"; then
+        rm -f "$body_file"
+        hc_log "PASS $method $url -> HTTP $status (JSON verified)"
+        return 0
+      fi
+    fi
+
+    now_ts="$(date +%s)"
+    elapsed=$((now_ts - start_ts))
+    if (( elapsed >= timeout_s )); then
+      hc_err "FAIL $method $url after ${elapsed}s (curl_rc=${curl_rc}, http_status=${status:-none}, expected=${expected_csv})"
+      if [[ -s "$body_file" ]]; then
+        hc_err "Last response body: $(head -c 500 "$body_file")"
+      fi
+      rm -f "$body_file"
+      return 1
+    fi
+
+    sleep "$interval_s"
+  done
+}
+
+# Probe Next.js frontend /api/healthz
+hc_probe_web_health() {
+  local base_url="$1"
+  local timeout_s="${2:-60}"
+  hc_wait_for_http "GET" "${base_url%/}/api/healthz" "200" "$timeout_s" 2 "" "status" "ok"
+}
+
+# Probe FastAPI backend /healthz and require {"database": "ok"}
+hc_probe_backend_health() {
+  local base_url="$1"
+  local timeout_s="${2:-60}"
+  hc_wait_for_http "GET" "${base_url%/}/healthz" "200" "$timeout_s" 2 "" "database" "ok"
+}
+
+# Synthetic login probe using a dedicated non-existent email so OWNER_EMAIL is never locked out.
+# Expects HTTP 401 with JSON {"detail": ...}, proving FastAPI + Argon2id/auth + PostgreSQL lookup work.
+hc_probe_auth_login() {
+  local base_url="$1"
+  local timeout_s="${2:-30}"
+  local payload='{"email":"healthcheck-probe@invalid.local","password":"ProbeInvalidPassword!123"}'
+  hc_wait_for_http "POST" "${base_url%/}/api/v1/auth/login" "401" "$timeout_s" 2 "$payload" "detail" ""
+}
+
+# Probe unauthenticated protected auth endpoint (expects HTTP 401 JSON)
+hc_probe_auth_unauthenticated() {
+  local method="$1"
+  local url="$2"
+  local timeout_s="${3:-30}"
+  hc_wait_for_http "$method" "$url" "401" "$timeout_s" 2 "" "detail" ""
+}
+
+# Probe public HTML page (expects HTTP 200)
+hc_probe_public_page() {
+  local url="$1"
+  local timeout_s="${2:-30}"
+  hc_wait_for_http "GET" "$url" "200" "$timeout_s" 2
+}
+
+if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
+  if [[ "$#" -lt 2 ]]; then
+    cat >&2 <<'EOF'
+Usage:
+  healthcheck.sh web <base_url> [timeout_s]
+  healthcheck.sh backend <base_url> [timeout_s]
+  healthcheck.sh auth-login <base_url> [timeout_s]
+  healthcheck.sh page <url> [timeout_s]
+  healthcheck.sh unauth <GET|POST> <url> [timeout_s]
+EOF
+    exit 2
+  fi
+
+  cmd="$1"
+  shift
+  case "$cmd" in
+    web) hc_probe_web_health "$@" ;;
+    backend) hc_probe_backend_health "$@" ;;
+    auth-login) hc_probe_auth_login "$@" ;;
+    page) hc_probe_public_page "$@" ;;
+    unauth) hc_probe_auth_unauthenticated "$@" ;;
+    *)
+      hc_err "Unknown subcommand: $cmd"
+      exit 2
+      ;;
+  esac
+fi

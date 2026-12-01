@@ -12,7 +12,7 @@ export async function mockAiStream(
   query: string,
   onToken: (token: string) => void,
   onCitation: (citation: CitationItemDTO) => void,
-  onDone: () => void
+  onDone: () => void,
 ): Promise<void> {
   const trimmedQuery = query.trim() || 'second-brain synthesis';
 

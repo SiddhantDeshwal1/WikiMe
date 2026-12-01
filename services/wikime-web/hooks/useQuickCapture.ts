@@ -92,7 +92,9 @@ export function useQuickCapture(options?: UseQuickCaptureOptions) {
             };
           }
           const errJson = await response.json().catch(() => ({}));
-          throw new Error(errJson.detail || errJson.title || `Ingestion failed (${response.status})`);
+          throw new Error(
+            errJson.detail || errJson.title || `Ingestion failed (${response.status})`,
+          );
         }
 
         const data: IngestionResponse = await response.json();

@@ -7,11 +7,7 @@ export const metadata: Metadata = {
   description: 'Monochromatic dark authentication for WikiMe second brain',
 };
 
-export default function AuthLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export default function AuthLayout({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen w-full bg-[#000000] text-[#EDEDED] flex flex-col items-center justify-center relative p-4 sm:p-6 selection:bg-[#222222] selection:text-[#EDEDED]">
       {/* Subtle top logo */}
@@ -24,9 +20,7 @@ export default function AuthLayout({
           <div className="w-8 h-8 rounded-lg bg-[#0D0D0D] border border-[#1A1A1A] flex items-center justify-center text-[#EDEDED] shadow-sm">
             <Brain className="w-4 h-4 text-[#EDEDED]" />
           </div>
-          <span className="text-sm font-semibold tracking-tight text-[#EDEDED]">
-            WikiMe
-          </span>
+          <span className="text-sm font-semibold tracking-tight text-[#EDEDED]">WikiMe</span>
         </Link>
       </header>
 

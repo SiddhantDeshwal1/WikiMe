@@ -1,29 +1,32 @@
-@import "tailwindcss";
+@import 'tailwindcss';
 
 :root {
   --bg-main: #000000;
   --bg-sidebar: #000000;
-  --border-sidebar: #1A1A1A;
-  --bg-composer: #1B1B1B;
+  --border-sidebar: #1a1a1a;
+  --bg-composer: #1b1b1b;
   --border-composer: #292929;
-  --text-primary: #EDEDED;
-  --text-secondary: #B4B4B4;
-  --text-muted: #A6A6A6;
-  --accent-blue: #63A8F8;
-  --voice-green: #48A04C;
-  --avatar-bg: #7F8C8D;
-  --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  --text-primary: #ededed;
+  --text-secondary: #b4b4b4;
+  --text-muted: #a6a6a6;
+  --accent-blue: #63a8f8;
+  --voice-green: #48a04c;
+  --avatar-bg: #7f8c8d;
+  --font-mono: 'SFMono-Regular', Consolas, 'Liberation Mono', Menlo, monospace;
   --sidebar-width: 80px;
   --composer-max-width: 1140px;
   --transition-fast: 120ms ease;
   --transition-normal: 180ms ease;
 }
 
-*, *::before, *::after {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
 }
 
-html, body {
+html,
+body {
   height: 100%;
   margin: 0;
   padding: 0;

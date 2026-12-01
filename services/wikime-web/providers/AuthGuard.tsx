@@ -2,56 +2,75 @@
 
 import React, { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
+import { refreshSession } from '@/lib/apiClient';
 import { useAuthStore } from '@/stores/authStore';
 
 interface AuthGuardProps {
   children: React.ReactNode;
 }
 
-const PUBLIC_ROUTES = ['/login', '/register', '/forgot-password'];
+const PUBLIC_ROUTES = ['/login'];
+
+function AuthLoadingSpinner() {
+  return (
+    <div className="flex h-screen w-screen items-center justify-center bg-black text-[#A6A6A6]">
+      <div className="h-6 w-6 animate-spin rounded-full border-2 border-[#63A8F8] border-t-transparent" />
+    </div>
+  );
+}
 
 export function AuthGuard({ children }: AuthGuardProps) {
   const pathname = usePathname();
   const router = useRouter();
+  const accessToken = useAuthStore((s) => s.accessToken);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const authChecked = useAuthStore((s) => s.authChecked);
+  const setBootstrapping = useAuthStore((s) => s.setBootstrapping);
+  const setAuthChecked = useAuthStore((s) => s.setAuthChecked);
   const [mounted, setMounted] = useState(false);
 
-  const isMockEnabled = process.env.NEXT_PUBLIC_ENABLE_MOCK_API === 'true';
-  const isAuthRoute = PUBLIC_ROUTES.some((route) => pathname?.startsWith(route));
+  const isAuthRoute = PUBLIC_ROUTES.some(
+    (route) => pathname === route || pathname?.startsWith(`${route}/`),
+  );
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
   useEffect(() => {
-    if (!mounted) return;
+    if (!mounted || authChecked) return;
 
-    // In dev / mock mode, bypass authentication check
-    if (isMockEnabled) return;
+    if (accessToken === null) {
+      setBootstrapping(true);
+      void refreshSession();
+    } else {
+      setAuthChecked(true);
+    }
+  }, [mounted, authChecked, accessToken, setBootstrapping, setAuthChecked]);
 
-    // If not authenticated and attempting to view protected route, redirect to login
+  useEffect(() => {
+    if (!mounted || !authChecked) return;
+
     if (!isAuthenticated && !isAuthRoute) {
       router.replace('/login');
+    } else if (isAuthenticated && isAuthRoute) {
+      router.replace('/chat');
     }
-  }, [mounted, isAuthenticated, isAuthRoute, isMockEnabled, router]);
+  }, [mounted, authChecked, isAuthenticated, isAuthRoute, router]);
 
-  // Prevent flash of protected content prior to initial client hydration
-  if (!mounted) {
-    return null;
+  // Keep loading spinner visible while bootstrapping on protected routes
+  if (!mounted || (!authChecked && !isAuthRoute)) {
+    return <AuthLoadingSpinner />;
   }
 
-  // If mock mode is active, allow guest through
-  if (isMockEnabled) {
-    return <>{children}</>;
-  }
-
-  // If not authenticated and in protected route, don't show children while redirecting
+  // Prevent flash of protected content while redirecting to /login
   if (!isAuthenticated && !isAuthRoute) {
-    return (
-      <div className="flex h-screen w-screen items-center justify-center bg-black text-[#A6A6A6]">
-        <div className="h-6 w-6 animate-spin rounded-full border-2 border-[#63A8F8] border-t-transparent" />
-      </div>
-    );
+    return <AuthLoadingSpinner />;
+  }
+
+  // Prevent flash of /login while redirecting authenticated users to /chat
+  if (isAuthenticated && isAuthRoute) {
+    return <AuthLoadingSpinner />;
   }
 
   return <>{children}</>;

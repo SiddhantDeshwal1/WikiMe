@@ -1,9 +1,4 @@
-import {
-  CitationItemDTO,
-  ConflictItemDTO,
-  ConversationItemDTO,
-  DeadReportDTO,
-} from './dtos';
+import { CitationItemDTO, ConflictItemDTO, ConversationItemDTO, DeadReportDTO } from './dtos';
 
 export const API_ENDPOINTS = {
   CHAT: '/api/v1/chat',
@@ -12,6 +7,7 @@ export const API_ENDPOINTS = {
   DEAD_REPORTS: '/api/v1/dead-reports',
   AUTH_LOGIN: '/api/v1/auth/login',
   AUTH_REFRESH: '/api/v1/auth/refresh',
+  AUTH_LOGOUT: '/api/v1/auth/logout',
   AUTH_ME: '/api/v1/auth/me',
 } as const;
 
@@ -40,7 +36,8 @@ export const MOCK_CONVERSATIONS: ConversationItemDTO[] = [
     id: 'conv_1',
     title: 'Modern Microservices Architecture Patterns',
     timestamp: '2026-11-22T14:20:00Z',
-    preview: 'Comparing CQRS and Event Sourcing with Saga orchestration in distributed Go services.',
+    preview:
+      'Comparing CQRS and Event Sourcing with Saga orchestration in distributed Go services.',
     message_count: 6,
   },
   {
@@ -68,7 +65,8 @@ export const MOCK_CONVERSATIONS: ConversationItemDTO[] = [
     id: 'conv_5',
     title: 'Agentic AI Orchestration & Tool Calling',
     timestamp: '2026-11-18T11:00:00Z',
-    preview: 'Evaluation of deterministic state machines and rollback mechanisms in multi-agent swarms.',
+    preview:
+      'Evaluation of deterministic state machines and rollback mechanisms in multi-agent swarms.',
     message_count: 12,
   },
 ];
@@ -111,13 +109,15 @@ export const MOCK_CONFLICTS: ConflictItemDTO[] = [
     conflict_id: 'conf_001',
     conflict_type: 'EXACT_OVERLAP',
     similarity_score: 0.98,
-    reason: 'Incoming bookmark duplicates existing reference architecture document with identical canonical URL and 98% text similarity.',
+    reason:
+      'Incoming bookmark duplicates existing reference architecture document with identical canonical URL and 98% text similarity.',
     detected_at: '2026-11-22T16:30:00Z',
     existing_record: {
       item_id: 'item_exist_101',
       title: 'PostgreSQL Connection Pooling with PgBouncer',
       summary: 'Guide on tuning pool_mode (transaction vs session) and max_client_conn limits.',
-      content: 'PgBouncer operates primarily in transaction pooling mode for microservices to minimize idle socket overhead...',
+      content:
+        'PgBouncer operates primarily in transaction pooling mode for microservices to minimize idle socket overhead...',
       source_url: 'https://pgbouncer.github.io/features.html',
       indexed_at: '2026-10-15T08:00:00Z',
     },
@@ -125,7 +125,8 @@ export const MOCK_CONFLICTS: ConflictItemDTO[] = [
       item_id: 'item_inc_201',
       title: 'PgBouncer Configuration for High-Concurrency Postgres',
       summary: 'Overview of connection pooling strategies with PgBouncer transaction pooling.',
-      content: 'Using transaction mode in PgBouncer allows thousands of virtual client connections while capping backend connections to pool size...',
+      content:
+        'Using transaction mode in PgBouncer allows thousands of virtual client connections while capping backend connections to pool size...',
       source_url: 'https://pgbouncer.github.io/features.html',
       submitted_at: '2026-11-22T16:29:45Z',
     },
@@ -134,13 +135,16 @@ export const MOCK_CONFLICTS: ConflictItemDTO[] = [
     conflict_id: 'conf_002',
     conflict_type: 'FACTUAL_CONTRADICTION',
     similarity_score: 0.84,
-    reason: 'Incoming note contradicts existing knowledge record regarding Kafka consumer group rebalance protocol default in modern Kafka.',
+    reason:
+      'Incoming note contradicts existing knowledge record regarding Kafka consumer group rebalance protocol default in modern Kafka.',
     detected_at: '2026-11-22T14:15:00Z',
     existing_record: {
       item_id: 'item_exist_102',
       title: 'Apache Kafka Consumer Rebalance Protocol',
-      summary: 'Eager rebalancing stops the world across all group members during partition reassignment.',
-      content: 'Kafka consumer groups default to the eager rebalance protocol where all consumers revoke partitions before rejoin.',
+      summary:
+        'Eager rebalancing stops the world across all group members during partition reassignment.',
+      content:
+        'Kafka consumer groups default to the eager rebalance protocol where all consumers revoke partitions before rejoin.',
       source_url: 'https://kafka.apache.org/documentation/#consumerconfigs',
       indexed_at: '2026-08-10T12:00:00Z',
     },
@@ -148,7 +152,8 @@ export const MOCK_CONFLICTS: ConflictItemDTO[] = [
       item_id: 'item_inc_202',
       title: 'KIP-848: Next Generation Consumer Rebalance Protocol',
       summary: 'Cooperative rebalance and server-side partition assignment in modern Kafka.',
-      content: 'In modern Apache Kafka deployments, cooperative sticky assignor and server-side group coordinator assignment eliminate stop-the-world rebalances.',
+      content:
+        'In modern Apache Kafka deployments, cooperative sticky assignor and server-side group coordinator assignment eliminate stop-the-world rebalances.',
       source_url: 'https://cwiki.apache.org/confluence/display/KAFKA/KIP-848',
       submitted_at: '2026-11-22T14:14:30Z',
     },

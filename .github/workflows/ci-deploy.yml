@@ -1,0 +1,369 @@
+name: CI & Production Deploy
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+  attestations: write
+  id-token: write
+
+jobs:
+  web-quality-and-tests:
+    name: Web Quality & Tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: services/wikime-web
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: services/wikime-web/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check formatting
+        run: pnpm format:check
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Run unit and component tests
+        run: pnpm test
+
+      - name: Build production bundle
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: pnpm build
+
+      - name: Install Playwright browsers
+        run: pnpm exec playwright install --with-deps
+
+      - name: Run E2E tests
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: pnpm test:e2e
+
+  backend-tests:
+    name: Backend Lint & Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: wikime_test
+          POSTGRES_PASSWORD: wikime_test_password
+          POSTGRES_DB: wikime_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U wikime_test -d wikime_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    defaults:
+      run:
+        working-directory: services/wikime-backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: services/wikime-backend/requirements.lock
+
+      - name: Install locked and dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.lock -r requirements-dev.txt
+
+      - name: Ruff lint
+        run: ruff check .
+
+      - name: Run pytest
+        env:
+          POSTGRES_URL: postgresql://wikime_test:wikime_test_password@127.0.0.1:5432/wikime_test
+          DATABASE_URL: postgresql://wikime_test:wikime_test_password@127.0.0.1:5432/wikime_test
+        run: pytest
+
+  db-migration-tests:
+    name: DB Migration Lint & Tests
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: wikime_test
+          POSTGRES_PASSWORD: wikime_test_password
+          POSTGRES_DB: wikime_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U wikime_test -d wikime_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    defaults:
+      run:
+        working-directory: services/wikime-db
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: services/wikime-db/requirements.lock
+
+      - name: Install locked and dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.lock -r requirements-dev.txt
+
+      - name: Ruff lint
+        run: ruff check .
+
+      - name: Run pytest
+        env:
+          POSTGRES_URL: postgresql://wikime_test:wikime_test_password@127.0.0.1:5432/wikime_test
+          DATABASE_URL: postgresql://wikime_test:wikime_test_password@127.0.0.1:5432/wikime_test
+        run: pytest
+
+  infra-lint:
+    name: Infrastructure Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Ansible & linters
+        run: |
+          python -m pip install --upgrade pip
+          pip install ansible ansible-lint
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck
+          fi
+
+      - name: Lint Ansible playbook
+        run: |
+          ansible-lint infra/ansible/playbooks/bootstrap.yml
+          ansible-playbook --syntax-check infra/ansible/playbooks/bootstrap.yml
+
+      - name: Lint deployment shell scripts
+        run: shellcheck infra/scripts/*.sh
+
+  container-smoke:
+    name: Container Build Smoke Test
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build wikime-web image
+        uses: docker/build-push-action@v6
+        with:
+          context: services/wikime-web
+          file: services/wikime-web/Dockerfile
+          push: false
+          cache-from: type=gha,scope=smoke-wikime-web
+          cache-to: type=gha,mode=max,scope=smoke-wikime-web
+
+      - name: Build wikime-backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: services/wikime-backend
+          file: services/wikime-backend/Dockerfile
+          push: false
+          cache-from: type=gha,scope=smoke-wikime-backend
+          cache-to: type=gha,mode=max,scope=smoke-wikime-backend
+
+      - name: Build wikime-db-migrate image
+        uses: docker/build-push-action@v6
+        with:
+          context: services/wikime-db
+          file: services/wikime-db/Dockerfile
+          push: false
+          cache-from: type=gha,scope=smoke-wikime-db
+          cache-to: type=gha,mode=max,scope=smoke-wikime-db
+
+  publish-images:
+    name: Build & Publish Multi-Arch Images
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs:
+      - web-quality-and-tests
+      - backend-tests
+      - db-migration-tests
+      - infra-lint
+    runs-on: ubuntu-latest
+    outputs:
+      web_image: ghcr.io/${{ steps.repo.outputs.owner }}/wikime-web@${{ steps.build_web.outputs.digest }}
+      backend_image: ghcr.io/${{ steps.repo.outputs.owner }}/wikime-backend@${{ steps.build_backend.outputs.digest }}
+      db_migrate_image: ghcr.io/${{ steps.repo.outputs.owner }}/wikime-db-migrate@${{ steps.build_db.outputs.digest }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Normalize GHCR owner name
+        id: repo
+        run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "owner=${OWNER}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & push wikime-web
+        id: build_web
+        uses: docker/build-push-action@v6
+        with:
+          context: services/wikime-web
+          file: services/wikime-web/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/${{ steps.repo.outputs.owner }}/wikime-web:sha-${{ github.sha }}
+            ghcr.io/${{ steps.repo.outputs.owner }}/wikime-web:latest
+          cache-from: type=gha,scope=wikime-web
+          cache-to: type=gha,mode=max,scope=wikime-web
+
+      - name: Attest wikime-web provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ghcr.io/${{ steps.repo.outputs.owner }}/wikime-web
+          subject-digest: ${{ steps.build_web.outputs.digest }}
+          push-to-registry: true
+
+      - name: Build & push wikime-backend
+        id: build_backend
+        uses: docker/build-push-action@v6
+        with:
+          context: services/wikime-backend
+          file: services/wikime-backend/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/${{ steps.repo.outputs.owner }}/wikime-backend:sha-${{ github.sha }}
+            ghcr.io/${{ steps.repo.outputs.owner }}/wikime-backend:latest
+          cache-from: type=gha,scope=wikime-backend
+          cache-to: type=gha,mode=max,scope=wikime-backend
+
+      - name: Attest wikime-backend provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ghcr.io/${{ steps.repo.outputs.owner }}/wikime-backend
+          subject-digest: ${{ steps.build_backend.outputs.digest }}
+          push-to-registry: true
+
+      - name: Build & push wikime-db-migrate
+        id: build_db
+        uses: docker/build-push-action@v6
+        with:
+          context: services/wikime-db
+          file: services/wikime-db/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ghcr.io/${{ steps.repo.outputs.owner }}/wikime-db-migrate:sha-${{ github.sha }}
+            ghcr.io/${{ steps.repo.outputs.owner }}/wikime-db-migrate:latest
+          cache-from: type=gha,scope=wikime-db-migrate
+          cache-to: type=gha,mode=max,scope=wikime-db-migrate
+
+      - name: Attest wikime-db-migrate provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ghcr.io/${{ steps.repo.outputs.owner }}/wikime-db-migrate
+          subject-digest: ${{ steps.build_db.outputs.digest }}
+          push-to-registry: true
+
+  deploy-production:
+    name: Deploy to Production
+    needs: publish-images
+    environment: production
+    concurrency:
+      group: production-deploy
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy immutable digests via OpenSSH
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER_INPUT: ${{ secrets.VPS_USER }}
+          VPS_PORT_INPUT: ${{ secrets.VPS_PORT }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          WEB_IMAGE: ${{ needs.publish-images.outputs.web_image }}
+          BACKEND_IMAGE: ${{ needs.publish-images.outputs.backend_image }}
+          DB_MIGRATE_IMAGE: ${{ needs.publish-images.outputs.db_migrate_image }}
+        run: |
+          set -euo pipefail
+
+          VPS_USER="${VPS_USER_INPUT:-wikime-deploy}"
+          VPS_PORT="${VPS_PORT_INPUT:-22}"
+
+          if [ -z "${DEPLOY_SSH_KEY}" ] || [ -z "${VPS_HOST}" ] || [ -z "${VPS_KNOWN_HOSTS}" ]; then
+            echo "Missing required SSH deployment secrets (DEPLOY_SSH_KEY, VPS_HOST, VPS_KNOWN_HOSTS)." >&2
+            exit 1
+          fi
+
+          install -d -m 0700 ~/.ssh
+          trap 'rm -f ~/.ssh/deploy_key' EXIT
+
+          printf '%s\n' "${DEPLOY_SSH_KEY}" > ~/.ssh/deploy_key
+          chmod 0600 ~/.ssh/deploy_key
+
+          printf '%s\n' "${VPS_KNOWN_HOSTS}" > ~/.ssh/known_hosts
+          chmod 0644 ~/.ssh/known_hosts
+
+          ssh -i ~/.ssh/deploy_key \
+            -p "${VPS_PORT}" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile=~/.ssh/known_hosts \
+            "${VPS_USER}@${VPS_HOST}" \
+            "/opt/wikime/bin/deploy.sh '${WEB_IMAGE}' '${BACKEND_IMAGE}' '${DB_MIGRATE_IMAGE}'"

@@ -25,12 +25,7 @@ export interface ManualPasteModalProps {
  *   - removes item optimistically
  *   - closes dialog
  */
-export function ManualPasteModal({
-  isOpen,
-  item,
-  onClose,
-  onSuccess,
-}: ManualPasteModalProps) {
+export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPasteModalProps) {
   const [text, setText] = useState('');
   const [title, setTitle] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -97,7 +92,7 @@ export function ManualPasteModal({
         className={cn(
           'relative z-50 w-full max-w-[680px] rounded-2xl bg-[#0F0F0F]',
           'border border-[#292929] shadow-2xl shadow-black p-6 text-[#EDEDED]',
-          'animate-in fade-in zoom-in-95 duration-150'
+          'animate-in fade-in zoom-in-95 duration-150',
         )}
       >
         {/* Header */}
@@ -150,7 +145,7 @@ export function ManualPasteModal({
               className={cn(
                 'w-full px-3.5 py-2 rounded-lg bg-[#141414] text-xs text-[#EDEDED]',
                 'border border-[#292929] placeholder:text-[#555555]',
-                'focus:outline-none focus:border-[#63A8F8]/60 focus:ring-1 focus:ring-[#63A8F8]/40 transition-colors'
+                'focus:outline-none focus:border-[#63A8F8]/60 focus:ring-1 focus:ring-[#63A8F8]/40 transition-colors',
               )}
             />
           </div>
@@ -174,7 +169,7 @@ export function ManualPasteModal({
                 'w-full min-h-[200px] p-3.5 rounded-lg text-xs leading-relaxed font-mono',
                 'bg-[#141414] text-[#EDEDED] border border-[#292929]',
                 'placeholder:text-[#555555] resize-y focus:outline-none',
-                'focus:border-[#63A8F8]/60 focus:ring-1 focus:ring-[#63A8F8]/40 transition-colors'
+                'focus:border-[#63A8F8]/60 focus:ring-1 focus:ring-[#63A8F8]/40 transition-colors',
               )}
             />
           </div>
@@ -200,7 +195,7 @@ export function ManualPasteModal({
                 className={cn(
                   'flex items-center gap-2 px-4 py-1.5 rounded-lg text-xs font-medium',
                   'bg-[#63A8F8] text-black hover:bg-[#7db4f9] active:scale-95',
-                  'transition-all duration-150 disabled:opacity-50 disabled:cursor-not-allowed shadow-md shadow-[#63A8F8]/20'
+                  'transition-all duration-150 disabled:opacity-50 disabled:cursor-not-allowed shadow-md shadow-[#63A8F8]/20',
                 )}
               >
                 <CheckCircle2 className="w-3.5 h-3.5" />

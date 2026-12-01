@@ -1782,4 +1782,13 @@ A secure, collaborative enterprise second brain where organizations can create t
   - [x] Update root `README.md` with the updated 7-container deployment topology, DB isolation/safety model, and local dev guidelines
   - [x] Verify documentation consistency, commit with `GENAI=YES`, archive artifacts, and push to `origin main`
 
+- [x] **V1_013: Frontend Auth MVP & Oracle Linux Deployment**
+  - [x] Reconcile `services/wikime-web` around one Next.js 15 / React 19 / Tailwind 4 app (`app/`, `next.config.ts`, `postcss.config.mjs`, `@/*` alias, lockfile-aligned `package.json`, quality & test scripts)
+  - [x] Implement real authentication UI, memory-only access JWT, HttpOnly refresh-cookie reload bootstrap, logout, responsive `/login`, protected `/chat`, and placeholder MVP states
+  - [x] Implement minimal authentication slice in `services/wikime-backend` (`/api/v1/auth/{login,refresh,logout,me}`, `/healthz`, Argon2id, rotating refresh tokens, lockout, strict CORS, non-root runtime)
+  - [x] Convert `services/wikime-db` into one-shot `wikime-db-migrate` with forward-only versioned migrations and idempotent `seed-owner`
+  - [x] Author multi-stage production Dockerfiles (`wikime-web`, `wikime-backend`, `wikime-db-migrate`) and gated multi-arch GHCR + provenance GitHub Actions CI/CD
+  - [x] Author idempotent Oracle Linux 9 Ansible bootstrap (rootless Podman, host Caddy, firewalld, SSH hardening, `/opt/wikime`) and health-gated rollback deployment script (`deploy.sh`)
+  - [x] Verify all frontend, backend, DB, container, and Ansible test gates
+
 

@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { AuthSessionResponseDTO } from '@/lib/dtos';
 
 function getInitialSessionId(): string {
   if (typeof window !== 'undefined') {
@@ -23,60 +24,118 @@ function getInitialSessionId(): string {
 export interface UserProfile {
   userId?: string;
   id?: string;
+  email?: string;
   displayName?: string;
+  display_name?: string;
   name?: string;
 }
 
 export interface WorkspaceContext {
   workspaceId?: string;
   id?: string;
+  workspaceName?: string;
+  name?: string;
   orgId?: string;
+  org_id?: string;
+  role?: string;
 }
 
 export interface AuthState {
   accessToken: string | null;
   sessionId: string;
-  userId: string;
-  displayName: string;
-  workspaceId: string;
-  orgId: string;
+  userId: string | null;
+  email: string | null;
+  displayName: string | null;
+  workspaceId: string | null;
+  workspaceName: string | null;
+  orgId: string | null;
+  role: string | null;
   isAuthenticated: boolean;
+  isBootstrapping: boolean;
+  authChecked: boolean;
 
+  setSession: (payload: AuthSessionResponseDTO) => void;
   setAuth: (
     token: string,
     user?: Partial<UserProfile>,
-    workspace?: Partial<WorkspaceContext>
+    workspace?: Partial<WorkspaceContext>,
   ) => void;
   clearAuth: () => void;
+  setBootstrapping: (val: boolean) => void;
+  setAuthChecked: (val: boolean) => void;
   updateAccessToken: (token: string | null) => void;
   setSessionId: (sessionId: string) => void;
 }
 
 export const useAuthStore = create<AuthState>((set) => ({
+  // Access token is strictly held in Zustand memory (never persisted to storage/cookies).
   accessToken: null,
   sessionId: getInitialSessionId(),
-  userId: 'usr_man37',
-  displayName: 'Man37',
-  workspaceId: 'ws_default',
-  orgId: 'org_default',
+  userId: null,
+  email: null,
+  displayName: null,
+  workspaceId: null,
+  workspaceName: null,
+  orgId: null,
+  role: null,
   isAuthenticated: false,
+  isBootstrapping: false,
+  authChecked: false,
+
+  setSession: (payload: AuthSessionResponseDTO) => {
+    set({
+      accessToken: payload.access_token,
+      userId: payload.user.id,
+      email: payload.user.email,
+      displayName: payload.user.display_name,
+      workspaceId: payload.workspace.id,
+      workspaceName: payload.workspace.name,
+      orgId: payload.workspace.org_id,
+      role: payload.workspace.role,
+      isAuthenticated: true,
+      authChecked: true,
+      isBootstrapping: false,
+    });
+  },
 
   setAuth: (token, user, workspace) => {
     set((state) => ({
       accessToken: token,
-      isAuthenticated: true,
+      isAuthenticated: Boolean(token),
+      authChecked: true,
+      isBootstrapping: false,
       userId: user?.userId ?? user?.id ?? state.userId,
-      displayName: user?.displayName ?? user?.name ?? state.displayName,
+      email: user?.email ?? state.email,
+      displayName: user?.displayName ?? user?.display_name ?? user?.name ?? state.displayName,
       workspaceId: workspace?.workspaceId ?? workspace?.id ?? state.workspaceId,
-      orgId: workspace?.orgId ?? state.orgId,
+      workspaceName: workspace?.workspaceName ?? workspace?.name ?? state.workspaceName,
+      orgId: workspace?.orgId ?? workspace?.org_id ?? state.orgId,
+      role: workspace?.role ?? state.role,
     }));
   },
 
   clearAuth: () => {
     set({
       accessToken: null,
+      userId: null,
+      email: null,
+      displayName: null,
+      workspaceId: null,
+      workspaceName: null,
+      orgId: null,
+      role: null,
       isAuthenticated: false,
+      isBootstrapping: false,
+      authChecked: true,
     });
+  },
+
+  setBootstrapping: (val: boolean) => {
+    set({ isBootstrapping: val });
+  },
+
+  setAuthChecked: (val: boolean) => {
+    set({ authChecked: val });
   },
 
   updateAccessToken: (token: string | null) => {
@@ -102,10 +161,12 @@ export const authStore = {
   getState: useAuthStore.getState,
   setState: useAuthStore.setState,
   subscribe: useAuthStore.subscribe,
-  setAuth: (
-    token: string,
-    user?: Partial<UserProfile>,
-    workspace?: Partial<WorkspaceContext>
-  ) => useAuthStore.getState().setAuth(token, user, workspace),
+  setSession: (payload: AuthSessionResponseDTO) => useAuthStore.getState().setSession(payload),
+  setAuth: (token: string, user?: Partial<UserProfile>, workspace?: Partial<WorkspaceContext>) =>
+    useAuthStore.getState().setAuth(token, user, workspace),
   clearAuth: () => useAuthStore.getState().clearAuth(),
+  setBootstrapping: (val: boolean) => useAuthStore.getState().setBootstrapping(val),
+  setAuthChecked: (val: boolean) => useAuthStore.getState().setAuthChecked(val),
+  updateAccessToken: (token: string | null) => useAuthStore.getState().updateAccessToken(token),
+  setSessionId: (sessionId: string) => useAuthStore.getState().setSessionId(sessionId),
 };

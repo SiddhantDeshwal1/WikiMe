@@ -3,10 +3,16 @@ import type { NextConfig } from 'next';
 const nextConfig: NextConfig = {
   output: 'standalone',
   async rewrites() {
+    const backendInternalUrl = process.env.BACKEND_INTERNAL_URL;
+    if (!backendInternalUrl && process.env.NODE_ENV !== 'development') {
+      return [];
+    }
+
+    const target = (backendInternalUrl || 'http://127.0.0.1:8100').replace(/\/+$/, '');
     return [
       {
         source: '/api/v1/:path*',
-        destination: `${process.env.NEXT_PUBLIC_API_GATEWAY_URL || 'http://localhost:8000'}/api/v1/:path*`,
+        destination: `${target}/api/v1/:path*`,
       },
     ];
   },

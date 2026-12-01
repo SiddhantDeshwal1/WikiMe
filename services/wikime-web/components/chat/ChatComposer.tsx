@@ -11,11 +11,7 @@ export interface ChatComposerProps {
   autoFocus?: boolean;
 }
 
-export function ChatComposer({
-  onSubmit,
-  className = '',
-  autoFocus = false,
-}: ChatComposerProps) {
+export function ChatComposer({ onSubmit, className = '', autoFocus = false }: ChatComposerProps) {
   const [query, setQuery] = useState('');
   const [isVoiceActive, setIsVoiceActive] = useState(false);
   const [isMicListening, setIsMicListening] = useState(false);
@@ -144,9 +140,7 @@ export function ChatComposer({
           <Brain
             size={22}
             className={`transition-colors duration-150 ${
-              isThinkModeActive
-                ? 'text-[#63A8F8]'
-                : 'text-[#B4B4B4] group-hover:text-[#EDEDED]'
+              isThinkModeActive ? 'text-[#63A8F8]' : 'text-[#B4B4B4] group-hover:text-[#EDEDED]'
             }`}
           />
           <span
@@ -165,9 +159,7 @@ export function ChatComposer({
           onClick={handleMicClick}
           aria-label="Microphone voice input"
           className={`flex h-6 w-6 cursor-pointer items-center justify-center transition-colors duration-150 ${
-            isMicListening
-              ? 'text-[#63A8F8] animate-pulse'
-              : 'text-[#D0D0D0] hover:text-white'
+            isMicListening ? 'text-[#63A8F8] animate-pulse' : 'text-[#D0D0D0] hover:text-white'
           }`}
         >
           <Mic size={24} />

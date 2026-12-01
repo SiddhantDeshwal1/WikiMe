@@ -17,18 +17,15 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
-import type {
-  ConflictItemDTO,
-  ConflictResolutionAction,
-  ConflictType,
-} from '@/lib/dtos';
+import type { ConflictItemDTO, ConflictResolutionAction, ConflictType } from '@/lib/dtos';
 
 export const INITIAL_MOCK_CONFLICTS: ConflictItemDTO[] = [
   {
     conflict_id: 'cnf_3301',
     conflict_type: 'HIGH_PARTIAL_OVERLAP',
     similarity_score: 0.89,
-    reason: '89% semantic overlap detected with existing note "Event Gateway Ingress Guide". Contrasting keep-alive specs.',
+    reason:
+      '89% semantic overlap detected with existing note "Event Gateway Ingress Guide". Contrasting keep-alive specs.',
     detected_at: '2026-10-11T14:10:00Z',
     existing_record: {
       item_id: 'mem_88',
@@ -42,7 +39,8 @@ export const INITIAL_MOCK_CONFLICTS: ConflictItemDTO[] = [
     incoming_record: {
       item_id: 'mem_99',
       title: 'SSE Gateway Protocol v2 & Keep-Alive Tuning',
-      summary: 'Updated event-stream protocol with 15-second heartbeat comments to prevent edge timeouts.',
+      summary:
+        'Updated event-stream protocol with 15-second heartbeat comments to prevent edge timeouts.',
       content:
         'Implement 15-second keep-alive comments (: keep-alive) in all SSE event streams to prevent client timeouts at AWS ALB/Cloudflare edges.\nWorker thread pool sizing should scale dynamically based on active TCP socket counts.\nProxy buffering remains strictly disabled.',
       source_url: 'https://internal.wiki/arch/sse-ingress-v2',
@@ -144,7 +142,7 @@ export function ConflictResolutionDrawer({
   className,
 }: ConflictResolutionDrawerProps) {
   const [conflicts, setConflicts] = useState<ConflictItemDTO[]>(
-    initialPropConflicts || INITIAL_MOCK_CONFLICTS
+    initialPropConflicts || INITIAL_MOCK_CONFLICTS,
   );
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -216,21 +214,31 @@ export function ConflictResolutionDrawer({
   };
 
   return (
-    <div className={cn('min-h-screen bg-black text-[#EDEDED] py-8 px-4 sm:px-8 max-w-7xl mx-auto', className)}>
+    <div
+      className={cn(
+        'min-h-full bg-black text-[#EDEDED] pt-6 md:pt-16 pb-12 px-4 sm:px-8 max-w-7xl mx-auto',
+        className,
+      )}
+    >
       {/* Header */}
       <div className="pb-6 border-b border-[#1F1F1F]">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               <span className="p-2 rounded-xl bg-[#63A8F8]/10 text-[#63A8F8] border border-[#63A8F8]/20">
                 <ArrowRightLeft className="w-5 h-5" />
               </span>
-              <h1 className="text-2xl font-bold tracking-tight text-[#EDEDED]">
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-[#EDEDED]">
                 Knowledge Conflict Reconciliation
               </h1>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#111111] border border-[#242424] text-[11px] font-mono text-[#888888]">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#63A8F8]/80" aria-hidden="true" />
+                MVP Preview
+              </span>
             </div>
             <p className="mt-1.5 text-sm text-[#888888]">
-              Side-by-side reconciliation for overlapping or contradictory memory entities
+              Side-by-side reconciliation for overlapping or contradictory memory entities. Using
+              sample conflicts while automated conflict detection is deferred in this MVP release.
             </p>
           </div>
 
@@ -260,10 +268,12 @@ export function ConflictResolutionDrawer({
                   'px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all duration-150 flex items-center gap-2',
                   selectedIndex === idx
                     ? 'bg-[#1E1E1E] text-[#EDEDED] border border-[#3A3A3A] shadow-sm'
-                    : 'bg-[#111111] text-[#888888] hover:text-[#CCCCCC] border border-[#222222]'
+                    : 'bg-[#111111] text-[#888888] hover:text-[#CCCCCC] border border-[#222222]',
                 )}
               >
-                <span>{c.conflict_type === 'FACTUAL_CONTRADICTION' ? 'Contradiction' : 'Overlap'}</span>
+                <span>
+                  {c.conflict_type === 'FACTUAL_CONTRADICTION' ? 'Contradiction' : 'Overlap'}
+                </span>
                 <span className="font-mono text-[10px] text-[#63A8F8]">
                   {Math.round(c.similarity_score * 100)}%
                 </span>
@@ -276,12 +286,12 @@ export function ConflictResolutionDrawer({
       {activeConflict ? (
         <div className="mt-8 space-y-6">
           {/* Reason Banner */}
-          <div className="p-3.5 rounded-xl bg-[#111111] border border-[#242424] flex items-center justify-between text-xs">
-            <div className="flex items-center gap-2 text-[#CCCCCC]">
-              <Sparkles className="w-4 h-4 text-[#63A8F8]" />
+          <div className="p-3.5 rounded-xl bg-[#111111] border border-[#242424] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+            <div className="flex items-start sm:items-center gap-2 text-[#CCCCCC]">
+              <Sparkles className="w-4 h-4 shrink-0 text-[#63A8F8] mt-0.5 sm:mt-0" />
               <span>{activeConflict.reason}</span>
             </div>
-            <span className="font-mono text-[11px] text-[#777777]">
+            <span className="font-mono text-[11px] text-[#777777] shrink-0">
               Detected: {formatDate(activeConflict.detected_at)}
             </span>
           </div>
@@ -291,7 +301,7 @@ export function ConflictResolutionDrawer({
             {/* Left Pane: Existing Memory */}
             <div className="flex flex-col rounded-2xl bg-[#0D0D0D] border border-[#242424] overflow-hidden shadow-xl">
               {/* Left Pane Header */}
-              <div className="px-5 py-4 border-b border-[#1F1F1F] bg-[#121212] flex items-center justify-between">
+              <div className="px-5 py-4 border-b border-[#1F1F1F] bg-[#121212] flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-[#888888]" />
                   <span className="text-xs font-mono uppercase tracking-wider text-[#A6A6A6]">
@@ -317,7 +327,9 @@ export function ConflictResolutionDrawer({
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 mt-1 text-xs font-mono text-[#63A8F8] hover:underline"
                     >
-                      <span className="truncate max-w-xs">{activeConflict.existing_record.source_url}</span>
+                      <span className="truncate max-w-xs">
+                        {activeConflict.existing_record.source_url}
+                      </span>
                       <ExternalLink className="w-3 h-3 flex-shrink-0" />
                     </a>
                   )}
@@ -341,14 +353,14 @@ export function ConflictResolutionDrawer({
             {/* Right Pane: Incoming Claim */}
             <div className="flex flex-col rounded-2xl bg-[#0D0D0D] border border-[#242424] overflow-hidden shadow-xl">
               {/* Right Pane Header */}
-              <div className="px-5 py-4 border-b border-[#1F1F1F] bg-[#121212] flex items-center justify-between">
+              <div className="px-5 py-4 border-b border-[#1F1F1F] bg-[#121212] flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-[#63A8F8]" />
                   <span className="text-xs font-mono uppercase tracking-wider text-[#63A8F8]">
                     Incoming Claim
                   </span>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {renderConflictBadge(activeConflict.conflict_type)}
                   <span className="px-2 py-0.5 rounded-full text-[11px] font-mono font-medium bg-[#63A8F8]/15 text-[#63A8F8] border border-[#63A8F8]/30">
                     Similarity: {Math.round(activeConflict.similarity_score * 100)}%
@@ -369,7 +381,9 @@ export function ConflictResolutionDrawer({
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1 mt-1 text-xs font-mono text-[#63A8F8] hover:underline"
                     >
-                      <span className="truncate max-w-xs">{activeConflict.incoming_record.source_url}</span>
+                      <span className="truncate max-w-xs">
+                        {activeConflict.incoming_record.source_url}
+                      </span>
                       <ExternalLink className="w-3 h-3 flex-shrink-0" />
                     </a>
                   )}
@@ -407,7 +421,7 @@ export function ConflictResolutionDrawer({
                   className={cn(
                     'flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium',
                     'border border-rose-500/60 text-rose-400 bg-rose-500/5 hover:bg-rose-500/15',
-                    'transition-all duration-150 active:scale-95 cursor-pointer disabled:opacity-50'
+                    'transition-all duration-150 active:scale-95 cursor-pointer disabled:opacity-50',
                   )}
                   title="Purge older record; store incoming claim"
                 >
@@ -423,7 +437,7 @@ export function ConflictResolutionDrawer({
                   className={cn(
                     'flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium',
                     'border border-[#333333] text-[#CCCCCC] bg-[#161616] hover:bg-[#202020] hover:text-[#EDEDED]',
-                    'transition-all duration-150 active:scale-95 cursor-pointer disabled:opacity-50'
+                    'transition-all duration-150 active:scale-95 cursor-pointer disabled:opacity-50',
                   )}
                   title="Retain both records independently in vector storage"
                 >
@@ -439,7 +453,7 @@ export function ConflictResolutionDrawer({
                   className={cn(
                     'flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold',
                     'bg-[#63A8F8] text-black hover:bg-[#7db4f9] shadow-md shadow-[#63A8F8]/25',
-                    'transition-all duration-150 active:scale-95 cursor-pointer disabled:opacity-50'
+                    'transition-all duration-150 active:scale-95 cursor-pointer disabled:opacity-50',
                   )}
                   title="Command AI Synthesizer to merge both into consolidated entity"
                 >
@@ -455,7 +469,7 @@ export function ConflictResolutionDrawer({
                   className={cn(
                     'flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium',
                     'border border-[#333333] text-[#CCCCCC] bg-[#161616] hover:bg-[#202020] hover:text-[#EDEDED]',
-                    'transition-all duration-150 active:scale-95 cursor-pointer disabled:opacity-50'
+                    'transition-all duration-150 active:scale-95 cursor-pointer disabled:opacity-50',
                   )}
                   title="Reject incoming claim, preserving existing record"
                 >
@@ -472,11 +486,10 @@ export function ConflictResolutionDrawer({
           <div className="w-12 h-12 mx-auto rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center justify-center">
             <CheckCircle2 className="w-6 h-6" />
           </div>
-          <h3 className="text-base font-semibold text-[#EDEDED]">
-            No Pending Knowledge Conflicts
-          </h3>
+          <h3 className="text-base font-semibold text-[#EDEDED]">No Pending Knowledge Conflicts</h3>
           <p className="text-xs text-[#888888] max-w-md mx-auto">
-            All detected semantic overlaps and factual contradictions have been reconciled. Your knowledge graph is synchronized.
+            All detected semantic overlaps and factual contradictions have been reconciled. Your
+            knowledge graph is synchronized.
           </p>
           <button
             type="button"

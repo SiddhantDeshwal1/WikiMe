@@ -52,10 +52,7 @@ export function ChatMessageList({
 
       {/* In-flight streaming message with blinking cursor */}
       {activeIsStreaming && (
-        <StreamingMessage
-          content={activeStreamBuffer}
-          citations={activeCitations}
-        />
+        <StreamingMessage content={activeStreamBuffer} citations={activeCitations} />
       )}
 
       {/* Anchor for auto-scroll pinning */}

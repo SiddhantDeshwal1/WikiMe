@@ -1,13 +1,14 @@
 # Current Sprint
 
 - **Author/Assignee:** @siddhantdeshwal1
-- **Task:** V1_012 - Document Updated Container Architecture, DB Persistence & Deployment Strategy
-- **Started:** 2026-12-01 15:29:31
-- **Finished:** 2026-12-01 15:31:44
+- **Task:** V1_013 - Frontend Auth MVP & Oracle Linux Deployment
+- **Started:** 2026-12-01 11:31:14
+- **Finished:** 2026-12-01 12:02:03
 
 ## Checkpoints
-- [x] Document 7-container topology & inter-service communication rules in `docs/PROGRESS.md` and `docs/diagrams/high_level_design.puml`
-- [x] Align `services/wikime-db/docs/ARCHITECTURE.md` & `services/wikime-db/README.md` with shared library + one-shot migration pattern & polyglot source-of-truth rules
-- [x] Document decoupled infra-vs-app Compose deployment (`docker-compose.infra.yml` vs `docker-compose.app.yml`), expand-and-contract migrations, crash/OOM hardening, off-VPS backups, and local dev seeding workflow
-- [x] Update root `README.md` with updated container topology, communication flow, and DB isolation/deployment guide
-- [x] Verify cross-references, update sprint/progress, commit via `git-commit` workflow, archive artifacts, and push to `origin main`
+- [x] Phase 1: Reconcile `services/wikime-web` (Next 15 / React 19 / Tailwind 4, scripts, tests, Playwright) and deliver responsive `/login`, `/chat`, placeholders, and `V1_008` cookie-backed auth
+- [x] Phase 2: Implement minimal real authentication slice in `services/wikime-backend` (`/api/v1/auth/login`, `/refresh`, `/logout`, `/me`, `/healthz`, Argon2id, lockout, strict CORS)
+- [x] Phase 3: Convert `services/wikime-db` into one-shot `wikime-db-migrate` with forward-only versioned migrations and idempotent `seed-owner`
+- [x] Phase 4: Build multi-stage production Dockerfiles (`wikime-web`, `wikime-backend`, `wikime-db-migrate`) and GitHub Actions CI/CD (quality gates, multi-arch GHCR + attestations, SSH deploy)
+- [x] Phase 5: Author Oracle Linux 9 Ansible bootstrap (rootless Podman, host Caddy on port 3001/8100, firewalld, SSH hardening, `/opt/wikime`) and health-gated rollback `deploy.sh`
+- [x] Phase 6: Run automated test suites (Vitest 14/14, backend pytest 10/10, DB pytest 6/6), lint/typecheck/build checks, container smoke builds, `shellcheck`, and `ansible-lint`

@@ -43,15 +43,9 @@ export interface ActionConfirmationPayloadDTO {
 }
 
 export type ConflictResolutionAction =
-  | 'OVERWRITE_OLD'
-  | 'STORE_DUPLICATE'
-  | 'SYNTHESIZE_MERGE'
-  | 'DISCARD_NEW';
+  'OVERWRITE_OLD' | 'STORE_DUPLICATE' | 'SYNTHESIZE_MERGE' | 'DISCARD_NEW';
 
-export type ConflictType =
-  | 'EXACT_OVERLAP'
-  | 'HIGH_PARTIAL_OVERLAP'
-  | 'FACTUAL_CONTRADICTION';
+export type ConflictType = 'EXACT_OVERLAP' | 'HIGH_PARTIAL_OVERLAP' | 'FACTUAL_CONTRADICTION';
 
 export interface ConflictItemDTO {
   conflict_id: string;
@@ -111,4 +105,35 @@ export interface ConversationItemDTO {
   timestamp: string;
   preview?: string;
   message_count?: number;
+}
+
+export interface AuthUserDTO {
+  id: string;
+  email: string;
+  display_name: string;
+}
+
+export interface AuthWorkspaceDTO {
+  id: string;
+  org_id: string;
+  name: string;
+  role: string;
+}
+
+export interface AuthSessionResponseDTO {
+  access_token: string;
+  token_type: string;
+  expires_in: number;
+  user: AuthUserDTO;
+  workspace: AuthWorkspaceDTO;
+}
+
+export interface AuthMeResponseDTO {
+  user: AuthUserDTO;
+  workspace: AuthWorkspaceDTO;
+}
+
+export interface LoginRequestDTO {
+  email: string;
+  password: string;
 }
