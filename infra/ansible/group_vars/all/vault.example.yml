@@ -8,10 +8,13 @@
 # Generate OWNER_PASSWORD_HASH (Argon2id):
 #   python3 -c "from argon2 import PasswordHasher; print(PasswordHasher().hash('YOUR_PASSWORD'))"
 
-vault_deploy_ssh_public_key: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIREPLACE_WITH_DEPLOY_PUBLIC_KEY wikime-deploy"
-vault_ghcr_username: "CHANGE_ME_GHCR_USERNAME"
-vault_ghcr_read_token: "CHANGE_ME_GHCR_READ_TOKEN"
+# Required secrets
 vault_postgres_password: "CHANGE_ME_POSTGRES_PASSWORD"
 vault_jwt_secret: "CHANGE_ME_JWT_SECRET"
 vault_owner_email: "owner@wikime.dev"
 vault_owner_password_hash: "$argon2id$v=19$m=65536,t=3,p=4$CHANGE_ME_SALT$CHANGE_ME_HASH"
+
+# Optional secrets (leave as "" for zero-SSH pull-based deployment and public GHCR packages)
+vault_ghcr_username: ""
+vault_ghcr_read_token: ""
+vault_deploy_ssh_public_key: ""

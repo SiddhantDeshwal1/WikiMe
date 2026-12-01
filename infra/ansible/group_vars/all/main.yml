@@ -36,8 +36,10 @@ wikime_cors_allowed_origins: "https://wikime.dev"
 wikime_caddy_log_dir: "/var/log/caddy"
 wikime_caddy_access_log: "/var/log/caddy/wikime-access.log"
 
-# Container registry
+# Container registry & pull-based auto-deploy
 wikime_ghcr_registry: "ghcr.io"
+wikime_ghcr_owner: "siddhantdeshwal1"
+wikime_auto_deploy_interval: "2min"
 
 # Oracle Linux 9 packages required for rootless Podman, Caddy, SELinux, and Ansible become_user
 wikime_packages:

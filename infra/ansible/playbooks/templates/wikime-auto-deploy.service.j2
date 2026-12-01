@@ -1,0 +1,12 @@
+# Managed by Ansible - WikiMe auto-deploy oneshot service
+[Unit]
+Description=WikiMe Pull-Based GHCR Auto-Deploy
+After=network-online.target wikime-postgres.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart={{ wikime_base_dir }}/bin/pull-deploy.sh
+TimeoutStartSec=600
+StandardOutput=journal
+StandardError=journal

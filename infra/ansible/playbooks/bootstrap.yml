@@ -20,6 +20,17 @@
         name: sshd
         state: reloaded
 
+    - name: Restart wikime-auto-deploy timer
+      become: true
+      become_user: "{{ wikime_deploy_user }}"
+      environment:
+        XDG_RUNTIME_DIR: "/run/user/{{ wikime_deploy_user_info.uid }}"
+      ansible.builtin.systemd:
+        name: wikime-auto-deploy.timer
+        scope: user
+        daemon_reload: true
+        state: restarted
+
   tasks:
     # -----------------------------------------------------------------------
     # 1. OS & Pre-flight Validation
@@ -37,15 +48,6 @@
     - name: Validate required vault secrets are configured
       ansible.builtin.assert:
         that:
-          - vault_deploy_ssh_public_key is defined
-          - vault_deploy_ssh_public_key | length > 0
-          - "'REPLACE_WITH_' not in vault_deploy_ssh_public_key"
-          - vault_ghcr_username is defined
-          - vault_ghcr_username | length > 0
-          - "'CHANGE_ME_' not in vault_ghcr_username"
-          - vault_ghcr_read_token is defined
-          - vault_ghcr_read_token | length > 0
-          - "'CHANGE_ME_' not in vault_ghcr_read_token"
           - vault_postgres_password is defined
           - vault_postgres_password | length > 0
           - "'CHANGE_ME_' not in vault_postgres_password"
@@ -54,6 +56,7 @@
           - "'CHANGE_ME_' not in vault_jwt_secret"
           - vault_owner_email is defined
           - vault_owner_email | length > 0
+          - "'CHANGE_ME_' not in vault_owner_email"
           - vault_owner_password_hash is defined
           - vault_owner_password_hash | length > 0
           - "'CHANGE_ME_' not in vault_owner_password_hash"
@@ -136,6 +139,7 @@
         owner: "{{ wikime_deploy_user }}"
         group: "{{ wikime_deploy_group }}"
         mode: "0700"
+      when: vault_deploy_ssh_public_key | default('') | trim | length > 0
 
     - name: Install restricted SSH public key for deploy user
       ansible.builtin.copy:
@@ -149,6 +153,7 @@
         owner: "{{ wikime_deploy_user }}"
         group: "{{ wikime_deploy_group }}"
         mode: "0600"
+      when: vault_deploy_ssh_public_key | default('') | trim | length > 0
 
     # -----------------------------------------------------------------------
     # 4. Application Directory Layout (/opt/wikime)
@@ -305,21 +310,30 @@
         path: "{{ ansible_facts.getent_passwd[wikime_admin_user][4] }}/.ssh/authorized_keys"
       register: wikime_admin_auth_keys
 
-    - name: Stat deploy user authorized_keys file
-      ansible.builtin.stat:
-        path: "/home/{{ wikime_deploy_user }}/.ssh/authorized_keys"
-      register: wikime_deploy_auth_keys
-
-    - name: Verify non-empty authorized_keys exist for both admin and deploy users
+    - name: Verify non-empty authorized_keys exists for admin user
       ansible.builtin.assert:
         that:
           - wikime_admin_auth_keys.stat.exists
           - wikime_admin_auth_keys.stat.size > 0
+        fail_msg: >-
+          Refusing to disable SSH password authentication: non-empty authorized_keys
+          must exist for {{ wikime_admin_user }}.
+
+    - name: Stat deploy user authorized_keys file
+      ansible.builtin.stat:
+        path: "/home/{{ wikime_deploy_user }}/.ssh/authorized_keys"
+      register: wikime_deploy_auth_keys
+      when: vault_deploy_ssh_public_key | default('') | trim | length > 0
+
+    - name: Verify non-empty authorized_keys exists for deploy user when SSH key is configured
+      ansible.builtin.assert:
+        that:
           - wikime_deploy_auth_keys.stat.exists
           - wikime_deploy_auth_keys.stat.size > 0
         fail_msg: >-
           Refusing to disable SSH password authentication: non-empty authorized_keys
-          must exist for both {{ wikime_admin_user }} and {{ wikime_deploy_user }}.
+          must exist for {{ wikime_deploy_user }} when vault_deploy_ssh_public_key is set.
+      when: vault_deploy_ssh_public_key | default('') | trim | length > 0
 
     - name: Deploy sshd hardening drop-in configuration
       ansible.builtin.template:
@@ -338,12 +352,26 @@
     # -----------------------------------------------------------------------
     # 8. Rootless Podman Provisioning under wikime-deploy
     # -----------------------------------------------------------------------
-    - name: Provision rootless Podman network, volume, PostgreSQL, env, and scripts
+    - name: Provision rootless Podman network, volume, Quadlet PostgreSQL, env, scripts, and auto-deploy
       become: true
       become_user: "{{ wikime_deploy_user }}"
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ wikime_deploy_user_info.uid }}"
       block:
+        - name: Ensure Quadlet and systemd user configuration directories exist
+          ansible.builtin.file:
+            path: "/home/{{ wikime_deploy_user }}/{{ item }}"
+            state: directory
+            owner: "{{ wikime_deploy_user }}"
+            group: "{{ wikime_deploy_group }}"
+            mode: "0750"
+          loop:
+            - .config
+            - .config/containers
+            - .config/containers/systemd
+            - .config/systemd
+            - .config/systemd/user
+
         - name: Check if Podman network exists
           ansible.builtin.command:
             cmd: "podman network exists {{ wikime_podman_network }}"
@@ -370,6 +398,13 @@
           when: wikime_pg_vol_exists.rc != 0
           changed_when: true
 
+        - name: Check if Quadlet PostgreSQL systemd user unit is enabled
+          ansible.builtin.command:  # noqa: command-instead-of-module
+            cmd: "systemctl --user is-enabled {{ wikime_postgres_container }}.service"
+          register: wikime_pg_unit_enabled
+          changed_when: false
+          failed_when: false
+
         - name: Check if PostgreSQL container exists
           ansible.builtin.command:
             cmd: "podman container exists {{ wikime_postgres_container }}"
@@ -377,54 +412,20 @@
           changed_when: false
           failed_when: false
 
-        - name: Run internal PostgreSQL container on wikime-net
+        - name: Stop imperative PostgreSQL container before Quadlet migration
           ansible.builtin.command:
-            argv:
-              - podman
-              - run
-              - -d
-              - --name
-              - "{{ wikime_postgres_container }}"
-              - --network
-              - "{{ wikime_podman_network }}"
-              - --restart
-              - unless-stopped
-              - --memory
-              - "{{ wikime_postgres_memory_limit }}"
-              - -v
-              - "{{ wikime_postgres_volume }}:/var/lib/postgresql/data"
-              - -e
-              - "POSTGRES_DB={{ wikime_postgres_db }}"
-              - -e
-              - "POSTGRES_USER={{ wikime_postgres_user }}"
-              - -e
-              - "POSTGRES_PASSWORD={{ vault_postgres_password }}"
-              - --health-cmd
-              - "pg_isready -U {{ wikime_postgres_user }} -d {{ wikime_postgres_db }}"
-              - --health-interval
-              - 10s
-              - --health-timeout
-              - 5s
-              - --health-retries
-              - "5"
-              - "{{ wikime_postgres_image }}"
-          when: wikime_pg_ctr_exists.rc != 0
-          changed_when: true
-          no_log: true
-
-        - name: Check if existing PostgreSQL container is running
-          ansible.builtin.command:
-            cmd: "podman inspect -f {{ '{{.State.Running}}' }} {{ wikime_postgres_container }}"
-          register: wikime_pg_running
-          when: wikime_pg_ctr_exists.rc == 0
-          changed_when: false
-
-        - name: Start PostgreSQL container if stopped
-          ansible.builtin.command:
-            cmd: "podman start {{ wikime_postgres_container }}"
+            cmd: "podman stop {{ wikime_postgres_container }}"
           when:
+            - wikime_pg_unit_enabled.rc != 0
             - wikime_pg_ctr_exists.rc == 0
-            - wikime_pg_running.stdout | trim != "true"
+          changed_when: true
+
+        - name: Remove imperative PostgreSQL container before Quadlet migration
+          ansible.builtin.command:
+            cmd: "podman rm {{ wikime_postgres_container }}"
+          when:
+            - wikime_pg_unit_enabled.rc != 0
+            - wikime_pg_ctr_exists.rc == 0
           changed_when: true
 
         - name: Write production environment file
@@ -436,10 +437,21 @@
             mode: "0600"
           no_log: true
 
+        - name: Deploy PostgreSQL Quadlet unit
+          ansible.builtin.template:
+            src: templates/wikime-postgres.container.j2
+            dest: "/home/{{ wikime_deploy_user }}/.config/containers/systemd/wikime-postgres.container"
+            owner: "{{ wikime_deploy_user }}"
+            group: "{{ wikime_deploy_group }}"
+            mode: "0640"
+
         - name: Check existing GHCR login for deploy user
           ansible.builtin.command:
             cmd: "podman login --get-login {{ wikime_ghcr_registry }}"
           register: wikime_ghcr_login_check
+          when:
+            - vault_ghcr_username | default('') | length > 0
+            - vault_ghcr_read_token | default('') | length > 0
           changed_when: false
           failed_when: false
           no_log: true
@@ -455,6 +467,8 @@
               - --password-stdin
             stdin: "{{ vault_ghcr_read_token }}"
           when:
+            - vault_ghcr_username | default('') | length > 0
+            - vault_ghcr_read_token | default('') | length > 0
             - wikime_ghcr_login_check.rc != 0 or (wikime_ghcr_login_check.stdout | trim != vault_ghcr_username)
           changed_when: true
           no_log: true
@@ -469,6 +483,56 @@
           loop:
             - deploy.sh
             - healthcheck.sh
+            - pull-deploy.sh
+
+        - name: Deploy auto-deploy systemd user service
+          ansible.builtin.template:
+            src: templates/wikime-auto-deploy.service.j2
+            dest: "/home/{{ wikime_deploy_user }}/.config/systemd/user/wikime-auto-deploy.service"
+            owner: "{{ wikime_deploy_user }}"
+            group: "{{ wikime_deploy_group }}"
+            mode: "0640"
+
+        - name: Deploy auto-deploy systemd user timer
+          ansible.builtin.template:
+            src: templates/wikime-auto-deploy.timer.j2
+            dest: "/home/{{ wikime_deploy_user }}/.config/systemd/user/wikime-auto-deploy.timer"
+            owner: "{{ wikime_deploy_user }}"
+            group: "{{ wikime_deploy_group }}"
+            mode: "0640"
+          notify: Restart wikime-auto-deploy timer
+
+        - name: Reload systemd user daemon to generate Quadlet units
+          ansible.builtin.systemd:
+            daemon_reload: true
+            scope: user
+
+        - name: Ensure Quadlet PostgreSQL service is enabled and running
+          ansible.builtin.systemd:
+            name: "{{ wikime_postgres_container }}.service"
+            scope: user
+            enabled: true
+            state: started
+
+        - name: Check if podman-restart user service unit exists
+          ansible.builtin.stat:
+            path: /usr/lib/systemd/user/podman-restart.service
+          register: wikime_podman_restart_unit
+
+        - name: Enable and start podman-restart user service
+          ansible.builtin.systemd:
+            name: podman-restart.service
+            scope: user
+            enabled: true
+            state: started
+          when: wikime_podman_restart_unit.stat.exists
+
+        - name: Enable and start wikime-auto-deploy user timer
+          ansible.builtin.systemd:
+            name: wikime-auto-deploy.timer
+            scope: user
+            enabled: true
+            state: started
 
         - name: Write WikiMe bootstrap version marker
           ansible.builtin.copy:

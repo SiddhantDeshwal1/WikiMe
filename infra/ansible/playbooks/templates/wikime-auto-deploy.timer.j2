@@ -1,0 +1,12 @@
+# Managed by Ansible - WikiMe auto-deploy timer
+[Unit]
+Description=Poll GHCR every {{ wikime_auto_deploy_interval }} for WikiMe production images
+
+[Timer]
+OnBootSec=45s
+OnUnitActiveSec={{ wikime_auto_deploy_interval }}
+AccuracySec=15s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

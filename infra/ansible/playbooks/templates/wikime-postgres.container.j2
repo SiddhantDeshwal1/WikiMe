@@ -1,0 +1,23 @@
+# Managed by Ansible - WikiMe PostgreSQL Quadlet unit
+[Unit]
+Description=WikiMe PostgreSQL 16 Database
+After=network-online.target
+
+[Container]
+ContainerName={{ wikime_postgres_container }}
+Image={{ wikime_postgres_image }}
+Network={{ wikime_podman_network }}
+Volume={{ wikime_postgres_volume }}:/var/lib/postgresql/data
+EnvironmentFile={{ wikime_base_dir }}/env/prod.env
+HealthCmd=pg_isready -U {{ wikime_postgres_user }} -d {{ wikime_postgres_db }}
+HealthInterval=10s
+HealthTimeout=5s
+HealthRetries=5
+
+[Service]
+Restart=always
+RestartSec=5
+MemoryMax={{ wikime_postgres_memory_limit | upper }}
+
+[Install]
+WantedBy=default.target

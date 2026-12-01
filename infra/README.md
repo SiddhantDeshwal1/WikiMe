@@ -1,17 +1,19 @@
 # WikiMe Infrastructure & Production Deployment
 
-Production runs on a single Oracle Linux 9 VPS using **rootless Podman** (`wikime-deploy` user) behind **Caddy** (`wikime.dev` TLS reverse proxy):
+Production runs on a single Oracle Linux 9 VPS using **rootless Podman** (`wikime-deploy` user with systemd lingering) behind **Caddy** (`wikime.dev` TLS reverse proxy):
 
-- `wikime-postgres` (`postgres:16-alpine`) on internal bridge network `wikime-net`
+- `wikime-postgres` (`postgres:16-alpine`, managed via Podman Quadlet `wikime-postgres.service`) on internal bridge network `wikime-net`
 - `wikime-backend` bound strictly to `127.0.0.1:8100` (`/api/v1/*` proxied by Caddy)
 - `wikime-web` bound strictly to `127.0.0.1:3001` (all other routes proxied by Caddy)
 - `wikime-db-migrate` run as one-shot `migrate` and `seed-owner` jobs during deployment
+- `podman-restart.service` enabled under `wikime-deploy` to restart `unless-stopped` containers on reboot
+- `wikime-auto-deploy.timer` polling GHCR every 2 minutes via `wikime-auto-deploy.service` -> `/opt/wikime/bin/pull-deploy.sh` -> `/opt/wikime/bin/deploy.sh`
 
 Host directory layout under `/opt/wikime`:
 
 - `/opt/wikime/bootstrap.version` (`BOOTSTRAP_VERSION=1`)
 - `/opt/wikime/env/prod.env` (mode `0600`, rendered by Ansible)
-- `/opt/wikime/bin/deploy.sh` & `/opt/wikime/bin/healthcheck.sh`
+- `/opt/wikime/bin/pull-deploy.sh`, `/opt/wikime/bin/deploy.sh`, and `/opt/wikime/bin/healthcheck.sh`
 - `/opt/wikime/releases/` (`deploy.lock`, `current.env`, `previous.env`)
 - `/opt/wikime/logs/` (`failed-*.log`, `candidate-failed-*.log`)
 
@@ -19,7 +21,7 @@ Host directory layout under `/opt/wikime`:
 
 ## 1. One-Time Server Bootstrap (Ansible)
 
-Provision the host manually before enabling CI/CD deployments:
+Provision the host manually before enabling automated deployments:
 
 ```bash
 cd infra/ansible
@@ -31,23 +33,25 @@ ansible-vault encrypt group_vars/all/vault.yml
 ansible-playbook -i inventory/hosts.yml playbooks/bootstrap.yml --ask-vault-pass
 ```
 
-The playbook configures firewalld (`80/tcp`, `443/tcp`, `443/udp`, `22/tcp`), SSH hardening, Caddy (`infra/ansible/templates/Caddyfile.j2`), the `wikime-deploy` rootless Podman user, `wikime-net`, `wikime-postgres`, `/opt/wikime/env/prod.env` (`0600`), `/opt/wikime/bin/*`, and `/opt/wikime/bootstrap.version`.
+The playbook configures firewalld (`80/tcp`, `443/tcp`, `443/udp`, `22/tcp`), SSH hardening, Caddy (`infra/ansible/playbooks/templates/Caddyfile.j2`), the `wikime-deploy` rootless Podman user with systemd lingering, `wikime-net`, Quadlet `wikime-postgres.service`, `podman-restart.service`, `wikime-auto-deploy.service` + `wikime-auto-deploy.timer`, `/opt/wikime/env/prod.env` (`0600`), `/opt/wikime/bin/*`, `/opt/wikime/bootstrap.version`, and optional GHCR credentials / deploy SSH key if provided.
 
 ---
 
 ## 2. Ansible Vault Variables & Argon2id Hash Generation
 
-Required variables in `infra/ansible/group_vars/all/vault.yml` (see `vault.example.yml`):
+Variables in `infra/ansible/group_vars/all/vault.yml` (see `vault.example.yml`):
 
-| Variable | Purpose |
-| --- | --- |
-| `vault_deploy_ssh_public_key` | Ed25519 public key authorized for `wikime-deploy` |
-| `vault_ghcr_username` | GitHub username/org for GHCR `podman login` |
-| `vault_ghcr_read_token` | Read-only PAT (`read:packages`) for pulling images |
-| `vault_postgres_password` | PostgreSQL password for user `wikime` |
-| `vault_jwt_secret` | >=32-char random HS256 signing key (`openssl rand -hex 32`) |
-| `vault_owner_email` | Initial owner email address |
-| `vault_owner_password_hash` | Argon2id password hash for the initial owner |
+| Variable | Requirement | Purpose |
+| --- | --- | --- |
+| `vault_postgres_password` | Required | PostgreSQL password for user `wikime` |
+| `vault_jwt_secret` | Required | >=32-char random HS256 signing key (`openssl rand -hex 32`) |
+| `vault_owner_email` | Required | Initial owner email address |
+| `vault_owner_password_hash` | Required | Argon2id password hash for the initial owner |
+| `vault_deploy_ssh_public_key` | Optional | Ed25519 public key for `wikime-deploy`; not needed for zero-SSH pull deployment |
+| `vault_ghcr_username` | Optional | GitHub username/org for `podman login` fallback when GHCR packages are private |
+| `vault_ghcr_read_token` | Optional | Read-only PAT (`read:packages`) fallback when GHCR packages are private |
+
+Public GHCR packages (`wikime-web`, `wikime-backend`, `wikime-db-migrate`) can be pulled anonymously without `vault_ghcr_username` or `vault_ghcr_read_token`. Leave the optional variables unset/empty unless using private GHCR packages or granting direct SSH access to `wikime-deploy`.
 
 Generate `vault_owner_password_hash` locally using Python `argon2-cffi` without exposing the password in shell history:
 
@@ -60,44 +64,57 @@ Wrap the resulting `$argon2id$v=19$...` string in YAML quotes in `vault.yml`.
 
 ---
 
-## 3. GitHub Actions Secrets
+## 3. Native Parallel Dual-Arch CI & GHCR Publishing (Zero SSH Secrets)
 
-Configure the following repository/environment (`production`) secrets for `.github/workflows/ci-deploy.yml`:
+`.github/workflows/ci-deploy.yml` uses **Option 1 native parallel dual-arch builds** with **zero QEMU emulation** and **zero GitHub SSH secrets**:
 
-| Secret | Description |
-| --- | --- |
-| `VPS_HOST` | VPS public IP or hostname |
-| `VPS_USER` | SSH user (`wikime-deploy`) |
-| `VPS_PORT` | SSH port (default `22`) |
-| `DEPLOY_SSH_KEY` | Dedicated Ed25519 private key matching `vault_deploy_ssh_public_key` |
-| `VPS_KNOWN_HOSTS` | Host key line (`ssh-keyscan -H <VPS_HOST>`) for strict host verification |
-
-(`GITHUB_TOKEN` is provided automatically by GitHub Actions to push `@sha256:` images to GHCR.)
+1. **Quality Gates** (on pull requests and `main` pushes): `web-quality-and-tests`, `backend-tests`, `db-migration-tests`, `infra-lint` (`ansible-lint`, `ansible-playbook --syntax-check`, `shellcheck`), plus PR `container-smoke`.
+2. **Native Parallel Builds (`push` to `main`)**:
+   - `linux/amd64` builds natively on `ubuntu-latest`
+   - `linux/arm64` builds natively on `ubuntu-24.04-arm`
+   - Architecture-specific images are pushed by digest to GHCR without QEMU overhead.
+3. **Multi-Arch Manifests & Provenance Attestations**:
+   - `docker buildx imagetools create` merges the `amd64` and `arm64` digests into multi-arch OCI manifests for `wikime-web`, `wikime-backend`, and `wikime-db-migrate` tagged with `:production`, `:sha-<sha>`, and `:latest`.
+   - `actions/attest-build-provenance` signs and pushes build provenance attestations for each published multi-arch manifest using the automatic `GITHUB_TOKEN` (`packages: write`, `attestations: write`, `id-token: write`).
+4. **No Inbound VPS SSH from CI**: GitHub Actions does not store `VPS_HOST`, `DEPLOY_SSH_KEY`, or any SSH secrets; the VPS pulls `:production` manifests autonomously.
 
 ---
 
-## 4. Health-Gated Deployment (`deploy.sh`)
+## 4. Pull-Based 2-Minute Auto-Deploy & Health-Gated Deployment (`pull-deploy.sh` & `deploy.sh`)
 
-CI invokes `/opt/wikime/bin/deploy.sh` with immutable `@sha256:` digests for `wikime-web`, `wikime-backend`, and `wikime-db-migrate`:
+On the VPS, `wikime-auto-deploy.timer` (systemd user unit under `wikime-deploy`) fires every **2 minutes** and triggers `wikime-auto-deploy.service`:
 
-1. Acquires exclusive `flock` on `/opt/wikime/releases/deploy.lock`.
-2. Runs preflight checks (`bootstrap.version == 1`, >=2 GB free on `/opt/wikime`, `podman`, `caddy`, `prod.env` mode `0600`, `wikime-postgres` running/healthy).
-3. Saves active digests into `/opt/wikime/releases/previous.env`.
-4. Pulls all three images by `@sha256:` digest.
-5. Executes `migrate` and idempotent `seed-owner` via `wikime-db-migrate`.
-6. Launches candidate containers on `127.0.0.1:18100` and `127.0.0.1:13001`.
-7. Probes candidate `/api/healthz`, backend `/healthz` (`"database":"ok"`), and synthetic `POST /api/v1/auth/login` using `healthcheck-probe@invalid.local` (expects HTTP `401` JSON without risking `OWNER_EMAIL` lockout).
-8. Cleans up candidates and recreates `wikime-backend` (`127.0.0.1:8100`) and `wikime-web` (`127.0.0.1:3001`).
-9. Verifies loopback health and live HTTPS endpoints (`/login` -> `200`, `/api/v1/auth/me` -> `401`, `/api/v1/auth/refresh` -> `401`).
-10. Writes `/opt/wikime/releases/current.env` and prunes dangling images.
+1. `wikime-auto-deploy.service` executes `/opt/wikime/bin/pull-deploy.sh`.
+2. `pull-deploy.sh` resolves the remote GHCR `:production` manifest digests for `wikime-web`, `wikime-backend`, and `wikime-db-migrate` (anonymously for public GHCR packages, or using the optional Vault-provisioned `podman login` credentials if private) and compares them against `/opt/wikime/releases/current.env`.
+3. If all three `:production` digests match the active release, `pull-deploy.sh` exits cleanly with no downtime.
+4. When a new `:production` digest is detected, `pull-deploy.sh` invokes `/opt/wikime/bin/deploy.sh` with the immutable `@sha256:` digests:
+
+   1. Acquires exclusive `flock` on `/opt/wikime/releases/deploy.lock`.
+   2. Runs preflight checks (`bootstrap.version == 1`, >=2 GB free on `/opt/wikime`, `podman`, `caddy`, `prod.env` mode `0600`, `wikime-postgres` running/healthy).
+   3. Saves active digests into `/opt/wikime/releases/previous.env`.
+   4. Pulls all three images by `@sha256:` digest.
+   5. Executes `migrate` and idempotent `seed-owner` via `wikime-db-migrate`.
+   6. Launches candidate containers on `127.0.0.1:18100` and `127.0.0.1:13001`.
+   7. Probes candidate `/api/healthz`, backend `/healthz` (`"database":"ok"`), and synthetic `POST /api/v1/auth/login` using `healthcheck-probe@invalid.local` (expects HTTP `401` JSON without risking `OWNER_EMAIL` lockout).
+   8. Cleans up candidates and recreates `wikime-backend` (`127.0.0.1:8100`) and `wikime-web` (`127.0.0.1:3001`).
+   9. Verifies loopback health and live HTTPS endpoints (`/login` -> `200`, `/api/v1/auth/me` -> `401`, `/api/v1/auth/refresh` -> `401`).
+   10. Writes `/opt/wikime/releases/current.env` and prunes dangling images.
 
 If activation or live verification (Steps 8–9) fails, `deploy.sh` automatically captures logs to `/opt/wikime/logs/failed-<timestamp>.log`, restores `previous.env` containers, verifies their health, and exits non-zero.
 
 ---
 
-## 5. Manual Rollback & Recovery
+## 5. VPS Operations, Logs & Manual Rollback
 
-Inspect release metadata and failure logs as `wikime-deploy`:
+Inspect auto-deploy timer, service logs, PostgreSQL Quadlet, and `podman-restart.service` as `wikime-deploy`:
+
+```bash
+systemctl --user status wikime-auto-deploy.timer
+journalctl --user -u wikime-auto-deploy -n 100
+systemctl --user status wikime-postgres.service podman-restart.service
+```
+
+Inspect release metadata, failure logs, and running containers as `wikime-deploy`:
 
 ```bash
 cat /opt/wikime/releases/current.env

@@ -15,10 +15,15 @@ permissions:
   attestations: write
   id-token: write
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   web-quality-and-tests:
     name: Web Quality & Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: services/wikime-web
@@ -70,6 +75,7 @@ jobs:
   backend-tests:
     name: Backend Lint & Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     services:
       postgres:
         image: postgres:16-alpine
@@ -115,6 +121,7 @@ jobs:
   db-migration-tests:
     name: DB Migration Lint & Tests
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     services:
       postgres:
         image: postgres:16-alpine
@@ -160,6 +167,7 @@ jobs:
   infra-lint:
     name: Infrastructure Lint
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -189,6 +197,7 @@ jobs:
     name: Container Build Smoke Test
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -223,19 +232,26 @@ jobs:
           cache-from: type=gha,scope=smoke-wikime-db
           cache-to: type=gha,mode=max,scope=smoke-wikime-db
 
-  publish-images:
-    name: Build & Publish Multi-Arch Images
+  build-images:
+    name: Build Native Images (${{ matrix.service.name }} / ${{ matrix.target.arch }})
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs:
       - web-quality-and-tests
       - backend-tests
       - db-migration-tests
       - infra-lint
-    runs-on: ubuntu-latest
-    outputs:
-      web_image: ghcr.io/${{ steps.repo.outputs.owner }}/wikime-web@${{ steps.build_web.outputs.digest }}
-      backend_image: ghcr.io/${{ steps.repo.outputs.owner }}/wikime-backend@${{ steps.build_backend.outputs.digest }}
-      db_migrate_image: ghcr.io/${{ steps.repo.outputs.owner }}/wikime-db-migrate@${{ steps.build_db.outputs.digest }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: true
+      matrix:
+        service:
+          - { name: wikime-web, context: services/wikime-web, dockerfile: services/wikime-web/Dockerfile }
+          - { name: wikime-backend, context: services/wikime-backend, dockerfile: services/wikime-backend/Dockerfile }
+          - { name: wikime-db-migrate, context: services/wikime-db, dockerfile: services/wikime-db/Dockerfile }
+        target:
+          - { arch: amd64, runner: ubuntu-latest }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.target.runner }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -245,9 +261,6 @@ jobs:
         run: |
           OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           echo "owner=${OWNER}" >> "$GITHUB_OUTPUT"
-
-      - name: Setup QEMU
-        uses: docker/setup-qemu-action@v3
 
       - name: Setup Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -259,112 +272,125 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build & push wikime-web
-        id: build_web
+      - name: Build & push ${{ matrix.service.name }} (${{ matrix.target.arch }}) by digest
+        id: build
         uses: docker/build-push-action@v6
         with:
-          context: services/wikime-web
-          file: services/wikime-web/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/${{ steps.repo.outputs.owner }}/wikime-web:sha-${{ github.sha }}
-            ghcr.io/${{ steps.repo.outputs.owner }}/wikime-web:latest
-          cache-from: type=gha,scope=wikime-web
-          cache-to: type=gha,mode=max,scope=wikime-web
+          context: ${{ matrix.service.context }}
+          file: ${{ matrix.service.dockerfile }}
+          platforms: linux/${{ matrix.target.arch }}
+          outputs: type=image,name=ghcr.io/${{ steps.repo.outputs.owner }}/${{ matrix.service.name }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.service.name }}-${{ matrix.target.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service.name }}-${{ matrix.target.arch }}
+
+      - name: Write image digest
+        env:
+          IMAGE_DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          if [ -z "${IMAGE_DIGEST}" ]; then
+            echo "Build did not produce a digest output." >&2
+            exit 1
+          fi
+          mkdir -p /tmp/digests
+          printf '%s\n' "${IMAGE_DIGEST}" > "/tmp/digests/${{ matrix.service.name }}--${{ matrix.target.arch }}.txt"
+
+      - name: Upload digest artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.service.name }}-${{ matrix.target.arch }}
+          path: /tmp/digests/${{ matrix.service.name }}--${{ matrix.target.arch }}.txt
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-manifests:
+    name: Publish Multi-Arch Manifests & Attestations
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build-images
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Normalize GHCR owner name
+        id: repo
+        run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "owner=${OWNER}" >> "$GITHUB_OUTPUT"
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Download digest artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          path: /tmp/digests
+          merge-multiple: true
+
+      - name: Merge & tag multi-arch manifests
+        id: merge
+        env:
+          OWNER: ${{ steps.repo.outputs.owner }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          merge_service() {
+            local svc="$1"
+            local output_key="$2"
+            local amd64_digest arm64_digest multi_digest
+
+            amd64_digest=$(tr -d '[:space:]' < "/tmp/digests/${svc}--amd64.txt")
+            arm64_digest=$(tr -d '[:space:]' < "/tmp/digests/${svc}--arm64.txt")
+
+            if [ -z "${amd64_digest}" ] || [ -z "${arm64_digest}" ]; then
+              echo "Missing architecture digest for ${svc} (amd64='${amd64_digest}', arm64='${arm64_digest}')." >&2
+              exit 1
+            fi
+
+            docker buildx imagetools create \
+              -t "ghcr.io/${OWNER}/${svc}:sha-${COMMIT_SHA}" \
+              -t "ghcr.io/${OWNER}/${svc}:production" \
+              -t "ghcr.io/${OWNER}/${svc}:latest" \
+              "ghcr.io/${OWNER}/${svc}@${amd64_digest}" \
+              "ghcr.io/${OWNER}/${svc}@${arm64_digest}"
+
+            multi_digest=$(docker buildx imagetools inspect --raw "ghcr.io/${OWNER}/${svc}:sha-${COMMIT_SHA}" | sha256sum | awk '{print "sha256:"$1}')
+            if [ -z "${multi_digest}" ] || [ "${multi_digest}" = "sha256:" ]; then
+              echo "Failed to resolve multi-arch manifest digest for ${svc}." >&2
+              exit 1
+            fi
+
+            echo "${output_key}=${multi_digest}" >> "$GITHUB_OUTPUT"
+          }
+
+          merge_service "wikime-web" "web_digest"
+          merge_service "wikime-backend" "backend_digest"
+          merge_service "wikime-db-migrate" "db_migrate_digest"
 
       - name: Attest wikime-web provenance
         uses: actions/attest-build-provenance@v2
         with:
           subject-name: ghcr.io/${{ steps.repo.outputs.owner }}/wikime-web
-          subject-digest: ${{ steps.build_web.outputs.digest }}
+          subject-digest: ${{ steps.merge.outputs.web_digest }}
           push-to-registry: true
-
-      - name: Build & push wikime-backend
-        id: build_backend
-        uses: docker/build-push-action@v6
-        with:
-          context: services/wikime-backend
-          file: services/wikime-backend/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/${{ steps.repo.outputs.owner }}/wikime-backend:sha-${{ github.sha }}
-            ghcr.io/${{ steps.repo.outputs.owner }}/wikime-backend:latest
-          cache-from: type=gha,scope=wikime-backend
-          cache-to: type=gha,mode=max,scope=wikime-backend
 
       - name: Attest wikime-backend provenance
         uses: actions/attest-build-provenance@v2
         with:
           subject-name: ghcr.io/${{ steps.repo.outputs.owner }}/wikime-backend
-          subject-digest: ${{ steps.build_backend.outputs.digest }}
+          subject-digest: ${{ steps.merge.outputs.backend_digest }}
           push-to-registry: true
-
-      - name: Build & push wikime-db-migrate
-        id: build_db
-        uses: docker/build-push-action@v6
-        with:
-          context: services/wikime-db
-          file: services/wikime-db/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ghcr.io/${{ steps.repo.outputs.owner }}/wikime-db-migrate:sha-${{ github.sha }}
-            ghcr.io/${{ steps.repo.outputs.owner }}/wikime-db-migrate:latest
-          cache-from: type=gha,scope=wikime-db-migrate
-          cache-to: type=gha,mode=max,scope=wikime-db-migrate
 
       - name: Attest wikime-db-migrate provenance
         uses: actions/attest-build-provenance@v2
         with:
           subject-name: ghcr.io/${{ steps.repo.outputs.owner }}/wikime-db-migrate
-          subject-digest: ${{ steps.build_db.outputs.digest }}
+          subject-digest: ${{ steps.merge.outputs.db_migrate_digest }}
           push-to-registry: true
-
-  deploy-production:
-    name: Deploy to Production
-    needs: publish-images
-    environment: production
-    concurrency:
-      group: production-deploy
-      cancel-in-progress: false
-    runs-on: ubuntu-latest
-    steps:
-      - name: Deploy immutable digests via OpenSSH
-        env:
-          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
-          VPS_HOST: ${{ secrets.VPS_HOST }}
-          VPS_USER_INPUT: ${{ secrets.VPS_USER }}
-          VPS_PORT_INPUT: ${{ secrets.VPS_PORT }}
-          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
-          WEB_IMAGE: ${{ needs.publish-images.outputs.web_image }}
-          BACKEND_IMAGE: ${{ needs.publish-images.outputs.backend_image }}
-          DB_MIGRATE_IMAGE: ${{ needs.publish-images.outputs.db_migrate_image }}
-        run: |
-          set -euo pipefail
-
-          VPS_USER="${VPS_USER_INPUT:-wikime-deploy}"
-          VPS_PORT="${VPS_PORT_INPUT:-22}"
-
-          if [ -z "${DEPLOY_SSH_KEY}" ] || [ -z "${VPS_HOST}" ] || [ -z "${VPS_KNOWN_HOSTS}" ]; then
-            echo "Missing required SSH deployment secrets (DEPLOY_SSH_KEY, VPS_HOST, VPS_KNOWN_HOSTS)." >&2
-            exit 1
-          fi
-
-          install -d -m 0700 ~/.ssh
-          trap 'rm -f ~/.ssh/deploy_key' EXIT
-
-          printf '%s\n' "${DEPLOY_SSH_KEY}" > ~/.ssh/deploy_key
-          chmod 0600 ~/.ssh/deploy_key
-
-          printf '%s\n' "${VPS_KNOWN_HOSTS}" > ~/.ssh/known_hosts
-          chmod 0644 ~/.ssh/known_hosts
-
-          ssh -i ~/.ssh/deploy_key \
-            -p "${VPS_PORT}" \
-            -o BatchMode=yes \
-            -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile=~/.ssh/known_hosts \
-            "${VPS_USER}@${VPS_HOST}" \
-            "/opt/wikime/bin/deploy.sh '${WEB_IMAGE}' '${BACKEND_IMAGE}' '${DB_MIGRATE_IMAGE}'"

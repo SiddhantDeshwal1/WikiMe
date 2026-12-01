@@ -1787,8 +1787,8 @@ A secure, collaborative enterprise second brain where organizations can create t
   - [x] Implement real authentication UI, memory-only access JWT, HttpOnly refresh-cookie reload bootstrap, logout, responsive `/login`, protected `/chat`, and placeholder MVP states
   - [x] Implement minimal authentication slice in `services/wikime-backend` (`/api/v1/auth/{login,refresh,logout,me}`, `/healthz`, Argon2id, rotating refresh tokens, lockout, strict CORS, non-root runtime)
   - [x] Convert `services/wikime-db` into one-shot `wikime-db-migrate` with forward-only versioned migrations and idempotent `seed-owner`
-  - [x] Author multi-stage production Dockerfiles (`wikime-web`, `wikime-backend`, `wikime-db-migrate`) and gated multi-arch GHCR + provenance GitHub Actions CI/CD
-  - [x] Author idempotent Oracle Linux 9 Ansible bootstrap (rootless Podman, host Caddy, firewalld, SSH hardening, `/opt/wikime`) and health-gated rollback deployment script (`deploy.sh`)
+  - [x] Author multi-stage production Dockerfiles (`wikime-web`, `wikime-backend`, `wikime-db-migrate`) and native parallel dual-arch (`ubuntu-latest` + `ubuntu-24.04-arm`, zero QEMU) GHCR `:production` / `:sha-<sha>` / `:latest` manifest + provenance GitHub Actions CI/CD with zero SSH secrets
+  - [x] Author idempotent Oracle Linux 9 Ansible bootstrap (rootless Podman, Quadlet `wikime-postgres.service`, `podman-restart.service`, 2-minute `wikime-auto-deploy.timer` -> `pull-deploy.sh` -> `deploy.sh` pull-based auto-deploy, host Caddy, firewalld, SSH hardening, `/opt/wikime`) and health-gated rollback
   - [x] Verify all frontend, backend, DB, container, and Ansible test gates
 
 
