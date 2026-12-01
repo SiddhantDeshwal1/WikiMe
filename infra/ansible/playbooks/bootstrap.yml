@@ -209,6 +209,11 @@
         group: caddy
         mode: "0750"
 
+    - name: Ensure SELinux httpd_log_t context on Caddy log directory
+      ansible.builtin.command:
+        cmd: "restorecon -R {{ wikime_caddy_log_dir }}"
+      changed_when: false
+
     - name: Deploy Caddyfile for wikime.dev
       ansible.builtin.template:
         src: templates/Caddyfile.j2
@@ -226,7 +231,9 @@
         group: root
         mode: "0644"
 
-    - name: Validate Caddyfile configuration
+    - name: Validate Caddyfile configuration as caddy user
+      become: true
+      become_user: caddy
       ansible.builtin.command:
         cmd: caddy validate --config /etc/caddy/Caddyfile
       changed_when: false

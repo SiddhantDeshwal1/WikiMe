@@ -208,13 +208,21 @@ capture_container_logs() {
   err "Captured container logs to $log_file"
 }
 
+podman_detached() {
+  # Close lock FD 9 in detached container children so conmon/rootlessport never hold deploy.lock open.
+  (
+    exec 9>&- 2>/dev/null || true
+    exec podman "$@"
+  )
+}
+
 start_active_pair() {
   local backend_img="$1"
   local web_img="$2"
 
   podman rm -f "$BACKEND_CONTAINER" "$WEB_CONTAINER" >/dev/null 2>&1 || true
 
-  podman run -d \
+  podman_detached run -d \
     --name "$BACKEND_CONTAINER" \
     --restart=unless-stopped \
     --network "$PODMAN_NETWORK" \
@@ -222,7 +230,7 @@ start_active_pair() {
     -p "127.0.0.1:${BACKEND_HOST_PORT}:8000" \
     "$backend_img" >/dev/null
 
-  podman run -d \
+  podman_detached run -d \
     --name "$WEB_CONTAINER" \
     --restart=unless-stopped \
     --network "$PODMAN_NETWORK" \
@@ -287,7 +295,7 @@ wait_for_postgres_container() {
   running="$(podman inspect -f '{{.State.Running}}' "$POSTGRES_CONTAINER" 2>/dev/null || echo "false")"
   if [[ "$running" != "true" ]]; then
     log "Starting stopped container '$POSTGRES_CONTAINER'..."
-    podman start "$POSTGRES_CONTAINER" >/dev/null
+    podman_detached start "$POSTGRES_CONTAINER" >/dev/null
   fi
 
   while (( attempt <= max_attempts )); do
@@ -444,14 +452,14 @@ main() {
   cleanup_candidates
   CLEANUP_CANDIDATES=1
 
-  podman run -d \
+  podman_detached run -d \
     --name "$BACKEND_CAND_CONTAINER" \
     --network "$PODMAN_NETWORK" \
     --env-file "$ENV_FILE" \
     -p "127.0.0.1:${CANDIDATE_BACKEND_PORT}:8000" \
     "$BACKEND_IMAGE" >/dev/null
 
-  podman run -d \
+  podman_detached run -d \
     --name "$WEB_CAND_CONTAINER" \
     --network "$PODMAN_NETWORK" \
     --env-file "$ENV_FILE" \

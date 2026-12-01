@@ -160,7 +160,7 @@ hc_probe_backend_health() {
 hc_probe_auth_login() {
   local base_url="$1"
   local timeout_s="${2:-30}"
-  local payload='{"email":"healthcheck-probe@invalid.local","password":"ProbeInvalidPassword!123"}'
+  local payload='{"email":"healthcheck-probe@wikime.dev","password":"ProbeInvalidPassword!123"}'
   hc_wait_for_http "POST" "${base_url%/}/api/v1/auth/login" "401" "$timeout_s" 2 "$payload" "detail" ""
 }
 

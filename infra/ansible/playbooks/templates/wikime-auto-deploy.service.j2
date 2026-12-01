@@ -6,6 +6,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
+KillMode=process
 ExecStart={{ wikime_base_dir }}/bin/pull-deploy.sh
 TimeoutStartSec=600
 StandardOutput=journal
