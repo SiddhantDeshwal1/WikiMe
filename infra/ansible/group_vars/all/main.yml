@@ -22,7 +22,7 @@ wikime_bootstrap_version: 1
 # Rootless Podman & PostgreSQL configuration
 wikime_podman_network: "wikime-net"
 wikime_postgres_container: "wikime-postgres"
-wikime_postgres_image: "postgres:16-alpine"
+wikime_postgres_image: "docker.io/library/postgres:16-alpine"
 wikime_postgres_volume: "wikime_postgres_data"
 wikime_postgres_memory_limit: "512m"
 wikime_postgres_db: "wikime"
