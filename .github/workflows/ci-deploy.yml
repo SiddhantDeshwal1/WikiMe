@@ -59,11 +59,12 @@ jobs:
         run: pnpm build
 
       - name: Install Playwright browsers
-        run: pnpm exec playwright install --with-deps
+        run: pnpm exec playwright install --with-deps chromium
 
       - name: Run E2E tests
         env:
           NEXT_TELEMETRY_DISABLED: '1'
+          PLAYWRIGHT_WEB_SERVER: '1'
         run: pnpm test:e2e
 
   backend-tests:

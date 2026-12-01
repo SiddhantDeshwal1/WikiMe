@@ -162,8 +162,11 @@ test.describe('Authentication E2E Flows', () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/login');
 
+    const formAlert = page.locator('#login-form-error');
+
     await page.getByRole('button', { name: /sign in/i }).click();
-    await expect(page.getByRole('alert')).toContainText('Email is required.');
+    await expect(formAlert).toHaveAttribute('role', 'alert');
+    await expect(formAlert).toContainText('Email is required.');
 
     const emailInput = page.getByLabel(/email/i);
     const passwordInput = page.getByLabel(/^password$/i);
@@ -177,13 +180,13 @@ test.describe('Authentication E2E Flows', () => {
     await expect(page.getByRole('button', { name: /hide password/i })).toBeVisible();
 
     await page.getByRole('button', { name: /sign in/i }).click();
-    await expect(page.getByRole('alert')).toContainText('Invalid email or password.');
+    await expect(formAlert).toContainText('Invalid email or password.');
 
     if (!IS_LIVE) {
       await emailInput.fill('ratelimited@wikime.dev');
       await passwordInput.fill('wrong-secret-password');
       await page.getByRole('button', { name: /sign in/i }).click();
-      await expect(page.getByRole('alert')).toContainText(/too many sign-in attempts/i);
+      await expect(formAlert).toContainText(/too many sign-in attempts/i);
     }
   });
 

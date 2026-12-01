@@ -1,8 +1,16 @@
 import { defineConfig, devices } from '@playwright/test';
+import fs from 'node:fs';
 
 const baseURL = process.env.PLAYWRIGHT_BASE_URL || 'http://127.0.0.1:3001';
 const startWebServer =
-  process.env.PLAYWRIGHT_WEB_SERVER === '1' || process.env.PLAYWRIGHT_WEB_SERVER === 'true';
+  !process.env.PLAYWRIGHT_BASE_URL &&
+  process.env.PLAYWRIGHT_WEB_SERVER !== '0' &&
+  process.env.PLAYWRIGHT_WEB_SERVER !== 'false';
+
+const useStandalone = fs.existsSync('.next/standalone/server.js');
+const webServerCommand = useStandalone
+  ? "node -e \"const fs=require('fs');fs.cpSync('.next/static','.next/standalone/.next/static',{recursive:true});if(fs.existsSync('public'))fs.cpSync('public','.next/standalone/public',{recursive:true});\" && PORT=3001 HOSTNAME=127.0.0.1 node .next/standalone/server.js"
+  : 'pnpm dev --port 3001 --hostname 127.0.0.1';
 
 export default defineConfig({
   testDir: './e2e',
@@ -24,8 +32,8 @@ export default defineConfig({
   ...(startWebServer
     ? {
         webServer: {
-          command: 'pnpm dev --port 3001 --hostname 127.0.0.1',
-          url: baseURL,
+          command: webServerCommand,
+          url: `${baseURL}/api/healthz`,
           reuseExistingServer: !process.env.CI,
           timeout: 120_000,
         },
