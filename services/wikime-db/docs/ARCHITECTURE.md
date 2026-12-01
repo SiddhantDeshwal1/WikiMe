@@ -32,9 +32,10 @@ This document defines the architectural principles, data access patterns, storag
 
 ### Strict Non-Negotiable Boundaries
 
-1. **No Standalone HTTP / REST Daemon**:
-   - `wikime-db` does **NOT** run an independent Uvicorn, Gunicorn, or HTTP microservice.
+1. **No Standalone HTTP / REST API Server (`Shared Library + One-Shot Migration Runner`)**:
+   - `wikime-db` does **NOT** run an independent Uvicorn, Gunicorn, or HTTP CRUD microservice.
    - Running an HTTP CRUD microservice would inject a **20–40ms latency penalty** into every conversational turn and write path. Upstream services (`wikime-backend` and `wikime-ai`) import `wikime-db` directly as a Python module.
+   - In containerized deployments, the `wikime-db` container acts solely as a **one-shot initialization & migration runner** (`wikime-db-migrate`) that executes idempotent DDL/Alembic migrations, creates Qdrant collections/indexes, provisions RediSearch indexes, and exits cleanly (`exit 0`) without serving runtime traffic.
 2. **Zero LLM Inference or Tool Execution**:
    - `wikime-db` never makes calls to OpenAI, LiteLLM, Groq, Anthropic, or local SLMs.
    - Vector embeddings and summary generation are computed upstream by `wikime-ai` and passed into `wikime-db` as raw vector arrays (`list[float]`) and structured payloads.
@@ -216,3 +217,26 @@ Redis Set Key: "ebrain:cache:dep:usr_98a7f6c2:item_88fbc12a"
 - **Pool Management**: `redis.asyncio.ConnectionPool` managing up to 50 active socket connections.
 - **Socket Options**: `socket_keepalive=True`, `socket_connect_timeout=2.0`, `socket_timeout=5.0`.
 - **Automatic Reconnection**: Exponential backoff retry logic for transient network disconnects.
+
+---
+
+## 6. Polyglot Persistence, Crash Safety & Deployment Strategy
+
+### 6.1 Single Source of Truth & Derived Stores
+- **PostgreSQL 16 (System of Record)**: Owns canonical transactional state—`organizations`, `workspaces`, `users`, `workspace_members`, `items`, `conflicts`, and `audit_logs`.
+- **Qdrant (Derived Vector Index)**: Stores Parent-Child embeddings (`summary`, `chunk`, `hyde`). If Qdrant data is ever dropped or corrupted, vectors can be deterministically re-indexed from PostgreSQL/raw content.
+- **Redis Stack (Ephemeral State, Queues & Cache)**: Stores ingestion queues, sliding chat windows, revoked JWT JTIs, reversible PII vault tokens, and RediSearch semantic cache entries.
+- **No Distributed 2PC**: State transitions commit in PostgreSQL first alongside an async queue/outbox event, then propagate asynchronously to Qdrant and Redis cache invalidation (`ebrain:cache:dep:*`).
+
+### 6.2 Container Isolation & Crash / OOM Resilience
+- **One Isolated Container per Engine**: `postgres`, `redis`, and `qdrant` run in separate containers with dedicated named volumes (`postgres_data`, `redis_data`, `qdrant_data`), memory caps (`mem_limit`), and log rotation (`max-size`) so an application RAM/disk spike in `wikime-ai` or `wikime-backend` cannot trigger an OOM kill against the database engines.
+- **Crash Persistence**:
+  - **PostgreSQL**: WAL (`fsync`) guarantees committed transactions survive host reboots.
+  - **Qdrant**: Segment WAL replays uncommitted flushes on container restart.
+  - **Redis**: Must run with AOF persistence (`--appendonly yes`, `appendfsync everysec`) so queued ingestion jobs and PII vault tokens survive unexpected restarts.
+- **Off-Host Disaster Recovery**: Single-VPS volumes do not protect against host disk loss or accidental `DELETE`/`DROP` statements. Production deployments require automated daily snapshots (`pg_dump`, Qdrant snapshot API, Redis RDB) pushed to off-VPS object storage (e.g., Oracle Object Storage / S3) and, at higher SLAs, migration of PostgreSQL to a managed multi-AZ cluster.
+
+### 6.3 Decoupled CI/CD & Safe Local Development
+- **Infra vs. App Compose Split**: Stateful engines (`postgres`, `redis`, `qdrant`) are managed in `docker-compose.infra.yml` on an external `wikime-net` network with localhost-only bindings (`127.0.0.1`), while stateless app containers (`wikime-web`, `wikime-backend`, `wikime-ai`, `wikime-db-migrate`) deploy via `docker-compose.app.yml`. Code pushes rebuild/restart app containers without ever touching or recreating DB containers/volumes.
+- **Forward-Only Expand-and-Contract Migrations**: Schema updates add nullable columns or new tables first before removing deprecated fields, preventing downtime during rolling deploys.
+- **Local Testing Rule**: Never clone raw production databases onto developer laptops. Spin up local containers via root `docker-compose.yml`, apply migrations, and load deterministic dev seed fixtures (or anonymized staging snapshots when reproducing production bugs).

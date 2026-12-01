@@ -47,68 +47,80 @@ WikiMe is designed as a decoupled, multi-service architecture prioritizing low l
 
 ```mermaid
 flowchart TD
-    Client["Web Client (wikime-web)\nNext.js · Tailwind CSS"]
-    
-    subgraph Gateway ["Edge & Orchestration (wikime-backend)"]
-        APIGW["FastAPI API Gateway\nJWT Auth · URL Sanitizer · Idempotency"]
-        Broker["Redis Engine\nJob Queues · RediSearch Semantic Cache"]
-    end
-    
-    subgraph AIService ["AI & Safety Engine (wikime-ai)"]
-        Safety["Safety Cascade\nPrompt Guard · Llama Guard 3 · Presidio PII"]
-        Reasoning["RAG Pipeline\nHyDE · Jev Relevance Filter · Dynamic Router"]
-        Models["Model Orchestration\nFast SLMs (Groq/vLLM) & Frontier Models"]
-    end
-    
-    subgraph Storage ["Unified Storage Layer (wikime-db)"]
-        QdrantDB[("Qdrant\nParent-Child Vectors & HNSW")]
-        PostgresDB[("PostgreSQL\nMetadata & SHA-256 Audit Log")]
-    end
+    Client["Browser / Web Client"] -->|HTTPS| Proxy["Reverse Proxy - Caddy or Nginx"]
+    Proxy -->|UI| Web["1. wikime-web :3000\nNext.js Presentation Edge"]
+    Proxy -->|"/api/v1/* REST & SSE"| APIGW["2. wikime-backend :8000\nFastAPI Gateway, Auth & Worker"]
 
-    Client -->|REST & SSE Stream| APIGW
-    APIGW --> Broker
-    APIGW --> AIService
-    AIService --> Storage
-    APIGW --> Storage
+    APIGW -->|"RESP3 :6379"| Broker[("6. redis-stack\nQueues, Sessions, Cache")]
+    APIGW -->|"asyncpg :5432"| PostgresDB[("5. postgres\nCanonical State & Audit Log")]
+    APIGW -->|"HTTP / gRPC :8080"| AIService["3. wikime-ai :8080\nRAG, Safety & Conflict Eval"]
+
+    AIService -->|"gRPC / HTTP :6334/:6333"| QdrantDB[("7. qdrant\nParent-Child Vectors")]
+    AIService -->|"RESP3 :6379"| Broker
+    AIService -->|"HTTPS via LiteLLM"| LLMs["External LLMs - OpenAI / Groq"]
+
+    Migrate["4. wikime-db-migrate\nOne-Shot DDL & Index Job"] -.->|"Migrations"| PostgresDB
+    Migrate -.->|"Collections"| QdrantDB
+    Migrate -.->|"RediSearch Index"| Broker
 ```
 
 ### Core Technologies & Frameworks
 
 - **Frontend (`wikime-web`)**:
   - **Framework**: **Next.js** (React) with **Tailwind CSS**.
-  - **Features**: Real-time Server-Sent Events (SSE) token streaming, markdown and LaTeX math rendering, syntax-highlighted code blocks, and an interactive conflict resolution drawer.
+  - **Features**: Real-time Server-Sent Events (SSE) token streaming, markdown and LaTeX math rendering, syntax-highlighted code blocks, and an interactive conflict resolution drawer. **Never connects directly to databases or LLM providers.**
 
 - **Backend & Gateway (`wikime-backend`)**:
   - **Framework**: **FastAPI** (Python asynchronous ASGI).
-  - **Responsibilities**: Request routing, rate-limiting, JWT authentication, URL sanitization (tracking parameter stripping), idempotency checks, and conversational session management.
+  - **Responsibilities**: Request routing, rate-limiting, JWT authentication & RBAC, URL sanitization (tracking parameter stripping), idempotency checks, ingestion worker orchestration, and conversational session management.
 
-- **Message Broker & Caching (`Redis Stack`)**:
-  - **Job Queues**: Decouples incoming requests from background extraction workers.
-  - **Semantic Query Cache**: Sub-15ms cached question-answering powered by RediSearch vector indexes, featuring instant $O(1)$ reverse-dependency cache invalidation on memory edits.
-  - **Session Memory**: Fast sliding-window context store for conversational chat turns.
+- **Message Broker & Caching (`redis-stack`)**:
+  - **Job Queues**: Decouples incoming requests from background extraction workers (`media-ingestion-queue`, `dlq-failed-ingestion`).
+  - **Semantic Query Cache**: Sub-15ms cached question-answering powered by RediSearch vector indexes (`idx:semantic_cache`), featuring instant $O(1)$ reverse-dependency cache invalidation (`ebrain:cache:dep:*`) on memory edits.
+  - **Session Memory & PII Vault**: Sliding-window chat turns, JWT revocation blacklists, and AES-256-GCM reversible PII tokens.
 
-- **Vector & Relational Storage (`wikime-db`)**:
-  - **Vector Database**: **Qdrant** executing HNSW semantic search over hierarchical Parent-Child embeddings (linking summary, text chunk, and HyDE vectors to unified parent documents) with strict multi-tenant access control filters.
-  - **Relational Database**: **PostgreSQL** managing user workspaces, tenancy schemas, and append-only cryptographic (SHA-256 chained) audit logs.
+- **Vector & Relational Storage (`wikime-db` + `postgres` + `qdrant`)**:
+  - **`wikime-db` (Shared DAL + Migration Runner)**: Imported directly by `wikime-backend` and `wikime-ai` as a shared Python package (avoiding an extra HTTP CRUD hop), and executed as a one-shot migration container (`wikime-db-migrate`) on deploy.
+  - **PostgreSQL 16 (`postgres`)**: **Single source of truth** for organizations, workspaces, users, RBAC memberships, saved items, conflicts, and append-only SHA-256 hash-chained audit logs.
+  - **Qdrant (`qdrant`)**: **Derived HNSW vector index** storing hierarchical Parent-Child embeddings (`summary`, `chunk`, `hyde` vectors) with strict engine-level multi-tenant ACL filters. Can be deterministically rebuilt from PostgreSQL if needed.
 
 - **AI & Safety Pipeline (`wikime-ai`)**:
-  - **AI Gateway & Routing**: LiteLLM proxy coordinating dynamic complexity routing between ultra-fast SLMs (Meta Llama 3.1 via Groq / vLLM) for straightforward lookups and Frontier LLMs (Claude 3.5 Sonnet / GPT-4o) for complex multi-source reasoning.
+  - **AI Gateway & Routing**: LiteLLM coordinating dynamic complexity routing between ultra-fast SLMs (Llama 3.1 via Groq / vLLM) for straightforward lookups and Frontier LLMs (Claude 3.5 Sonnet / GPT-4o) for complex multi-source reasoning.
   - **Enterprise Safety**: Multi-tier ingress and egress guardrails featuring Microsoft Presidio (PII redaction), Meta Prompt Guard, Llama Guard 3, and real-time streaming canary token scanners.
   - **Discriminative Filtering**: Candidate verification using TypeSafe AI Jev to eliminate irrelevant retrieval noise prior to synthesis.
 
 ---
 
-## Workspace & Repository Structure
+## 7-Container Monorepo Topology
 
-WikiMe utilizes a **single master monorepo** architecture housing all 4 microservices under `services/`, each running in its own isolated Docker container orchestrated via root `docker-compose.yml`:
+WikiMe utilizes a **single master monorepo** under `WikiMe/`, organizing application code under `services/` and running **7 isolated containers** (4 application/init services + 3 stateful datastore engines, no MongoDB or Elasticsearch required):
 
-| Service / Directory | Architectural Role | Stack & Container Port |
-| :--- | :--- | :--- |
-| `services/wikime-web` | Client Web Application | Next.js, React, Tailwind CSS (Port 3000) |
-| `services/wikime-backend` | Synchronous Edge API Gateway & Broker | FastAPI, Redis, Python (Port 8000) |
-| `services/wikime-ai` | RAG Reasoning, Safety & Synthesis Service | Python, LiteLLM, vLLM / Groq (Port 8080) |
-| `services/wikime-db` | Database Migrations, Schemas & Initialization | Python, asyncpg, Qdrant Client (Migration Container) |
-| `docs/` | System Specifications & Architectural Blueprints | Markdown, PlantUML |
+| # | Container / Path | Architectural Role | Stack & Port | Persistent State |
+| :--- | :--- | :--- | :--- | :--- |
+| **1** | `wikime-web` (`services/wikime-web`) | Client Web Application | Next.js, React, Tailwind CSS (`:3000`) | Stateless |
+| **2** | `wikime-backend` (`services/wikime-backend`) | Edge API Gateway, Auth & Worker | FastAPI, asyncpg, Redis (`:8000`) | Stateless |
+| **3** | `wikime-ai` (`services/wikime-ai`) | RAG Reasoning, Safety & Conflict Eval | Python, LiteLLM, Qdrant (`:8080`) | Stateless |
+| **4** | `wikime-db` (`services/wikime-db`) | Shared Python DAL + One-Shot Migration Job | Python, asyncpg, Qdrant Client | Stateless (exits `0`) |
+| **5** | `postgres` (Backing Store) | Canonical Relational System of Record | PostgreSQL 16 (`:5432`, internal) | `postgres_data` volume |
+| **6** | `redis` (Backing Store) | Queues, Sessions, Cache & PII Vault | Redis Stack (`:6379`, internal) | `redis_data` volume |
+| **7** | `qdrant` (Backing Store) | Derived Parent-Child Vector Store | Qdrant (`:6333/:6334`, internal) | `qdrant_data` volume |
+
+---
+
+## Deployment, CI/CD DB Isolation & Local Testing
+
+### Zero-Impact CI/CD Deployments (Infra vs. App Split)
+In production (e.g., an Oracle VPS behind Caddy/Nginx), stateful databases and stateless application services are strictly separated across two Docker Compose files sharing an external `wikime-net` bridge network:
+- **`docker-compose.infra.yml` (Stateful DBs — Started Once):** Runs `postgres`, `redis`, and `qdrant` with named volumes (`postgres_data`, `redis_data`, `qdrant_data`), `127.0.0.1`-only port bindings, container `mem_limit` caps, log rotation, and Redis AOF (`--appendonly yes`) persistence.
+- **`docker-compose.app.yml` (Stateless Services — Deployed on `git push`):** Runs `wikime-web`, `wikime-backend`, `wikime-ai`, and one-shot `wikime-db-migrate` connected via environment variables (`POSTGRES_URL`, `REDIS_URL`, `QDRANT_URL`).
+- **Safe Rollouts:** CI/CD only rebuilds/restarts changed containers in `docker-compose.app.yml` and runs forward-only, expand-and-contract migrations—never touching `docker-compose.infra.yml` or running `docker compose down -v`.
+- **Disaster Recovery:** Schedule automated daily off-VPS backups (`pg_dump`, Qdrant snapshots, Redis RDB) to Object Storage, and migrate `postgres` to a managed multi-AZ service (e.g., OCI PostgreSQL / Neon / RDS) as production SLAs grow.
+
+### Local Development Workflow
+- **Never clone raw production databases to laptops.** Instead, spin up local containers with [docker-compose.yml](docker-compose.yml), apply migrations, and load deterministic dev seed fixtures:
+  ```bash
+  docker compose up -d
+  ```
 
 ---
 

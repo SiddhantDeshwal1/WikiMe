@@ -1,17 +1,13 @@
 # Current Sprint
 
 - **Author/Assignee:** @siddhantdeshwal1
-- **Task:** V1_011 - Monorepo Consolidation & Multi-Container Docker Orchestration
-- **Started:** 2026-11-30 20:07:29
-- **Finished:** 2026-11-30 20:19:40
+- **Task:** V1_012 - Document Updated Container Architecture, DB Persistence & Deployment Strategy
+- **Started:** 2026-12-01 15:29:31
+- **Finished:** 2026-12-01 15:31:44
 
 ## Checkpoints
-- [x] Migrate repository structure from 4 separate repos to single master monorepo
-- [x] Remove `services/*` from `.gitignore` and remove references to `wikime-web` external URL
-- [x] Update documentation across `docs/PROGRESS.md`, `README.md`, and architecture diagrams reflecting monorepo with 4 containerized services
-- [x] Scaffold `services/wikime-web` with Next.js, Tailwind CSS, and `Dockerfile`
-- [x] Scaffold `services/wikime-backend` with FastAPI, dependencies, and `Dockerfile`
-- [x] Scaffold `services/wikime-ai` with AI service, dependencies, and `Dockerfile`
-- [x] Scaffold `services/wikime-db` with database migration/readiness runner and `Dockerfile`
-- [x] Author root `docker-compose.yml` and `.env.example` orchestrating 4 services and datastores
-- [x] Verify container builds, compose configuration, and single master git tracking
+- [x] Document 7-container topology & inter-service communication rules in `docs/PROGRESS.md` and `docs/diagrams/high_level_design.puml`
+- [x] Align `services/wikime-db/docs/ARCHITECTURE.md` & `services/wikime-db/README.md` with shared library + one-shot migration pattern & polyglot source-of-truth rules
+- [x] Document decoupled infra-vs-app Compose deployment (`docker-compose.infra.yml` vs `docker-compose.app.yml`), expand-and-contract migrations, crash/OOM hardening, off-VPS backups, and local dev seeding workflow
+- [x] Update root `README.md` with updated container topology, communication flow, and DB isolation/deployment guide
+- [x] Verify cross-references, update sprint/progress, commit via `git-commit` workflow, archive artifacts, and push to `origin main`

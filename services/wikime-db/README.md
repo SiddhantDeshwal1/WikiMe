@@ -1,6 +1,12 @@
-# WikiMe Database Initialization & Migration Daemon (`wikime-db`)
+# WikiMe Database Layer (`wikime-db`)
 
-`wikime-db` is an asynchronous datastore initialization, migration, and readiness probe daemon for the WikiMe architecture. It coordinates the lifecycle of backing datastores (PostgreSQL, Redis, and Qdrant) across multi-container orchestrations.
+`wikime-db` provides WikiMe's datastore schemas, initialization/migration runner, and shared data-access specifications across **PostgreSQL 16**, **Redis Stack**, and **Qdrant**.
+
+> **Architectural Role:** In the monorepo architecture, `wikime-db` serves a dual role:
+> 1. **Init / Migration Container (`main.py`):** Probes datastore readiness, applies PostgreSQL DDL (`schemas/schema.sql`), and provisions Qdrant collections. *(Current MVP runs a continuous health loop; target production behavior is a one-shot migration job `wikime-db-migrate` that exits `0` upon completion.)*
+> 2. **Shared Python Data Access Layer (Target `PHASE_01`):** Imported directly by `wikime-backend` and `wikime-ai` for `asyncpg` pools, Qdrant `VectorStore` / Parent-Child operations, RBAC ACL filters, and RediSearch cache invalidation—avoiding an extra HTTP hop on every query.
+
+For complete architectural boundaries, polyglot source-of-truth rules, crash safety, and schemas, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SCHEMAS_AND_DDL.md](docs/SCHEMAS_AND_DDL.md), and the master spec in [../../docs/PROGRESS.md](../../docs/PROGRESS.md).
 
 ---
 

@@ -53,11 +53,15 @@ package "4. AI Layer (wikime-ai Container :8080)" as L4_AI {
     [Streaming Synthesizer\n(SLM / vLLM / Groq)] as AI_Synthesizer
 }
 
-package "5. Database & Migration Layer (wikime-db Container)" as L5_DB {
-    interface "VectorStore Repository\n(Repository Pattern + RBAC Filter)" as DB_Repo
-    database "Vector DB (RAM + NVMe)\n(Qdrant :6333/6334)" as DB_Vector
-    database "Relational DB (PostgreSQL 16 :5432)" as DB_Audit
+package "5. Database & Migration Layer (wikime-db Shared Library + One-Shot Migrate)" as L5_DB {
+    interface "VectorStore & Postgres DAL\n(Shared Python Library + RBAC Filter)" as DB_Repo
+    [wikime-db-migrate\n(One-Shot DDL & Index Job)] as DB_Migrate
+    database "Vector DB (Derived Index)\n(Qdrant Container :6333/6334)" as DB_Vector
+    database "Relational DB (System of Record)\n(PostgreSQL 16 Container :5432)" as DB_Audit
 }
+
+DB_Migrate ..> DB_Audit : Apply DDL / Alembic Migrations
+DB_Migrate ..> DB_Vector : Provision Collections & Indexes
 
 ' --- FLOW A: INGESTION PIPELINE ---
 FE_Note --> BE_Gateway : 1. POST /api/v1/ingest (QuickCaptureBar / ManualNote)

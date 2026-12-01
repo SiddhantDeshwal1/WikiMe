@@ -1035,31 +1035,27 @@ To ensure cohesive development, atomic commits, and clean architectural boundari
 
 ```
 +---------------------------------------------------------------------------------------------------+
-|                                  WIKIME MONOREPO TOPOLOGY                                         |
+|                        WIKIME MONOREPO TOPOLOGY (7-CONTAINER ARCHITECTURE)                        |
 +---------------------------------------------------------------------------------------------------+
-|  [wikime-web (Port 3000)]   [wikime-mobile] (Stage 3)                                             |
-|  Presentation & Web Chat    Native OS Share Sheet & App                                            |
-|          |                                                                                        |
-|          v (HTTP/2 SSE / REST)                                                                    |
-|  [wikime-backend (Port 8000)] <=====> [Redis Stack (Port 6379/8001)]                               |
-|  API Gateway & Orchestration         (Queues, Semantic Cache, Sessions)                            |
+|  [Reverse Proxy: Caddy / Nginx (:80/:443)]  (Production TLS & Routing Edge)                       |
 |          |                               |                                                        |
-|          +------------+                  |                                                        |
-|          | (gRPC)     | (gRPC)           | (gRPC / RESP3)                                         |
-|          v            v                  v                                                        |
-|  [wikime-extractor]   [wikime-ai (Port 8080)]                                                     |
-|  (Stage 2: Scrapers)  AI Gateway, RAG & Safety                                                    |
-|                               |                                                                   |
-|                               +-------------------+                                               |
-|                               | (Direct Driver)   | (Direct Driver)                               |
-|                               v                   v                                               |
-|                       +-----------------------------------+                                       |
-|                       |            [wikime-db]            |                                       |
-|                       | Schema Migrations & Init Daemon   |                                       |
-|                       +-----------------------------------+                                       |
-|                             |                       |                                             |
-|                             v                       v                                             |
-|                   [PostgreSQL 16 (Port 5432)]   [Qdrant (Port 6333/6334)]                         |
+|          v (UI)                          v (HTTP/2 REST & SSE /api/v1/*)                          |
+|  [1. wikime-web (:3000)]         [2. wikime-backend (:8000)]                                      |
+|  Next.js Presentation Edge       FastAPI API Gateway, Auth & Worker                               |
+|                                          |          |          |                                  |
+|                 (gRPC - Stage 2)         |          | (HTTP/   | (RESP3 TCP)                      |
+|          +-------------------------------+          |  gRPC)   +-------------------------+        |
+|          v                                          v                                    v        |
+|  [wikime-extractor]                        [3. wikime-ai (:8080)]              [6. redis (:6379)] |
+|  (Stage 2: Scrapers)                       AI Gateway, RAG & Safety            (Queues, Cache,    |
+|                                                     |        |                  Sessions, Vault)  |
+|  * wikime-backend & wikime-ai import [wikime-db]    |        | (RESP3 TCP)                        |
+|    as a shared Python DAL package (zero HTTP hop)   |        +----------------------------^        |
+|                                                     v (Direct Drivers: asyncpg / Qdrant gRPC)     |
+|                                    +-----------------------------------+                          |
+|  [4. wikime-db-migrate (One-Shot)] |   5. postgres (:5432)  | 7. qdrant (:6333/:6334)             |
+|  Runs DDL/Alembic + index setup    |   Canonical State &    | Derived Parent-Child Vectors        |
+|  on deploy and exits 0             |   Audit Log            | (Summary, Chunks, HyDE)             |
 +---------------------------------------------------------------------------------------------------+
 ```
 
@@ -1139,18 +1135,18 @@ Environments are dynamic configurations applied to an identical codebase across 
   - **NO payment processing or user billing logic**: Purely focused on intelligence and safety.
   - **NO direct public internet ingress**: Internal microservice accessible only by `wikime-backend` or private VPC networks.
 
-#### 4. `wikime-db` (Shared Database Library & Migration Schemas)
-- **Architectural Decision (Library vs. Microservice)**:
-  `wikime-db` is structured as a **shared, versioned package/library**, NOT a standalone HTTP/gRPC microservice. Exposing an HTTP CRUD layer in front of the database adds 20–40ms of latency serialization overhead per query and degrades connection pooling efficiency. Both `wikime-backend` and `wikime-ai` import `wikime-db` as a dependency.
+#### 4. `wikime-db` (Shared Database Library & One-Shot Migration Runner)
+- **Architectural Decision (Shared Library + One-Shot Init Job vs. Runtime HTTP Microservice)**:
+  `wikime-db` is structured as a **shared, versioned Python library** imported directly by `wikime-backend` and `wikime-ai`, paired with a **one-shot migration container (`wikime-db-migrate`)** executed at deploy/startup time. Exposing an HTTP CRUD server in front of PostgreSQL/Qdrant would add 20–40ms of serialization overhead per query and degrade connection pooling. Keeping `wikime-db` as a shared package + migration runner guarantees direct binary pooling (`asyncpg`, Qdrant gRPC) while keeping schemas, ACL filters, and migrations centralized.
 - **In-Scope**:
-  - PostgreSQL relational DDL schemas (Organizations, Workspaces, Users, Items, Audit Logs, Conflict Records).
-  - Database migration scripts (Alembic / Prisma / Flyway).
+  - PostgreSQL relational DDL schemas (Organizations, Workspaces, Users, Workspace Members, Items, Conflicts, Audit Logs).
+  - Forward-only database migration scripts (Alembic / idempotent SQL).
   - Qdrant vector collection schemas, HNSW index configurations, and payload metadata structures.
   - Redis RediSearch schema definitions, cache keys, and $O(1)$ reverse dependency invalidation utilities.
   - High-performance connection pool factories (`asyncpg`, native Qdrant gRPC client).
   - Cryptographic audit trail helpers (SHA-256 hash chaining).
 - **Forbidden**:
-  - **NO business logic or HTTP endpoints**: Does not run a standalone server daemon.
+  - **NO runtime HTTP/gRPC business API**: Never sits in the live request path as an HTTP CRUD server.
   - **NO direct LLM integrations**: Does not invoke inference models or APIs.
 
 #### 5. `wikime-extractor` (Deferred Stage 2: Media & Scraper Workers)
@@ -1259,7 +1255,7 @@ Rather than fragmenting microservices into separate disconnected repositories, a
 |      ├── wikime-web/           <-- Presentation Edge: Next.js + Tailwind (Dockerfile, Port 3000)  |
 |      ├── wikime-backend/       <-- Edge API Gateway: FastAPI + Redis (Dockerfile, Port 8000)      |
 |      ├── wikime-ai/            <-- AI Gateway & RAG: LiteLLM + Safety (Dockerfile, Port 8080)     |
-|      └── wikime-db/            <-- Database Migrations & Schemas (Dockerfile, Migration Daemon)   |
+|      └── wikime-db/            <-- Shared DB DAL, DDL Schemas & One-Shot Migration Runner  |
 +---------------------------------------------------------------------------------------------------+
 ```
 
@@ -1278,7 +1274,7 @@ The Monorepo pattern establishes `WikiMe/` as the single authoritative codebase:
 | **`services/wikime-web/`** | Next.js web application (ChatStreamView, QuickCapture, Conflict Drawer). | Container `wikime-web` (Port 3000) | Master `WikiMe` git |
 | **`services/wikime-backend/`** | FastAPI API gateway, JWT auth, URL sanitizer, Redis queue dispatcher. | Container `wikime-backend` (Port 8000) | Master `WikiMe` git |
 | **`services/wikime-ai/`** | AI gateway, LiteLLM router, Prompt Guard, Llama Guard, Presidio PII. | Container `wikime-ai` (Port 8080) | Master `WikiMe` git |
-| **`services/wikime-db/`** | PostgreSQL migrations, Qdrant collection setup, RediSearch index definitions. | Container `wikime-db` (Init/Daemon) | Master `WikiMe` git |
+| **`services/wikime-db/`** | Shared DB DAL package, PostgreSQL migrations, Qdrant & RediSearch setups. | Shared library + `wikime-db` (Init/Migrate) | Master `WikiMe` git |
 
 ---
 
@@ -1316,62 +1312,84 @@ To eliminate documentation fragmentation and specification drift across distribu
 
 #### 8.6.4 Unified Local Developer Workflow
 
-The umbrella model provides a unified local development workflow that replicates the convenience of a monorepo while preserving the deployment autonomy of a multi-repo:
+The single master monorepo provides a unified local development workflow across all services and backing datastores:
 
-##### 1. Single IDE Window Multi-Repo Management
+##### 1. Single IDE Window Monorepo Management
 - **Unified Editor Context**: Engineers open the root `WikiMe/` directory in their code editor (e.g., VS Code, Cursor).
-- **Global Cross-Cutting Search & Navigation**: Developers can trace an incoming HTTP request in `services/wikime-web`, inspect its gateway handler in `services/wikime-backend`, jump to the gRPC handler in `services/wikime-ai`, and review the DB schema in `services/wikime-db`—all within one workspace window.
-- **Native Multi-Root Git Support**: Modern editors automatically detect `.git` folders in child directories. Developers can review diffs, stage files, switch branches, and push commits to child repositories independently via the IDE Source Control interface without terminal hopping.
+- **Global Cross-Cutting Search & Navigation**: Developers can trace an incoming HTTP request in `services/wikime-web`, inspect its gateway handler in `services/wikime-backend`, check its AI pipeline in `services/wikime-ai`, and review DDL/vector schemas in `services/wikime-db`—all within one workspace window and a single Git repository.
 
 ##### 2. Unified Infrastructure Orchestration via Root `docker-compose.yml`
-Instead of each microservice defining its own divergent Postgres, Redis, or Qdrant containers, the root `WikiMe/docker-compose.yml` provides the single shared infrastructure layer for the entire local environment:
+Root `WikiMe/docker-compose.yml` provides the shared local backing datastore containers for development:
 
-- **PostgreSQL 16**: Exposing port `5432` with shared credentials for relational schemas, tenancy, and cryptographic audit logs.
-- **Qdrant Vector DB**: Exposing port `6333` (HTTP REST) and port `6334` (Internal gRPC) for HNSW vector collections.
-- **Redis Stack (with RediSearch & RedisJSON)**: Exposing port `6379` (RESP3 protocol) and port `8001` (RedisInsight GUI) for BullMQ ingestion queues, semantic vector caching, and sliding session state.
-- **Network Bridge (`wikime-network`)**: Enables smooth service-to-service DNS resolution and shared persistent volumes (`postgres_data`, `qdrant_data`, `redis_data`) so local state persists across container restarts.
+- **PostgreSQL 16**: Exposing port `5432` as the canonical relational system of record (users, workspaces, items, conflicts, audit logs).
+- **Qdrant Vector DB**: Exposing port `6333` (HTTP REST) and port `6334` (Internal gRPC) for derived Parent-Child HNSW vector collections.
+- **Redis Stack (with RediSearch & RedisJSON)**: Exposing port `6379` (RESP3 protocol) and port `8001` (RedisInsight GUI) for ingestion queues, semantic vector caching, PII vault, and sliding session state.
+- **Network Bridge (`wikime-network`)**: Enables service-to-service DNS resolution and persistent named volumes (`postgres_data`, `qdrant_data`, `redis_data`).
 
-##### 3. Developer Lifecycle: Step-by-Step Daily Routine
+##### 3. Local DB Testing Rule (Never Clone Raw Prod DBs)
+- **Do NOT clone raw production databases onto developer laptops**: Raw production dumps risk leaking user PII/secrets and introduce operational complexity across multiple engines. Never push local database state back to production—only push code and forward-only migrations.
+- **Standard Local Workflow**:
+  1. Start local backing datastores via `docker compose up -d postgres redis qdrant`.
+  2. Apply idempotent schema migrations (`wikime-db`) and load deterministic **dev seed fixtures** (test users, sample workspaces, mock vectors).
+  3. Run automated integration tests against disposable test schemas/collections.
+  4. When debugging a production-only issue, restore an **anonymized/scrubbed snapshot** into an isolated staging environment rather than pulling raw prod data locally.
+
+##### 4. Developer Lifecycle: Step-by-Step Daily Routine
 
 ```mermaid
 flowchart TD
-    A["Open WikiMe/ in IDE"] --> B["Start Shared Infra: docker compose up -d"]
-    B --> C["Review SPRINT.md & docs/PROGRESS.md"]
-    C --> D["Navigate to Target Service (cd services/wikime-web)"]
-    D --> E["Create Feature Branch (git checkout -b feat/...)"]
-    E --> F["Implement Code & Run Unit Tests Locally"]
-    F --> G["Commit & Push in Child Repo (git push origin feat/...)"]
-    G --> H["Update SPRINT.md / PROGRESS.md in WikiMe Root"]
-    H --> I["Commit Workspace State in WikiMe (git-commit skill)"]
+    A["Open WikiMe/ in IDE"] --> B["Start Local Infra: docker compose up -d postgres redis qdrant"]
+    B --> C["Apply Migrations & Seed Fixtures (wikime-db)"]
+    C --> D["Run Dev Servers Locally (web, backend, ai)"]
+    D --> E["Implement Feature & Run Integration Tests"]
+    E --> F["Update SPRINT.md & docs/PROGRESS.md"]
+    F --> G["Commit & Push in Master Repo (git-commit skill)"]
 ```
 
 1. **Spin Up Shared Infrastructure**:
    ```bash
    # From root WikiMe/
-   docker compose up -d
+   docker compose up -d postgres redis qdrant wikime-db
    ```
 2. **Launch Application Services**:
-   Engineers run services directly on the host machine using hot-reloading dev servers connected to the unified local infrastructure:
+   Engineers can run all containers via `docker compose up -d` or run app services directly on the host with hot-reloading connected to the containerized datastores:
    ```bash
    # Terminal 1: Frontend (wikime-web)
    cd services/wikime-web && pnpm dev
 
    # Terminal 2: API Gateway (wikime-backend)
-   cd services/wikime-backend && poetry run uvicorn app.main:app --reload --port 8000
+   cd services/wikime-backend && uvicorn app.main:app --reload --port 8000
 
    # Terminal 3: AI Gateway (wikime-ai)
-   cd services/wikime-ai && poetry run uvicorn app.main:app --reload --port 8001
+   cd services/wikime-ai && uvicorn app.main:app --reload --port 8080
    ```
-3. **Commit Child Service Work**:
-   When finishing a feature in `wikime-web`, commit within that service repo:
-   ```bash
-   cd services/wikime-web
-   git add .
-   git commit -m "feat(ui): add quick capture bar with optimistic feedback"
-   git push origin feature/quick-capture
-   ```
-4. **Update Workspace State**:
-   When completing a task checkpoint, update `SPRINT.md` and `docs/PROGRESS.md` in the root `WikiMe/` repo and commit following the project's standard `git-commit` protocol.
+3. **Commit & Push Work**:
+   All service changes, schema migrations, and sprint updates are committed atomically in the master `WikiMe/` repository using the `git-commit` skill (`GENAI=YES/NO <type>(<scope>): [<TASK_ID>] <description>`).
+
+---
+
+### 8.7 Production VPS Deployment, CI/CD DB Isolation & Crash Safety
+
+WikiMe uses a **7-container production topology** (`wikime-web`, `wikime-backend`, `wikime-ai`, `wikime-db-migrate`, `postgres`, `redis`, `qdrant` behind a TLS reverse proxy such as Caddy or Nginx). Additional engines like MongoDB or Elasticsearch are intentionally omitted to avoid redundant operational overhead and RAM contention—PostgreSQL (`JSONB`) + Qdrant + Redis Stack already cover relational truth, document metadata, full-text/semantic search, queues, and caching.
+
+#### 1. Decoupled Infra vs. App Compose Split (Zero DB Impact on `git push`)
+To guarantee that feature pushes and CI/CD redeploys **never** restart, wipe, or recreate live databases:
+- **`docker-compose.infra.yml` (Stateful Layer — Rarely Touched):**
+  - Runs `postgres`, `redis`, and `qdrant` as three isolated containers (one per engine) with dedicated named volumes (`postgres_data`, `redis_data`, `qdrant_data`), `restart: unless-stopped`, memory caps (`mem_limit`), and log rotation.
+  - Creates the shared `wikime-net` bridge network and binds DB ports exclusively to `127.0.0.1` (or private VPN), never `0.0.0.0`.
+- **`docker-compose.app.yml` (Stateless Layer — Deployed on Every Push):**
+  - Runs `wikime-web`, `wikime-backend`, `wikime-ai`, and one-shot `wikime-db-migrate` attached to `wikime-net` (`external: true`), connecting to databases via environment variables (`POSTGRES_URL`, `REDIS_URL`, `QDRANT_URL`).
+- **CI/CD Deploy Behavior:**
+  - GitHub Actions builds/deploys only the changed service(s) using `docker compose -f docker-compose.app.yml up -d --build <service>`.
+  - Deploy scripts **never** touch `docker-compose.infra.yml` and **never** run `docker compose down -v`.
+  - When `services/wikime-db/` changes, `wikime-db-migrate` runs **forward-only, idempotent** expand-and-contract migrations against the live databases and exits `0` without recreating volumes.
+
+#### 2. Polyglot Source-of-Truth & Crash / OOM Resilience
+- **Canonical vs. Derived Storage:** **PostgreSQL** is the single source of truth for users, workspaces, RBAC, saved items, conflicts, and cryptographic audit logs. **Qdrant** and **Redis** are derived/ephemeral stores that can be rebuilt from PostgreSQL + raw content if corrupted. Cross-engine updates commit to PostgreSQL first with an async queue/outbox event rather than fragile distributed 2-phase commits.
+- **What Container Isolation Protects (and What It Doesn't):**
+  - *App Crash / Redeploy:* A crash in `wikime-web`, `wikime-backend`, or `wikime-ai` leaves `postgres`, `redis`, and `qdrant` untouched.
+  - *Host Reboot:* PostgreSQL WAL (`fsync`) and Qdrant WAL preserve committed writes; Redis must run with **AOF persistence (`--appendonly yes`, `appendfsync everysec`)** so queued jobs and PII vault tokens survive restarts.
+  - *Same-VPS Resource Contention & Disk Loss:* Because app and DB containers share a single VPS (e.g., 12 GB RAM Oracle VPS), enforce strict Docker `mem_limit` and log rotation on every container so an AI/backend memory spike cannot OOM-kill Postgres. Furthermore, **single-VPS volumes do not protect against host disk failure or destructive SQL bugs**—schedule automated daily off-VPS backups (`pg_dump`, Qdrant snapshots, Redis RDB) to Object Storage (e.g., Oracle Object Storage / S3), and migrate **PostgreSQL** to a managed multi-AZ service (e.g., OCI PostgreSQL, Neon, or RDS) as production SLAs scale.
 
 ---
 
@@ -1756,5 +1774,12 @@ A secure, collaborative enterprise second brain where organizations can create t
   - [x] Scaffold `services/wikime-db` with database migration/readiness runner and `Dockerfile`
   - [x] Author root `docker-compose.yml` and `.env.example` orchestrating 4 services and datastores
   - [x] Verify container builds, compose configuration, and single master git tracking
+
+- [x] **V1_012: Document Updated Container Architecture, DB Persistence & Deployment Strategy**
+  - [x] Document the 7-container topology (`wikime-web`, `wikime-backend`, `wikime-ai`, `wikime-db-migrate`, `postgres`, `redis`, `qdrant`) and inter-service communication rules in `docs/PROGRESS.md` and `docs/diagrams/high_level_design.puml`
+  - [x] Document the `wikime-db` dual-role pattern (shared Python repository library + one-shot migration runner) and polyglot persistence (PostgreSQL source of truth + derived Qdrant/Redis) in `services/wikime-db/docs/ARCHITECTURE.md` and `services/wikime-db/README.md`
+  - [x] Document the decoupled CI/CD deployment strategy (`docker-compose.infra.yml` vs. `docker-compose.app.yml`), named volumes, expand-and-contract migrations, off-VPS backups, VPS crash/OOM hardening, and local dev workflow (local containers + deterministic seeds)
+  - [x] Update root `README.md` with the updated 7-container deployment topology, DB isolation/safety model, and local dev guidelines
+  - [x] Verify documentation consistency, commit with `GENAI=YES`, archive artifacts, and push to `origin main`
 
 
