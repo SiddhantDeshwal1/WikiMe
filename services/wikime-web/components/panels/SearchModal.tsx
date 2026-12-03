@@ -1,14 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
-import {
-  Search,
-  X,
-  MessageSquare,
-  BookOpen,
-  StickyNote,
-  CornerDownLeft,
-} from 'lucide-react';
+import { Search, X, MessageSquare, BookOpen, StickyNote, CornerDownLeft } from 'lucide-react';
 import { useUIStore } from '@/stores/uiStore';
 import { useChatStore } from '@/stores/chatStore';
 import { cn } from '@/lib/utils';
@@ -280,7 +273,8 @@ export function SearchModal() {
               <Search className="w-4 h-4 mx-auto mb-2 text-[#85858B]" strokeWidth={1.5} />
               <p className="text-sm text-[#A1A1A6]">No matching results</p>
               <p className="text-xs text-[#85858B] mt-1">
-                Try keywords like &ldquo;vector&rdquo;, &ldquo;docker&rdquo;, or &ldquo;fastapi&rdquo;
+                Try keywords like &ldquo;vector&rdquo;, &ldquo;docker&rdquo;, or
+                &ldquo;fastapi&rdquo;
               </p>
             </div>
           ) : (

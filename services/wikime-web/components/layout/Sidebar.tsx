@@ -149,7 +149,11 @@ export function Sidebar({
           onClick={handleNewChat}
           className="w-full h-9 px-3 rounded-lg bg-[#232325] border border-[#EDEDED]/[0.08] hover:bg-[#2C2C2F] hover:border-[#EDEDED]/[0.14] flex items-center gap-2.5 text-sm font-medium text-[#EDEDED] transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70"
         >
-          <SquarePen className="w-4 h-4 shrink-0 text-[#A1A1A6]" strokeWidth={1.5} aria-hidden="true" />
+          <SquarePen
+            className="w-4 h-4 shrink-0 text-[#A1A1A6]"
+            strokeWidth={1.5}
+            aria-hidden="true"
+          />
           <span>New chat</span>
         </button>
 

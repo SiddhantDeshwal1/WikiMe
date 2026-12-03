@@ -20,7 +20,8 @@ const ibmPlexMono = IBM_Plex_Mono({
 
 export const metadata: Metadata = {
   title: 'WikiMe — External Knowledge Memory',
-  description: 'Capture links, transcripts, and notes with verifiable recall and source provenance.',
+  description:
+    'Capture links, transcripts, and notes with verifiable recall and source provenance.',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

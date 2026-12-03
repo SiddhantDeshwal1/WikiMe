@@ -24,7 +24,9 @@ export function CitationCardsTray({ citations, className = '' }: CitationCardsTr
   };
 
   return (
-    <div className={`mt-4 pt-3 border-t border-[#EDEDED]/[0.08] space-y-2 select-none ${className}`}>
+    <div
+      className={`mt-4 pt-3 border-t border-[#EDEDED]/[0.08] space-y-2 select-none ${className}`}
+    >
       {/* Sources tray header */}
       <div className="flex items-center gap-2 mb-2">
         <BookOpen className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />
