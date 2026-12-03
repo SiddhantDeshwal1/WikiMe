@@ -3,9 +3,11 @@
 import React, { useEffect } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { SquarePen, Search, MessageSquare, Library, AlertCircle, GitMerge, X } from 'lucide-react';
+import { WikiMeMark } from '@/components/brand/WikiMeMark';
 import { useUIStore } from '@/stores/uiStore';
 import { useChatStore } from '@/stores/chatStore';
 import { useAuthStore } from '@/stores/authStore';
+import { cn } from '@/lib/utils';
 import { UserAvatar } from './UserAvatar';
 
 interface SidebarProps {
@@ -13,28 +15,6 @@ interface SidebarProps {
   conflictsCount?: number;
   isMobileOpen?: boolean;
   onMobileClose?: () => void;
-}
-
-function BrandLogo() {
-  return (
-    <svg
-      width="28"
-      height="28"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="#FFFFFF"
-      strokeWidth="1.8"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className="w-[28px] h-[28px] shrink-0"
-      aria-hidden="true"
-    >
-      {/* Futuristic geometric second-brain outline */}
-      <polygon points="12 2 2 7 12 12 22 7 12 2" />
-      <polyline points="2 17 12 22 22 17" />
-      <polyline points="2 12 12 17 22 12" />
-    </svg>
-  );
 }
 
 export function Sidebar({
@@ -58,6 +38,8 @@ export function Sidebar({
   const displayName = useAuthStore((s) => s.displayName);
   const email = useAuthStore((s) => s.email);
   const workspaceName = useAuthStore((s) => s.workspaceName) || 'Personal';
+
+  const primaryLabel = displayName?.trim() || email?.trim() || 'WikiMe User';
 
   // Close mobile drawer on Escape
   useEffect(() => {
@@ -116,149 +98,180 @@ export function Sidebar({
     router.push('/conflicts');
   };
 
-  return (
+  const navRowBase =
+    'group w-full h-9 px-3 rounded-lg flex items-center justify-between text-sm border-l-2 transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70';
+
+  const getNavRowClasses = (isActive: boolean) =>
+    cn(
+      navRowBase,
+      isActive
+        ? 'bg-[#232325] text-[#EDEDED] font-medium border-[#E09F3E]'
+        : 'border-transparent text-[#A1A1A6] hover:text-[#EDEDED] hover:bg-[#2C2C2F]',
+    );
+
+  const getIconClasses = (isActive: boolean) =>
+    cn(
+      'w-4 h-4 shrink-0 transition-[color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150',
+      isActive ? 'text-[#EDEDED]' : 'text-[#85858B] group-hover:text-[#A1A1A6]',
+    );
+
+  const renderSidebarBody = (isMobile: boolean) => (
     <>
-      {/* Desktop Fixed 80px Rail (md+ viewports) */}
-      <aside
-        aria-label="Navigation sidebar"
-        className="hidden md:flex fixed top-0 left-0 w-[80px] h-screen bg-[#000000] border-r border-[#1A1A1A] flex-col items-center z-40 select-none"
-        style={{
-          paddingTop: '24px',
-          paddingBottom: '20px',
-        }}
-      >
-        {/* 1. Application Logo */}
+      {/* Top Brand Row */}
+      <div className="h-14 px-4 flex items-center justify-between border-b border-[#EDEDED]/[0.08] shrink-0">
         <button
           type="button"
           onClick={handleLogoClick}
-          className="w-[28px] h-[28px] flex items-center justify-center p-0 bg-transparent border-0 cursor-pointer text-white hover:opacity-80 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63A8F8]/60 rounded"
+          className="flex items-center gap-2.5 rounded-md px-1 py-1 -ml-1 text-[#EDEDED] hover:opacity-85 transition-[opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70"
           aria-label="WikiMe Home - Reset chat"
-          title="WikiMe Second Brain"
         >
-          <BrandLogo />
+          <WikiMeMark size={20} className="text-[#EDEDED]" />
+          <span className="text-[16px] font-medium text-[#EDEDED]">WikiMe</span>
         </button>
 
-        {/* 2. New Chat Button (~45px below the logo) */}
-        <div style={{ marginTop: '45px' }}>
+        {isMobile && (
           <button
             type="button"
-            onClick={handleNewChat}
-            className="w-[52px] h-[52px] rounded-[14px] bg-[#1B1B1B] border border-[#242424] flex items-center justify-center text-[#EDEDED] hover:bg-[#252525] transition-colors duration-150 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63A8F8]/60"
-            aria-label="New chat"
-            title="New chat"
+            onClick={() => onMobileClose?.()}
+            aria-label="Close navigation menu"
+            className="p-1.5 rounded-lg text-[#85858B] hover:text-[#EDEDED] hover:bg-[#2C2C2F] transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70 cursor-pointer"
           >
-            <SquarePen size={23} color="#EDEDED" strokeWidth={1.8} aria-hidden="true" />
+            <X className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
           </button>
-        </div>
+        )}
+      </div>
 
-        {/* 3. Navigation Icons (aligned vertically with ~28px gap) */}
-        <nav
-          aria-label="Primary navigation"
-          className="flex flex-col items-center"
-          style={{ marginTop: '28px', gap: '28px' }}
+      {/* Navigation Body */}
+      <div className="flex-1 overflow-y-auto px-3 py-4 flex flex-col">
+        {/* Primary New Chat Action */}
+        <button
+          type="button"
+          onClick={handleNewChat}
+          className="w-full h-9 px-3 rounded-lg bg-[#232325] border border-[#EDEDED]/[0.08] hover:bg-[#2C2C2F] hover:border-[#EDEDED]/[0.14] flex items-center gap-2.5 text-sm font-medium text-[#EDEDED] transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70"
         >
-          {/* Search */}
-          <button
-            type="button"
-            onClick={handleSearchClick}
-            className="w-[44px] h-[44px] rounded-[10px] flex items-center justify-center text-[#EDEDED] hover:bg-[#1A1A1A] transition-colors duration-150 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63A8F8]/60 relative group"
-            aria-label="Search"
-            title="Search (Cmd+K)"
-          >
-            <Search size={24} color="#EDEDED" strokeWidth={1.8} aria-hidden="true" />
-          </button>
+          <SquarePen className="w-4 h-4 shrink-0 text-[#A1A1A6]" strokeWidth={1.5} aria-hidden="true" />
+          <span>New chat</span>
+        </button>
 
-          {/* Conversations / History */}
-          <button
-            type="button"
-            onClick={handleHistoryClick}
-            className={`w-[44px] h-[44px] rounded-[10px] flex items-center justify-center transition-colors duration-150 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63A8F8]/60 relative group ${
-              isHistoryDrawerOpen ? 'bg-[#1A1A1A] text-white' : 'text-[#EDEDED] hover:bg-[#1A1A1A]'
-            }`}
-            aria-label="Chat history"
-            title="Chat History"
-          >
-            <MessageSquare size={24} color="#EDEDED" strokeWidth={1.8} aria-hidden="true" />
-          </button>
+        {/* Workspace Section */}
+        <nav aria-label={isMobile ? 'Mobile primary navigation' : 'Primary navigation'}>
+          <p className="mt-6 mb-2 px-3 text-xs font-medium text-[#85858B]">Workspace</p>
+          <div className="flex flex-col gap-1">
+            <button
+              type="button"
+              onClick={handleSearchClick}
+              className={getNavRowClasses(false)}
+              aria-label="Search"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Search className={getIconClasses(false)} strokeWidth={1.5} aria-hidden="true" />
+                <span className="truncate">Search</span>
+              </span>
+              <kbd className="px-1.5 py-0.5 rounded bg-[#19191B] border border-[#EDEDED]/[0.08] font-mono text-[11px] leading-none text-[#85858B] shrink-0">
+                ⌘K
+              </kbd>
+            </button>
 
-          {/* Library */}
-          <button
-            type="button"
-            onClick={handleLibraryClick}
-            className={`w-[44px] h-[44px] rounded-[10px] flex items-center justify-center transition-colors duration-150 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63A8F8]/60 relative group ${
-              isLibraryDrawerOpen ? 'bg-[#1A1A1A] text-white' : 'text-[#EDEDED] hover:bg-[#1A1A1A]'
-            }`}
-            aria-label="Library"
-            title="Library"
-          >
-            <Library size={24} color="#EDEDED" strokeWidth={1.8} aria-hidden="true" />
-          </button>
+            <button
+              type="button"
+              onClick={handleHistoryClick}
+              className={getNavRowClasses(isHistoryDrawerOpen)}
+              aria-label="Chat history"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <MessageSquare
+                  className={getIconClasses(isHistoryDrawerOpen)}
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+                <span className="truncate">Chat history</span>
+              </span>
+            </button>
 
-          {/* Triage / Dead Reports */}
-          <button
-            type="button"
-            onClick={handleTriageClick}
-            className={`w-[44px] h-[44px] rounded-[10px] flex items-center justify-center transition-colors duration-150 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63A8F8]/60 relative group ${
-              pathname === '/triage'
-                ? 'bg-[#1A1A1A] text-[#EDEDED]'
-                : 'text-[#A6A6A6] hover:text-[#EDEDED] hover:bg-[#1A1A1A]'
-            }`}
-            aria-label="Dead reports triage"
-            title="Dead reports triage"
-          >
-            <AlertCircle
-              size={23}
-              className={`transition-colors duration-150 ${
-                pathname === '/triage'
-                  ? 'text-[#EDEDED]'
-                  : 'text-[#A6A6A6] group-hover:text-[#EDEDED]'
-              }`}
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
-            {failedScrapesCount > 0 && (
-              <span
-                className="absolute top-[8px] right-[8px] w-[7px] h-[7px] rounded-full bg-amber-500 ring-2 ring-[#000000]"
-                aria-hidden="true"
-              />
-            )}
-          </button>
+            <button
+              type="button"
+              onClick={handleLibraryClick}
+              className={getNavRowClasses(isLibraryDrawerOpen)}
+              aria-label="Library"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <Library
+                  className={getIconClasses(isLibraryDrawerOpen)}
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+                <span className="truncate">Library</span>
+              </span>
+            </button>
+          </div>
 
-          {/* Conflicts */}
-          <button
-            type="button"
-            onClick={handleConflictsClick}
-            className={`w-[44px] h-[44px] rounded-[10px] flex items-center justify-center transition-colors duration-150 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63A8F8]/60 relative group ${
-              pathname === '/conflicts'
-                ? 'bg-[#1A1A1A] text-[#EDEDED]'
-                : 'text-[#A6A6A6] hover:text-[#EDEDED] hover:bg-[#1A1A1A]'
-            }`}
-            aria-label="Conflicts"
-            title="Conflicts"
-          >
-            <GitMerge
-              size={23}
-              className={`transition-colors duration-150 ${
-                pathname === '/conflicts'
-                  ? 'text-[#EDEDED]'
-                  : 'text-[#A6A6A6] group-hover:text-[#EDEDED]'
-              }`}
-              strokeWidth={1.8}
-              aria-hidden="true"
-            />
-            {conflictsCount > 0 && (
-              <span
-                className="absolute top-[8px] right-[8px] w-[7px] h-[7px] rounded-full bg-rose-500 ring-2 ring-[#000000]"
-                aria-hidden="true"
-              />
-            )}
-          </button>
+          {/* Maintenance Section */}
+          <p className="mt-6 mb-2 px-3 text-xs font-medium text-[#85858B]">Maintenance</p>
+          <div className="flex flex-col gap-1">
+            <button
+              type="button"
+              onClick={handleTriageClick}
+              className={getNavRowClasses(pathname === '/triage')}
+              aria-label="Dead reports triage"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <AlertCircle
+                  className={getIconClasses(pathname === '/triage')}
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+                <span className="truncate">Dead reports triage</span>
+              </span>
+              {failedScrapesCount > 0 && (
+                <span className="font-mono text-xs tabular-nums text-[#E09F3E] shrink-0">
+                  {failedScrapesCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleConflictsClick}
+              className={getNavRowClasses(pathname === '/conflicts')}
+              aria-label="Conflicts"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <GitMerge
+                  className={getIconClasses(pathname === '/conflicts')}
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+                <span className="truncate">Conflicts</span>
+              </span>
+              {conflictsCount > 0 && (
+                <span className="font-mono text-xs tabular-nums text-[#E5484D] shrink-0">
+                  {conflictsCount}
+                </span>
+              )}
+            </button>
+          </div>
         </nav>
+      </div>
 
-        {/* 4. Bottom Section */}
-        <div className="mt-auto flex flex-col items-center" style={{ marginBottom: '18px' }}>
-          <UserAvatar />
+      {/* Footer with UserAvatar */}
+      <div className="px-3 py-3 border-t border-[#EDEDED]/[0.08] flex items-center gap-2.5 shrink-0">
+        <UserAvatar />
+        <div className="min-w-0 flex-1">
+          <p className="text-xs font-medium text-[#EDEDED] truncate">{primaryLabel}</p>
+          <p className="text-[11px] text-[#85858B] truncate">{workspaceName}</p>
         </div>
+      </div>
+    </>
+  );
+
+  return (
+    <>
+      {/* Desktop Archival 248px Sidebar (md+ viewports) */}
+      <aside
+        aria-label="Navigation sidebar"
+        className="hidden md:flex w-[248px] shrink-0 h-full bg-[#0F0F10] border-r border-[#EDEDED]/[0.08] flex-col select-none z-30"
+      >
+        {renderSidebarBody(false)}
       </aside>
 
       {/* Mobile Collapsible Drawer (< md viewports) */}
@@ -266,7 +279,7 @@ export function Sidebar({
         <div className="md:hidden fixed inset-0 z-50 flex">
           {/* Backdrop */}
           <div
-            className="fixed inset-0 bg-black/75 backdrop-blur-[2px] animate-in fade-in duration-150"
+            className="fixed inset-0 bg-[#141415]/80 backdrop-blur-[2px] animate-in fade-in duration-150"
             onClick={() => onMobileClose?.()}
             aria-hidden="true"
           />
@@ -276,124 +289,9 @@ export function Sidebar({
             role="dialog"
             aria-modal="true"
             aria-label="Mobile navigation drawer"
-            className="relative z-10 w-[264px] max-w-[82vw] h-full bg-[#000000] border-r border-[#1A1A1A] flex flex-col p-5 select-none shadow-2xl animate-in slide-in-from-left duration-200"
+            className="relative z-10 w-[248px] max-w-[84vw] h-full bg-[#0F0F10] border-r border-[#EDEDED]/[0.08] flex flex-col select-none animate-in slide-in-from-left duration-150"
           >
-            {/* Drawer Header */}
-            <div className="flex items-center justify-between pb-5 border-b border-[#1A1A1A]">
-              <button
-                type="button"
-                onClick={handleLogoClick}
-                className="flex items-center gap-2.5 text-white hover:opacity-85 transition-opacity focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63A8F8]/60 rounded"
-                aria-label="WikiMe Home - Reset chat"
-              >
-                <BrandLogo />
-                <span className="text-sm font-semibold tracking-tight text-[#EDEDED]">WikiMe</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onMobileClose?.()}
-                aria-label="Close navigation menu"
-                className="p-2 rounded-lg text-[#A6A6A6] hover:text-[#EDEDED] hover:bg-[#1A1A1A] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63A8F8]/60"
-              >
-                <X className="w-5 h-5" aria-hidden="true" />
-              </button>
-            </div>
-
-            {/* New Chat CTA */}
-            <button
-              type="button"
-              onClick={handleNewChat}
-              className="mt-5 w-full h-11 px-3.5 rounded-[12px] bg-[#1B1B1B] border border-[#242424] flex items-center gap-3 text-sm font-medium text-[#EDEDED] hover:bg-[#252525] transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63A8F8]/60"
-            >
-              <SquarePen size={18} color="#EDEDED" strokeWidth={1.8} aria-hidden="true" />
-              <span>New chat</span>
-            </button>
-
-            {/* Mobile Nav Links */}
-            <nav aria-label="Mobile primary navigation" className="mt-5 flex flex-col gap-1.5">
-              <button
-                type="button"
-                onClick={handleSearchClick}
-                className="w-full px-3 py-2.5 rounded-[10px] flex items-center gap-3 text-sm text-[#EDEDED] hover:bg-[#1A1A1A] transition-colors cursor-pointer text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63A8F8]/60"
-              >
-                <Search size={19} strokeWidth={1.8} aria-hidden="true" />
-                <span>Search</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleHistoryClick}
-                className={`w-full px-3 py-2.5 rounded-[10px] flex items-center gap-3 text-sm transition-colors cursor-pointer text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63A8F8]/60 ${
-                  isHistoryDrawerOpen
-                    ? 'bg-[#1A1A1A] text-white'
-                    : 'text-[#EDEDED] hover:bg-[#1A1A1A]'
-                }`}
-              >
-                <MessageSquare size={19} strokeWidth={1.8} aria-hidden="true" />
-                <span>Chat history</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleLibraryClick}
-                className={`w-full px-3 py-2.5 rounded-[10px] flex items-center gap-3 text-sm transition-colors cursor-pointer text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63A8F8]/60 ${
-                  isLibraryDrawerOpen
-                    ? 'bg-[#1A1A1A] text-white'
-                    : 'text-[#EDEDED] hover:bg-[#1A1A1A]'
-                }`}
-              >
-                <Library size={19} strokeWidth={1.8} aria-hidden="true" />
-                <span>Library</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleTriageClick}
-                className={`w-full px-3 py-2.5 rounded-[10px] flex items-center justify-between text-sm transition-colors cursor-pointer text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63A8F8]/60 ${
-                  pathname === '/triage'
-                    ? 'bg-[#1A1A1A] text-[#EDEDED]'
-                    : 'text-[#B4B4B4] hover:text-[#EDEDED] hover:bg-[#1A1A1A]'
-                }`}
-              >
-                <span className="flex items-center gap-3">
-                  <AlertCircle size={19} strokeWidth={1.8} aria-hidden="true" />
-                  <span>Dead reports triage</span>
-                </span>
-                {failedScrapesCount > 0 && (
-                  <span className="w-2 h-2 rounded-full bg-amber-500" aria-hidden="true" />
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={handleConflictsClick}
-                className={`w-full px-3 py-2.5 rounded-[10px] flex items-center justify-between text-sm transition-colors cursor-pointer text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63A8F8]/60 ${
-                  pathname === '/conflicts'
-                    ? 'bg-[#1A1A1A] text-[#EDEDED]'
-                    : 'text-[#B4B4B4] hover:text-[#EDEDED] hover:bg-[#1A1A1A]'
-                }`}
-              >
-                <span className="flex items-center gap-3">
-                  <GitMerge size={19} strokeWidth={1.8} aria-hidden="true" />
-                  <span>Conflicts</span>
-                </span>
-                {conflictsCount > 0 && (
-                  <span className="w-2 h-2 rounded-full bg-rose-500" aria-hidden="true" />
-                )}
-              </button>
-            </nav>
-
-            {/* Drawer Footer with UserAvatar */}
-            <div className="mt-auto pt-4 border-t border-[#1A1A1A] flex items-center gap-3">
-              <UserAvatar />
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-medium text-[#EDEDED] truncate">
-                  {displayName?.trim() || email?.trim() || 'WikiMe User'}
-                </p>
-                <p className="text-[11px] text-[#888888] truncate">Workspace: {workspaceName}</p>
-              </div>
-            </div>
+            {renderSidebarBody(true)}
           </aside>
         </div>
       )}

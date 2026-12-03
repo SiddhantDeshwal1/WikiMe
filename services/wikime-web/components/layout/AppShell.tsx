@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { Menu } from 'lucide-react';
 import { Toaster } from 'sonner';
+import { WikiMeMark } from '@/components/brand/WikiMeMark';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { TopActions } from '@/components/layout/TopActions';
 import { HistoryDrawer, SearchModal, LibraryDrawer } from '@/components/panels';
@@ -16,51 +17,37 @@ export function AppShell({ children }: AppShellProps) {
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
 
   return (
-    <div className="flex h-[100dvh] w-screen overflow-hidden bg-black text-[#EDEDED]">
-      {/* Responsive Sidebar: fixed 80px rail on md+ desktop, collapsible drawer on mobile */}
+    <div className="flex h-[100dvh] w-screen overflow-hidden bg-[#141415] text-[#EDEDED]">
+      {/* Responsive Sidebar: 248px archival sidebar on md+ desktop, collapsible drawer on mobile */}
       <Sidebar isMobileOpen={isMobileNavOpen} onMobileClose={() => setIsMobileNavOpen(false)} />
 
       {/* Main content container */}
-      <main className="relative flex flex-col w-full md:ml-[80px] md:w-[calc(100vw-80px)] h-[100dvh] overflow-hidden bg-[#000000]">
-        {/* Mobile Header Bar (< md) */}
-        <header className="md:hidden flex items-center h-[68px] px-4 border-b border-[#1A1A1A] bg-[#000000] shrink-0 z-20">
-          <div className="flex items-center gap-2.5">
+      <main className="relative flex flex-1 min-w-0 flex-col h-[100dvh] overflow-hidden bg-[#141415]">
+        {/* Top Bar (56px) across desktop & mobile */}
+        <header className="flex items-center justify-between h-14 px-4 sm:px-6 border-b border-[#EDEDED]/[0.08] bg-[#0F0F10] shrink-0 z-20">
+          <div className="flex items-center gap-2.5 md:hidden">
             <button
               type="button"
               onClick={() => setIsMobileNavOpen(true)}
               aria-label="Open navigation menu"
               aria-expanded={isMobileNavOpen}
-              className="p-2 -ml-1 rounded-lg text-[#EDEDED] hover:bg-[#1A1A1A] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63A8F8]/60"
+              className="p-2 -ml-1 rounded-lg text-[#A1A1A6] hover:text-[#EDEDED] hover:bg-[#2C2C2F] transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70 cursor-pointer"
             >
-              <Menu className="w-5 h-5" aria-hidden="true" />
+              <Menu className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
             </button>
 
             <div className="flex items-center gap-2 select-none">
-              <svg
-                width="22"
-                height="22"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="#FFFFFF"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className="w-[22px] h-[22px] shrink-0"
-                aria-hidden="true"
-              >
-                <polygon points="12 2 2 7 12 12 22 7 12 2" />
-                <polyline points="2 17 12 22 22 17" />
-                <polyline points="2 12 12 17 22 12" />
-              </svg>
-              <span className="hidden min-[380px]:inline text-sm font-semibold tracking-tight text-[#EDEDED]">
+              <WikiMeMark size={20} className="text-[#EDEDED]" />
+              <span className="hidden min-[380px]:inline text-sm font-medium text-[#EDEDED]">
                 WikiMe
               </span>
             </div>
           </div>
-        </header>
 
-        {/* Top Actions: Sparkles Upgrade & Incognito Controls */}
-        <TopActions />
+          <div className="hidden md:block" aria-hidden="true" />
+
+          <TopActions />
+        </header>
 
         {/* Dynamic page content */}
         <div className="flex-1 w-full min-h-0 relative overflow-y-auto">{children}</div>
@@ -73,7 +60,7 @@ export function AppShell({ children }: AppShellProps) {
       <QuickCaptureBar />
 
       {/* Toast notifications */}
-      <Toaster position="bottom-right" theme="dark" closeButton richColors />
+      <Toaster position="bottom-right" theme="dark" closeButton />
     </div>
   );
 }
