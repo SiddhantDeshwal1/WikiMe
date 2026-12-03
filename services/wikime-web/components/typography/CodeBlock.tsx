@@ -82,10 +82,12 @@ export function CodeBlock({ language = 'text', code, children, className }: Code
   };
 
   return (
-    <div className={`my-4 overflow-hidden rounded-lg border border-[#262626] ${className ?? ''}`}>
+    <div
+      className={`my-4 overflow-hidden rounded-xl border border-[#EDEDED]/[0.08] ${className ?? ''}`}
+    >
       {/* Header bar */}
-      <div className="flex h-9 items-center justify-between bg-[#161616] px-4 border-b border-[#262626]">
-        <span className="font-mono text-[13px] text-[#A6A6A6] lowercase select-none">
+      <div className="flex h-9 items-center justify-between bg-[#19191B] px-4 border-b border-[#EDEDED]/[0.08]">
+        <span className="font-mono text-[13px] text-[#A1A1A6] lowercase select-none">
           {normalizedLanguage}
         </span>
 
@@ -93,16 +95,16 @@ export function CodeBlock({ language = 'text', code, children, className }: Code
           type="button"
           onClick={handleCopy}
           aria-label={copied ? 'Copied' : 'Copy code to clipboard'}
-          className="flex items-center gap-1.5 text-xs text-[#A6A6A6] hover:text-[#EDEDED] transition-colors focus:outline-none"
+          className="flex items-center gap-1.5 text-xs text-[#A1A1A6] hover:text-[#EDEDED] transition-[color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] rounded px-1.5 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70"
         >
           {copied ? (
             <>
-              <Check className="h-4 w-4 text-[#48A04C]" />
-              <span className="text-[#48A04C] font-mono text-xs">Copied</span>
+              <Check className="w-4 h-4 text-[#4CC38A]" strokeWidth={1.5} />
+              <span className="text-[#4CC38A] font-mono text-xs">Copied</span>
             </>
           ) : (
             <>
-              <Copy className="h-4 w-4" />
+              <Copy className="w-4 h-4" strokeWidth={1.5} />
               <span className="font-mono text-xs">Copy</span>
             </>
           )}
@@ -110,7 +112,7 @@ export function CodeBlock({ language = 'text', code, children, className }: Code
       </div>
 
       {/* Code container */}
-      <div className="bg-[#0D0D0D] p-4 overflow-x-auto font-mono text-[14px] leading-relaxed text-[#EDEDED]">
+      <div className="bg-[#0F0F10] p-4 overflow-x-auto font-mono text-[14px] leading-relaxed text-[#EDEDED]">
         <pre className="m-0 p-0 font-mono text-[14px]">
           <code className="font-mono text-[14px]">{codeContent}</code>
         </pre>

@@ -1,15 +1,7 @@
 'use client';
 
 import React from 'react';
-import {
-  ExternalLink,
-  AlertTriangle,
-  ShieldAlert,
-  Clock,
-  AlertCircle,
-  RotateCcw,
-  Wrench,
-} from 'lucide-react';
+import { ExternalLink, Clock, RotateCcw, Wrench } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { DeadReportDTO } from '@/lib/dtos';
 
@@ -19,45 +11,41 @@ export interface TriageItemRowProps {
 }
 
 /**
- * Renders an error badge based on error code:
- * - HTTP_403_BOT_BLOCK in amber
- * - HTTP_429 in orange
- * - HTTP_404 in red
+ * Renders a compact semantic status tag based on error code:
+ * - 403 Bot block in archival amber (#E09F3E)
+ * - 429 Rate limit in archival amber (#E09F3E)
+ * - 404 Not found in negative red (#E5484D)
  */
 function renderErrorCodeBadge(errorCode: string) {
   const code = errorCode.toUpperCase();
 
   if (code.includes('403') || code.includes('BOT_BLOCK')) {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono font-medium bg-amber-500/10 text-amber-400 border border-amber-500/30">
-        <ShieldAlert className="w-3 h-3 text-amber-400" />
-        <span>HTTP_403_BOT_BLOCK</span>
+      <span className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-mono tabular-nums bg-[#E09F3E]/12 text-[#E09F3E] border border-[#E09F3E]/30">
+        403 Bot block
       </span>
     );
   }
 
   if (code.includes('429')) {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono font-medium bg-orange-500/10 text-orange-400 border border-orange-500/30">
-        <Clock className="w-3 h-3 text-orange-400" />
-        <span>HTTP_429</span>
+      <span className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-mono tabular-nums bg-[#E09F3E]/12 text-[#E09F3E] border border-[#E09F3E]/30">
+        429 Rate limit
       </span>
     );
   }
 
   if (code.includes('404')) {
     return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono font-medium bg-rose-500/10 text-rose-400 border border-rose-500/30">
-        <AlertCircle className="w-3 h-3 text-rose-400" />
-        <span>HTTP_404</span>
+      <span className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-mono tabular-nums bg-[#E5484D]/12 text-[#E5484D] border border-[#E5484D]/30">
+        404 Not found
       </span>
     );
   }
 
   return (
-    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono font-medium bg-red-500/10 text-red-400 border border-red-500/30">
-      <AlertTriangle className="w-3 h-3 text-red-400" />
-      <span>{errorCode}</span>
+    <span className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-mono tabular-nums bg-[#E5484D]/12 text-[#E5484D] border border-[#E5484D]/30">
+      {errorCode}
     </span>
   );
 }
@@ -83,59 +71,58 @@ function formatRelativeTime(isoString: string): string {
  * Specifications:
  * - Renders single dead-letter scrape item:
  *   - Source URL (monospace, truncated, external link)
- *   - Error code badge (HTTP_403_BOT_BLOCK in amber, HTTP_429 in orange, HTTP_404 in red)
+ *   - Semantic error status tag (403 Bot block, 429 Rate limit, 404 Not found)
  *   - Failure timestamp & retry attempts
  *   - "Resolve" button opening ManualPasteModal
  */
 export function TriageItemRow({ item, onResolve }: TriageItemRowProps) {
   let hostname = '';
   try {
-    hostname = new URL(item.source_url).hostname;
+    hostname = new URL(item.source_url).hostname.toLowerCase();
   } catch {
     hostname = 'unknown-host';
   }
 
   return (
-    <tr className="group border-b border-[#1A1A1A] hover:bg-[#111111] transition-colors">
+    <tr className="group hover:bg-[#232325]/60 transition-[background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]">
       {/* Source URL Column */}
-      <td className="py-4 px-4 align-top max-w-[340px] sm:max-w-[420px]">
+      <td className="py-4 px-4 align-top max-w-md">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
-            <span className="text-[11px] font-medium text-[#777777] uppercase tracking-wider">
-              {hostname}
-            </span>
+            <span className="text-xs font-mono text-[#85858B]">{hostname}</span>
             <a
               href={item.source_url}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-[#666666] hover:text-[#63A8F8] transition-colors"
+              className="rounded text-[#85858B] hover:text-[#EDEDED] transition-[color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70"
               title="Open source URL in new tab"
+              aria-label={`Open ${hostname} in new tab`}
             >
-              <ExternalLink className="w-3 h-3" />
+              <ExternalLink className="w-4 h-4" strokeWidth={1.5} />
             </a>
           </div>
           <p className="font-mono text-xs text-[#EDEDED] truncate" title={item.source_url}>
             {item.source_url}
           </p>
-          <p className="text-[11px] text-[#7A7A7A] line-clamp-1">{item.error_message}</p>
+          <p className="text-xs text-[#A1A1A6] line-clamp-1">{item.error_message}</p>
         </div>
       </td>
 
-      {/* Error Code Badge */}
+      {/* Error Status Tag */}
       <td className="py-4 px-4 align-top whitespace-nowrap">
         {renderErrorCodeBadge(item.error_code)}
       </td>
 
       {/* Diagnostic Metadata (Timestamp & Retries) */}
-      <td className="py-4 px-4 align-top whitespace-nowrap text-xs text-[#999999]">
+      <td className="py-4 px-4 align-top whitespace-nowrap text-xs">
         <div className="space-y-1">
-          <div className="flex items-center gap-1.5 text-[#B4B4B4]">
-            <Clock className="w-3 h-3 text-[#666666]" />
-            <span>{formatRelativeTime(item.failed_at)}</span>
+          <div className="flex items-center gap-1.5 text-[#A1A1A6]">
+            <Clock className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />
+            <span className="tabular-nums">{formatRelativeTime(item.failed_at)}</span>
           </div>
-          <div className="flex items-center gap-1.5 text-[11px] text-[#777777]">
-            <RotateCcw className="w-3 h-3 text-[#555555]" />
-            <span>
+          <div className="flex items-center gap-1.5 text-[#85858B]">
+            <RotateCcw className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />
+            <span className="tabular-nums">
               {item.retry_count} {item.retry_count === 1 ? 'attempt' : 'attempts'}
             </span>
           </div>
@@ -148,12 +135,13 @@ export function TriageItemRow({ item, onResolve }: TriageItemRowProps) {
           type="button"
           onClick={() => onResolve(item)}
           className={cn(
-            'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium',
-            'bg-[#181818] hover:bg-[#222222] text-[#EDEDED] border border-[#2D2D2D] hover:border-[#63A8F8]/50',
-            'transition-all duration-150 cursor-pointer active:scale-95 shadow-sm',
+            'inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-medium cursor-pointer',
+            'bg-[#232325] hover:bg-[#2C2C2F] text-[#EDEDED] border border-[#EDEDED]/[0.08]',
+            'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70',
           )}
         >
-          <Wrench className="w-3 h-3 text-[#63A8F8]" />
+          <Wrench className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />
           <span>Resolve</span>
         </button>
       </td>

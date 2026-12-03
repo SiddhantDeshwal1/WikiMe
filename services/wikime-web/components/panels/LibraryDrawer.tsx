@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useEffect, useCallback, useState, useMemo } from 'react';
-import { X, Globe, FileText, Code2, Clock, Tag, ExternalLink, ArrowRight } from 'lucide-react';
+import { X, Globe, FileText, Code2, Clock, ExternalLink, ArrowRight } from 'lucide-react';
 import { useUIStore } from '@/stores/uiStore';
+import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 
 export type KnowledgeCategory = 'All' | 'Web Articles' | 'Manual Notes' | 'Code Snippets';
@@ -110,11 +111,11 @@ export function LibraryDrawer() {
   const getCategoryIcon = (category: KnowledgeItem['category']) => {
     switch (category) {
       case 'Web Articles':
-        return <Globe className="w-3.5 h-3.5 text-[#63A8F8]" />;
+        return <Globe className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />;
       case 'Manual Notes':
-        return <FileText className="w-3.5 h-3.5 text-[#E5A93C]" />;
+        return <FileText className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />;
       case 'Code Snippets':
-        return <Code2 className="w-3.5 h-3.5 text-[#48A04C]" />;
+        return <Code2 className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />;
     }
   };
 
@@ -124,9 +125,10 @@ export function LibraryDrawer() {
     <>
       {/* Backdrop */}
       <div
-        className={`fixed inset-0 bg-black/60 backdrop-blur-[2px] z-40 transition-opacity duration-300 ${
-          isLibraryDrawerOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-        }`}
+        className={cn(
+          'fixed inset-0 bg-[#0F0F10]/75 backdrop-blur-[2px] z-40 transition-opacity duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+          isLibraryDrawerOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none',
+        )}
         onClick={() => setLibraryDrawerOpen(false)}
         aria-hidden="true"
       />
@@ -136,32 +138,32 @@ export function LibraryDrawer() {
         role="dialog"
         aria-modal="true"
         aria-label="Knowledge Library"
-        className={`fixed top-0 left-0 bottom-0 w-[360px] h-screen z-50 bg-[#0D0D0D] border-r border-[#1E1E1E] flex flex-col shadow-2xl transition-transform duration-300 ease-in-out ${
-          isLibraryDrawerOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
+        className={cn(
+          'fixed top-0 left-0 bottom-0 w-[360px] h-screen z-50 bg-[#0F0F10] border-r border-[#EDEDED]/[0.08] flex flex-col',
+          'transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+          isLibraryDrawerOpen ? 'translate-x-0' : '-translate-x-full',
+        )}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#1E1E1E]">
-          <div className="flex items-center gap-2.5">
-            <h2 className="text-[18px] font-medium text-[#EDEDED] tracking-tight">
-              Knowledge Library
-            </h2>
-            <span className="px-2 py-0.5 rounded-full bg-[#1B1B1B] border border-[#2B2B2B] text-[11px] text-[#8E8E8E] font-medium">
-              6 items
+        <div className="h-14 px-5 border-b border-[#EDEDED]/[0.08] flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-3">
+            <h2 className="text-base font-medium text-[#EDEDED]">Knowledge library</h2>
+            <span className="font-mono text-xs text-[#85858B] tabular-nums">
+              {MOCK_KNOWLEDGE_CARDS.length} items
             </span>
           </div>
           <button
             type="button"
             onClick={() => setLibraryDrawerOpen(false)}
-            className="p-1.5 rounded-lg text-[#8E8E8E] hover:text-[#EDEDED] hover:bg-[#1E1E1E] transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-[#85858B] hover:text-[#EDEDED] hover:bg-[#232325] transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70"
             aria-label="Close Knowledge Library"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" strokeWidth={1.5} />
           </button>
         </div>
 
-        {/* Category Filter Pills */}
-        <div className="flex items-center gap-1.5 px-4 py-3 border-b border-[#1A1A1A] overflow-x-auto scrollbar-none">
+        {/* Category Filter Tabs */}
+        <div className="flex items-center gap-1 px-4 py-3 border-b border-[#EDEDED]/[0.08] overflow-x-auto">
           {categories.map((cat) => {
             const isActive = activeCategory === cat;
             return (
@@ -169,11 +171,14 @@ export function LibraryDrawer() {
                 key={cat}
                 type="button"
                 onClick={() => setActiveCategory(cat)}
-                className={`px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap transition-all cursor-pointer ${
+                className={cn(
+                  'px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer',
+                  'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70',
                   isActive
-                    ? 'bg-[#1F1F1F] text-[#EDEDED] border border-[#333333]'
-                    : 'text-[#888888] hover:text-[#D1D1D1] hover:bg-[#141414] border border-transparent'
-                }`}
+                    ? 'bg-[#232325] text-[#EDEDED] border border-[#EDEDED]/[0.14]'
+                    : 'text-[#85858B] hover:text-[#EDEDED] hover:bg-[#19191B] border border-transparent',
+                )}
               >
                 {cat}
               </button>
@@ -182,66 +187,67 @@ export function LibraryDrawer() {
         </div>
 
         {/* Cards Scroll Area */}
-        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3 scrollbar-thin scrollbar-thumb-[#252525]">
+        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
           {filteredCards.map((card) => (
-            <div
+            <button
               key={card.id}
+              type="button"
               onClick={() => handleCardClick(card)}
-              className="p-3.5 rounded-xl bg-[#121212] hover:bg-[#181818] border border-[#202020] hover:border-[#333333] transition-all duration-150 group cursor-pointer shadow-sm"
+              className="w-full text-left rounded-xl bg-[#19191B] hover:bg-[#232325] border border-[#EDEDED]/[0.08] hover:border-[#EDEDED]/[0.14] p-4 transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70"
             >
               {/* Category & Domain */}
-              <div className="flex items-center justify-between text-[11px] text-[#7A7A7A] mb-1.5">
-                <div className="flex items-center gap-1.5">
+              <div className="flex items-center justify-between text-xs text-[#85858B] mb-2">
+                <div className="flex items-center gap-2">
                   {getCategoryIcon(card.category)}
-                  <span className="font-medium text-[#A6A6A6]">{card.category}</span>
+                  <span className="font-medium text-[#A1A1A6]">{card.category}</span>
                 </div>
-                <div className="flex items-center gap-1 text-[#666666] group-hover:text-[#8E8E8E] transition-colors">
-                  <span className="truncate max-w-[120px]">{card.domain}</span>
-                  <ExternalLink className="w-2.5 h-2.5" />
+                <div className="flex items-center gap-1.5 text-[#85858B] group-hover:text-[#A1A1A6] transition-colors duration-150">
+                  <span className="truncate max-w-[120px] font-mono text-xs">{card.domain}</span>
+                  <ExternalLink className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />
                 </div>
               </div>
 
               {/* Title */}
-              <h3 className="text-[13px] font-medium text-[#EDEDED] group-hover:text-white leading-snug line-clamp-2">
+              <h3 className="text-sm font-medium text-[#EDEDED] leading-snug line-clamp-2">
                 {card.title}
               </h3>
 
               {/* Snippet */}
-              <p className="text-[12px] text-[#7E7E7E] line-clamp-2 mt-1.5 leading-relaxed">
+              <p className="text-xs text-[#A1A1A6] line-clamp-2 mt-2 leading-relaxed">
                 {card.snippet}
               </p>
 
               {/* Tags */}
-              <div className="flex flex-wrap items-center gap-1.5 mt-2.5">
+              <div className="flex flex-wrap items-center gap-2 mt-3">
                 {card.tags.map((tag) => (
                   <span
                     key={tag}
-                    className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-medium bg-[#1A1A1A] text-[#9E9E9E] border border-[#272727]"
+                    className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-mono bg-[#232325] text-[#A1A1A6] border border-[#EDEDED]/[0.08]"
                   >
-                    <Tag className="w-2.5 h-2.5 opacity-60" />
                     {tag}
                   </span>
                 ))}
               </div>
 
               {/* Footer */}
-              <div className="flex items-center justify-between mt-3 pt-2 border-t border-[#1C1C1C] text-[11px] text-[#555555]">
-                <div className="flex items-center gap-1">
-                  <Clock className="w-3 h-3" />
+              <div className="flex items-center justify-between mt-3 pt-3 border-t border-[#EDEDED]/[0.08] text-xs text-[#85858B]">
+                <div className="flex items-center gap-2 tabular-nums">
+                  <Clock className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />
                   <span>{card.savedDate}</span>
                 </div>
-                <span className="inline-flex items-center gap-1 text-[11px] text-[#63A8F8] opacity-0 group-hover:opacity-100 transition-opacity">
-                  Preview <ArrowRight className="w-3 h-3" />
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-[#E09F3E] opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]">
+                  <span>Preview</span>
+                  <ArrowRight className="w-4 h-4 text-current" strokeWidth={1.5} />
                 </span>
               </div>
-            </div>
+            </button>
           ))}
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3 border-t border-[#1E1E1E] bg-[#0A0A0A] text-[11px] text-[#666666] flex items-center justify-between">
+        <div className="px-5 py-3 border-t border-[#EDEDED]/[0.08] bg-[#0F0F10] text-xs text-[#85858B] flex items-center justify-between">
           <span>Synced across workspaces</span>
-          <span className="font-mono text-[#444444]">WikiMe E-Brain</span>
+          <span className="font-mono text-[#85858B]">WikiMe</span>
         </div>
       </aside>
     </>

@@ -17,8 +17,8 @@ export function ChatMessage({ message, className = '' }: ChatMessageProps) {
   if (isUser) {
     return (
       <div className={`flex justify-end w-full ${className}`}>
-        {/* User Message: Right-aligned pill */}
-        <div className="max-w-[85%] md:max-w-[70%] bg-[#1B1B1B] border border-[#292929] text-[#EDEDED] rounded-[18px_18px_4px_18px] px-[18px] py-[12px] text-[15px] leading-relaxed shadow-sm break-words whitespace-pre-wrap select-text">
+        {/* User Message */}
+        <div className="max-w-[85%] md:max-w-[70%] bg-[#232325] border border-[#EDEDED]/[0.08] text-[#EDEDED] rounded-xl px-4 py-3 text-[15px] leading-[1.5] break-words whitespace-pre-wrap select-text">
           {message.content}
         </div>
       </div>
@@ -27,7 +27,7 @@ export function ChatMessage({ message, className = '' }: ChatMessageProps) {
 
   // Assistant Message: Left-aligned with WikiMe icon on left
   return (
-    <div className={`flex items-start gap-3 w-full max-w-[880px] bg-transparent ${className}`}>
+    <div className={`max-w-[760px] w-full flex items-start gap-3 bg-transparent ${className}`}>
       {/* WikiMe Avatar (24px) on left */}
       <div className="pt-1">
         <WikiMeAvatar size={24} />

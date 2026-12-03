@@ -30,7 +30,7 @@ export function RichContent({ content, className = '' }: RichContentProps) {
             if (isInline) {
               return (
                 <code
-                  className="rounded bg-[#1B1B1B] px-1.5 py-0.5 font-mono text-[13px] text-[#EDEDED] border border-[#292929]"
+                  className="rounded-md bg-[#232325] px-1.5 py-0.5 font-mono text-[13px] text-[#EDEDED] border border-[#EDEDED]/[0.08]"
                   {...props}
                 >
                   {children}
@@ -42,14 +42,14 @@ export function RichContent({ content, className = '' }: RichContentProps) {
           },
           h1({ children }) {
             return (
-              <h1 className="text-2xl font-bold tracking-tight text-[#EDEDED] mt-6 mb-3 first:mt-0">
+              <h1 className="text-2xl font-medium tracking-tight text-[#EDEDED] mt-6 mb-3 first:mt-0">
                 {children}
               </h1>
             );
           },
           h2({ children }) {
             return (
-              <h2 className="text-xl font-semibold tracking-tight text-[#EDEDED] mt-5 mb-2.5 first:mt-0">
+              <h2 className="text-xl font-medium tracking-tight text-[#EDEDED] mt-5 mb-2.5 first:mt-0">
                 {children}
               </h2>
             );
@@ -92,31 +92,33 @@ export function RichContent({ content, className = '' }: RichContentProps) {
           },
           blockquote({ children }) {
             return (
-              <blockquote className="border-l-2 border-[#63A8F8] pl-4 py-1 my-3 text-[#B4B4B4] italic bg-[#161616]/40 rounded-r">
+              <blockquote className="border-l-2 border-[#E09F3E] pl-4 py-1 my-3 text-[#A1A1A6] bg-[#19191B]/60 rounded-r-lg">
                 {children}
               </blockquote>
             );
           },
           table({ children }) {
             return (
-              <div className="my-4 overflow-x-auto rounded-lg border border-[#292929]">
+              <div className="my-4 overflow-x-auto rounded-xl border border-[#EDEDED]/[0.08]">
                 <table className="w-full text-left text-sm border-collapse">{children}</table>
               </div>
             );
           },
           thead({ children }) {
-            return <thead className="bg-[#161616] text-[#EDEDED]">{children}</thead>;
+            return <thead className="bg-[#19191B] text-[#EDEDED]">{children}</thead>;
           },
           th({ children }) {
             return (
-              <th className="border-b border-[#292929] px-4 py-2 font-medium text-xs uppercase tracking-wider text-[#A6A6A6]">
+              <th className="border-b border-[#EDEDED]/[0.08] px-4 py-2 font-medium text-xs text-[#A1A1A6]">
                 {children}
               </th>
             );
           },
           td({ children }) {
             return (
-              <td className="border-b border-[#202020] px-4 py-2 text-[#EDEDED]/85">{children}</td>
+              <td className="border-b border-[#EDEDED]/[0.08] px-4 py-2 text-[#EDEDED]/85">
+                {children}
+              </td>
             );
           },
           a({ href, children }) {
@@ -125,14 +127,14 @@ export function RichContent({ content, className = '' }: RichContentProps) {
                 href={href}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-[#63A8F8] hover:underline underline-offset-4 transition-colors font-medium"
+                className="text-[#E09F3E] hover:underline underline-offset-4 transition-[color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] font-medium rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70"
               >
                 {children}
               </a>
             );
           },
           hr() {
-            return <hr className="border-[#262626] my-6" />;
+            return <hr className="border-[#EDEDED]/[0.08] my-6" />;
           },
         }}
       >

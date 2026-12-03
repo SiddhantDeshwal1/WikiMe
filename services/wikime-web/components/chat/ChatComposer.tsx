@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
-import { Plus, Brain, Mic, AudioLines } from 'lucide-react';
+import { Plus, Brain, Mic, AudioLines, ArrowUp } from 'lucide-react';
 import { useUIStore } from '@/stores/uiStore';
 import { toast } from 'sonner';
 
@@ -60,8 +60,8 @@ export function ChatComposer({ onSubmit, className = '', autoFocus = false }: Ch
       toast.info('Microphone stopped');
     } else {
       setIsMicListening(true);
-      toast.info('Microphone listening...', {
-        description: 'Speak your question or prompt clearly',
+      toast.info('Microphone listening', {
+        description: 'Speak your question or prompt',
       });
     }
   };
@@ -70,25 +70,19 @@ export function ChatComposer({ onSubmit, className = '', autoFocus = false }: Ch
     const nextState = !isVoiceActive;
     setIsVoiceActive(nextState);
     if (nextState) {
-      toast.success('Live voice mode activated', {
-        description: 'Audio duplex communication enabled',
+      toast.success('Live voice mode enabled', {
+        description: 'Audio input and playback active',
       });
     } else {
       toast.info('Live voice mode disconnected');
     }
   };
 
+  const hasQuery = query.trim().length > 0;
+
   return (
     <div
-      className={`relative mx-auto flex items-center justify-between transition-colors duration-150 focus-within:!border-[#3E3E3E] ${className}`}
-      style={{
-        width: 'min(1140px, calc(100% - 48px))',
-        height: '78px',
-        backgroundColor: '#1B1B1B',
-        border: '1px solid #292929',
-        borderRadius: '999px',
-        padding: '0 24px',
-      }}
+      className={`w-full max-w-[760px] mx-auto bg-[#19191B] border border-[#EDEDED]/[0.08] focus-within:border-[#EDEDED]/[0.20] rounded-2xl p-3 transition-[border-color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] ${className}`}
     >
       {/* Hidden file input for attachment dialog */}
       <input
@@ -99,19 +93,8 @@ export function ChatComposer({ onSubmit, className = '', autoFocus = false }: Ch
         aria-hidden="true"
       />
 
-      {/* Left Section: Plus Icon & Text Input */}
-      <div className="flex flex-1 items-center gap-3 overflow-hidden pr-3">
-        {/* Plus Action */}
-        <button
-          type="button"
-          onClick={handlePlusClick}
-          aria-label="Attach file or tool"
-          className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center text-[#EDEDED] transition-colors duration-150 hover:text-white"
-        >
-          <Plus size={24} />
-        </button>
-
-        {/* Text Input */}
+      {/* Top Input Row */}
+      <div className="flex items-center">
         <input
           ref={inputRef}
           type="text"
@@ -119,70 +102,82 @@ export function ChatComposer({ onSubmit, className = '', autoFocus = false }: Ch
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={handleKeyDown}
           autoFocus={autoFocus}
-          placeholder="Ask WikiMe"
-          className="flex-1 min-w-0 bg-transparent border-0 outline-none text-[20px] text-[#EDEDED] placeholder-[#B4B4B4] font-sans selection:bg-[#63A8F8]/30 focus:ring-0 focus:outline-none"
+          placeholder="Ask your saved memories"
+          className="w-full min-w-0 bg-transparent border-0 px-2 py-1 text-[15px] leading-6 text-[#EDEDED] placeholder:text-[#85858B] font-sans selection:bg-[#E09F3E]/25 focus:outline-none focus:ring-0"
         />
       </div>
 
-      {/* Right Section: Think Control, Mic, Voice Button */}
-      <div className="flex shrink-0 items-center gap-[22px]">
-        {/* Think Toggle */}
-        <button
-          type="button"
-          onClick={toggleThinkMode}
-          aria-label="Toggle think mode"
-          className={`group flex cursor-pointer items-center gap-2 select-none transition-all duration-150 ${
-            isThinkModeActive
-              ? 'text-[#63A8F8] drop-shadow-[0_0_8px_rgba(99,168,248,0.4)]'
-              : 'text-[#B4B4B4] hover:text-[#EDEDED]'
-          }`}
-        >
-          <Brain
-            size={22}
-            className={`transition-colors duration-150 ${
-              isThinkModeActive ? 'text-[#63A8F8]' : 'text-[#B4B4B4] group-hover:text-[#EDEDED]'
-            }`}
-          />
-          <span
-            className="text-[19px] font-normal leading-none"
-            style={{
-              color: isThinkModeActive ? '#63A8F8' : undefined,
-            }}
+      {/* Bottom Action Bar */}
+      <div className="mt-2 pt-2 border-t border-[#EDEDED]/[0.08] flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1">
+          {/* Attach Action */}
+          <button
+            type="button"
+            onClick={handlePlusClick}
+            aria-label="Attach file or tool"
+            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs text-[#A1A1A6] hover:text-[#EDEDED] hover:bg-[#232325] cursor-pointer transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70"
           >
-            Think
-          </span>
-        </button>
+            <Plus className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+            <span>Attach</span>
+          </button>
 
-        {/* Microphone Button */}
+          {/* Think Toggle */}
+          <button
+            type="button"
+            onClick={toggleThinkMode}
+            aria-label="Toggle think mode"
+            aria-pressed={isThinkModeActive}
+            className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs cursor-pointer select-none transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70 ${
+              isThinkModeActive
+                ? 'bg-[#E09F3E]/12 text-[#E09F3E] border border-[#E09F3E]/30'
+                : 'text-[#A1A1A6] border border-transparent hover:text-[#EDEDED] hover:bg-[#232325]'
+            }`}
+          >
+            <Brain className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+            <span>Think</span>
+          </button>
+
+          {/* Microphone Toggle */}
+          <button
+            type="button"
+            onClick={handleMicClick}
+            aria-label="Microphone voice input"
+            aria-pressed={isMicListening}
+            className={`inline-flex items-center justify-center h-8 w-8 rounded-lg cursor-pointer transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70 ${
+              isMicListening
+                ? 'text-[#E09F3E] bg-[#E09F3E]/12'
+                : 'text-[#85858B] hover:text-[#EDEDED] hover:bg-[#232325]'
+            }`}
+          >
+            <Mic className="w-4 h-4" strokeWidth={1.5} />
+          </button>
+
+          {/* Live Voice Toggle */}
+          <button
+            type="button"
+            onClick={handleVoiceToggle}
+            aria-label="Toggle live voice interaction"
+            aria-pressed={isVoiceActive}
+            className={`inline-flex items-center justify-center h-8 w-8 rounded-lg cursor-pointer transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70 ${
+              isVoiceActive
+                ? 'bg-[#E09F3E]/12 text-[#E09F3E]'
+                : 'text-[#85858B] hover:text-[#EDEDED] hover:bg-[#232325]'
+            }`}
+          >
+            <AudioLines className="w-4 h-4" strokeWidth={1.5} />
+          </button>
+        </div>
+
+        {/* Send Submit Button */}
         <button
           type="button"
-          onClick={handleMicClick}
-          aria-label="Microphone voice input"
-          className={`flex h-6 w-6 cursor-pointer items-center justify-center transition-colors duration-150 ${
-            isMicListening ? 'text-[#63A8F8] animate-pulse' : 'text-[#D0D0D0] hover:text-white'
-          }`}
+          onClick={handleFormSubmit}
+          disabled={!hasQuery}
+          aria-label="Send message"
+          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#EDEDED] text-[#141415] hover:bg-[#D6D6D8] disabled:opacity-40 disabled:cursor-not-allowed font-medium text-xs cursor-pointer transition-[color,background-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70"
         >
-          <Mic size={24} />
-        </button>
-
-        {/* Voice Action Button */}
-        <button
-          type="button"
-          onClick={handleVoiceToggle}
-          aria-label="Toggle live voice interaction"
-          className={`relative flex items-center justify-center rounded-full cursor-pointer transition-all duration-120 hover:brightness-110 active:scale-95 ${
-            isVoiceActive ? 'ring-2 ring-[#48A04C] ring-offset-2 ring-offset-black' : ''
-          }`}
-          style={{
-            width: '54px',
-            height: '54px',
-            minWidth: '54px',
-            minHeight: '54px',
-            backgroundColor: '#48A04C',
-            border: 'none',
-          }}
-        >
-          <AudioLines size={22} color="#FFFFFF" className={isVoiceActive ? 'animate-pulse' : ''} />
+          <ArrowUp className="w-4 h-4" strokeWidth={1.5} />
+          <span>Send</span>
         </button>
       </div>
     </div>

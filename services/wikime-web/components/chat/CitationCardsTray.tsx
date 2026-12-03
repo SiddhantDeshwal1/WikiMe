@@ -24,11 +24,12 @@ export function CitationCardsTray({ citations, className = '' }: CitationCardsTr
   };
 
   return (
-    <div className={`mt-4 pt-3 border-t border-[#1F1F1F] space-y-2 select-none ${className}`}>
+    <div className={`mt-4 pt-3 border-t border-[#EDEDED]/[0.08] space-y-2 select-none ${className}`}>
       {/* Sources tray header */}
-      <div className="flex items-center gap-1.5 text-xs text-[#A6A6A6] font-mono mb-2">
-        <BookOpen className="w-3.5 h-3.5 text-[#A6A6A6]" />
-        <span>Sources & Provenance ({citations.length})</span>
+      <div className="flex items-center gap-2 mb-2">
+        <BookOpen className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />
+        <span className="text-xs font-medium text-[#A1A1A6]">Sources</span>
+        <span className="text-xs font-mono text-[#85858B] tabular-nums">{citations.length}</span>
       </div>
 
       {/* Citation cards */}
@@ -38,75 +39,76 @@ export function CitationCardsTray({ citations, className = '' }: CitationCardsTr
           const rawScore = citation.similarity;
           const percentage = Math.round(rawScore > 1 ? rawScore : rawScore * 100);
           const isHighMatch = percentage >= 90;
+          const hasAccentRule = isHighMatch || isExpanded;
 
           return (
             <div
               key={citation.item_id}
-              className="rounded-lg border border-[#242424] bg-[#141414] transition-all duration-150 overflow-hidden"
+              className={`rounded-xl border border-[#EDEDED]/[0.08] bg-[#19191B] overflow-hidden ${
+                hasAccentRule ? 'border-l-2 border-l-[#E09F3E]' : ''
+              }`}
             >
-              {/* Card Header Pill (Clickable) */}
+              {/* Card Header Row (Clickable) */}
               <button
                 type="button"
                 onClick={() => toggleExpand(citation.item_id)}
                 aria-expanded={isExpanded}
-                className="w-full flex items-center justify-between gap-3 px-3 py-2 text-left hover:bg-[#1B1B1B] transition-colors focus:outline-none"
+                className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[#232325] transition-[background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70"
               >
                 <div className="flex items-center gap-2 min-w-0 flex-1">
-                  <span className="text-xs font-medium text-[#EDEDED] truncate">
+                  <span className="text-[13px] font-medium text-[#EDEDED] truncate">
                     {citation.title}
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  {/* Similarity Badge */}
+                <div className="flex items-center gap-3 shrink-0">
+                  {/* Similarity rank */}
                   <span
-                    className={`px-2 py-0.5 text-[11px] font-mono font-medium rounded-full border ${
-                      isHighMatch
-                        ? 'bg-[#48A04C]/15 text-[#48A04C] border-[#48A04C]/30'
-                        : 'bg-[#63A8F8]/15 text-[#63A8F8] border-[#63A8F8]/30'
+                    className={`text-xs font-mono tabular-nums ${
+                      isHighMatch ? 'text-[#4CC38A]' : 'text-[#E09F3E]'
                     }`}
                   >
                     {percentage}% match
                   </span>
 
                   {isExpanded ? (
-                    <ChevronUp className="w-3.5 h-3.5 text-[#A6A6A6]" />
+                    <ChevronUp className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />
                   ) : (
-                    <ChevronDown className="w-3.5 h-3.5 text-[#A6A6A6]" />
+                    <ChevronDown className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />
                   )}
                 </div>
               </button>
 
-              {/* Collapsible details */}
+              {/* Expanded excerpt drawer */}
               {isExpanded && (
-                <div className="px-3 pb-3 pt-1 border-t border-[#1F1F1F] bg-[#0E0E0E] text-left">
+                <div className="px-4 pb-3 pt-2 border-t border-[#EDEDED]/[0.08] bg-[#141415] text-left">
                   {citation.snippet && (
-                    <div className="p-2.5 rounded-md bg-[#080808] border border-[#1F1F1F] text-xs text-[#B4B4B4] leading-relaxed font-mono">
-                      &ldquo;{citation.snippet}&rdquo;
-                    </div>
+                    <p className="text-[13px] leading-[1.55] text-[#A1A1A6] select-text">
+                      {citation.snippet}
+                    </p>
                   )}
 
                   {citation.url ? (
-                    <div className="mt-2.5 flex items-center justify-between">
+                    <div className="mt-2.5 flex items-center justify-between gap-3">
                       <a
                         href={citation.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 text-xs text-[#63A8F8] hover:underline focus:outline-none"
+                        className="inline-flex items-center gap-1.5 text-xs text-[#E09F3E] hover:underline underline-offset-4 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70"
                       >
                         <span className="truncate max-w-[280px] sm:max-w-[400px]">
                           {citation.url}
                         </span>
-                        <ExternalLink className="w-3 h-3 shrink-0" />
+                        <ExternalLink className="w-4 h-4 shrink-0" strokeWidth={1.5} />
                       </a>
 
-                      <span className="text-[10px] text-[#7F8C8D] font-mono">
+                      <span className="tabular-nums font-mono text-[11px] text-[#85858B] shrink-0">
                         ID: {citation.item_id}
                       </span>
                     </div>
                   ) : (
-                    <div className="mt-2 text-[10px] text-[#7F8C8D] font-mono">
-                      ID: {citation.item_id} (Internal Note)
+                    <div className="mt-2 tabular-nums font-mono text-[11px] text-[#85858B]">
+                      ID: {citation.item_id} · Internal note
                     </div>
                   )}
                 </div>

@@ -41,7 +41,7 @@ export function ChatMessageList({
 
   return (
     <div
-      className={`w-full max-w-[880px] mx-auto px-4 pt-6 pb-[120px] space-y-6 overflow-y-auto ${className}`}
+      className={`w-full max-w-[760px] mx-auto px-4 sm:px-6 pt-6 pb-8 space-y-6 ${className}`}
       role="log"
       aria-live="polite"
     >

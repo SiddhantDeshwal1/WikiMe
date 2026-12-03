@@ -4,6 +4,7 @@ import React, { useEffect, useCallback } from 'react';
 import { X, SquarePen, MessageSquare, Clock } from 'lucide-react';
 import { useUIStore } from '@/stores/uiStore';
 import { useChatStore } from '@/stores/chatStore';
+import { cn } from '@/lib/utils';
 
 export interface HistoryItem {
   id: string;
@@ -93,9 +94,10 @@ export function HistoryDrawer() {
     <>
       {/* Backdrop */}
       <div
-        className={`fixed inset-0 bg-black/60 backdrop-blur-[2px] z-40 transition-opacity duration-300 ${
-          isHistoryDrawerOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
-        }`}
+        className={cn(
+          'fixed inset-0 bg-[#0F0F10]/75 backdrop-blur-[2px] z-40 transition-opacity duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+          isHistoryDrawerOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none',
+        )}
         onClick={() => setHistoryDrawerOpen(false)}
         aria-hidden="true"
       />
@@ -105,62 +107,60 @@ export function HistoryDrawer() {
         role="dialog"
         aria-modal="true"
         aria-label="Conversations History"
-        className={`fixed top-0 left-0 bottom-0 w-[320px] h-screen z-50 bg-[#0D0D0D] border-r border-[#1E1E1E] flex flex-col shadow-2xl transition-transform duration-300 ease-in-out ${
-          isHistoryDrawerOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
+        className={cn(
+          'fixed top-0 left-0 bottom-0 w-[320px] h-screen z-50 bg-[#0F0F10] border-r border-[#EDEDED]/[0.08] flex flex-col',
+          'transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+          isHistoryDrawerOpen ? 'translate-x-0' : '-translate-x-full',
+        )}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-[#1E1E1E]">
-          <h2 className="text-[18px] font-medium text-[#EDEDED] tracking-tight">
-            Conversations History
-          </h2>
+        <div className="h-14 px-5 border-b border-[#EDEDED]/[0.08] flex items-center justify-between shrink-0">
+          <h2 className="text-base font-medium text-[#EDEDED]">Conversations</h2>
           <button
             type="button"
             onClick={() => setHistoryDrawerOpen(false)}
-            className="p-1.5 rounded-lg text-[#8E8E8E] hover:text-[#EDEDED] hover:bg-[#1E1E1E] transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-[#85858B] hover:text-[#EDEDED] hover:bg-[#232325] transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70"
             aria-label="Close History Drawer"
           >
-            <X className="w-5 h-5" />
+            <X className="w-4 h-4" strokeWidth={1.5} />
           </button>
         </div>
 
         {/* Action Button: New Chat */}
-        <div className="p-4 border-b border-[#1A1A1A]">
+        <div className="p-4 border-b border-[#EDEDED]/[0.08]">
           <button
             type="button"
             onClick={handleNewChat}
-            className="w-full flex items-center justify-center gap-2.5 px-4 py-2.5 rounded-xl bg-[#1B1B1B] hover:bg-[#252525] border border-[#292929] hover:border-[#383838] text-[#EDEDED] text-sm font-medium transition-all shadow-sm cursor-pointer"
+            className="w-full flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-[#EDEDED] hover:bg-[#D6D6D8] text-[#141415] text-sm font-medium transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70"
           >
-            <SquarePen className="w-4 h-4 text-[#EDEDED]" />
-            <span>New Chat</span>
+            <SquarePen className="w-4 h-4" strokeWidth={1.5} />
+            <span>New chat</span>
           </button>
         </div>
 
         {/* List of Mock Conversations */}
-        <div className="flex-1 overflow-y-auto px-3 py-3 space-y-1.5 scrollbar-thin scrollbar-thumb-[#252525]">
-          <div className="px-2 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#666666]">
-            Recent Chats
-          </div>
+        <div className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
+          <div className="px-3 pb-2 font-medium text-xs text-[#85858B]">Recent chats</div>
           {MOCK_HISTORY_CONVERSATIONS.map((item) => (
             <button
               key={item.id}
               type="button"
               onClick={() => handleSelectSession(item)}
-              className="w-full text-left p-3 rounded-xl transition-all duration-150 group border border-transparent hover:border-[#262626] hover:bg-[#1A1A1A] cursor-pointer"
+              className="w-full text-left rounded-xl p-3 hover:bg-[#19191B] border border-transparent hover:border-[#EDEDED]/[0.08] transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70"
             >
-              <div className="flex items-start gap-2.5">
-                <div className="p-1.5 rounded-lg bg-[#141414] group-hover:bg-[#222222] text-[#8E8E8E] group-hover:text-[#EDEDED] transition-colors shrink-0 mt-0.5">
-                  <MessageSquare className="w-3.5 h-3.5" />
+              <div className="flex items-start gap-3">
+                <div className="p-1.5 rounded-lg bg-[#19191B] group-hover:bg-[#232325] text-[#85858B] group-hover:text-[#EDEDED] transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] shrink-0">
+                  <MessageSquare className="w-4 h-4" strokeWidth={1.5} />
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="text-[13px] font-medium text-[#EDEDED] truncate leading-tight group-hover:text-white">
+                  <p className="text-sm font-medium text-[#EDEDED] truncate leading-snug">
                     {item.title}
                   </p>
-                  <p className="text-[12px] text-[#7A7A7A] truncate mt-1 leading-snug">
+                  <p className="text-xs text-[#A1A1A6] truncate mt-1 leading-snug">
                     {item.preview}
                   </p>
-                  <div className="flex items-center gap-1.5 mt-2 text-[11px] text-[#555555]">
-                    <Clock className="w-3 h-3" />
+                  <div className="flex items-center gap-1.5 mt-2 text-xs text-[#85858B] tabular-nums">
+                    <Clock className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />
                     <span>{item.timestamp}</span>
                   </div>
                 </div>
@@ -169,10 +169,12 @@ export function HistoryDrawer() {
           ))}
         </div>
 
-        {/* Bottom subtle bar */}
-        <div className="px-5 py-3 border-t border-[#1E1E1E] bg-[#0A0A0A] text-[11px] text-[#666666] flex items-center justify-between">
-          <span>5 conversations saved</span>
-          <span className="font-mono text-[#444444]">WikiMe v0.1</span>
+        {/* Footer */}
+        <div className="px-5 py-3 border-t border-[#EDEDED]/[0.08] bg-[#0F0F10] text-xs text-[#85858B] flex items-center justify-between">
+          <span className="font-mono tabular-nums">
+            {MOCK_HISTORY_CONVERSATIONS.length} conversations
+          </span>
+          <span className="font-mono tabular-nums text-[#85858B]">WikiMe</span>
         </div>
       </aside>
     </>
