@@ -137,3 +137,49 @@ export interface LoginRequestDTO {
   email: string;
   password: string;
 }
+
+export type OAuthProviderType = 'google' | 'github';
+
+export interface SignupStartRequestDTO {
+  display_name: string;
+  email: string;
+  password: string;
+}
+
+export interface SignupChallengeResponseDTO {
+  status: 'verification_required';
+  email: string;
+  expires_in: number;
+  resend_cooldown_seconds: number;
+}
+
+export interface SignupResendRequestDTO {
+  email: string;
+}
+
+export interface SignupVerifyRequestDTO {
+  email: string;
+  code: string;
+}
+
+export interface OAuthExchangeRequestDTO {
+  code: string;
+}
+
+export interface OAuthLinkStartResponseDTO {
+  authorization_url: string;
+}
+
+export interface ConnectedIdentityDTO {
+  provider: OAuthProviderType;
+  provider_email: string | null;
+  connected_at: string;
+  can_unlink: boolean;
+}
+
+export interface AuthIdentitiesResponseDTO {
+  email: string;
+  has_password: boolean;
+  enabled_providers: OAuthProviderType[];
+  identities: ConnectedIdentityDTO[];
+}

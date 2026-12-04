@@ -4,15 +4,28 @@ const IS_LIVE = process.env.E2E_LIVE === '1';
 const TEST_EMAIL = process.env.E2E_TEST_EMAIL || 'owner@wikime.dev';
 const TEST_PASSWORD = process.env.E2E_TEST_PASSWORD || 'CorrectHorseBatteryStaple!';
 
-function buildSessionPayload() {
+interface MockUser {
+  id: string;
+  email: string;
+  display_name: string;
+}
+
+interface MockIdentity {
+  provider: 'google' | 'github';
+  provider_email: string | null;
+  connected_at: string;
+  can_unlink: boolean;
+}
+
+function buildSessionPayload(userOverrides?: Partial<MockUser>) {
   return {
     access_token: 'e2e.mock.access.jwt',
     token_type: 'bearer',
     expires_in: 900,
     user: {
-      id: 'usr_e2e_1',
-      email: TEST_EMAIL,
-      display_name: 'WikiMe Owner',
+      id: userOverrides?.id || 'usr_e2e_1',
+      email: userOverrides?.email || TEST_EMAIL,
+      display_name: userOverrides?.display_name || 'WikiMe Owner',
     },
     workspace: {
       id: 'ws_e2e_1',
@@ -25,6 +38,34 @@ function buildSessionPayload() {
 
 async function setupMockAuthRoutes(page: Page) {
   let hasSession = false;
+  let currentUser: MockUser = {
+    id: 'usr_e2e_1',
+    email: TEST_EMAIL,
+    display_name: 'WikiMe Owner',
+  };
+  let hasPassword = false;
+  let connectedIdentities: MockIdentity[] = [
+    {
+      provider: 'google',
+      provider_email: 'owner.google@gmail.com',
+      connected_at: '2026-12-01T10:00:00Z',
+      can_unlink: true,
+    },
+    {
+      provider: 'github',
+      provider_email: 'owner-gh@users.noreply.github.com',
+      connected_at: '2026-12-01T10:05:00Z',
+      can_unlink: true,
+    },
+  ];
+
+  const recomputeCanUnlink = (items: MockIdentity[]): MockIdentity[] => {
+    const activeCount = items.length + (hasPassword ? 1 : 0);
+    return items.map((item) => ({
+      ...item,
+      can_unlink: activeCount > 1,
+    }));
+  };
 
   await page.route('**/api/v1/auth/**', async (route) => {
     const request = route.request();
@@ -48,10 +89,15 @@ async function setupMockAuthRoutes(page: Page) {
 
       if (email === TEST_EMAIL.toLowerCase() && password === TEST_PASSWORD) {
         hasSession = true;
+        currentUser = {
+          id: 'usr_e2e_1',
+          email: TEST_EMAIL,
+          display_name: 'WikiMe Owner',
+        };
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
-          body: JSON.stringify(buildSessionPayload()),
+          body: JSON.stringify(buildSessionPayload(currentUser)),
         });
         return;
       }
@@ -64,12 +110,176 @@ async function setupMockAuthRoutes(page: Page) {
       return;
     }
 
+    if (pathname.endsWith('/signup/start') && request.method() === 'POST') {
+      const body = request.postDataJSON() as {
+        display_name?: string;
+        email?: string;
+        password?: string;
+      } | null;
+      const email = body?.email?.trim() || 'newuser@wikime.dev';
+      const displayName = body?.display_name?.trim() || 'New User';
+
+      currentUser = {
+        id: 'usr_e2e_signup',
+        email,
+        display_name: displayName,
+      };
+      hasPassword = true;
+
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          status: 'verification_required',
+          email,
+          expires_in: 600,
+          resend_cooldown_seconds: 1,
+        }),
+      });
+      return;
+    }
+
+    if (pathname.endsWith('/signup/resend') && request.method() === 'POST') {
+      const body = request.postDataJSON() as { email?: string } | null;
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          status: 'verification_required',
+          email: body?.email || currentUser.email,
+          expires_in: 600,
+          resend_cooldown_seconds: 60,
+        }),
+      });
+      return;
+    }
+
+    if (pathname.endsWith('/signup/verify') && request.method() === 'POST') {
+      const body = request.postDataJSON() as { email?: string; code?: string } | null;
+      if (body?.code === '123456') {
+        hasSession = true;
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(buildSessionPayload(currentUser)),
+        });
+      } else {
+        await route.fulfill({
+          status: 400,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            detail: {
+              code: 'OTP_INVALID',
+              message: 'Invalid verification code.',
+              attempts_remaining: 4,
+            },
+          }),
+        });
+      }
+      return;
+    }
+
+    if (pathname.endsWith('/oauth/exchange') && request.method() === 'POST') {
+      const body = request.postDataJSON() as { code?: string } | null;
+      if (body?.code === 'valid-oauth-code' || body?.code === 'valid-link-code') {
+        hasSession = true;
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify(buildSessionPayload(currentUser)),
+        });
+      } else {
+        await route.fulfill({
+          status: 400,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            detail: {
+              code: 'INVALID_EXCHANGE_CODE',
+              message: 'This sign-in session expired or is no longer valid.',
+            },
+          }),
+        });
+      }
+      return;
+    }
+
+    if (pathname.endsWith('/identities') && request.method() === 'GET') {
+      if (!hasSession) {
+        await route.fulfill({
+          status: 401,
+          contentType: 'application/json',
+          body: JSON.stringify({ detail: 'Unauthorized' }),
+        });
+        return;
+      }
+
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          email: currentUser.email,
+          has_password: hasPassword,
+          enabled_providers: ['google', 'github'],
+          identities: recomputeCanUnlink(connectedIdentities),
+        }),
+      });
+      return;
+    }
+
+    const linkMatch = pathname.match(/\/oauth\/(google|github)\/link\/start$/);
+    if (linkMatch && request.method() === 'POST') {
+      if (!hasSession) {
+        await route.fulfill({
+          status: 401,
+          contentType: 'application/json',
+          body: JSON.stringify({ detail: 'Unauthorized' }),
+        });
+        return;
+      }
+      const provider = linkMatch[1] as 'google' | 'github';
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          authorization_url: `/auth/callback?code=valid-link-code&provider=${provider}&intent=link`,
+        }),
+      });
+      return;
+    }
+
+    const unlinkMatch = pathname.match(/\/identities\/(google|github)$/);
+    if (unlinkMatch && request.method() === 'DELETE') {
+      if (!hasSession) {
+        await route.fulfill({
+          status: 401,
+          contentType: 'application/json',
+          body: JSON.stringify({ detail: 'Unauthorized' }),
+        });
+        return;
+      }
+      const provider = unlinkMatch[1] as 'google' | 'github';
+      connectedIdentities = recomputeCanUnlink(
+        connectedIdentities.filter((item) => item.provider !== provider),
+      );
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          email: currentUser.email,
+          has_password: hasPassword,
+          enabled_providers: ['google', 'github'],
+          identities: connectedIdentities,
+        }),
+      });
+      return;
+    }
+
     if (pathname.endsWith('/refresh') && request.method() === 'POST') {
       if (hasSession) {
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
-          body: JSON.stringify(buildSessionPayload()),
+          body: JSON.stringify(buildSessionPayload(currentUser)),
         });
       } else {
         await route.fulfill({
@@ -93,7 +303,7 @@ async function setupMockAuthRoutes(page: Page) {
 
     if (pathname.endsWith('/me') && request.method() === 'GET') {
       if (hasSession) {
-        const session = buildSessionPayload();
+        const session = buildSessionPayload(currentUser);
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
@@ -126,7 +336,7 @@ test.describe('Authentication E2E Flows', () => {
     }
   });
 
-  test('renders responsive login layout without horizontal overflow on mobile and desktop', async ({
+  test('renders responsive login layout with social auth and signup link without horizontal overflow on mobile and desktop', async ({
     page,
   }) => {
     for (const viewport of [
@@ -137,17 +347,57 @@ test.describe('Authentication E2E Flows', () => {
       await page.goto('/login');
 
       await expect(page.getByRole('heading', { name: /sign in to wikime/i })).toBeVisible();
+      await expect(page.getByRole('button', { name: /continue with google/i })).toBeVisible();
+      await expect(page.getByRole('button', { name: /continue with github/i })).toBeVisible();
       await expect(page.getByLabel(/email/i)).toBeVisible();
       await expect(page.getByLabel(/^password$/i)).toBeVisible();
       await expect(page.getByRole('button', { name: /sign in/i })).toBeVisible();
       await expect(page.getByText(/continue as guest/i)).toHaveCount(0);
-      await expect(page.getByRole('link', { name: /sign up/i })).toHaveCount(0);
+
+      const createAccountLink = page.getByRole('link', { name: /create an account/i });
+      await expect(createAccountLink).toBeVisible();
+      await expect(createAccountLink).toHaveAttribute('href', '/signup');
 
       const hasOverflow = await page.evaluate(
         () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
       );
       expect(hasOverflow).toBe(false);
     }
+  });
+
+  test('renders responsive signup layout on mobile and desktop and navigates between /login and /signup', async ({
+    page,
+  }) => {
+    for (const viewport of [
+      { width: 390, height: 844 },
+      { width: 1280, height: 800 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await page.goto('/signup');
+
+      await expect(
+        page.getByRole('heading', { name: /create your wikime account/i }),
+      ).toBeVisible();
+      await expect(page.getByRole('button', { name: /continue with google/i })).toBeVisible();
+      await expect(page.getByRole('button', { name: /continue with github/i })).toBeVisible();
+      await expect(page.getByLabel(/display name/i)).toBeVisible();
+      await expect(page.getByLabel(/^email$/i)).toBeVisible();
+      await expect(page.getByLabel(/^password$/i)).toBeVisible();
+      await expect(page.getByRole('button', { name: /create account/i })).toBeVisible();
+
+      const hasOverflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      );
+      expect(hasOverflow).toBe(false);
+    }
+
+    await page.getByRole('link', { name: /^sign in$/i }).click();
+    await page.waitForURL('**/login');
+    await expect(page.getByRole('heading', { name: /sign in to wikime/i })).toBeVisible();
+
+    await page.getByRole('link', { name: /create an account/i }).click();
+    await page.waitForURL('**/signup');
+    await expect(page.getByRole('heading', { name: /create your wikime account/i })).toBeVisible();
   });
 
   test('redirects unauthenticated visitors on /chat to /login', async ({ page }) => {
@@ -234,5 +484,145 @@ test.describe('Authentication E2E Flows', () => {
     // Protected route should now redirect back to /login
     await page.goto('/chat');
     await page.waitForURL('**/login');
+  });
+
+  test('completes full email signup with 6-slot OTP paste, resend, wrong code recovery, and reload persistence', async ({
+    page,
+  }) => {
+    test.skip(IS_LIVE, 'Uses mocked signup/OTP endpoints');
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/signup');
+
+    await page.getByLabel(/display name/i).fill('Ada Lovelace');
+    await page.getByLabel(/^email$/i).fill('ada@wikime.dev');
+    await page.getByLabel(/^password$/i).fill('StrongPassphrase123!');
+    await page.getByRole('button', { name: /create account/i }).click();
+
+    await expect(page.getByRole('heading', { name: /verify your email/i })).toBeVisible();
+
+    const slot1 = page.getByLabel('Digit 1 of 6');
+    await slot1.evaluate((el) => {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', '000000');
+      el.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }),
+      );
+    });
+    await expect(page.getByLabel('Digit 6 of 6')).toHaveValue('0');
+
+    // Wrong code displays inline error with attempts remaining
+    await page.getByRole('button', { name: /verify email/i }).click();
+    const otpAlert = page.locator('#otp-verification-error');
+    await expect(otpAlert).toContainText('Invalid verification code.');
+    await expect(otpAlert).toContainText('4 attempts remaining.');
+
+    // Wait for short mock cooldown and resend code
+    const resendButton = page.getByRole('button', { name: /resend code/i });
+    await expect(resendButton).toBeEnabled({ timeout: 5000 });
+    await resendButton.click();
+    await expect(page.getByRole('status')).toContainText('Sent a new 6-digit code.');
+    await expect(slot1).toHaveValue('');
+
+    // Paste valid code and complete signup -> /chat
+    await slot1.evaluate((el) => {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', '123456');
+      el.dispatchEvent(
+        new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }),
+      );
+    });
+    await page.getByRole('button', { name: /verify email/i }).click();
+
+    await page.waitForURL('**/chat');
+    const avatarTrigger = page.getByRole('button', { name: 'User profile menu' });
+    await expect(avatarTrigger).toBeVisible();
+
+    // Reloading /chat persists session via POST /api/v1/auth/refresh
+    const refreshPromise = page.waitForResponse(
+      (res) => res.url().includes('/api/v1/auth/refresh') && res.request().method() === 'POST',
+    );
+    await page.reload();
+    const refreshResponse = await refreshPromise;
+    expect(refreshResponse.status()).toBe(200);
+    await expect(page).toHaveURL(/\/chat/);
+    await expect(avatarTrigger).toBeVisible();
+  });
+
+  test('handles OAuth callback success with reload persistence and email_collision error recovery', async ({
+    page,
+  }) => {
+    test.skip(IS_LIVE, 'Uses mocked OAuth callback endpoints');
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    // Error callback: email_collision -> recovery UI -> /login
+    await page.goto('/auth/callback?error=email_collision&provider=google');
+    await expect(page.getByRole('heading', { name: /account already exists/i })).toBeVisible();
+    await expect(
+      page.getByRole('alert').filter({ hasText: /Google is not connected/i }),
+    ).toBeVisible();
+    await page.getByRole('link', { name: /sign in with existing account/i }).click();
+    await page.waitForURL('**/login');
+
+    // Success callback: /auth/callback?code=... -> /chat -> persists across reload
+    await page.goto('/auth/callback?code=valid-oauth-code&provider=google&intent=authenticate');
+    await page.waitForURL('**/chat');
+
+    const avatarTrigger = page.getByRole('button', { name: 'User profile menu' });
+    await expect(avatarTrigger).toBeVisible();
+
+    const refreshPromise = page.waitForResponse(
+      (res) => res.url().includes('/api/v1/auth/refresh') && res.request().method() === 'POST',
+    );
+    await page.reload();
+    const refreshResponse = await refreshPromise;
+    expect(refreshResponse.status()).toBe(200);
+    await expect(page).toHaveURL(/\/chat/);
+    await expect(avatarTrigger).toBeVisible();
+  });
+
+  test('manages connected accounts from profile menu with confirmed unlink, last-method guard, and link flow', async ({
+    page,
+  }) => {
+    test.skip(IS_LIVE, 'Uses mocked connected accounts endpoints');
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/auth/callback?code=valid-oauth-code&provider=google&intent=authenticate');
+    await page.waitForURL('**/chat');
+
+    await page.getByRole('button', { name: 'User profile menu' }).click();
+    await page.getByRole('menuitem', { name: /connected accounts/i }).click();
+
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByText('owner.google@gmail.com')).toBeVisible();
+    await expect(dialog.getByText('owner-gh@users.noreply.github.com')).toBeVisible();
+
+    // Confirmed unlink of Google leaves GitHub as last sign-in method (disabled Disconnect)
+    await dialog.getByRole('button', { name: 'Disconnect Google' }).click();
+    await expect(dialog.getByText('Disconnect Google from your account?')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Confirm disconnect Google' }).click();
+
+    await expect(dialog.getByRole('status')).toContainText('Disconnected Google.');
+    await expect(dialog.getByRole('button', { name: 'Disconnect GitHub' })).toBeDisabled();
+    await expect(
+      dialog.getByText(
+        'Only active sign-in method — connect another account before disconnecting.',
+      ),
+    ).toBeVisible();
+
+    // Link trigger on Google navigates through callback back to /chat
+    const linkStartPromise = page.waitForResponse(
+      (res) =>
+        res.url().includes('/api/v1/auth/oauth/google/link/start') &&
+        res.request().method() === 'POST',
+    );
+    await dialog.getByRole('button', { name: 'Connect Google' }).click();
+    const linkStartResponse = await linkStartPromise;
+    expect(linkStartResponse.status()).toBe(200);
+
+    await page.waitForURL('**/chat**');
+    await expect(page.getByRole('button', { name: 'User profile menu' })).toBeVisible();
   });
 });

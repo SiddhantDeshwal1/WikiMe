@@ -9,12 +9,17 @@ interface AuthGuardProps {
   children: React.ReactNode;
 }
 
-const PUBLIC_ROUTES = ['/login'];
+const GUEST_ONLY_AUTH_ROUTES = ['/login', '/signup'];
+const CALLBACK_ROUTES = ['/auth/callback'];
 
-function AuthLoadingSpinner() {
+function AuthLoadingState() {
   return (
-    <div className="flex h-screen w-screen items-center justify-center bg-black text-[#A6A6A6]">
-      <div className="h-6 w-6 animate-spin rounded-full border-2 border-[#63A8F8] border-t-transparent" />
+    <div className="flex h-screen w-screen items-center justify-center bg-[#141415] text-[#85858B]">
+      <div
+        className="h-5 w-5 animate-spin rounded-full border-2 border-[#EDEDED]/20 border-t-[#E09F3E]"
+        role="status"
+        aria-label="Checking session"
+      />
     </div>
   );
 }
@@ -29,7 +34,10 @@ export function AuthGuard({ children }: AuthGuardProps) {
   const setAuthChecked = useAuthStore((s) => s.setAuthChecked);
   const [mounted, setMounted] = useState(false);
 
-  const isAuthRoute = PUBLIC_ROUTES.some(
+  const isGuestOnlyAuthRoute = GUEST_ONLY_AUTH_ROUTES.some(
+    (route) => pathname === route || pathname?.startsWith(`${route}/`),
+  );
+  const isCallbackRoute = CALLBACK_ROUTES.some(
     (route) => pathname === route || pathname?.startsWith(`${route}/`),
   );
 
@@ -38,7 +46,7 @@ export function AuthGuard({ children }: AuthGuardProps) {
   }, []);
 
   useEffect(() => {
-    if (!mounted || authChecked) return;
+    if (!mounted || isCallbackRoute || authChecked) return;
 
     if (accessToken === null) {
       setBootstrapping(true);
@@ -46,31 +54,36 @@ export function AuthGuard({ children }: AuthGuardProps) {
     } else {
       setAuthChecked(true);
     }
-  }, [mounted, authChecked, accessToken, setBootstrapping, setAuthChecked]);
+  }, [mounted, isCallbackRoute, authChecked, accessToken, setBootstrapping, setAuthChecked]);
 
   useEffect(() => {
-    if (!mounted || !authChecked) return;
+    if (!mounted || isCallbackRoute || !authChecked) return;
 
-    if (!isAuthenticated && !isAuthRoute) {
+    if (!isAuthenticated && !isGuestOnlyAuthRoute) {
       router.replace('/login');
-    } else if (isAuthenticated && isAuthRoute) {
+    } else if (isAuthenticated && isGuestOnlyAuthRoute) {
       router.replace('/chat');
     }
-  }, [mounted, authChecked, isAuthenticated, isAuthRoute, router]);
+  }, [mounted, isCallbackRoute, authChecked, isAuthenticated, isGuestOnlyAuthRoute, router]);
 
-  // Keep loading spinner visible while bootstrapping on protected routes
-  if (!mounted || (!authChecked && !isAuthRoute)) {
-    return <AuthLoadingSpinner />;
+  if (!mounted) {
+    return <AuthLoadingState />;
   }
 
-  // Prevent flash of protected content while redirecting to /login
-  if (!isAuthenticated && !isAuthRoute) {
-    return <AuthLoadingSpinner />;
+  if (isCallbackRoute) {
+    return <>{children}</>;
   }
 
-  // Prevent flash of /login while redirecting authenticated users to /chat
-  if (isAuthenticated && isAuthRoute) {
-    return <AuthLoadingSpinner />;
+  if (!authChecked && !isGuestOnlyAuthRoute) {
+    return <AuthLoadingState />;
+  }
+
+  if (!isAuthenticated && !isGuestOnlyAuthRoute) {
+    return <AuthLoadingState />;
+  }
+
+  if (isAuthenticated && isGuestOnlyAuthRoute) {
+    return <AuthLoadingState />;
   }
 
   return <>{children}</>;

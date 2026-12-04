@@ -1,12 +1,14 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { LogOut, User, Folder, Mail } from 'lucide-react';
+import { Link2, LogOut, User, Folder, Mail } from 'lucide-react';
+import { toast } from 'sonner';
 import { useAuthStore } from '@/stores/authStore';
 import { logoutSession } from '@/lib/apiClient';
 import { cn } from '@/lib/utils';
+import { ConnectedAccountsModal } from '@/components/auth/ConnectedAccountsModal';
 
 interface UserAvatarProps {
   className?: string;
@@ -44,9 +46,29 @@ export function UserAvatar({ className }: UserAvatarProps) {
   const workspaceName = useAuthStore((s) => s.workspaceName) || 'Personal';
   const clearAuth = useAuthStore((s) => s.clearAuth);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
+  const [isConnectedAccountsOpen, setIsConnectedAccountsOpen] = useState(false);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const openingConnectedAccountsRef = useRef(false);
 
   const initials = computeInitials(displayName, email);
   const primaryLabel = displayName?.trim() || email?.trim() || 'WikiMe User';
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const connectedProvider = params.get('connected')?.toLowerCase();
+    if (connectedProvider !== 'google' && connectedProvider !== 'github') {
+      return;
+    }
+
+    const providerLabel = connectedProvider === 'google' ? 'Google' : 'GitHub';
+    toast.success(`${providerLabel} account connected.`);
+
+    params.delete('connected');
+    const nextSearch = params.toString();
+    const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+    window.history.replaceState(window.history.state, '', nextUrl);
+  }, []);
 
   const handleLogout = async () => {
     if (isLoggingOut) return;
@@ -63,60 +85,100 @@ export function UserAvatar({ className }: UserAvatarProps) {
   };
 
   return (
-    <DropdownMenu.Root>
-      <DropdownMenu.Trigger asChild>
-        <button
-          type="button"
-          aria-label="User profile menu"
-          className={cn(
-            'w-[36px] h-[36px] rounded-full bg-[#7F8C8D] flex items-center justify-center cursor-pointer select-none',
-            'hover:brightness-110 active:brightness-95 transition-[filter] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#63A8F8]/60',
-            className,
-          )}
-        >
-          <span className="text-[12px] font-semibold text-white tracking-wider">{initials}</span>
-        </button>
-      </DropdownMenu.Trigger>
-
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content
-          side="top"
-          align="start"
-          sideOffset={10}
-          className="z-50 min-w-[230px] max-w-[280px] rounded-xl border border-[#262626] bg-[#121212] p-1.5 text-sm text-[#EDEDED] shadow-2xl animate-in fade-in-0 zoom-in-95 focus:outline-none"
-        >
-          <div className="px-3 py-2 space-y-1">
-            <p className="text-sm font-medium text-white truncate flex items-center gap-2">
-              <User className="w-3.5 h-3.5 shrink-0 text-[#63A8F8]" aria-hidden="true" />
-              <span className="truncate">{primaryLabel}</span>
-            </p>
-            {email?.trim() && (
-              <p className="text-xs text-[#A6A6A6] truncate flex items-center gap-2">
-                <Mail className="w-3 h-3 shrink-0 text-[#8A8A8A]" aria-hidden="true" />
-                <span className="truncate">{email.trim()}</span>
-              </p>
+    <>
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger asChild>
+          <button
+            ref={triggerRef}
+            type="button"
+            aria-label="User profile menu"
+            className={cn(
+              'w-8 h-8 rounded-lg bg-[#232325] border border-[#EDEDED]/[0.12] flex items-center justify-center cursor-pointer select-none shrink-0',
+              'hover:bg-[#2C2C2F] hover:border-[#EDEDED]/[0.14] transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70',
+              className,
             )}
-            <p className="text-xs text-[#8A8A8A] truncate flex items-center gap-2">
-              <Folder className="w-3 h-3 shrink-0 text-[#A6A6A6]" aria-hidden="true" />
-              <span className="truncate">Workspace: {workspaceName}</span>
-            </p>
-          </div>
-
-          <DropdownMenu.Separator className="h-[1px] bg-[#262626] my-1" />
-
-          <DropdownMenu.Item
-            onSelect={() => {
-              void handleLogout();
-            }}
-            disabled={isLoggingOut}
-            className="flex items-center gap-2 px-3 py-2 text-sm text-[#FF5555] rounded-lg cursor-pointer hover:bg-[#FF5555]/10 focus:bg-[#FF5555]/10 focus:outline-none transition-colors disabled:opacity-50"
           >
-            <LogOut className="w-4 h-4" aria-hidden="true" />
-            <span>{isLoggingOut ? 'Logging out...' : 'Log out'}</span>
-          </DropdownMenu.Item>
-        </DropdownMenu.Content>
-      </DropdownMenu.Portal>
-    </DropdownMenu.Root>
+            <span className="text-xs font-medium text-[#EDEDED]">{initials}</span>
+          </button>
+        </DropdownMenu.Trigger>
+
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content
+            side="top"
+            align="start"
+            sideOffset={8}
+            onCloseAutoFocus={(event) => {
+              if (openingConnectedAccountsRef.current) {
+                event.preventDefault();
+                openingConnectedAccountsRef.current = false;
+              }
+            }}
+            className="z-50 min-w-[232px] max-w-[280px] rounded-xl border border-[#EDEDED]/[0.14] bg-[#19191B] p-1.5 text-sm text-[#EDEDED] animate-in fade-in-0 zoom-in-95 focus:outline-none"
+          >
+            <div className="px-3 py-2 space-y-1">
+              <p className="text-sm font-medium text-[#EDEDED] truncate flex items-center gap-2">
+                <User
+                  className="w-4 h-4 shrink-0 text-[#85858B]"
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+                <span className="truncate">{primaryLabel}</span>
+              </p>
+              {email?.trim() && (
+                <p className="text-xs text-[#A1A1A6] truncate flex items-center gap-2">
+                  <Mail
+                    className="w-4 h-4 shrink-0 text-[#85858B]"
+                    strokeWidth={1.5}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{email.trim()}</span>
+                </p>
+              )}
+              <p className="text-xs text-[#85858B] truncate flex items-center gap-2">
+                <Folder
+                  className="w-4 h-4 shrink-0 text-[#85858B]"
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+                <span className="truncate">Workspace: {workspaceName}</span>
+              </p>
+            </div>
+
+            <DropdownMenu.Separator className="h-px bg-[#EDEDED]/[0.08] my-1" />
+
+            <DropdownMenu.Item
+              onSelect={() => {
+                openingConnectedAccountsRef.current = true;
+                triggerRef.current?.focus();
+                setIsConnectedAccountsOpen(true);
+              }}
+              className="flex items-center gap-2 px-3 py-2 text-sm text-[#EDEDED] rounded-lg cursor-pointer hover:bg-[#232325] focus:bg-[#232325] focus:outline-none transition-[color,background-color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150"
+            >
+              <Link2 className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} aria-hidden="true" />
+              <span>Connected accounts</span>
+            </DropdownMenu.Item>
+
+            <DropdownMenu.Separator className="h-px bg-[#EDEDED]/[0.08] my-1" />
+
+            <DropdownMenu.Item
+              onSelect={() => {
+                void handleLogout();
+              }}
+              disabled={isLoggingOut}
+              className="flex items-center gap-2 px-3 py-2 text-sm text-[#E5484D] rounded-lg cursor-pointer hover:bg-[#E5484D]/10 focus:bg-[#E5484D]/10 focus:outline-none transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 disabled:opacity-50"
+            >
+              <LogOut className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+              <span>{isLoggingOut ? 'Logging out...' : 'Log out'}</span>
+            </DropdownMenu.Item>
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root>
+
+      <ConnectedAccountsModal
+        open={isConnectedAccountsOpen}
+        onOpenChange={setIsConnectedAccountsOpen}
+      />
+    </>
   );
 }
 

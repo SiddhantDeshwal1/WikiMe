@@ -9,7 +9,26 @@ export const API_ENDPOINTS = {
   AUTH_REFRESH: '/api/v1/auth/refresh',
   AUTH_LOGOUT: '/api/v1/auth/logout',
   AUTH_ME: '/api/v1/auth/me',
+  AUTH_SIGNUP_START: '/api/v1/auth/signup/start',
+  AUTH_SIGNUP_RESEND: '/api/v1/auth/signup/resend',
+  AUTH_SIGNUP_VERIFY: '/api/v1/auth/signup/verify',
+  AUTH_OAUTH_GOOGLE_START: '/api/v1/auth/oauth/google/start',
+  AUTH_OAUTH_GITHUB_START: '/api/v1/auth/oauth/github/start',
+  AUTH_OAUTH_EXCHANGE: '/api/v1/auth/oauth/exchange',
+  AUTH_IDENTITIES: '/api/v1/auth/identities',
 } as const;
+
+export function getOAuthStartUrl(provider: 'google' | 'github'): string {
+  return `/api/v1/auth/oauth/${provider}/start`;
+}
+
+export function getOAuthLinkStartUrl(provider: 'google' | 'github'): string {
+  return `/api/v1/auth/oauth/${provider}/link/start`;
+}
+
+export function getIdentityUnlinkUrl(provider: 'google' | 'github'): string {
+  return `/api/v1/auth/identities/${provider}`;
+}
 
 export const PALETTE = {
   BG_MAIN: '#000000',

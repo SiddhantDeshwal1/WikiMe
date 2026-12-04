@@ -3,6 +3,7 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LoginForm } from '@/components/auth/LoginForm';
+import { SocialAuthButtons } from '@/components/auth/SocialAuthButtons';
 import type { AuthSessionResponseDTO } from '@/lib/dtos';
 import { useAuthStore } from '@/stores/authStore';
 
@@ -64,21 +65,27 @@ describe('LoginForm', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders accessible email and password inputs without guest bypass or sign up link', () => {
+  it('renders accessible email, password, social auth buttons, and create account link without guest bypass', () => {
     render(<LoginForm />);
 
     const emailInput = screen.getByLabelText(/email/i);
     const passwordInput = screen.getByLabelText(/^password$/i);
     const submitButton = screen.getByRole('button', { name: /sign in/i });
+    const googleButton = screen.getByRole('button', { name: /continue with google/i });
+    const githubButton = screen.getByRole('button', { name: /continue with github/i });
+    const signupLink = screen.getByRole('link', { name: /create an account/i });
 
     expect(emailInput).toBeInTheDocument();
     expect(emailInput).toHaveAttribute('type', 'email');
     expect(passwordInput).toBeInTheDocument();
     expect(passwordInput).toHaveAttribute('type', 'password');
     expect(submitButton).toBeInTheDocument();
+    expect(googleButton).toBeInTheDocument();
+    expect(githubButton).toBeInTheDocument();
+    expect(signupLink).toBeInTheDocument();
+    expect(signupLink).toHaveAttribute('href', '/signup');
 
     expect(screen.queryByText(/continue as guest/i)).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: /sign up/i })).not.toBeInTheDocument();
   });
 
   it('toggles password visibility with accessible aria-label and aria-pressed state', async () => {
@@ -211,5 +218,29 @@ describe('LoginForm', () => {
     expect(alert).toHaveTextContent(/too many sign-in attempts/i);
     expect(alert).toHaveTextContent(/2 minutes/i);
     expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  it('triggers OAuth start navigation for Google and GitHub via SocialAuthButtons', async () => {
+    const user = userEvent.setup();
+    const onGoogleNavigate = vi.fn();
+    const { unmount } = render(<SocialAuthButtons onNavigate={onGoogleNavigate} />);
+
+    const googleButton = screen.getByRole('button', { name: /continue with google/i });
+    await user.click(googleButton);
+
+    expect(onGoogleNavigate).toHaveBeenCalledTimes(1);
+    expect(onGoogleNavigate).toHaveBeenCalledWith('/api/v1/auth/oauth/google/start');
+    expect(googleButton).toBeDisabled();
+    expect(screen.getByRole('button', { name: /continue with github/i })).toBeDisabled();
+    unmount();
+
+    const onGithubNavigate = vi.fn();
+    render(<SocialAuthButtons onNavigate={onGithubNavigate} />);
+
+    const githubButton = screen.getByRole('button', { name: /continue with github/i });
+    await user.click(githubButton);
+
+    expect(onGithubNavigate).toHaveBeenCalledTimes(1);
+    expect(onGithubNavigate).toHaveBeenCalledWith('/api/v1/auth/oauth/github/start');
   });
 });

@@ -154,6 +154,75 @@ describe('AuthGuard & Session Refresh', () => {
     expect(screen.queryByText('Login Page Content')).not.toBeInTheDocument();
   });
 
+  it('renders /signup children when unauthenticated without redirect loop', async () => {
+    currentPathname = '/signup';
+    vi.mocked(global.fetch).mockResolvedValueOnce(
+      new Response(JSON.stringify({ detail: 'No cookie' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    render(
+      <AuthGuard>
+        <div>Signup Page Content</div>
+      </AuthGuard>,
+    );
+
+    expect(await screen.findByText('Signup Page Content')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(useAuthStore.getState().authChecked).toBe(true);
+    });
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  it('redirects already-authenticated user away from /signup to /chat', async () => {
+    currentPathname = '/signup';
+    useAuthStore.getState().setSession(makeSessionPayload('existing.jwt'));
+
+    render(
+      <AuthGuard>
+        <div>Signup Page Content</div>
+      </AuthGuard>,
+    );
+
+    await waitFor(() => {
+      expect(mockReplace).toHaveBeenCalledWith('/chat');
+    });
+    expect(screen.queryByText('Signup Page Content')).not.toBeInTheDocument();
+  });
+
+  it('renders /auth/callback children without calling refresh when unauthenticated', async () => {
+    currentPathname = '/auth/callback';
+    const fetchMock = vi.mocked(global.fetch);
+
+    render(
+      <AuthGuard>
+        <div>OAuth Callback Content</div>
+      </AuthGuard>,
+    );
+
+    expect(await screen.findByText('OAuth Callback Content')).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  it('renders /auth/callback children without calling refresh or redirecting when authenticated', async () => {
+    currentPathname = '/auth/callback';
+    const fetchMock = vi.mocked(global.fetch);
+    useAuthStore.getState().setSession(makeSessionPayload('existing.jwt'));
+
+    render(
+      <AuthGuard>
+        <div>OAuth Callback Content</div>
+      </AuthGuard>,
+    );
+
+    expect(await screen.findByText('OAuth Callback Content')).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
   it('deduplicates concurrent refreshSession calls and retries apiFetch once after 401', async () => {
     const fetchMock = vi.mocked(global.fetch);
 

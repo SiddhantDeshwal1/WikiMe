@@ -1,16 +1,37 @@
-import { API_ENDPOINTS } from '@/lib/constants';
-import type { AuthSessionResponseDTO, LoginRequestDTO } from '@/lib/dtos';
+import { API_ENDPOINTS, getIdentityUnlinkUrl, getOAuthLinkStartUrl } from '@/lib/constants';
+import type {
+  AuthIdentitiesResponseDTO,
+  AuthSessionResponseDTO,
+  LoginRequestDTO,
+  OAuthExchangeRequestDTO,
+  OAuthLinkStartResponseDTO,
+  OAuthProviderType,
+  SignupChallengeResponseDTO,
+  SignupResendRequestDTO,
+  SignupStartRequestDTO,
+  SignupVerifyRequestDTO,
+} from '@/lib/dtos';
 import { authStore } from '@/stores/authStore';
 
 export class ApiError extends Error {
   readonly status: number;
   readonly retryAfter?: number;
+  readonly code?: string;
+  readonly attemptsRemaining?: number;
 
-  constructor(status: number, message: string, retryAfter?: number) {
+  constructor(
+    status: number,
+    message: string,
+    retryAfter?: number,
+    code?: string,
+    attemptsRemaining?: number,
+  ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.retryAfter = retryAfter;
+    this.code = code;
+    this.attemptsRemaining = attemptsRemaining;
     Object.setPrototypeOf(this, ApiError.prototype);
   }
 }
@@ -23,6 +44,10 @@ const AUTH_NO_REFRESH_PATHS: readonly string[] = [
   API_ENDPOINTS.AUTH_LOGIN,
   API_ENDPOINTS.AUTH_REFRESH,
   API_ENDPOINTS.AUTH_LOGOUT,
+  API_ENDPOINTS.AUTH_SIGNUP_START,
+  API_ENDPOINTS.AUTH_SIGNUP_RESEND,
+  API_ENDPOINTS.AUTH_SIGNUP_VERIFY,
+  API_ENDPOINTS.AUTH_OAUTH_EXCHANGE,
 ];
 
 let inFlightRefresh: Promise<AuthSessionResponseDTO | null> | null = null;
@@ -214,4 +239,222 @@ export async function logoutSession(): Promise<void> {
   } finally {
     authStore.clearAuth();
   }
+}
+
+async function parseApiErrorResponse(
+  response: Response,
+  fallbackMessage: string,
+): Promise<ApiError> {
+  let body: Record<string, unknown> | null = null;
+  try {
+    const parsed: unknown = await response.json();
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      body = parsed as Record<string, unknown>;
+    }
+  } catch {
+    body = null;
+  }
+
+  const detailObj =
+    body?.detail && typeof body.detail === 'object' && !Array.isArray(body.detail)
+      ? (body.detail as Record<string, unknown>)
+      : null;
+
+  const firstValidationMsg =
+    Array.isArray(body?.detail) &&
+    body.detail.length > 0 &&
+    body.detail[0] &&
+    typeof body.detail[0] === 'object' &&
+    typeof (body.detail[0] as { msg?: unknown }).msg === 'string'
+      ? (body.detail[0] as { msg: string }).msg
+      : undefined;
+
+  const code =
+    (typeof detailObj?.code === 'string' && detailObj.code) ||
+    (typeof body?.code === 'string' && body.code) ||
+    (typeof detailObj?.error_code === 'string' && detailObj.error_code) ||
+    (typeof body?.error_code === 'string' && body.error_code) ||
+    undefined;
+
+  const message =
+    (typeof detailObj?.message === 'string' && detailObj.message) ||
+    (typeof body?.detail === 'string' && body.detail) ||
+    (typeof body?.message === 'string' && body.message) ||
+    firstValidationMsg ||
+    fallbackMessage;
+
+  const rawRetryAfter =
+    typeof detailObj?.retry_after === 'number' && Number.isFinite(detailObj.retry_after)
+      ? detailObj.retry_after
+      : typeof body?.retry_after === 'number' && Number.isFinite(body.retry_after)
+        ? body.retry_after
+        : undefined;
+
+  const headerRetryAfter = parseRetryAfterHeader(
+    typeof response.headers?.get === 'function' ? response.headers.get('Retry-After') : null,
+  );
+
+  const attemptsRemaining =
+    typeof detailObj?.attempts_remaining === 'number' &&
+    Number.isFinite(detailObj.attempts_remaining)
+      ? detailObj.attempts_remaining
+      : typeof body?.attempts_remaining === 'number' && Number.isFinite(body.attempts_remaining)
+        ? body.attempts_remaining
+        : undefined;
+
+  return new ApiError(
+    response.status,
+    message,
+    rawRetryAfter ?? headerRetryAfter,
+    code,
+    attemptsRemaining,
+  );
+}
+
+export async function startEmailSignup(
+  payload: SignupStartRequestDTO,
+): Promise<SignupChallengeResponseDTO> {
+  const response = await fetch(API_ENDPOINTS.AUTH_SIGNUP_START, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    const fallback =
+      response.status === 409
+        ? 'An account with this email already exists.'
+        : response.status === 429
+          ? 'Too many signup attempts. Please wait and try again.'
+          : response.status === 503
+            ? 'Unable to send verification email right now. Please try again.'
+            : `Signup failed with status ${response.status}`;
+    throw await parseApiErrorResponse(response, fallback);
+  }
+
+  return (await response.json()) as SignupChallengeResponseDTO;
+}
+
+export async function resendSignupOtp(email: string): Promise<SignupChallengeResponseDTO> {
+  const payload: SignupResendRequestDTO = { email };
+
+  const response = await fetch(API_ENDPOINTS.AUTH_SIGNUP_RESEND, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    const fallback =
+      response.status === 429
+        ? 'Please wait before requesting another code.'
+        : response.status === 503
+          ? 'Unable to send verification email right now. Please try again.'
+          : `Failed to resend verification code (status ${response.status})`;
+    throw await parseApiErrorResponse(response, fallback);
+  }
+
+  return (await response.json()) as SignupChallengeResponseDTO;
+}
+
+export async function verifySignupOtp(
+  email: string,
+  code: string,
+): Promise<AuthSessionResponseDTO> {
+  const payload: SignupVerifyRequestDTO = { email, code };
+
+  const response = await fetch(API_ENDPOINTS.AUTH_SIGNUP_VERIFY, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    const fallback =
+      response.status === 400 || response.status === 401
+        ? 'Invalid verification code.'
+        : response.status === 409
+          ? 'An account with this email already exists.'
+          : response.status === 410
+            ? 'Verification code has expired. Please request a new code.'
+            : response.status === 423 || response.status === 429
+              ? 'Too many verification attempts. Please request a new code.'
+              : `Verification failed with status ${response.status}`;
+    throw await parseApiErrorResponse(response, fallback);
+  }
+
+  const data = (await response.json()) as AuthSessionResponseDTO;
+  authStore.setSession(data);
+  return data;
+}
+
+export async function exchangeOAuthCode(code: string): Promise<AuthSessionResponseDTO> {
+  const payload: OAuthExchangeRequestDTO = { code };
+
+  const response = await fetch(API_ENDPOINTS.AUTH_OAUTH_EXCHANGE, {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    throw await parseApiErrorResponse(
+      response,
+      'This sign-in session expired or is no longer valid. Please try again.',
+    );
+  }
+
+  const data = (await response.json()) as AuthSessionResponseDTO;
+  authStore.setSession(data);
+  return data;
+}
+
+export async function fetchConnectedIdentities(): Promise<AuthIdentitiesResponseDTO> {
+  const response = await apiFetch(API_ENDPOINTS.AUTH_IDENTITIES);
+
+  if (!response.ok) {
+    throw await parseApiErrorResponse(response, 'Unable to load connected accounts.');
+  }
+
+  return (await response.json()) as AuthIdentitiesResponseDTO;
+}
+
+export async function startOAuthProviderLink(
+  provider: OAuthProviderType,
+): Promise<OAuthLinkStartResponseDTO> {
+  const response = await apiFetch(getOAuthLinkStartUrl(provider), {
+    method: 'POST',
+  });
+
+  if (!response.ok) {
+    throw await parseApiErrorResponse(response, 'Unable to start account connection.');
+  }
+
+  return (await response.json()) as OAuthLinkStartResponseDTO;
+}
+
+export async function unlinkOAuthProvider(
+  provider: OAuthProviderType,
+): Promise<AuthIdentitiesResponseDTO> {
+  const response = await apiFetch(getIdentityUnlinkUrl(provider), {
+    method: 'DELETE',
+  });
+
+  if (!response.ok) {
+    throw await parseApiErrorResponse(response, 'Unable to disconnect account.');
+  }
+
+  return (await response.json()) as AuthIdentitiesResponseDTO;
 }
