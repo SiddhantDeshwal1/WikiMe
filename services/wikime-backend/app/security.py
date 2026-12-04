@@ -1,4 +1,6 @@
+import base64
 import hashlib
+import hmac
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -92,3 +94,44 @@ def generate_refresh_token() -> str:
 def hash_refresh_token(raw_token: str) -> str:
     """Compute the SHA-256 hex digest of a raw refresh token for database storage."""
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+def generate_otp_code() -> str:
+    """Generate a 6-digit zero-padded cryptographic OTP code."""
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
+def hash_otp_code(email: str, otp_code: str, secret: str) -> str:
+    """Compute an HMAC-SHA256 digest binding an OTP code to a normalized email."""
+    if not secret:
+        raise ValueError("secret must not be empty.")
+    payload = f"signup-otp:{email.strip().lower()}:{otp_code.strip()}".encode()
+    return hmac.new(secret.encode("utf-8"), payload, hashlib.sha256).hexdigest()
+
+
+def verify_otp_code(
+    email: str,
+    otp_code: str,
+    expected_hash: str,
+    secret: str,
+) -> bool:
+    """Constant-time verification of a signup OTP code against its expected HMAC."""
+    return hmac.compare_digest(hash_otp_code(email, otp_code, secret), expected_hash)
+
+
+def generate_opaque_token(nbytes: int = 32) -> str:
+    """Generate a URL-safe cryptographic opaque token."""
+    return secrets.token_urlsafe(nbytes)
+
+
+def hash_opaque_token(raw_token: str) -> str:
+    """Compute the SHA-256 hex digest of a raw opaque token."""
+    return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
+
+
+def generate_pkce_pair() -> tuple[str, str]:
+    """Generate an RFC 7636 S256 (code_verifier, code_challenge) PKCE pair."""
+    code_verifier = secrets.token_urlsafe(48)
+    digest = hashlib.sha256(code_verifier.encode("ascii")).digest()
+    code_challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+    return code_verifier, code_challenge

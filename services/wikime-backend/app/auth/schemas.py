@@ -1,3 +1,4 @@
+from datetime import datetime
 from uuid import UUID
 
 from pydantic import BaseModel, EmailStr, Field
@@ -8,6 +9,66 @@ class LoginRequest(BaseModel):
 
     email: EmailStr
     password: str = Field(min_length=1, max_length=1024)
+
+
+class SignupStartRequest(BaseModel):
+    """Registration payload to initiate an email OTP signup challenge."""
+
+    display_name: str = Field(min_length=1, max_length=100)
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+
+
+class SignupResendRequest(BaseModel):
+    """Payload to resend an OTP code for an unverified signup challenge."""
+
+    email: EmailStr
+
+
+class SignupVerifyRequest(BaseModel):
+    """Payload to verify a 6-digit signup OTP code and create the account."""
+
+    email: EmailStr
+    code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+class SignupChallengeResponse(BaseModel):
+    """Metadata returned when an email OTP verification challenge is active."""
+
+    status: str = "verification_required"
+    email: str
+    expires_in: int
+    resend_cooldown_seconds: int
+
+
+class OAuthLinkStartResponse(BaseModel):
+    """Authorization URL returned when starting an authenticated OAuth link flow."""
+
+    authorization_url: str
+
+
+class OAuthExchangeRequest(BaseModel):
+    """One-time callback exchange code payload for completing an OAuth flow."""
+
+    code: str = Field(min_length=16, max_length=256)
+
+
+class ConnectedIdentityItem(BaseModel):
+    """Metadata describing a linked OAuth provider identity on a user account."""
+
+    provider: str
+    provider_email: str | None = None
+    connected_at: datetime
+    can_unlink: bool
+
+
+class IdentitiesResponse(BaseModel):
+    """Connected sign-in methods and provider availability for the current user."""
+
+    email: str
+    has_password: bool
+    enabled_providers: list[str]
+    identities: list[ConnectedIdentityItem]
 
 
 class UserSummary(BaseModel):

@@ -53,6 +53,31 @@ class Settings(BaseSettings):
     LOGIN_MAX_ATTEMPTS: int = Field(default=5, ge=1)
     LOGIN_LOCKOUT_MINUTES: int = Field(default=15, ge=1)
 
+    PUBLIC_WEB_URL: str = "https://wikime.dev"
+    OAUTH_STATE_COOKIE_NAME: str = "wikime_oauth_state"
+    OAUTH_STATE_TTL_SECONDS: int = Field(default=600, ge=60)
+    OAUTH_EXCHANGE_CODE_TTL_SECONDS: int = Field(default=60, ge=10)
+
+    RESEND_ENABLED: bool = False
+    RESEND_API_KEY: str = ""
+    RESEND_FROM_EMAIL: str = "WikiMe <no-reply@wikime.dev>"
+
+    SIGNUP_OTP_TTL_SECONDS: int = Field(default=600, ge=60)
+    SIGNUP_RESEND_COOLDOWN_SECONDS: int = Field(default=60, ge=1)
+    SIGNUP_MAX_VERIFY_ATTEMPTS: int = Field(default=5, ge=1)
+    SIGNUP_DAILY_EMAIL_CAP: int = Field(default=10, ge=1)
+    SIGNUP_DAILY_IP_CAP: int = Field(default=25, ge=1)
+
+    GOOGLE_OAUTH_ENABLED: bool = False
+    GOOGLE_CLIENT_ID: str = ""
+    GOOGLE_CLIENT_SECRET: str = ""
+    GOOGLE_REDIRECT_URI: str = "https://wikime.dev/api/v1/auth/oauth/google/callback"
+
+    GITHUB_OAUTH_ENABLED: bool = False
+    GITHUB_CLIENT_ID: str = ""
+    GITHUB_CLIENT_SECRET: str = ""
+    GITHUB_REDIRECT_URI: str = "https://wikime.dev/api/v1/auth/oauth/github/callback"
+
     @field_validator("CORS_ALLOWED_ORIGINS", mode="before")
     @classmethod
     def _parse_cors_origins(cls, value: Any) -> list[str]:
@@ -76,6 +101,39 @@ class Settings(BaseSettings):
     def is_production(self) -> bool:
         return self.ENVIRONMENT.strip().lower() == "production"
 
+    @property
+    def is_resend_configured(self) -> bool:
+        return bool(
+            (self.RESEND_ENABLED or not self.is_production)
+            and self.RESEND_API_KEY.strip()
+            and self.RESEND_FROM_EMAIL.strip()
+        )
+
+    @property
+    def is_google_configured(self) -> bool:
+        return bool(
+            (self.GOOGLE_OAUTH_ENABLED or not self.is_production)
+            and self.GOOGLE_CLIENT_ID.strip()
+            and self.GOOGLE_CLIENT_SECRET.strip()
+            and self.GOOGLE_REDIRECT_URI.strip()
+        )
+
+    @property
+    def is_github_configured(self) -> bool:
+        return bool(
+            (self.GITHUB_OAUTH_ENABLED or not self.is_production)
+            and self.GITHUB_CLIENT_ID.strip()
+            and self.GITHUB_CLIENT_SECRET.strip()
+            and self.GITHUB_REDIRECT_URI.strip()
+        )
+
+
+def _is_insecure_or_placeholder(value: str) -> bool:
+    lowered = value.strip().lower()
+    return lowered in _INSECURE_EXACT_SECRETS or any(
+        marker in lowered for marker in _INSECURE_SECRET_MARKERS
+    )
+
 
 def validate_runtime_settings(cfg: Settings) -> None:
     """Validate security-critical settings before serving traffic."""
@@ -94,13 +152,75 @@ def validate_runtime_settings(cfg: Settings) -> None:
             raise ValueError(
                 "JWT_SECRET must be at least 32 characters in production."
             )
-        lowered = secret.lower()
-        if lowered in _INSECURE_EXACT_SECRETS or any(
-            marker in lowered for marker in _INSECURE_SECRET_MARKERS
-        ):
+        if _is_insecure_or_placeholder(secret):
             raise ValueError(
                 "JWT_SECRET must not use an insecure default in production."
             )
+
+        if not cfg.PUBLIC_WEB_URL.strip().startswith("https://"):
+            raise ValueError("PUBLIC_WEB_URL must start with 'https://' in production.")
+
+        if cfg.RESEND_ENABLED:
+            resend_api_key = cfg.RESEND_API_KEY.strip()
+            if not resend_api_key or _is_insecure_or_placeholder(resend_api_key):
+                raise ValueError(
+                    "RESEND_API_KEY must be configured without placeholder values "
+                    "when RESEND_ENABLED is true in production."
+                )
+            resend_from = cfg.RESEND_FROM_EMAIL.strip()
+            if not resend_from or "@" not in resend_from:
+                raise ValueError(
+                    "RESEND_FROM_EMAIL must contain a valid '@' email address "
+                    "when RESEND_ENABLED is true in production."
+                )
+
+        google_id = cfg.GOOGLE_CLIENT_ID.strip()
+        google_secret = cfg.GOOGLE_CLIENT_SECRET.strip()
+        google_redirect = cfg.GOOGLE_REDIRECT_URI.strip()
+        if cfg.GOOGLE_OAUTH_ENABLED or (bool(google_id) != bool(google_secret)):
+            if not google_id or _is_insecure_or_placeholder(google_id):
+                raise ValueError(
+                    "GOOGLE_CLIENT_ID must be configured without placeholder values "
+                    "in production when Google OAuth is enabled."
+                )
+            if not google_secret or _is_insecure_or_placeholder(google_secret):
+                raise ValueError(
+                    "GOOGLE_CLIENT_SECRET must be configured without placeholder values "
+                    "in production when Google OAuth is enabled."
+                )
+            if (
+                not google_redirect
+                or _is_insecure_or_placeholder(google_redirect)
+                or not google_redirect.startswith("https://")
+            ):
+                raise ValueError(
+                    "GOOGLE_REDIRECT_URI must start with 'https://' and not contain "
+                    "placeholder values in production when Google OAuth is enabled."
+                )
+
+        github_id = cfg.GITHUB_CLIENT_ID.strip()
+        github_secret = cfg.GITHUB_CLIENT_SECRET.strip()
+        github_redirect = cfg.GITHUB_REDIRECT_URI.strip()
+        if cfg.GITHUB_OAUTH_ENABLED or (bool(github_id) != bool(github_secret)):
+            if not github_id or _is_insecure_or_placeholder(github_id):
+                raise ValueError(
+                    "GITHUB_CLIENT_ID must be configured without placeholder values "
+                    "in production when GitHub OAuth is enabled."
+                )
+            if not github_secret or _is_insecure_or_placeholder(github_secret):
+                raise ValueError(
+                    "GITHUB_CLIENT_SECRET must be configured without placeholder values "
+                    "in production when GitHub OAuth is enabled."
+                )
+            if (
+                not github_redirect
+                or _is_insecure_or_placeholder(github_redirect)
+                or not github_redirect.startswith("https://")
+            ):
+                raise ValueError(
+                    "GITHUB_REDIRECT_URI must start with 'https://' and not contain "
+                    "placeholder values in production when GitHub OAuth is enabled."
+                )
 
 
 @lru_cache
