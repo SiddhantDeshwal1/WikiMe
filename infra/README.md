@@ -50,6 +50,11 @@ Variables in `infra/ansible/group_vars/all/vault.yml` (see `vault.example.yml`):
 | `vault_deploy_ssh_public_key` | Optional | Ed25519 public key for `wikime-deploy`; not needed for zero-SSH pull deployment |
 | `vault_ghcr_username` | Optional | GitHub username/org for `podman login` fallback when GHCR packages are private |
 | `vault_ghcr_read_token` | Optional | Read-only PAT (`read:packages`) fallback when GHCR packages are private |
+| `vault_resend_api_key` | Required when `wikime_resend_enabled: "true"` | Server-side Resend API key for verification & welcome emails (never `NEXT_PUBLIC_*`) |
+| `vault_google_client_id` | Required when `wikime_google_oauth_enabled: "true"` | Google OIDC OAuth 2.0 Client ID |
+| `vault_google_client_secret` | Required when `wikime_google_oauth_enabled: "true"` | Google OIDC OAuth 2.0 Client Secret (server-side only) |
+| `vault_github_client_id` | Required when `wikime_github_oauth_enabled: "true"` | GitHub OAuth App Client ID |
+| `vault_github_client_secret` | Required when `wikime_github_oauth_enabled: "true"` | GitHub OAuth App Client Secret (server-side only) |
 
 Public GHCR packages (`wikime-web`, `wikime-backend`, `wikime-db-migrate`) can be pulled anonymously without `vault_ghcr_username` or `vault_ghcr_read_token`. Leave the optional variables unset/empty unless using private GHCR packages or granting direct SSH access to `wikime-deploy`.
 
@@ -61,6 +66,31 @@ python3 -c 'import getpass; from argon2 import PasswordHasher; print(PasswordHas
 ```
 
 Wrap the resulting `$argon2id$v=19$...` string in YAML quotes in `vault.yml`.
+
+### Email Verification (Resend) & Social OAuth (Google / GitHub) Provisioning
+
+In `infra/ansible/group_vars/all/main.yml`, `wikime_resend_enabled`, `wikime_google_oauth_enabled`, and `wikime_github_oauth_enabled` default to `"false"` so existing deployments remain non-breaking until DNS records and OAuth applications are provisioned. When any flag is set to `"true"`, `playbooks/bootstrap.yml` runs pre-flight `ansible.builtin.assert` checks (`no_log: true`) verifying the corresponding `vault_*` secrets are populated without `CHANGE_ME_` placeholders.
+
+1. **Resend Transactional Email (`wikime.dev`)**:
+   - In the Resend dashboard, add and verify the `wikime.dev` domain (configure the required SPF and DKIM DNS records) so `WikiMe <no-reply@wikime.dev>` (`wikime_resend_from_email`) is authorized to send verification and welcome emails.
+   - Generate a sending-scoped Resend API key, add `vault_resend_api_key` to encrypted `group_vars/all/vault.yml` (server-side only; never expose via `NEXT_PUBLIC_*`), and set `wikime_resend_enabled: "true"` in `group_vars/all/main.yml`.
+
+2. **Google OIDC (`Google Cloud Console`)**:
+   - Configure the Google OAuth consent screen and create a **Web application** OAuth 2.0 Client ID under **APIs & Services -> Credentials**.
+   - Register Authorized Redirect URIs:
+     - Production: `https://wikime.dev/api/v1/auth/oauth/google/callback`
+     - Local development: `http://localhost:3001/api/v1/auth/oauth/google/callback`
+   - Store the credentials in `vault_google_client_id` and `vault_google_client_secret` inside `group_vars/all/vault.yml`, then set `wikime_google_oauth_enabled: "true"` in `group_vars/all/main.yml`.
+
+3. **GitHub OAuth (`GitHub Developer Settings`)**:
+   - Under **Settings -> Developer settings -> OAuth Apps**, register OAuth applications (GitHub supports a single callback URL per OAuth App, so use separate Production and Local Dev apps):
+     - Production Authorization callback URL: `https://wikime.dev/api/v1/auth/oauth/github/callback`
+     - Local development Authorization callback URL: `http://localhost:3001/api/v1/auth/oauth/github/callback`
+   - Store the production app credentials in `vault_github_client_id` and `vault_github_client_secret` inside `group_vars/all/vault.yml`, then set `wikime_github_oauth_enabled: "true"` in `group_vars/all/main.yml`.
+
+4. **Apply Updated Environment (`/opt/wikime/env/prod.env`)**:
+   - Re-run `ansible-playbook -i inventory/hosts.yml playbooks/bootstrap.yml --ask-vault-pass` to render `/opt/wikime/env/prod.env` (note `prod.env` renders `RESEND_FROM_EMAIL=WikiMe <no-reply@wikime.dev>` unquoted so Podman `--env-file` does not inject literal quote characters).
+   - Recreate or redeploy `wikime-backend` (via `/opt/wikime/bin/deploy.sh` or the next release) so running containers pick up the updated `/opt/wikime/env/prod.env` values.
 
 ---
 

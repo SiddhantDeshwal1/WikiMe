@@ -31,6 +31,13 @@ wikime_postgres_user: "wikime"
 # Runtime application settings written to /opt/wikime/env/prod.env
 wikime_cookie_secure: "true"
 wikime_cors_allowed_origins: "https://wikime.dev"
+wikime_public_web_url: "https://{{ wikime_domain }}"
+wikime_resend_enabled: "false"
+wikime_resend_from_email: "WikiMe <no-reply@{{ wikime_domain }}>"
+wikime_google_oauth_enabled: "false"
+wikime_google_redirect_uri: "https://{{ wikime_domain }}/api/v1/auth/oauth/google/callback"
+wikime_github_oauth_enabled: "false"
+wikime_github_redirect_uri: "https://{{ wikime_domain }}/api/v1/auth/oauth/github/callback"
 
 # Caddy & logging
 wikime_caddy_log_dir: "/var/log/caddy"

@@ -18,3 +18,10 @@ vault_owner_password_hash: "$argon2id$v=19$m=65536,t=3,p=4$CHANGE_ME_SALT$CHANGE
 vault_ghcr_username: ""
 vault_ghcr_read_token: ""
 vault_deploy_ssh_public_key: ""
+
+# Email verification & OAuth provider secrets (required when corresponding wikime_*_enabled is "true")
+vault_resend_api_key: ""
+vault_google_client_id: ""
+vault_google_client_secret: ""
+vault_github_client_id: ""
+vault_github_client_secret: ""

@@ -65,6 +65,50 @@
           to group_vars/all/vault.yml, populate secrets, and encrypt with ansible-vault.
       no_log: true
 
+    - name: Validate Resend vault secret when Resend email delivery is enabled
+      ansible.builtin.assert:
+        that:
+          - vault_resend_api_key is defined
+          - vault_resend_api_key | trim | length > 0
+          - "'CHANGE_ME_' not in vault_resend_api_key"
+        fail_msg: >-
+          wikime_resend_enabled is true, but vault_resend_api_key is missing or uses a
+          CHANGE_ME_ placeholder in group_vars/all/vault.yml.
+      when: wikime_resend_enabled | bool
+      no_log: true
+
+    - name: Validate Google OAuth vault secrets when Google OAuth is enabled
+      ansible.builtin.assert:
+        that:
+          - vault_google_client_id is defined
+          - vault_google_client_id | trim | length > 0
+          - "'CHANGE_ME_' not in vault_google_client_id"
+          - vault_google_client_secret is defined
+          - vault_google_client_secret | trim | length > 0
+          - "'CHANGE_ME_' not in vault_google_client_secret"
+        fail_msg: >-
+          wikime_google_oauth_enabled is true, but vault_google_client_id or
+          vault_google_client_secret is missing or uses a CHANGE_ME_ placeholder
+          in group_vars/all/vault.yml.
+      when: wikime_google_oauth_enabled | bool
+      no_log: true
+
+    - name: Validate GitHub OAuth vault secrets when GitHub OAuth is enabled
+      ansible.builtin.assert:
+        that:
+          - vault_github_client_id is defined
+          - vault_github_client_id | trim | length > 0
+          - "'CHANGE_ME_' not in vault_github_client_id"
+          - vault_github_client_secret is defined
+          - vault_github_client_secret | trim | length > 0
+          - "'CHANGE_ME_' not in vault_github_client_secret"
+        fail_msg: >-
+          wikime_github_oauth_enabled is true, but vault_github_client_id or
+          vault_github_client_secret is missing or uses a CHANGE_ME_ placeholder
+          in group_vars/all/vault.yml.
+      when: wikime_github_oauth_enabled | bool
+      no_log: true
+
     # -----------------------------------------------------------------------
     # 2. Podman & Rootless Host Prerequisites
     # -----------------------------------------------------------------------
