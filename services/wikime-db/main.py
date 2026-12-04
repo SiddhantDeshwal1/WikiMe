@@ -303,7 +303,7 @@ async def run_seed_owner(
     try:
         async with conn.transaction():
             existing_user = await conn.fetchrow(
-                "SELECT id FROM users WHERE email = $1;",
+                "SELECT id, email_verified_at FROM users WHERE LOWER(email) = $1;",
                 normalized_email,
             )
 
@@ -314,6 +314,20 @@ async def run_seed_owner(
                     normalized_email,
                     user_id,
                 )
+                if existing_user["email_verified_at"] is None:
+                    await conn.execute(
+                        """
+                        UPDATE users
+                        SET email_verified_at = CURRENT_TIMESTAMP,
+                            updated_at = CURRENT_TIMESTAMP
+                        WHERE id = $1 AND email_verified_at IS NULL;
+                        """,
+                        user_id,
+                    )
+                    logger.info(
+                        "Backfilled email_verified_at for existing owner '%s'.",
+                        normalized_email,
+                    )
                 membership = await conn.fetchrow(
                     "SELECT workspace_id FROM workspace_members WHERE user_id = $1 LIMIT 1;",
                     user_id,
@@ -347,7 +361,11 @@ async def run_seed_owner(
             workspace_id = workspace_row["id"]
 
             user_row = await conn.fetchrow(
-                "INSERT INTO users (email, display_name) VALUES ($1, $2) RETURNING id;",
+                """
+                INSERT INTO users (email, display_name, email_verified_at)
+                VALUES ($1, $2, CURRENT_TIMESTAMP)
+                RETURNING id;
+                """,
                 normalized_email,
                 display_name,
             )

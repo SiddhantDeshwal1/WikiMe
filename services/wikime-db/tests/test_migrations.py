@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import os
 import sys
@@ -31,6 +32,11 @@ SAMPLE_ARGON2ID_HASH_B = (
 
 ALL_MANAGED_TABLES = (
     "schema_migrations",
+    "email_outbox",
+    "auth_exchange_codes",
+    "oauth_states",
+    "oauth_identities",
+    "signup_challenges",
     "audit_logs",
     "items",
     "refresh_sessions",
@@ -46,7 +52,9 @@ def _get_test_postgres_url() -> str:
     url = os.getenv("POSTGRES_URL", "").strip()
     if not url:
         if os.getenv("CI"):
-            pytest.fail("POSTGRES_URL must be set in CI to run database migration tests.")
+            pytest.fail(
+                "POSTGRES_URL must be set in CI to run database migration tests."
+            )
         pytest.skip("POSTGRES_URL is not set; skipping PostgreSQL migration tests.")
     return url
 
@@ -86,7 +94,7 @@ async def clean_pg_url() -> str:
 async def test_run_migrations_applies_initial_schema_and_records_version(
     clean_pg_url: str,
 ) -> None:
-    """Running migrations on an empty database applies 0001 and records its SHA-256 checksum."""
+    """Running migrations on an empty database applies 0001 + 0002 and records checksums."""
     applied = await run_migrations(
         clean_pg_url,
         migrations_dir=DEFAULT_MIGRATIONS_DIR,
@@ -94,21 +102,29 @@ async def test_run_migrations_applies_initial_schema_and_records_version(
         retry_delay_seconds=0.1,
     )
 
-    assert "0001_initial_auth_schema.sql" in applied
-
-    migration_sql = (DEFAULT_MIGRATIONS_DIR / "0001_initial_auth_schema.sql").read_text(
-        encoding="utf-8"
-    )
-    expected_checksum = hashlib.sha256(migration_sql.encode("utf-8")).hexdigest()
+    assert applied == [
+        "0001_initial_auth_schema.sql",
+        "0002_signup_oauth_and_outbox.sql",
+    ]
 
     conn = await asyncpg.connect(clean_pg_url)
     try:
-        recorded = await conn.fetchrow(
-            "SELECT version, checksum FROM schema_migrations WHERE version = $1;",
+        for filename in (
             "0001_initial_auth_schema.sql",
-        )
-        assert recorded is not None
-        assert recorded["checksum"] == expected_checksum
+            "0002_signup_oauth_and_outbox.sql",
+        ):
+            migration_sql = (DEFAULT_MIGRATIONS_DIR / filename).read_text(
+                encoding="utf-8"
+            )
+            expected_checksum = hashlib.sha256(
+                migration_sql.encode("utf-8")
+            ).hexdigest()
+            recorded = await conn.fetchrow(
+                "SELECT version, checksum FROM schema_migrations WHERE version = $1;",
+                filename,
+            )
+            assert recorded is not None
+            assert recorded["checksum"] == expected_checksum
 
         tables = await conn.fetch(
             """
@@ -128,6 +144,11 @@ async def test_run_migrations_applies_initial_schema_and_records_version(
             "refresh_sessions",
             "items",
             "audit_logs",
+            "signup_challenges",
+            "oauth_identities",
+            "oauth_states",
+            "auth_exchange_codes",
+            "email_outbox",
         }.issubset(table_names)
     finally:
         await conn.close()
@@ -142,7 +163,10 @@ async def test_run_migrations_is_idempotent(clean_pg_url: str) -> None:
         max_retries=2,
         retry_delay_seconds=0.1,
     )
-    assert first_applied == ["0001_initial_auth_schema.sql"]
+    assert first_applied == [
+        "0001_initial_auth_schema.sql",
+        "0002_signup_oauth_and_outbox.sql",
+    ]
 
     conn = await asyncpg.connect(clean_pg_url)
     try:
@@ -210,7 +234,7 @@ async def test_run_migrations_detects_checksum_mismatch(
 async def test_seed_owner_creates_and_does_not_overwrite_password_hash(
     clean_pg_url: str,
 ) -> None:
-    """seed-owner creates initial org/workspace/user/credentials and never overwrites an existing hash."""
+    """seed-owner sets email_verified_at, backfills if NULL, and never overwrites credentials."""
     await run_migrations(
         clean_pg_url,
         migrations_dir=DEFAULT_MIGRATIONS_DIR,
@@ -245,17 +269,49 @@ async def test_seed_owner_creates_and_does_not_overwrite_password_hash(
     conn = await asyncpg.connect(clean_pg_url)
     try:
         user_rows = await conn.fetch(
-            "SELECT id, email, display_name, is_active FROM users WHERE email = $1;",
+            "SELECT id, email, display_name, is_active, email_verified_at FROM users WHERE email = $1;",
             "owner@wikime.dev",
         )
         assert len(user_rows) == 1
         user_row = user_rows[0]
         assert user_row["display_name"] == "Owner One"
         assert user_row["is_active"] is True
+        assert user_row["email_verified_at"] is not None
+
+        # Simulate an unverified existing owner and verify seed-owner backfills email_verified_at
+        # without overwriting display_name or password_hash.
+        await conn.execute(
+            "UPDATE users SET email_verified_at = NULL WHERE id = $1;",
+            user_row["id"],
+        )
+    finally:
+        await conn.close()
+
+    created_third = await run_seed_owner(
+        clean_pg_url,
+        owner_email="owner@wikime.dev",
+        owner_password_hash=SAMPLE_ARGON2ID_HASH_B,
+        owner_display_name="Overwritten Name",
+        default_org_name="WikiMe",
+        default_workspace_name="Personal",
+        max_retries=2,
+        retry_delay_seconds=0.1,
+    )
+    assert created_third is False
+
+    conn = await asyncpg.connect(clean_pg_url)
+    try:
+        refreshed_user = await conn.fetchrow(
+            "SELECT id, display_name, email_verified_at FROM users WHERE email = $1;",
+            "owner@wikime.dev",
+        )
+        assert refreshed_user is not None
+        assert refreshed_user["display_name"] == "Owner One"
+        assert refreshed_user["email_verified_at"] is not None
 
         cred_row = await conn.fetchrow(
             "SELECT password_hash, failed_attempts, locked_until FROM user_credentials WHERE user_id = $1;",
-            user_row["id"],
+            refreshed_user["id"],
         )
         assert cred_row is not None
         assert cred_row["password_hash"] == SAMPLE_ARGON2ID_HASH_A
@@ -271,7 +327,7 @@ async def test_seed_owner_creates_and_does_not_overwrite_password_hash(
             JOIN organizations o ON o.id = w.org_id
             WHERE wm.user_id = $1;
             """,
-            user_row["id"],
+            refreshed_user["id"],
         )
         assert membership_row is not None
         assert membership_row["role"] == "owner"
@@ -282,7 +338,9 @@ async def test_seed_owner_creates_and_does_not_overwrite_password_hash(
 
 
 @pytest.mark.asyncio
-async def test_seed_owner_rejects_plaintext_or_invalid_inputs(clean_pg_url: str) -> None:
+async def test_seed_owner_rejects_plaintext_or_invalid_inputs(
+    clean_pg_url: str,
+) -> None:
     """seed-owner rejects plaintext passwords and malformed email addresses before DB writes."""
     with pytest.raises(ValueError, match=r"(?i)argon2id"):
         await run_seed_owner(
@@ -330,6 +388,7 @@ async def test_backend_auth_queries_succeed_after_migration(clean_pg_url: str) -
                 u.email,
                 u.display_name,
                 u.is_active,
+                u.email_verified_at,
                 uc.password_hash,
                 uc.failed_attempts,
                 uc.locked_until,
@@ -348,6 +407,7 @@ async def test_backend_auth_queries_succeed_after_migration(clean_pg_url: str) -
         )
         assert auth_row is not None
         assert auth_row["email"] == "authcheck@wikime.dev"
+        assert auth_row["email_verified_at"] is not None
 
         family_id = uuid.uuid4()
         token_hash = hashlib.sha256(b"test-refresh-token").hexdigest()
@@ -378,5 +438,597 @@ async def test_backend_auth_queries_succeed_after_migration(clean_pg_url: str) -
         assert fetched_session is not None
         assert fetched_session["family_id"] == family_id
         assert fetched_session["revoked_at"] is None
+    finally:
+        await conn.close()
+
+
+@pytest.mark.asyncio
+async def test_migration_0002_preserves_pre_existing_users_and_sessions_and_backfills_verified(
+    clean_pg_url: str, tmp_path: Path
+) -> None:
+    """Applying 0002 after 0001 preserves pre-0002 users/sessions and backfills email_verified_at."""
+    only_0001_dir = tmp_path / "migrations_0001"
+    only_0001_dir.mkdir()
+    (only_0001_dir / "0001_initial_auth_schema.sql").write_text(
+        (DEFAULT_MIGRATIONS_DIR / "0001_initial_auth_schema.sql").read_text(
+            encoding="utf-8"
+        ),
+        encoding="utf-8",
+    )
+
+    applied_0001 = await run_migrations(
+        clean_pg_url,
+        migrations_dir=only_0001_dir,
+        max_retries=2,
+        retry_delay_seconds=0.1,
+    )
+    assert applied_0001 == ["0001_initial_auth_schema.sql"]
+
+    family_id = uuid.uuid4()
+    token_hash = hashlib.sha256(b"pre-0002-session-token").hexdigest()
+
+    conn = await asyncpg.connect(clean_pg_url)
+    try:
+        org_id = await conn.fetchval(
+            "INSERT INTO organizations (name) VALUES ($1) RETURNING id;",
+            "Pre0002Org",
+        )
+        workspace_id = await conn.fetchval(
+            "INSERT INTO workspaces (org_id, name) VALUES ($1, $2) RETURNING id;",
+            org_id,
+            "Personal",
+        )
+        pre_user = await conn.fetchrow(
+            """
+            INSERT INTO users (email, display_name)
+            VALUES ($1, $2)
+            RETURNING id, created_at;
+            """,
+            "legacy@wikime.dev",
+            "Legacy Owner",
+        )
+        assert pre_user is not None
+        await conn.execute(
+            "INSERT INTO user_credentials (user_id, password_hash) VALUES ($1, $2);",
+            pre_user["id"],
+            SAMPLE_ARGON2ID_HASH_A,
+        )
+        await conn.execute(
+            "INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'owner');",
+            workspace_id,
+            pre_user["id"],
+        )
+        session_id = await conn.fetchval(
+            """
+            INSERT INTO refresh_sessions (
+                user_id, family_id, token_hash, expires_at, user_agent, ip_address
+            )
+            VALUES ($1, $2, $3, CURRENT_TIMESTAMP + INTERVAL '14 days', $4, $5)
+            RETURNING id;
+            """,
+            pre_user["id"],
+            family_id,
+            token_hash,
+            "legacy-agent",
+            "10.0.0.1",
+        )
+    finally:
+        await conn.close()
+
+    applied_0002 = await run_migrations(
+        clean_pg_url,
+        migrations_dir=DEFAULT_MIGRATIONS_DIR,
+        max_retries=2,
+        retry_delay_seconds=0.1,
+    )
+    assert applied_0002 == ["0002_signup_oauth_and_outbox.sql"]
+
+    conn = await asyncpg.connect(clean_pg_url)
+    try:
+        migrated_user = await conn.fetchrow(
+            "SELECT id, email, display_name, created_at, email_verified_at FROM users WHERE id = $1;",
+            pre_user["id"],
+        )
+        assert migrated_user is not None
+        assert migrated_user["email"] == "legacy@wikime.dev"
+        assert migrated_user["display_name"] == "Legacy Owner"
+        assert migrated_user["email_verified_at"] is not None
+        assert migrated_user["email_verified_at"] == pre_user["created_at"]
+
+        preserved_cred = await conn.fetchval(
+            "SELECT password_hash FROM user_credentials WHERE user_id = $1;",
+            pre_user["id"],
+        )
+        assert preserved_cred == SAMPLE_ARGON2ID_HASH_A
+
+        preserved_session = await conn.fetchrow(
+            "SELECT id, user_id, family_id, revoked_at FROM refresh_sessions WHERE id = $1;",
+            session_id,
+        )
+        assert preserved_session is not None
+        assert preserved_session["user_id"] == pre_user["id"]
+        assert preserved_session["family_id"] == family_id
+        assert preserved_session["revoked_at"] is None
+    finally:
+        await conn.close()
+
+
+@pytest.mark.asyncio
+async def test_oauth_user_without_password_credential_and_state_constraints(
+    clean_pg_url: str,
+) -> None:
+    """OAuth-only users require no user_credentials row, and oauth_states enforces link rules."""
+    await run_migrations(
+        clean_pg_url,
+        migrations_dir=DEFAULT_MIGRATIONS_DIR,
+        max_retries=2,
+        retry_delay_seconds=0.1,
+    )
+
+    conn = await asyncpg.connect(clean_pg_url)
+    try:
+        oauth_user_id = await conn.fetchval(
+            """
+            INSERT INTO users (email, display_name, email_verified_at)
+            VALUES ($1, $2, CURRENT_TIMESTAMP)
+            RETURNING id;
+            """,
+            "oauth-only@wikime.dev",
+            "OAuth Only User",
+        )
+        identity_id = await conn.fetchval(
+            """
+            INSERT INTO oauth_identities (user_id, provider, provider_subject, provider_email)
+            VALUES ($1, 'google', 'google-sub-12345', $2)
+            RETURNING id;
+            """,
+            oauth_user_id,
+            "oauth-only@wikime.dev",
+        )
+        assert identity_id is not None
+
+        cred_count = await conn.fetchval(
+            "SELECT COUNT(*) FROM user_credentials WHERE user_id = $1;",
+            oauth_user_id,
+        )
+        assert cred_count == 0
+
+        joined_row = await conn.fetchrow(
+            """
+            SELECT u.email, oi.provider, oi.provider_subject, uc.password_hash
+            FROM users u
+            JOIN oauth_identities oi ON oi.user_id = u.id
+            LEFT JOIN user_credentials uc ON uc.user_id = u.id
+            WHERE u.id = $1;
+            """,
+            oauth_user_id,
+        )
+        assert joined_row is not None
+        assert joined_row["provider"] == "google"
+        assert joined_row["provider_subject"] == "google-sub-12345"
+        assert joined_row["password_hash"] is None
+
+        # Valid authenticate state (user_id IS NULL) and link state (user_id IS NOT NULL)
+        await conn.execute(
+            """
+            INSERT INTO oauth_states (
+                state_hash, provider, intent, user_id, browser_binding_hash, nonce,
+                code_verifier, expires_at
+            )
+            VALUES ($1, 'google', 'authenticate', NULL, 'bind-1', 'nonce-1', 'pkce-1',
+                    CURRENT_TIMESTAMP + INTERVAL '10 minutes');
+            """,
+            hashlib.sha256(b"state-auth-1").hexdigest(),
+        )
+        await conn.execute(
+            """
+            INSERT INTO oauth_states (
+                state_hash, provider, intent, user_id, browser_binding_hash, nonce,
+                code_verifier, expires_at
+            )
+            VALUES ($1, 'github', 'link', $2, 'bind-2', NULL, 'pkce-2',
+                    CURRENT_TIMESTAMP + INTERVAL '10 minutes');
+            """,
+            hashlib.sha256(b"state-link-1").hexdigest(),
+            oauth_user_id,
+        )
+
+        # Invalid oauth_states combinations must violate chk_oauth_states_link_user
+        with pytest.raises(asyncpg.CheckViolationError):
+            await conn.execute(
+                """
+                INSERT INTO oauth_states (
+                    state_hash, provider, intent, user_id, browser_binding_hash,
+                    code_verifier, expires_at
+                )
+                VALUES ($1, 'google', 'link', NULL, 'bind-bad', 'pkce-bad',
+                        CURRENT_TIMESTAMP + INTERVAL '10 minutes');
+                """,
+                hashlib.sha256(b"state-bad-link").hexdigest(),
+            )
+
+        with pytest.raises(asyncpg.CheckViolationError):
+            await conn.execute(
+                """
+                INSERT INTO oauth_states (
+                    state_hash, provider, intent, user_id, browser_binding_hash,
+                    code_verifier, expires_at
+                )
+                VALUES ($1, 'google', 'authenticate', $2, 'bind-bad2', 'pkce-bad2',
+                        CURRENT_TIMESTAMP + INTERVAL '10 minutes');
+                """,
+                hashlib.sha256(b"state-bad-auth").hexdigest(),
+                oauth_user_id,
+            )
+
+        # Auth exchange code insert succeeds
+        exchange_id = await conn.fetchval(
+            """
+            INSERT INTO auth_exchange_codes (code_hash, user_id, provider, intent, expires_at)
+            VALUES ($1, $2, 'google', 'authenticate', CURRENT_TIMESTAMP + INTERVAL '60 seconds')
+            RETURNING id;
+            """,
+            hashlib.sha256(b"exchange-code-1").hexdigest(),
+            oauth_user_id,
+        )
+        assert exchange_id is not None
+    finally:
+        await conn.close()
+
+
+@pytest.mark.asyncio
+async def test_signup_oauth_and_outbox_uniqueness_constraints(
+    clean_pg_url: str,
+) -> None:
+    """Enforces unique constraints across users, oauth_identities, email_outbox, and challenges."""
+    await run_migrations(
+        clean_pg_url,
+        migrations_dir=DEFAULT_MIGRATIONS_DIR,
+        max_retries=2,
+        retry_delay_seconds=0.1,
+    )
+
+    conn = await asyncpg.connect(clean_pg_url)
+    try:
+        # 1. Case-insensitive email uniqueness on users
+        user_a = await conn.fetchval(
+            """
+            INSERT INTO users (email, display_name, email_verified_at)
+            VALUES ($1, $2, CURRENT_TIMESTAMP)
+            RETURNING id;
+            """,
+            "CaseCheck@WikiMe.Dev",
+            "User A",
+        )
+        with pytest.raises(asyncpg.UniqueViolationError):
+            await conn.execute(
+                """
+                INSERT INTO users (email, display_name, email_verified_at)
+                VALUES ($1, $2, CURRENT_TIMESTAMP);
+                """,
+                "casecheck@wikime.dev",
+                "Duplicate Case User",
+            )
+
+        user_b = await conn.fetchval(
+            """
+            INSERT INTO users (email, display_name, email_verified_at)
+            VALUES ($1, $2, CURRENT_TIMESTAMP)
+            RETURNING id;
+            """,
+            "second@wikime.dev",
+            "User B",
+        )
+
+        # 2. oauth_identities: (provider, provider_subject) and (user_id, provider)
+        await conn.execute(
+            """
+            INSERT INTO oauth_identities (user_id, provider, provider_subject, provider_email)
+            VALUES ($1, 'google', 'shared-google-sub', 'casecheck@wikime.dev');
+            """,
+            user_a,
+        )
+        with pytest.raises(asyncpg.UniqueViolationError):
+            await conn.execute(
+                """
+                INSERT INTO oauth_identities (user_id, provider, provider_subject, provider_email)
+                VALUES ($1, 'google', 'shared-google-sub', 'second@wikime.dev');
+                """,
+                user_b,
+            )
+        with pytest.raises(asyncpg.UniqueViolationError):
+            await conn.execute(
+                """
+                INSERT INTO oauth_identities (user_id, provider, provider_subject, provider_email)
+                VALUES ($1, 'google', 'second-google-sub', 'casecheck@wikime.dev');
+                """,
+                user_a,
+            )
+        # Linking a different provider for the same user succeeds
+        await conn.execute(
+            """
+            INSERT INTO oauth_identities (user_id, provider, provider_subject, provider_email)
+            VALUES ($1, 'github', 'github-sub-1', 'casecheck@wikime.dev');
+            """,
+            user_a,
+        )
+
+        # 3. email_outbox.event_key uniqueness
+        event_key = f"welcome:{user_a}"
+        await conn.execute(
+            """
+            INSERT INTO email_outbox (
+                user_id, event_key, template_type, recipient_email, recipient_name
+            )
+            VALUES ($1, $2, 'welcome', 'casecheck@wikime.dev', 'User A');
+            """,
+            user_a,
+            event_key,
+        )
+        with pytest.raises(asyncpg.UniqueViolationError):
+            await conn.execute(
+                """
+                INSERT INTO email_outbox (
+                    user_id, event_key, template_type, recipient_email, recipient_name
+                )
+                VALUES ($1, $2, 'welcome', 'casecheck@wikime.dev', 'User A');
+                """,
+                user_a,
+                event_key,
+            )
+
+        # 4. signup_challenges partial unique index on active unconsumed challenges
+        challenge_1 = await conn.fetchval(
+            """
+            INSERT INTO signup_challenges (
+                email, display_name, password_hash, otp_hash, expires_at, resend_available_at
+            )
+            VALUES (
+                'pending@wikime.dev', 'Pending', $1, 'otp-hash-1',
+                CURRENT_TIMESTAMP + INTERVAL '10 minutes',
+                CURRENT_TIMESTAMP + INTERVAL '60 seconds'
+            )
+            RETURNING id;
+            """,
+            SAMPLE_ARGON2ID_HASH_A,
+        )
+        with pytest.raises(asyncpg.UniqueViolationError):
+            await conn.execute(
+                """
+                INSERT INTO signup_challenges (
+                    email, display_name, password_hash, otp_hash, expires_at, resend_available_at
+                )
+                VALUES (
+                    'pending@wikime.dev', 'Pending Dup', $1, 'otp-hash-2',
+                    CURRENT_TIMESTAMP + INTERVAL '10 minutes',
+                    CURRENT_TIMESTAMP + INTERVAL '60 seconds'
+                );
+                """,
+                SAMPLE_ARGON2ID_HASH_A,
+            )
+
+        # Invalidating challenge_1 allows inserting a new active challenge
+        await conn.execute(
+            "UPDATE signup_challenges SET invalidated_at = CURRENT_TIMESTAMP WHERE id = $1;",
+            challenge_1,
+        )
+        challenge_2 = await conn.fetchval(
+            """
+            INSERT INTO signup_challenges (
+                email, display_name, password_hash, otp_hash, expires_at, resend_available_at
+            )
+            VALUES (
+                'pending@wikime.dev', 'Pending Retry', $1, 'otp-hash-3',
+                CURRENT_TIMESTAMP + INTERVAL '10 minutes',
+                CURRENT_TIMESTAMP + INTERVAL '60 seconds'
+            )
+            RETURNING id;
+            """,
+            SAMPLE_ARGON2ID_HASH_A,
+        )
+
+        # Consuming challenge_2 also allows historical retention alongside another challenge
+        await conn.execute(
+            "UPDATE signup_challenges SET consumed_at = CURRENT_TIMESTAMP WHERE id = $1;",
+            challenge_2,
+        )
+        challenge_3 = await conn.fetchval(
+            """
+            INSERT INTO signup_challenges (
+                email, display_name, password_hash, otp_hash, expires_at, resend_available_at
+            )
+            VALUES (
+                'pending@wikime.dev', 'Pending Third', $1, 'otp-hash-4',
+                CURRENT_TIMESTAMP + INTERVAL '10 minutes',
+                CURRENT_TIMESTAMP + INTERVAL '60 seconds'
+            )
+            RETURNING id;
+            """,
+            SAMPLE_ARGON2ID_HASH_A,
+        )
+        assert challenge_3 is not None
+
+        total_challenges = await conn.fetchval(
+            "SELECT COUNT(*) FROM signup_challenges WHERE email = 'pending@wikime.dev';"
+        )
+        assert total_challenges == 3
+    finally:
+        await conn.close()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_signup_verification_race_creates_single_account_workspace_and_outbox(
+    clean_pg_url: str,
+) -> None:
+    """Concurrent SELECT ... FOR UPDATE signup verification provisions strictly one account."""
+    await run_migrations(
+        clean_pg_url,
+        migrations_dir=DEFAULT_MIGRATIONS_DIR,
+        max_retries=2,
+        retry_delay_seconds=0.1,
+    )
+
+    setup_conn = await asyncpg.connect(clean_pg_url)
+    try:
+        await setup_conn.execute(
+            """
+            INSERT INTO signup_challenges (
+                email, display_name, password_hash, otp_hash, expires_at, resend_available_at
+            )
+            VALUES (
+                'race@wikime.dev', 'Race Winner', $1, 'valid-otp-hash',
+                CURRENT_TIMESTAMP + INTERVAL '10 minutes',
+                CURRENT_TIMESTAMP + INTERVAL '60 seconds'
+            );
+            """,
+            SAMPLE_ARGON2ID_HASH_A,
+        )
+    finally:
+        await setup_conn.close()
+
+    conn_one = await asyncpg.connect(clean_pg_url)
+    conn_two = await asyncpg.connect(clean_pg_url)
+
+    async def _verify_and_provision(conn: asyncpg.Connection) -> uuid.UUID:
+        async with conn.transaction():
+            challenge = await conn.fetchrow(
+                """
+                SELECT id, email, display_name, password_hash
+                FROM signup_challenges
+                WHERE email = $1
+                  AND consumed_at IS NULL
+                  AND invalidated_at IS NULL
+                FOR UPDATE;
+                """,
+                "race@wikime.dev",
+            )
+            if challenge is None:
+                raise RuntimeError("Challenge already consumed or invalidated.")
+
+            # Hold the row lock briefly so the competing transaction blocks on FOR UPDATE
+            await asyncio.sleep(0.05)
+
+            await conn.execute(
+                """
+                UPDATE signup_challenges
+                SET consumed_at = CURRENT_TIMESTAMP,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = $1;
+                """,
+                challenge["id"],
+            )
+            org_id = await conn.fetchval(
+                "INSERT INTO organizations (name) VALUES ($1) RETURNING id;",
+                f"{challenge['display_name']}'s Org",
+            )
+            workspace_id = await conn.fetchval(
+                "INSERT INTO workspaces (org_id, name) VALUES ($1, $2) RETURNING id;",
+                org_id,
+                "Personal",
+            )
+            user_id = await conn.fetchval(
+                """
+                INSERT INTO users (email, display_name, email_verified_at)
+                VALUES ($1, $2, CURRENT_TIMESTAMP)
+                RETURNING id;
+                """,
+                challenge["email"],
+                challenge["display_name"],
+            )
+            await conn.execute(
+                "INSERT INTO user_credentials (user_id, password_hash) VALUES ($1, $2);",
+                user_id,
+                challenge["password_hash"],
+            )
+            await conn.execute(
+                "INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'owner');",
+                workspace_id,
+                user_id,
+            )
+            await conn.execute(
+                """
+                INSERT INTO email_outbox (
+                    user_id, event_key, template_type, recipient_email, recipient_name
+                )
+                VALUES ($1, $2, 'welcome', $3, $4);
+                """,
+                user_id,
+                f"welcome:{user_id}",
+                challenge["email"],
+                challenge["display_name"],
+            )
+            return user_id
+
+    try:
+        results = await asyncio.gather(
+            _verify_and_provision(conn_one),
+            _verify_and_provision(conn_two),
+            return_exceptions=True,
+        )
+    finally:
+        await conn_one.close()
+        await conn_two.close()
+
+    successes = [res for res in results if isinstance(res, uuid.UUID)]
+    failures = [res for res in results if isinstance(res, Exception)]
+    assert len(successes) == 1
+    assert len(failures) == 1
+    assert isinstance(failures[0], RuntimeError)
+
+    verify_conn = await asyncpg.connect(clean_pg_url)
+    try:
+        assert (
+            await verify_conn.fetchval(
+                "SELECT COUNT(*) FROM users WHERE LOWER(email) = 'race@wikime.dev';"
+            )
+            == 1
+        )
+        assert await verify_conn.fetchval("SELECT COUNT(*) FROM organizations;") == 1
+        assert await verify_conn.fetchval("SELECT COUNT(*) FROM workspaces;") == 1
+        assert (
+            await verify_conn.fetchval("SELECT COUNT(*) FROM workspace_members;") == 1
+        )
+        assert await verify_conn.fetchval("SELECT COUNT(*) FROM user_credentials;") == 1
+        assert (
+            await verify_conn.fetchval(
+                "SELECT COUNT(*) FROM email_outbox WHERE recipient_email = 'race@wikime.dev';"
+            )
+            == 1
+        )
+        consumed_at = await verify_conn.fetchval(
+            "SELECT consumed_at FROM signup_challenges WHERE email = 'race@wikime.dev';"
+        )
+        assert consumed_at is not None
+    finally:
+        await verify_conn.close()
+
+
+@pytest.mark.asyncio
+async def test_canonical_schema_sql_executes_idempotently(clean_pg_url: str) -> None:
+    """Canonical schemas/schema.sql executes cleanly twice on an empty database."""
+    schema_sql = (DB_SERVICE_DIR / "schemas" / "schema.sql").read_text(encoding="utf-8")
+    conn = await asyncpg.connect(clean_pg_url)
+    try:
+        await conn.execute(schema_sql)
+        await conn.execute(schema_sql)
+        tables = await conn.fetch(
+            "SELECT tablename FROM pg_tables WHERE schemaname = 'public';"
+        )
+        table_names = {row["tablename"] for row in tables}
+        assert {
+            "organizations",
+            "workspaces",
+            "users",
+            "user_credentials",
+            "workspace_members",
+            "refresh_sessions",
+            "items",
+            "audit_logs",
+            "signup_challenges",
+            "oauth_identities",
+            "oauth_states",
+            "auth_exchange_codes",
+            "email_outbox",
+        }.issubset(table_names)
     finally:
         await conn.close()
