@@ -1,284 +1,167 @@
 # Backend Authentication Requirements & Implementation Specification
 
-> **Service Target:** `wikime-backend` (FastAPI API Gateway & Broker)  
+> **Service Target:** `wikime-backend` (FastAPI API Gateway & Identity Broker)  
 > **Client Consumer:** `wikime-web` (Presentation Edge)  
-> **Status:** Specification Note & Backend Implementation Guide  
-> **Document Location:** `docs/BACKEND_AUTH_REQUIREMENTS.md`
+> **Status:** Implemented Specification for Password Auth, Email OTP Signup, OAuth 2.0 / OIDC & Connected Accounts  
+> **Document Location:** `services/wikime-web/docs/BACKEND_AUTH_REQUIREMENTS.md`
 
 ---
 
-## 1. Required API Keys, Secrets & Environment Variables
+## 1. Required Secrets & Environment Variables
 
-To make the complete WikiMe platform functional (from login to ingestion and conversational AI recall), the following secrets and configuration variables are required:
-
-### 1.1 Authentication & Security Secrets (`wikime-backend`)
+### 1.1 Session, JWT & Cookie Configuration (`wikime-backend`)
 
 | Variable Name | Type | Example / Default | Purpose |
 | :--- | :--- | :--- | :--- |
-| `JWT_SECRET_KEY` | String (64+ hex) | `openssl rand -hex 32` | Secret key used to sign and verify HMAC-SHA256 access and refresh tokens. |
-| `JWT_ALGORITHM` | String | `HS256` (or `RS256` with RSA key pair) | Cryptographic signature algorithm for JWT tokens. |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | Integer | `15` | Lifetime of in-memory short-lived access JWT (mitigates XSS impact). |
-| `REFRESH_TOKEN_EXPIRE_DAYS` | Integer | `7` (or `30`) | Lifetime of HttpOnly refresh token cookie. |
-| `COOKIE_DOMAIN` | String | `localhost` (dev) / `.wikime.internal` (prod) | Domain scope for the HttpOnly refresh token cookie. |
-| `COOKIE_SECURE` | Boolean | `false` (dev HTTP) / `true` (prod HTTPS) | Enforces HTTPS-only cookie transmission. |
-| `COOKIE_SAMESITE` | String | `lax` | CSRF protection policy for cookie transmission. |
+| `JWT_SECRET_KEY` | String (64+ hex) | `openssl rand -hex 32` | Signs and verifies short-lived `HS256` Access JWTs. |
+| `JWT_ALGORITHM` | String | `HS256` | Access JWT signature algorithm. |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | Integer | `15` | Lifetime of in-memory Access JWT (`expires_in = 900`). |
+| `REFRESH_TOKEN_EXPIRE_DAYS` | Integer | `7` | Lifetime of opaque CSPRNG `wikime_refresh` cookie & `refresh_sessions` row. |
+| `COOKIE_SECURE` | Boolean | `false` (dev HTTP) / `true` (prod HTTPS) | Controls the `Secure` attribute on `wikime_refresh` and `wikime_oauth_state` cookies (`HttpOnly; SameSite=Lax; Path=/api/v1/auth`). |
+| `PUBLIC_WEB_URL` | URI | `http://localhost:3000` | Frontend origin used for CORS whitelisting and `/auth/callback` redirects. |
 
-### 1.2 Database & Cache Infrastructure Variables
+### 1.2 Email OTP & Transactional Outbox Secrets
 
-| Variable Name | Connection Target | Purpose |
-| :--- | :--- | :--- |
-| `DATABASE_URL` | PostgreSQL (`postgresql+asyncpg://user:pass@localhost:5432/wikime`) | Primary relational persistence for users, credentials, workspaces, and metadata. |
-| `REDIS_URL` | Redis (`redis://localhost:6379/0`) | Token rate limiting, token blocklist (revocation), and session turn cache. |
-| `QDRANT_URL` / `QDRANT_API_KEY` | Qdrant Vector DB (`http://localhost:6333`) | Vector memory similarity search and storage. |
+| Variable Name | Type | Example / Default | Purpose |
+| :--- | :--- | :--- | :--- |
+| `RESEND_API_KEY` | String | `re_...` | Resend transactional email API key for 6-digit signup OTPs and welcome emails. |
+| `EMAIL_FROM` | String | `WikiMe <no-reply@wikime.dev>` | Verified sender identity for transactional signup and welcome messages. |
+| `SIGNUP_OTP_SECRET` | String (64+ hex) | `openssl rand -hex 32` | Secret key for HMAC-SHA256 hashing of 6-digit OTP codes (`signup_challenges.otp_hash`). |
 
-### 1.3 AI & LLM Inference API Keys (`wikime-ai`)
+### 1.3 OAuth 2.0 / OIDC Provider Credentials
 
 | Variable Name | Provider | Purpose |
 | :--- | :--- | :--- |
-| `OPENAI_API_KEY` | OpenAI | Primary fallback for GPT-4o / reasoning models and `text-embedding-3-small`. |
-| `GEMINI_API_KEY` | Google AI | Alternative inference model for fast RAG summarization and structuring. |
-| `ANTHROPIC_API_KEY` | Anthropic | Alternative reasoning model (Claude Sonnet / Haiku). |
-| *Local Fallback* (`OLLAMA_HOST`) | Local (Ollama / vLLM) | Offline / local inference without external API keys. |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OIDC | Authorization Code + PKCE (`S256`) + `nonce` + RS256 ID token verification (`openid email profile`). |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | GitHub OAuth | Authorization Code + PKCE (`S256`) + `/user` numeric ID & `/user/emails` verified email lookup (`read:user user:email`). |
+
+### 1.4 Data & Inference Infrastructure Variables
+
+| Variable Name | Connection Target | Purpose |
+| :--- | :--- | :--- |
+| `DATABASE_URL` | PostgreSQL (`postgresql+asyncpg://...`) | Persistence for `users`, `user_credentials`, `refresh_sessions`, `signup_challenges`, `oauth_identities`, `oauth_states`, `auth_exchange_codes`, `email_outbox`, and tenancy tables. |
+| `REDIS_URL` | Redis (`redis://localhost:6379/0`) | Ingestion queues, chat turn cache, and semantic cache (not used for refresh JWT blacklisting). |
+| `QDRANT_URL` / `QDRANT_API_KEY` | Qdrant (`http://localhost:6333`) | Vector memory search and storage. |
+| `OPENAI_API_KEY` / `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` | `wikime-ai` | Embeddings and RAG reasoning models. |
 
 ---
 
-## 2. PostgreSQL Relational Schemas (DDL)
+## 2. PostgreSQL Authentication Schema (`0001_initial_auth_schema.sql` + `0002_signup_oauth_and_outbox.sql`)
 
-The backend authentication system requires three foundational relational tables:
+Authentication state is persisted across PostgreSQL with strict separation between user identity, optional password credentials, stateful refresh sessions, staged OTP signups, OAuth identities, and retryable welcome emails:
 
-```sql
--- 1. Users Table
-CREATE TABLE IF NOT EXISTS users (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    email VARCHAR(255) NOT NULL UNIQUE,
-    password_hash VARCHAR(255) NOT NULL,
-    display_name VARCHAR(100) NOT NULL,
-    avatar_url VARCHAR(512),
-    is_active BOOLEAN NOT NULL DEFAULT TRUE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
+- **`users`:** Core account identity (`id`, `email`, `display_name`, `is_active`, `email_verified_at TIMESTAMPTZ`, `created_at`, `updated_at`) with case-insensitive `UNIQUE INDEX` on `LOWER(email)`. Existing/seeded users are backfilled as verified. Does **not** store `password_hash`; OAuth-created users have no row in `user_credentials`.
+- **`user_credentials`:** Separated password table (`user_id PK/FK`, Argon2id `password_hash`, `failed_attempts`, `locked_until`, `created_at`, `updated_at`).
+- **`organizations`, `workspaces`, `workspace_members`:** Multi-tenant RBAC (`OWNER`, `ADMIN`, `EDITOR`, `VIEWER`); every verified signup or new OAuth registration provisions a personal org and workspace (`OWNER`).
+- **`refresh_sessions`:** Stateful opaque refresh token store (`id`, `user_id`, `family_id`, SHA-256 `token_hash UNIQUE`, `expires_at`, `revoked_at`, `replaced_by_id`, `ip_address`, `user_agent`, `created_at`) powering rotation and family-wide token reuse revocation.
+- **`signup_challenges`:** Pending email OTP signups (`id`, `email`, `display_name`, Argon2id `password_hash`, HMAC-SHA256 `otp_hash`, `expires_at` 10m, `resend_available_at` 60s, `attempt_count`, `max_attempts` 5, `consumed_at`, `invalidated_at`, `ip_address`, `user_agent`) guarded by a partial unique index on active challenges (`WHERE consumed_at IS NULL AND invalidated_at IS NULL`). Pending challenges receive no `users` row, workspace, or session.
+- **`oauth_identities`:** Linked external providers (`user_id`, `provider`, `provider_subject`, `provider_email`) with `UNIQUE (provider, provider_subject)` and `UNIQUE (user_id, provider)`. Stores only immutable subject IDs (Google `sub`, GitHub numeric `id`), never mutable handles or provider access tokens.
+- **`oauth_states`:** Short-lived one-use OAuth state (`state_hash`, `browser_binding_hash` paired with `HttpOnly` `wikime_oauth_state` cookie, `provider`, `intent IN ('authenticate', 'link')`, `user_id` bound when `intent = 'link'`, PKCE `code_verifier`, OIDC `nonce`, `expires_at`, `consumed_at`).
+- **`auth_exchange_codes`:** 60-second one-use session handoff codes (`code_hash`, `user_id`, `provider`, `intent`, `expires_at`, `consumed_at`) redeemed by `/auth/callback`.
+- **`email_outbox`:** Retryable welcome email outbox (`event_key` unique `welcome:{user_id}`, `delivery_status`, `attempt_count`, `resend_message_id`, `last_error`, `next_attempt_at`, `sent_at`).
 
-CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+---
 
--- 2. Workspaces Table (Multi-Tenancy)
-CREATE TABLE IF NOT EXISTS workspaces (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    org_id UUID NOT NULL,
-    name VARCHAR(100) NOT NULL,
-    owner_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-);
+## 3. Backend Auth Endpoints (`/api/v1/auth/*`)
 
--- 3. Workspace Memberships Table (RBAC)
-CREATE TABLE IF NOT EXISTS workspace_members (
-    workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
-    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    role VARCHAR(20) NOT NULL DEFAULT 'OWNER' CHECK (role IN ('OWNER', 'ADMIN', 'EDITOR', 'VIEWER')),
-    joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    PRIMARY KEY (workspace_id, user_id)
-);
+All session-issuing routes return `TokenResponse`:
 
--- 4. Refresh Token Revocation Blacklist (Optional if not using Redis)
-CREATE TABLE IF NOT EXISTS revoked_tokens (
-    token_hash VARCHAR(64) PRIMARY KEY,
-    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    expires_at TIMESTAMPTZ NOT NULL
-);
+```json
+{
+  "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "token_type": "bearer",
+  "expires_in": 900,
+  "user": {
+    "id": "98a7f6c2-4091-4e78-9f12-9843a0e1b2c3",
+    "email": "user@example.com",
+    "display_name": "Man37",
+    "is_active": true
+  },
+  "workspace": {
+    "id": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+    "org_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+    "name": "Personal Workspace",
+    "role": "OWNER"
+  }
+}
 ```
 
----
+### 3.1 Core Session Endpoints
+- **`POST /api/v1/auth/login`:** Verifies email/password (`user_credentials`), performs a constant-time dummy Argon2id check for unknown or OAuth-only accounts, enforces 5-attempt lockout (`429` + `Retry-After`), sets `wikime_refresh` cookie, and returns `TokenResponse`.
+- **`POST /api/v1/auth/refresh`:** Reads `wikime_refresh` cookie, rotates both cookie and `refresh_sessions` row, revokes the entire `family_id` if a rotated token is replayed, and returns `TokenResponse`.
+- **`POST /api/v1/auth/logout`:** Marks the active `refresh_sessions` row revoked and clears `wikime_refresh` (`Max-Age=0; Path=/api/v1/auth`).
+- **`GET /api/v1/auth/me`:** Protected by Bearer JWT; returns `{ user, workspace }`.
 
-## 3. Backend API Endpoints & Request/Response Contracts
+### 3.2 Email OTP Signup Endpoints
+- **`POST /api/v1/auth/signup/start`:** Validates `display_name`, `email`, `password` (`>= 8` chars), rejects existing users (`409 EMAIL_ALREADY_EXISTS`), enforces daily per-email/IP caps (`429`), stages `signup_challenges`, and sends a 6-digit OTP via Resend (`WikiMe <no-reply@wikime.dev>`, async + idempotency key). On Resend failure, invalidates the challenge and returns `503 EMAIL_DELIVERY_FAILED`.
+- **`POST /api/v1/auth/signup/resend`:** Enforces 60s cooldown (`429 RESEND_COOLDOWN`) and daily caps, invalidates the prior OTP, dispatches a fresh OTP via Resend, and returns a generic `200 OK` if no pending challenge exists to prevent enumeration.
+- **`POST /api/v1/auth/signup/verify`:** Locks challenge (`FOR UPDATE`), enforces 10m expiry (`400 OTP_EXPIRED`), 5 max attempts (`429 OTP_MAX_ATTEMPTS`), and HMAC check (`400 OTP_INVALID`); atomically creates `users` + personal org/workspace + `user_credentials`, queues `welcome:{user_id}` in `email_outbox` (welcome failure never undoes signup), and issues `TokenResponse` + `wikime_refresh`.
 
-All routes reside under the `/api/v1/auth` prefix in `wikime-backend`.
-
-### 3.1 Register Account (`POST /api/v1/auth/register`)
-
-- **Public endpoint**: No authorization header required.
-- **Request Body**:
-  ```json
-  {
-    "email": "user@example.com",
-    "password": "SecurePassword123!",
-    "display_name": "Man37"
-  }
-  ```
-- **Responses**:
-  - `201 Created`:
-    - Headers: `Set-Cookie: refresh_token=<JWT>; HttpOnly; Secure; SameSite=Lax; Path=/api/v1/auth; Max-Age=604800`
-    - Body:
-      ```json
-      {
-        "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-        "token_type": "bearer",
-        "expires_in": 900,
-        "user": {
-          "id": "98a7f6c2-4091-4e78-9f12-9843a0e1b2c3",
-          "email": "user@example.com",
-          "display_name": "Man37"
-        },
-        "workspace": {
-          "id": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
-          "name": "Personal Workspace",
-          "org_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890"
-        }
-      }
-      ```
-  - `400 Bad Request`: Email already registered or invalid input format.
-
-### 3.2 Login with Password (`POST /api/v1/auth/login`)
-
-- **Public endpoint**: No authorization header required.
-- **Request Body**:
-  ```json
-  {
-    "email": "user@example.com",
-    "password": "SecurePassword123!"
-  }
-  ```
-- **Responses**:
-  - `200 OK`:
-    - Headers: `Set-Cookie: refresh_token=<JWT>; HttpOnly; Secure; SameSite=Lax; Path=/api/v1/auth; Max-Age=604800`
-    - Body: (Identical to `TokenResponse` with `access_token`, `user`, and `workspace`).
-  - `401 Unauthorized`: Invalid email or password (`{"detail": "Incorrect email or password", "code": "INVALID_CREDENTIALS"}`).
-  - `429 Too Many Requests`: Brute-force rate limit triggered (5 attempts per minute).
-
-### 3.3 Silent Token Refresh (`POST /api/v1/auth/refresh`)
-
-- **Credentials**: Reads the `refresh_token` from incoming HTTP cookies.
-- **Responses**:
-  - `200 OK`:
-    - Headers (Optional rotation): `Set-Cookie: refresh_token=<NEW_REFRESH_JWT>; HttpOnly; Secure; SameSite=Lax; Path=/api/v1/auth`
-    - Body:
-      ```json
-      {
-        "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
-        "token_type": "bearer",
-        "expires_in": 900
-      }
-      ```
-  - `401 Unauthorized`: Missing, expired, or revoked refresh cookie.
-
-### 3.4 Logout & Session Revocation (`POST /api/v1/auth/logout`)
-
-- **Request**: Accepts incoming `refresh_token` cookie and/or `Authorization: Bearer <token>`.
-- **Action**:
-  - Adds token JTI to Redis revocation set (`token:revoked:{jti}` with TTL).
-  - Clears the refresh token cookie: `Set-Cookie: refresh_token=; HttpOnly; Max-Age=0; Path=/api/v1/auth`.
-- **Responses**:
-  - `200 OK`: `{"status": "logged_out", "message": "Session successfully terminated."}`
-
-### 3.5 Current User Profile & Context (`GET /api/v1/auth/me`)
-
-- **Protected endpoint**: Requires `Authorization: Bearer <access_token>`.
-- **Responses**:
-  - `200 OK`:
-    ```json
-    {
-      "id": "98a7f6c2-4091-4e78-9f12-9843a0e1b2c3",
-      "email": "user@example.com",
-      "display_name": "Man37",
-      "default_workspace_id": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
-      "org_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-      "workspaces": [
-        {
-          "id": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
-          "name": "Personal Workspace",
-          "role": "OWNER"
-        }
-      ]
-    }
-    ```
-  - `401 Unauthorized`: Token missing, expired, or invalid.
+### 3.3 OAuth 2.0 / OIDC & Connected Identity Endpoints
+- **`GET /api/v1/auth/oauth/{provider}/start` (`google` | `github`):** Sets `wikime_oauth_state` cookie, stores PKCE (`S256`) + `nonce` in `oauth_states` (`intent = 'authenticate'`), and redirects to the provider.
+- **`POST /api/v1/auth/oauth/{provider}/link/start` (Bearer auth):** Binds `oauth_states` (`intent = 'link'`) to the current `user_id`, sets `wikime_oauth_state`, and returns `{ authorization_url }`.
+- **`GET /api/v1/auth/oauth/{provider}/callback` (and `/link/callback`):** Validates `state` + `wikime_oauth_state` cookie, exchanges code with PKCE `code_verifier`, verifies Google RS256 `id_token` + `email_verified` or GitHub `/user` numeric ID + `/user/emails` verified email, refuses silent auto-linking on existing email collision (`error=email_collision`), and redirects to `{PUBLIC_WEB_URL}/auth/callback?code=<60s_one_use_code>&provider=...&intent=...`.
+- **`POST /api/v1/auth/oauth/exchange`:** Consumes the 60-second one-use `code` and returns `TokenResponse` + `wikime_refresh` cookie.
+- **`GET /api/v1/auth/identities` & `DELETE /api/v1/auth/identities/{provider}` (Bearer auth):** Lists connected providers, `has_password`, and `can_unlink`, and rejects unlinking the last usable sign-in method (`400 LAST_SIGN_IN_METHOD`).
 
 ---
 
-## 4. FastAPI Implementation Architecture
+## 4. Implementation Stack
 
-### 4.1 Dependency Stack
-In `wikime-backend/pyproject.toml` or `requirements.txt`:
 ```toml
 dependencies = [
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.32.0",
     "pydantic[email]>=2.9.0",
-    "pyjwt>=2.9.0",
-    "passlib[bcrypt]>=1.7.4",
+    "pyjwt[crypto]>=2.9.0",
+    "argon2-cffi>=23.1.0",
+    "httpx>=0.27.0",
     "asyncpg>=0.30.0",
     "sqlalchemy[asyncio]>=2.0.35",
-    "redis>=5.1.0"
 ]
-```
-
-### 4.2 JWT Claims Specification
-
-```json
-{
-  "sub": "98a7f6c2-4091-4e78-9f12-9843a0e1b2c3",
-  "email": "user@example.com",
-  "display_name": "Man37",
-  "workspace_id": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
-  "org_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-  "roles": ["OWNER"],
-  "type": "access",
-  "iat": 1795435000,
-  "exp": 1795435900,
-  "jti": "550e8400-e29b-41d4-a716-446655440000"
-}
-```
-
-### 4.3 Security & CORS Headers Middleware
-The FastAPI app must allow credentials from the frontend origin:
-```python
-from fastapi.middleware.cors import CORSMiddleware
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://localhost:9090", "https://brain.wikime.internal"],
-    allow_credentials=True, # Critical for HttpOnly cookies!
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["*"],
-    expose_headers=["X-Request-Id", "X-Workspace-Id"]
-)
 ```
 
 ---
 
-## 5. Summary Flow: Frontend ⇄ FastAPI Backend Auth Handshake
+## 5. End-to-End Handshake Flows
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor User
-    participant Web as wikime-web (LoginForm)
-    participant Store as authStore (Zustand In-Memory)
+    participant Web as wikime-web (/signup or /auth/callback)
+    participant Store as authStore (In-Memory Only)
     participant API as FastAPI Gateway (:8000)
-    participant DB as PostgreSQL (Users Table)
+    participant DB as PostgreSQL
+    participant Ext as Resend / OAuth Provider
 
-    User->>Web: Submits email + password
-    Web->>API: POST /api/v1/auth/login {email, password}
-    API->>DB: Query user by email
-    DB-->>API: Return user record + password_hash
-    API->>API: Verify password with bcrypt.verify()
-    alt Password Invalid
-        API-->>Web: 401 Unauthorized {"detail": "Incorrect email or password"}
-        Web-->>User: Displays error banner
-    else Password Valid
-        API->>API: Generate Access JWT (15 min) & Refresh JWT (7 days)
-        API-->>Web: 200 OK + Set-Cookie: refresh_token (HttpOnly) + {access_token, user, workspace}
-        Web->>Store: setAuth(access_token, user, workspace)
-        Note over Store: access_token stored strictly in memory<br/>session_id saved in sessionStorage
-        Web->>Web: router.push('/chat')
+    rect rgb(28, 28, 32)
+    Note over User,Ext: Flow A — Email OTP Signup
+    User->>Web: Submits display_name, email, password
+    Web->>API: POST /api/v1/auth/signup/start
+    API->>DB: Insert signup_challenges (Argon2id + HMAC OTP)
+    API->>Ext: Send 6-digit OTP via Resend (idempotency key)
+    API-->>Web: 200 OK (60s resend cooldown, 10m expiry)
+    User->>Web: Enters 6-digit OTP in OtpVerificationForm
+    Web->>API: POST /api/v1/auth/signup/verify {email, otp}
+    API->>DB: FOR UPDATE verify -> create user, org/workspace, user_credentials, email_outbox, refresh_sessions
+    API-->>Web: 200 OK TokenResponse + Set-Cookie: wikime_refresh (HttpOnly)
+    Web->>Store: setAuth(access_token, user, workspace)
     end
 
-    opt Transparent Refresh on 401
-        Web->>API: GET /api/v1/conflicts (Authorization: Bearer <expired>)
-        API-->>Web: 401 Unauthorized
-        Web->>API: POST /api/v1/auth/refresh (Transmits HttpOnly Cookie)
-        API-->>Web: 200 OK {access_token: "new_token"}
-        Web->>Store: updateAccessToken("new_token")
-        Web->>API: Retries GET /api/v1/conflicts (Success)
+    rect rgb(24, 32, 28)
+    Note over User,Ext: Flow B — OAuth + PKCE + One-Use Exchange
+    User->>Web: Clicks Continue with Google / GitHub
+    Web->>API: GET /api/v1/auth/oauth/{provider}/start
+    API->>DB: Insert oauth_states (PKCE S256 + browser_binding_hash)
+    API-->>User: 302 Redirect + Set-Cookie: wikime_oauth_state (HttpOnly)
+    Ext-->>API: GET /api/v1/auth/oauth/{provider}/callback?code=...&state=...
+    API->>Ext: Exchange code + PKCE verifier & verify sub/id + verified email
+    API->>DB: Resolve identity (or reject email_collision) & insert 60s auth_exchange_codes
+    API-->>Web: 302 Redirect /auth/callback?code=<one_use_code>&provider=...&intent=...
+    Web->>API: POST /api/v1/auth/oauth/exchange {code}
+    API->>DB: Consume code & create refresh_sessions row
+    API-->>Web: 200 OK TokenResponse + Set-Cookie: wikime_refresh (HttpOnly)
+    Web->>Store: setAuth(access_token, user, workspace) -> navigate /chat
     end
 ```

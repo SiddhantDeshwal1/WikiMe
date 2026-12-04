@@ -9,7 +9,9 @@ This document specifies the Data Transfer Objects (DTOs), network protocols, Ser
 ## 1. Global Gateway Conventions
 
 - **Base URL**: Set by `NEXT_PUBLIC_API_GATEWAY_URL` (e.g., `http://localhost:8000`).
-- **Authentication**: Bearer token via `Authorization: Bearer <JWT>` header on all protected routes.
+- **Authentication**:
+  - Short-lived `HS256` Access JWT (`15m` default) passed via `Authorization: Bearer <access_token>` on all protected routes and held strictly in JavaScript memory (`stores/authStore.ts` — never `localStorage`, `sessionStorage`, or URLs).
+  - Opaque CSPRNG refresh cookie `wikime_refresh` (`HttpOnly; SameSite=Lax; Path=/api/v1/auth`, `Secure` controlled by `COOKIE_SECURE`) transmitted via `credentials: "include"` and backed by PostgreSQL `refresh_sessions` rotation + `family_id` token-reuse detection.
 - **Content Type**: `application/json` for standard REST payloads, `text/event-stream` for conversational streaming.
 - **Context Headers**:
   - `X-Workspace-Id`: UUID of the active workspace.
@@ -193,6 +195,82 @@ export interface ActionConfirmationPayloadDTO {
   action_id: string;
   confirmed: boolean;
   notes?: string;
+}
+```
+
+---
+
+### 2.7 Authentication, Signup & OAuth DTOs
+
+Used across `LoginForm`, `SignupForm`, `OtpVerificationForm`, `/auth/callback`, `ConnectedAccountsModal`, `LoginModal`, and `stores/authStore.ts`.
+
+#### TypeScript Interfaces
+```typescript
+export type OAuthProvider = "google" | "github";
+export type OAuthIntent = "authenticate" | "link";
+
+export interface AuthUserDTO {
+  id: string;
+  email: string;
+  display_name: string;
+  is_active: boolean;
+}
+
+export interface AuthWorkspaceDTO {
+  id: string;
+  org_id: string;
+  name: string;
+  role: "OWNER" | "ADMIN" | "EDITOR" | "VIEWER";
+}
+
+export interface TokenResponseDTO {
+  access_token: string;
+  token_type: "bearer";
+  expires_in: number; // 900 seconds (15m default)
+  user: AuthUserDTO;
+  workspace: AuthWorkspaceDTO;
+}
+
+export interface SignupStartPayloadDTO {
+  display_name: string;
+  email: string;
+  password: string; // >= 8 characters
+}
+
+export interface SignupChallengeResponseDTO {
+  status: "verification_required";
+  email: string;
+  expires_in: number; // 600 seconds (10m)
+  resend_cooldown_seconds: number; // 60 seconds
+}
+
+export interface SignupResendPayloadDTO {
+  email: string;
+}
+
+export interface SignupVerifyPayloadDTO {
+  email: string;
+  otp: string; // 6-digit numeric string
+}
+
+export interface OAuthLinkStartResponseDTO {
+  authorization_url: string;
+}
+
+export interface OAuthExchangePayloadDTO {
+  code: string; // 60-second one-use exchange code from /auth/callback
+}
+
+export interface ConnectedIdentityDTO {
+  provider: OAuthProvider;
+  provider_email: string | null;
+  created_at: string;
+}
+
+export interface IdentitiesResponseDTO {
+  has_password: boolean;
+  can_unlink: boolean;
+  identities: ConnectedIdentityDTO[];
 }
 ```
 
@@ -401,3 +479,25 @@ data: {"status": "awaiting_confirmation", "action_id": "act_991"}
     "result": "Memory 'mem_45' successfully forgotten and purged from vector storage."
   }
   ```
+
+---
+
+### 3.6 Authentication, Email OTP Signup, OAuth & Connected Identities (`/api/v1/auth/*`)
+
+All session-issuing routes (`login`, `refresh`, `signup/verify`, `oauth/exchange`) require `credentials: "include"`, set the `HttpOnly; SameSite=Lax; Path=/api/v1/auth` cookie `wikime_refresh`, and return `TokenResponseDTO`.
+
+| Endpoint | Auth | Request Body | Success Response | Key Error States |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST /api/v1/auth/login` | Public | `{ email, password }` | `200 OK` `TokenResponseDTO` + `wikime_refresh` cookie | `401 INVALID_CREDENTIALS`, `429` (`Retry-After` on 5-attempt lockout) |
+| `POST /api/v1/auth/refresh` | `wikime_refresh` cookie | — | `200 OK` `TokenResponseDTO` + rotated `wikime_refresh` cookie | `401` expired/missing/reused session (reused token revokes entire `family_id`) |
+| `POST /api/v1/auth/logout` | Cookie / Bearer | — | `200 OK` `{ "status": "logged_out" }` + cleared `wikime_refresh` cookie | — |
+| `GET /api/v1/auth/me` | Bearer JWT | — | `200 OK` `{ user: AuthUserDTO, workspace: AuthWorkspaceDTO }` | `401` |
+| `POST /api/v1/auth/signup/start` | Public | `SignupStartPayloadDTO` | `200 OK` `SignupChallengeResponseDTO` | `409 EMAIL_ALREADY_EXISTS`, `429` daily cap, `503 EMAIL_DELIVERY_FAILED` |
+| `POST /api/v1/auth/signup/resend` | Public | `SignupResendPayloadDTO` | `200 OK` `SignupChallengeResponseDTO` (generic `200` when no challenge exists) | `429 RESEND_COOLDOWN` (60s) / daily cap, `503 EMAIL_DELIVERY_FAILED` |
+| `POST /api/v1/auth/signup/verify` | Public | `SignupVerifyPayloadDTO` | `200 OK` `TokenResponseDTO` + `wikime_refresh` cookie | `400 OTP_INVALID`, `400 OTP_EXPIRED`, `429 OTP_MAX_ATTEMPTS` |
+| `GET /api/v1/auth/oauth/{provider}/start` | Public navigation | — | `302 Found` to Google (`openid email profile`) or GitHub (`read:user user:email`) + `wikime_oauth_state` cookie | `400` invalid provider |
+| `POST /api/v1/auth/oauth/{provider}/link/start` | Bearer JWT | — | `200 OK` `OAuthLinkStartResponseDTO` + `wikime_oauth_state` cookie | `401`, `400` |
+| `GET /api/v1/auth/oauth/{provider}/callback` (and `/link/callback`) | Public redirect | Query `code`, `state` | `302 Found` to `{PUBLIC_WEB_URL}/auth/callback?code=<60s_one_use_code>&provider=...&intent=...` | Redirects with `?error=email_collision` (refuses silent auto-link) or provider/state errors |
+| `POST /api/v1/auth/oauth/exchange` | Public | `OAuthExchangePayloadDTO` | `200 OK` `TokenResponseDTO` + `wikime_refresh` cookie | `400` / `401` expired, invalid, or already-consumed exchange code |
+| `GET /api/v1/auth/identities` | Bearer JWT | — | `200 OK` `IdentitiesResponseDTO` | `401` |
+| `DELETE /api/v1/auth/identities/{provider}` | Bearer JWT | — | `200 OK` `IdentitiesResponseDTO` | `400 LAST_SIGN_IN_METHOD`, `404` |

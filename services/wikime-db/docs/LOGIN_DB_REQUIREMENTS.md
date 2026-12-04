@@ -1,62 +1,118 @@
 # Database Architecture & Persistence Specification for Authentication
 
-> **Service Target:** `wikime-db` (PostgreSQL & Redis Data Layer)  
-> **Target Consumer:** `wikime-backend` & Authentication Gateway  
-> **Status:** Specification Note for Database Authentication Schemas & Indexes  
-> **Document Location:** `wikime-db/docs/LOGIN_DB_REQUIREMENTS.md`
+> **Service Target:** `wikime-db` (PostgreSQL Relational Auth & Session Layer)  
+> **Target Consumer:** `wikime-backend` Authentication Gateway  
+> **Status:** Implemented Specification (`0001_initial_auth_schema.sql` + `0002_signup_oauth_and_outbox.sql`)  
+> **Document Location:** `services/wikime-db/docs/LOGIN_DB_REQUIREMENTS.md`
 
 ---
 
-## 1. Relational Persistence (PostgreSQL)
+## 1. Relational Entity Architecture (PostgreSQL)
 
-To support secure user authentication, workspace tenancy, and RBAC, PostgreSQL must maintain four relational entities:
+Authentication, tenancy, stateful refresh rotation, staged email OTP signup, OAuth 2.0 / OIDC linking, and retryable welcome emails are persisted strictly in PostgreSQL (no Redis refresh JWT blacklist is used):
 
 ```mermaid
 erDiagram
     ORGANIZATIONS ||--o{ WORKSPACES : owns
     WORKSPACES ||--o{ WORKSPACE_MEMBERS : contains
     USERS ||--o{ WORKSPACE_MEMBERS : belongs_to
-    USERS ||--o{ REVOKED_TOKENS : revokes
-
-    ORGANIZATIONS {
-        uuid id PK
-        varchar name
-        varchar slug UK
-        timestamptz created_at
-    }
-
-    WORKSPACES {
-        uuid id PK
-        uuid org_id FK
-        varchar name
-        varchar slug
-        timestamptz created_at
-    }
+    USERS ||--o| USER_CREDENTIALS : has_optional_password
+    USERS ||--o{ REFRESH_SESSIONS : maintains
+    USERS ||--o{ OAUTH_IDENTITIES : links
+    USERS ||--o{ OAUTH_STATES : binds_link_intent
+    USERS ||--o{ AUTH_EXCHANGE_CODES : redeems
+    USERS ||--o{ EMAIL_OUTBOX : receives
 
     USERS {
         uuid id PK
-        varchar email UK
-        varchar password_hash
-        varchar full_name
+        varchar email
+        varchar display_name
         boolean is_active
+        timestamptz email_verified_at
         timestamptz created_at
     }
 
-    WORKSPACE_MEMBERS {
+    USER_CREDENTIALS {
+        uuid user_id PK,FK
+        text password_hash
+        int failed_attempts
+        timestamptz locked_until
+    }
+
+    REFRESH_SESSIONS {
         uuid id PK
-        uuid workspace_id FK
         uuid user_id FK
-        workspace_role role
-        timestamptz created_at
+        uuid family_id
+        char token_hash UK
+        timestamptz expires_at
+        timestamptz revoked_at
+        uuid replaced_by_id FK
+    }
+
+    SIGNUP_CHALLENGES {
+        uuid id PK
+        varchar email
+        varchar display_name
+        text password_hash
+        varchar otp_hash
+        timestamptz expires_at
+        timestamptz resend_available_at
+        int attempt_count
+        int max_attempts
+        timestamptz consumed_at
+        timestamptz invalidated_at
+    }
+
+    OAUTH_IDENTITIES {
+        uuid id PK
+        uuid user_id FK
+        varchar provider
+        varchar provider_subject
+        varchar provider_email
+    }
+
+    OAUTH_STATES {
+        uuid id PK
+        varchar state_hash UK
+        varchar browser_binding_hash
+        varchar provider
+        varchar intent
+        uuid user_id FK
+        text code_verifier
+        varchar nonce
+        timestamptz expires_at
+        timestamptz consumed_at
+    }
+
+    AUTH_EXCHANGE_CODES {
+        uuid id PK
+        varchar code_hash UK
+        uuid user_id FK
+        varchar provider
+        varchar intent
+        timestamptz expires_at
+        timestamptz consumed_at
+    }
+
+    EMAIL_OUTBOX {
+        uuid id PK
+        uuid user_id FK
+        varchar event_key UK
+        varchar delivery_status
+        int attempt_count
+        varchar resend_message_id
+        timestamptz next_attempt_at
+        timestamptz sent_at
     }
 ```
 
 ---
 
-## 2. PostgreSQL DDL Schema
+## 2. Authoritative DDL (`0001_initial_auth_schema.sql` & `0002_signup_oauth_and_outbox.sql`)
+
+### 2.1 Core Tenancy, Users, Credentials & Refresh Sessions (`0001` + `0002`)
 
 ```sql
--- Enable necessary extensions
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
@@ -82,19 +138,21 @@ CREATE TABLE IF NOT EXISTS workspaces (
     CONSTRAINT uq_org_workspace_slug UNIQUE (org_id, slug)
 );
 
--- 3. Users (Identity & Credentials)
+-- 3. Users (Core Identity — no password_hash column; OAuth-only users have no user_credentials row)
 CREATE TABLE IF NOT EXISTS users (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    email VARCHAR(320) NOT NULL UNIQUE,
-    password_hash VARCHAR(255) NOT NULL,
-    full_name VARCHAR(255) NOT NULL,
-    avatar_url TEXT NULL,
+    email VARCHAR(320) NOT NULL,
+    display_name VARCHAR(255) NOT NULL,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    email_verified_at TIMESTAMPTZ NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- 4. Workspace Memberships (Role-Based Access Control)
+CREATE UNIQUE INDEX IF NOT EXISTS uq_users_email_lower
+ON users (LOWER(email));
+
+-- 4. Workspace Memberships (RBAC)
 CREATE TYPE workspace_role AS ENUM ('OWNER', 'ADMIN', 'EDITOR', 'VIEWER');
 
 CREATE TABLE IF NOT EXISTS workspace_members (
@@ -106,94 +164,207 @@ CREATE TABLE IF NOT EXISTS workspace_members (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT uq_workspace_member UNIQUE (workspace_id, user_id)
 );
+
+-- 5. User Credentials (Argon2id hash + brute-force lockout counters)
+CREATE TABLE IF NOT EXISTS user_credentials (
+    user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    password_hash TEXT NOT NULL,
+    failed_attempts INTEGER NOT NULL DEFAULT 0,
+    locked_until TIMESTAMPTZ NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 6. Refresh Sessions (Opaque CSPRNG token SHA-256 hash + token-family reuse detection)
+CREATE TABLE IF NOT EXISTS refresh_sessions (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    family_id UUID NOT NULL,
+    token_hash CHAR(64) NOT NULL UNIQUE,
+    expires_at TIMESTAMPTZ NOT NULL,
+    revoked_at TIMESTAMPTZ NULL,
+    replaced_by_id UUID NULL REFERENCES refresh_sessions(id) ON DELETE SET NULL,
+    ip_address VARCHAR(64) NULL,
+    user_agent TEXT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+```
+
+### 2.2 Staged OTP Signup, OAuth 2.0 / OIDC & Welcome Outbox (`0002_signup_oauth_and_outbox.sql`)
+
+```sql
+-- 7. Signup Challenges (Pending email OTP verifications — zero users/workspaces/sessions until verified)
+CREATE TABLE IF NOT EXISTS signup_challenges (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    email VARCHAR(320) NOT NULL,
+    display_name VARCHAR(255) NOT NULL,
+    password_hash TEXT NOT NULL,              -- Argon2id
+    otp_hash VARCHAR(64) NOT NULL,            -- HMAC-SHA256
+    expires_at TIMESTAMPTZ NOT NULL,          -- +10 minutes
+    resend_available_at TIMESTAMPTZ NOT NULL, -- +60 seconds
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 5,
+    consumed_at TIMESTAMPTZ NULL,
+    invalidated_at TIMESTAMPTZ NULL,
+    ip_address VARCHAR(64) NULL,
+    user_agent TEXT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_signup_challenges_active_email
+ON signup_challenges (LOWER(email))
+WHERE consumed_at IS NULL AND invalidated_at IS NULL;
+
+-- 8. OAuth Identities (Stores immutable Google `sub` and GitHub numeric `id`; never usernames or provider tokens)
+CREATE TABLE IF NOT EXISTS oauth_identities (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    provider VARCHAR(32) NOT NULL CHECK (provider IN ('google', 'github')),
+    provider_subject VARCHAR(255) NOT NULL,
+    provider_email VARCHAR(320) NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_oauth_provider_subject UNIQUE (provider, provider_subject),
+    CONSTRAINT uq_oauth_user_provider UNIQUE (user_id, provider)
+);
+
+-- 9. OAuth States (Short-lived PKCE S256 + OIDC nonce + HttpOnly wikime_oauth_state browser binding)
+CREATE TABLE IF NOT EXISTS oauth_states (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    state_hash VARCHAR(64) NOT NULL UNIQUE,
+    browser_binding_hash VARCHAR(64) NOT NULL,
+    provider VARCHAR(32) NOT NULL CHECK (provider IN ('google', 'github')),
+    intent VARCHAR(32) NOT NULL CHECK (intent IN ('authenticate', 'link')),
+    user_id UUID NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_verifier TEXT NOT NULL,
+    nonce VARCHAR(255) NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    consumed_at TIMESTAMPTZ NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT chk_oauth_states_intent_user CHECK (
+        (intent = 'authenticate' AND user_id IS NULL)
+        OR (intent = 'link' AND user_id IS NOT NULL)
+    )
+);
+
+-- 10. Auth Exchange Codes (60-second one-use session handoff codes for /auth/callback)
+CREATE TABLE IF NOT EXISTS auth_exchange_codes (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    code_hash VARCHAR(64) NOT NULL UNIQUE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    provider VARCHAR(32) NOT NULL CHECK (provider IN ('google', 'github')),
+    intent VARCHAR(32) NOT NULL CHECK (intent IN ('authenticate', 'link')),
+    expires_at TIMESTAMPTZ NOT NULL,
+    consumed_at TIMESTAMPTZ NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- 11. Email Outbox (Retryable welcome emails keyed by welcome:{user_id})
+CREATE TABLE IF NOT EXISTS email_outbox (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    recipient_email VARCHAR(320) NOT NULL,
+    template_type VARCHAR(64) NOT NULL DEFAULT 'welcome',
+    event_key VARCHAR(255) NOT NULL UNIQUE,
+    delivery_status VARCHAR(32) NOT NULL DEFAULT 'pending' CHECK (delivery_status IN ('pending', 'sent', 'failed')),
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    resend_message_id VARCHAR(255) NULL,
+    last_error TEXT NULL,
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    sent_at TIMESTAMPTZ NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 ```
 
 ---
 
-## 3. High-Performance Indexing Strategy
+## 3. Indexing, Invariants & Concurrency Controls
 
-To guarantee sub-5ms login verification queries:
-
-```sql
--- Sub-millisecond lookup on login credential check
-CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email_lower 
-ON users (LOWER(email));
-
--- Fast join resolution for user workspace permissions
-CREATE INDEX IF NOT EXISTS idx_workspace_members_user_id 
-ON workspace_members (user_id);
-
-CREATE INDEX IF NOT EXISTS idx_workspace_members_composite 
-ON workspace_members (user_id, workspace_id);
-```
+1. **Case-Insensitive Unique User Emails (`uq_users_email_lower`):** Prevents duplicate accounts across casing permutations (`Ada@Example.com` vs `ada@example.com`) and guarantees sub-millisecond lookups during login, signup collision checks, and OAuth email-collision detection.
+2. **Single Active Signup Challenge (`uq_signup_challenges_active_email`):** Partial unique index (`WHERE consumed_at IS NULL AND invalidated_at IS NULL`) guarantees at most one active OTP challenge per normalized email while preserving historical audit rows for daily rate-limit counting (`ip_address`, `email`).
+3. **Row-Locked Atomic OTP Verification (`SELECT ... FOR UPDATE`):** `POST /api/v1/auth/signup/verify` locks the active `signup_challenges` row before checking `attempt_count < max_attempts` (`5`) and `expires_at` (`10m`), preventing parallel brute-force race conditions.
+4. **Immutable External Subject Binding:** `oauth_identities` enforces `UNIQUE (provider, provider_subject)` and `UNIQUE (user_id, provider)` using Google's OIDC `sub` and GitHub's immutable numeric `id` (never mutable usernames or provider OAuth tokens).
+5. **Token-Family Reuse Revocation (`refresh_sessions`):** Indexed on `token_hash` (unique), `family_id`, and `user_id`. Presenting a rotated/revoked `token_hash` triggers an immediate `UPDATE refresh_sessions SET revoked_at = NOW() WHERE family_id = :family_id AND revoked_at IS NULL`.
+6. **Idempotent Welcome Outbox (`email_outbox.event_key`):** `UNIQUE (event_key)` (`welcome:{user_id}`) guarantees each newly verified or OAuth-registered user queues at most one welcome email, with transient Resend failures captured in `last_error` / `next_attempt_at` without rolling back user creation.
 
 ---
 
-## 4. Query Specification for Login Authentication
+## 4. Core Query Specifications
 
-During `POST /api/v1/auth/login`, the backend executes the following optimized query:
+### 4.1 Password Login Lookup (Supports OAuth-Only Users)
 
 ```sql
-SELECT 
+SELECT
     u.id AS user_id,
     u.email,
-    u.password_hash,
-    u.full_name,
-    u.avatar_url,
+    u.display_name,
     u.is_active,
-    w.id AS default_workspace_id,
-    w.name AS default_workspace_name,
+    uc.password_hash,
+    uc.failed_attempts,
+    uc.locked_until,
+    w.id AS workspace_id,
     w.org_id,
+    w.name AS workspace_name,
     wm.role AS workspace_role
 FROM users u
+LEFT JOIN user_credentials uc ON uc.user_id = u.id
 LEFT JOIN workspace_members wm ON wm.user_id = u.id AND wm.role = 'OWNER'
 LEFT JOIN workspaces w ON w.id = wm.workspace_id
 WHERE LOWER(u.email) = LOWER(:email)
 LIMIT 1;
 ```
+*(When no row is returned or `uc.password_hash IS NULL`, `wikime-backend` executes a constant-time dummy Argon2id verification before returning `401 INVALID_CREDENTIALS`.)*
 
----
-
-## 5. Redis Session & Revocation Cache Specification
-
-Redis operates as an ephemeral in-memory cache for token validity and rate-limiting:
-
-| Key Structure | Data Type | TTL | Purpose |
-| :--- | :--- | :--- | :--- |
-| `token:revoked:{jti}` | `STRING` (`"revoked"`) | Match token expiration (e.g., 7 days) | Instantly invalidates a refresh token upon logout. Checked before issuing new access tokens. |
-| `login:attempts:{ip}:{email_hash}` | `ZSET` (Sliding timestamps) | 60 seconds | Enforces maximum 5 login attempts per minute. |
-| `user:session:{user_id}` | `HASH` | 24 hours | Stores active session metadata and last login timestamp. |
-
----
-
-## 6. Development Seed Data
-
-For initial local development and integration testing:
+### 4.2 Safe Identity Unlink Guard (`LAST_SIGN_IN_METHOD`)
 
 ```sql
--- 1. Insert Default Organization
+SELECT
+    EXISTS (SELECT 1 FROM user_credentials WHERE user_id = :user_id) AS has_password,
+    COUNT(oi.id) AS oauth_count
+FROM users u
+LEFT JOIN oauth_identities oi ON oi.user_id = u.id
+WHERE u.id = :user_id
+GROUP BY u.id;
+```
+*(Unlinking a provider is permitted only when `(CASE WHEN has_password THEN 1 ELSE 0 END) + oauth_count > 1`.)*
+
+---
+
+## 5. Development Seed & Migration Backfill
+
+Existing and seeded accounts have `email_verified_at` backfilled during `0002_signup_oauth_and_outbox.sql`, and store their Argon2id password hash in `user_credentials`:
+
+```sql
+-- 1. Default Organization & Workspace
 INSERT INTO organizations (id, name, slug)
 VALUES ('a1b2c3d4-e5f6-7890-abcd-ef1234567890', 'WikiMe Core', 'wikime-core')
 ON CONFLICT (slug) DO NOTHING;
 
--- 2. Insert Default Workspace
 INSERT INTO workspaces (id, org_id, name, slug)
 VALUES ('f47ac10b-58cc-4372-a567-0e02b2c3d479', 'a1b2c3d4-e5f6-7890-abcd-ef1234567890', 'Personal Brain', 'personal-brain')
 ON CONFLICT DO NOTHING;
 
--- 3. Insert Default User (Password: Password123!)
--- Hash generated via Argon2id: $argon2id$v=19$m=65536,t=3,p=4$2q1Hj9Vb...
-INSERT INTO users (id, email, password_hash, full_name, is_active)
+-- 2. Default Verified User + Separated Argon2id Credential
+INSERT INTO users (id, email, display_name, is_active, email_verified_at)
 VALUES (
     '3fa85f64-5717-4562-b3fc-2c963f66afa6',
     'man37@wikime.internal',
-    '$argon2id$v=19$m=65536,t=3,p=4$qV9e0m3F8/7p6P4sL1k2wQ$0rM5j3P8X2y8l2K4a7R1v3C9t0N6q4W7e1A8s5D2f9G',
     'Man37',
-    TRUE
+    TRUE,
+    NOW()
 )
-ON CONFLICT (email) DO NOTHING;
+ON CONFLICT ((LOWER(email))) DO NOTHING;
 
--- 4. Associate User with Workspace as OWNER
+INSERT INTO user_credentials (user_id, password_hash)
+VALUES (
+    '3fa85f64-5717-4562-b3fc-2c963f66afa6',
+    '$argon2id$v=19$m=65536,t=3,p=4$qV9e0m3F8/7p6P4sL1k2wQ$0rM5j3P8X2y8l2K4a7R1v3C9t0N6q4W7e1A8s5D2f9G'
+)
+ON CONFLICT (user_id) DO NOTHING;
+
+-- 3. Associate User with Workspace as OWNER
 INSERT INTO workspace_members (workspace_id, user_id, role)
 VALUES ('f47ac10b-58cc-4372-a567-0e02b2c3d479', '3fa85f64-5717-4562-b3fc-2c963f66afa6', 'OWNER')
 ON CONFLICT DO NOTHING;

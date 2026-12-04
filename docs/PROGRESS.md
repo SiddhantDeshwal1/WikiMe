@@ -1791,4 +1791,21 @@ A secure, collaborative enterprise second brain where organizations can create t
   - [x] Author idempotent Oracle Linux 9 Ansible bootstrap (rootless Podman, Quadlet `wikime-postgres.service`, `podman-restart.service`, 2-minute `wikime-auto-deploy.timer` -> `pull-deploy.sh` -> `deploy.sh` pull-based auto-deploy, host Caddy, firewalld, SSH hardening, `/opt/wikime`) and health-gated rollback
   - [x] Verify all frontend, backend, DB, container, and Ansible test gates
 
+- [x] **V1_014: Unslop & Redesign WikiMe Web UI**
+  - [x] Establish shared Graphite dark tokens, IBM Plex Sans/Mono typography, 4px spacing scale, unified archival brand mark, and motion curve in `services/wikime-web`
+  - [x] Unslop auth and navigation shell (`LoginForm`, `AuthLayout`, `AppShell`, `Sidebar`, `TopActions`, `UserAvatar`)
+  - [x] Unslop chat workspace, greeting/context header, composer, streaming message, markdown typography, and citation provenance cards
+  - [x] Unslop global overlays (`QuickCaptureBar`, `SearchModal`, `HistoryDrawer`, `LibraryDrawer`)
+  - [x] Unslop `/triage` and `/conflicts` operational surfaces across all 9 passes
+  - [x] Verify lint, typecheck, Vitest unit suite, production build, and Playwright desktop/mobile screenshots
+
+- [x] **V1_015: Signup, Email Verification, and Social Authentication**
+  - [x] Add forward-only migration `0002_signup_oauth_and_outbox.sql` (`users.email_verified_at`, `signup_challenges`, `oauth_identities`, `oauth_states`, `auth_exchange_codes`, `email_outbox`) and preserve seeded owner login continuity
+  - [x] Implement open email signup (`/api/v1/auth/signup/{start,resend,verify}`) with Argon2id hashing, hashed 6-digit OTP via Resend (`WikiMe <no-reply@wikime.dev>`), cooldown/attempt/daily caps, atomic account + personal workspace creation, and retryable welcome `email_outbox`
+  - [x] Implement Google OIDC and GitHub OAuth sign-in/signup, verified-email checks, non-auto-link email collision guidance, short-lived one-use session exchange (`/api/v1/auth/oauth/exchange`), and explicit account linking/unlinking (`/api/v1/auth/identities`)
+  - [x] Build responsive `/login`, `/signup` (with 6-slot OTP entry, paste, resend countdown, and error states), `/auth/callback`, and profile-menu Connected Accounts modal in `services/wikime-web`
+  - [x] Add Resend, Google, GitHub, and callback settings to backend config, `.env.example`, `docker-compose.yml`, and Ansible vault/templates with production fail-fast credential checks
+  - [x] Update auth API, DB, and web contract docs and pass all DB, backend, frontend, E2E, infra lint, and container build checks
+
+
 

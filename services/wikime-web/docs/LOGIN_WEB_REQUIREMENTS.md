@@ -1,82 +1,82 @@
-# Frontend Web Architecture & Implementation Specification for Login
+# Frontend Web Architecture & Implementation Specification for Authentication
 
 > **Service Target:** `wikime-web` (Presentation Edge & Next.js 15 Client)  
-> **Status:** Specification Note for Login Page, Popup Modal, State & Session Hydration  
-> **Document Location:** `docs/LOGIN_WEB_REQUIREMENTS.md`
+> **Status:** Implemented Specification for Login, Email OTP Signup, OAuth 2.0 / OIDC Callback, Connected Accounts & In-Memory Session Hydration  
+> **Document Location:** `services/wikime-web/docs/LOGIN_WEB_REQUIREMENTS.md`
 
 ---
 
 ## 1. Web Client Responsibilities
 
-In `wikime-web`, authentication handles:
-1. **Full-page Login Interface (`/login`):** Validated form input, live API gateway dispatch, error alerts, and demo/mock mode fallback.
-2. **In-Session Login Modal / Popup (`components/auth/LoginModal.tsx`):** Unobtrusive modal dialogue appearing if an active session expires while in `/chat` or secondary views, preserving ongoing user prompts and drafts without navigation.
-3. **API Client with Single-Flight Refresh Interceptor (`lib/api.ts`):** Centralized HTTP fetch wrapper that attaches Bearer tokens, workspace headers, credentials, and transparently handles 401s via an async mutex lock.
-4. **In-Memory Store (`stores/authStore.ts`):** Zero disk/localStorage persistence of sensitive access tokens to prevent XSS exfiltration.
-5. **Session Hydration & Auth Guard (`providers/AuthGuard.tsx`):** Seamless bootstrap of session via `POST /api/v1/auth/refresh` on application mount.
-6. **Graceful Offline Notice:** When `wikime-backend` is not running, alerts the developer cleanly and offers an instant Guest/Demo Bypass.
+In `wikime-web`, the authentication layer manages password login, verified email OTP registration, Google/GitHub OAuth sign-in, and connected account management under one shared session model:
+
+1. **Unified `/login` & `/signup` Surfaces:**
+   - Both pages share `SocialAuthButtons` (`Continue with Google`, `Continue with GitHub`), validated email/password forms, and direct cross-navigation links (`/login` <-> `/signup`).
+   - **No guest or demo bypass buttons exist anywhere in the client.** Every dashboard route requires a real backend-verified session.
+2. **Two-Step Email OTP Registration (`/signup`):**
+   - Submitting `SignupForm` (`display_name`, `email`, `password` `>= 8` chars) dispatches `POST /api/v1/auth/signup/start` and transitions inline to the 6-slot `OtpVerificationForm`.
+   - Zero passwords or OTP digits are ever written to `localStorage`, `sessionStorage`, cookies, or URL query parameters.
+3. **One-Use OAuth Callback Exchange (`/auth/callback`):**
+   - Consumes the 60-second one-use `code` returned from backend OAuth redirects via `POST /api/v1/auth/oauth/exchange`, hydrates `stores/authStore.ts` in memory, and navigates to `/chat`.
+   - Renders explicit recovery guidance on callback errors, including existing-email collision (`error=email_collision`) instructions directing the user to sign in with their existing method first and link the provider from **Connected Accounts**.
+4. **In-Session Login Modal (`components/auth/LoginModal.tsx`):**
+   - Non-destructive modal overlay shown when an active session expires inside `/chat` or secondary drawers, preserving draft prompts and UI state while re-authenticating.
+5. **Connected Accounts Management (`components/auth/ConnectedAccountsModal.tsx`):**
+   - Accessible from the profile menu (`UserAvatar`), enabling authenticated linking (`POST /api/v1/auth/oauth/{provider}/link/start`) and confirmed safe unlinking (`DELETE /api/v1/auth/identities/{provider}`), while preventing removal of the user's last usable sign-in method (`LAST_SIGN_IN_METHOD`).
+6. **In-Memory Store (`stores/authStore.ts`) & Single-Flight Refresh (`lib/api.ts`):**
+   - Short-lived `HS256` Access JWT (`15m` default) is held strictly in JavaScript memory (`stores/authStore.ts` — never `localStorage`, `sessionStorage`, or URLs).
+   - Long-lived session rotation relies on the `HttpOnly; SameSite=Lax; Path=/api/v1/auth` cookie `wikime_refresh` sent via `credentials: 'include'`.
 
 ---
 
-## 2. Component Breakdown
+## 2. Component & Module Breakdown
 
-### 2.1 Full-Page Login Form (`components/auth/LoginForm.tsx`)
+### 2.1 Shared Social Auth Controls (`components/auth/SocialAuthButtons.tsx`)
+- Renders **Continue with Google** and **Continue with GitHub** actions on `/login`, `/signup`, and `LoginModal`.
+- Navigates the browser to `{API_BASE_URL}/api/v1/auth/oauth/{provider}/start` (`google` | `github`), initiating the server-managed Authorization Code + PKCE (`S256`) + `wikime_oauth_state` cookie flow.
+
+### 2.2 Full-Page Login (`app/(auth)/login/page.tsx` & `components/auth/LoginForm.tsx`)
 - **Input Controls:**
-  - Email field with RFC 5322 regex validation.
-  - Password field with minimum length check (6+ characters) and show/hide toggle.
-  - Remember Me toggle (switches refresh cookie persistence duration).
-  - Submit button with animated `Loader2` spinner and disabled state during network call.
+  - Email input and password input with show/hide toggle and loading lock (`Loader2`).
+  - `SocialAuthButtons` above/alongside the email/password divider and direct link to `/signup`.
 - **Error Handling:**
-  - Inline error alert box displaying HTTP 401 (`"Incorrect email or password"`), HTTP 429 (`"Too many attempts, please wait 60 seconds"`), or connection failure (`"Gateway offline: Demo mode available"`).
-- **Guest / Demo Mode Button:**
-  - One-click bypass for instant offline testing without needing a live backend database.
+  - Displays inline error alerts for `401 INVALID_CREDENTIALS`, `429` account lockout (`Retry-After` feedback after 5 failed attempts), and gateway reachability errors without offering any offline/guest bypass.
 
-### 2.2 Login Modal / Popup (`components/auth/LoginModal.tsx`)
-- **Trigger Conditions:**
-  - When `lib/api.ts` refresh interceptor fails to renew the token.
-  - When a guest user attempts a protected action (e.g., submitting dead report resolution or resolving conflicts).
-- **UX Features:**
-  - Backdrop blur overlay on top of current view.
-  - Keeps conversation state, draft composer input, and active drawer open behind the modal.
-  - On successful sign-in, updates `authStore` and closes the modal without re-rendering or wiping user inputs.
+### 2.3 Email Signup & 6-Slot OTP Verification (`app/(auth)/signup/page.tsx`, `SignupForm.tsx`, `OtpVerificationForm.tsx`)
+- **Step 1 — `SignupForm.tsx`:**
+  - Validates `display_name`, `email`, and `password` (`>= 8` characters).
+  - Handles `409 EMAIL_ALREADY_EXISTS` (with a direct link to `/login`), `429` daily send caps, and `503 EMAIL_DELIVERY_FAILED`.
+- **Step 2 — `OtpVerificationForm.tsx`:**
+  - 6 individual numeric OTP slots supporting auto-advance, ArrowLeft/ArrowRight navigation, Backspace correction, and full 6-digit clipboard paste.
+  - 60-second resend countdown timer wired to `POST /api/v1/auth/signup/resend` (`429 RESEND_COOLDOWN`).
+  - Explicit UI states for wrong code (`400 OTP_INVALID`), expired challenge (`400 OTP_EXPIRED`), and max-attempt lockout (`429 OTP_MAX_ATTEMPTS`, allowing return to restart signup).
+  - On `POST /api/v1/auth/signup/verify` success, populates `authStore` from `TokenResponse` and routes to `/chat`.
 
-### 2.3 API Gateway Client & Interceptor (`lib/api.ts`)
-- Configured to point to `process.env.NEXT_PUBLIC_API_GATEWAY_URL || 'http://localhost:8000'`.
-- Default options: `credentials: 'include'` (ensures cross-origin transmission of `HttpOnly` refresh cookie).
-- Headers attached automatically:
-  - `Authorization: Bearer <accessToken>` (from `authStore`).
-  - `X-Workspace-Id: <workspaceId>`.
-  - `X-Org-Id: <orgId>`.
-  - `X-Session-Id: <sessionId>`.
-- **Single-Flight Refresh Mutex:**
-  - When 3 parallel calls fail with 401 simultaneously:
-  - Only the FIRST call initiates `POST /api/v1/auth/refresh`.
-  - All other failing requests await the same refresh promise.
-  - Upon token refresh, all failed calls are re-dispatched with the new Bearer token.
-  - If refresh fails, triggers `openLoginModal()` or redirects to `/login`.
+### 2.4 OAuth Session Exchange Route (`app/(auth)/auth/callback/page.tsx`)
+- Reads `code`, `provider`, `intent`, and `error` query parameters (never tokens).
+- **Success Path:** Calls `POST /api/v1/auth/oauth/exchange` (`{ code }`, `credentials: 'include'`), stores `{ access_token, user, workspace }` in `authStore`, and navigates to `/chat`.
+- **Error & Collision Recovery Path:**
+  - When `error=email_collision`, explains that an account with the same email already exists and instructs the user to sign in via their existing password or linked provider first, then connect Google/GitHub from **Profile -> Connected Accounts**.
+  - Handles expired/invalid exchange codes or cancelled provider flows with direct links back to `/login` or `/signup`.
 
-### 2.4 State Store (`stores/authStore.ts`)
-- **State Fields:**
-  - `accessToken: string | null` (held strictly in JavaScript memory)
-  - `isAuthenticated: boolean`
-  - `isBootstrapping: boolean` (true during initial page load silent refresh)
-  - `userId: string`
-  - `displayName: string`
-  - `avatarUrl: string | null`
-  - `workspaceId: string`
-  - `orgId: string`
-  - `isLoginModalOpen: boolean`
-- **Actions:**
-  - `setAuth(token, user, workspace)`
-  - `clearAuth()`
-  - `openLoginModal()` / `closeLoginModal()`
-  - `bootstrapSession()` (dispatches silent refresh)
-  - `logout()` (calls `POST /api/v1/auth/logout`, clears store, clears cookie)
+### 2.5 Connected Accounts Modal (`components/auth/ConnectedAccountsModal.tsx` & `UserAvatar`)
+- Opened from the authenticated `UserAvatar` profile menu.
+- Calls `GET /api/v1/auth/identities` to inspect connected providers (`google`, `github`), `has_password`, and `can_unlink`.
+- **Link Action:** Calls `POST /api/v1/auth/oauth/{provider}/link/start` with `Authorization: Bearer <accessToken>` and `credentials: 'include'`, then redirects browser to the returned `authorization_url`.
+- **Unlink Action:** Prompts confirmation and calls `DELETE /api/v1/auth/identities/{provider}`. Disables unlinking (and surfaces `400 LAST_SIGN_IN_METHOD` protection) when disconnecting would leave the user with zero usable sign-in methods.
 
-### 2.5 Auth Guard Provider (`providers/AuthGuard.tsx`)
-- Wraps dashboard routes in `app/(dashboard)/layout.tsx`.
-- Displays minimal dark loading skeleton while `isBootstrapping` is true.
-- If unauthenticated after bootstrap, redirects to `/login`.
+### 2.6 In-Session Login Modal (`components/auth/LoginModal.tsx`)
+- Triggered when `lib/api.ts` cannot silently rotate an expired session during an active `/chat` workspace session.
+- Preserves unsent chat composer text, conversation state, and open drawers behind a backdrop-blur modal; updates `authStore` in place upon re-authentication.
+
+### 2.7 API Client (`lib/api.ts`), Store (`stores/authStore.ts`) & Guard (`providers/AuthGuard.tsx`)
+- **`lib/api.ts`:**
+  - Always sends `credentials: 'include'` for `/api/v1/auth/*` cookie rotation and attaches `Authorization: Bearer <accessToken>`, `X-Workspace-Id`, and `X-Org-Id` from memory.
+  - Uses a **single-flight refresh mutex** so concurrent `401` responses share one `POST /api/v1/auth/refresh` request before retrying or opening `LoginModal` / redirecting to `/login`.
+- **`stores/authStore.ts`:**
+  - Holds `accessToken`, `user` (`id`, `email`, `display_name`, `is_active`), `workspace` (`id`, `org_id`, `name`, `role`), `isAuthenticated`, `isBootstrapping`, and `isLoginModalOpen` purely in memory (Zustand without persist middleware).
+- **`providers/AuthGuard.tsx`:**
+  - Invokes `bootstrapSession()` (`POST /api/v1/auth/refresh`) on mount and redirects unauthenticated visitors to `/login`.
 
 ---
 
@@ -84,8 +84,8 @@ In `wikime-web`, authentication handles:
 
 | Layer | Technology | Version | Purpose |
 | :--- | :--- | :--- | :--- |
-| **Framework** | Next.js (App Router) | `15.5.29` | Server & Client Components, Route Groups (`(auth)`, `(dashboard)`). |
-| **UI Library** | React | `19.3.1` | Form state, transitions, context hooks. |
-| **Styling** | Tailwind CSS | `v4.0.0` | Monochromatic design system tokens (`#000000`, `#1B1B1B`, `#292929`). |
-| **Icons** | Lucide React | `^1.16.0` | Minimal outline icons (`Brain`, `Loader2`, `AlertCircle`, `Eye`, `EyeOff`). |
-| **State** | Zustand | `^5.0.0` | Lightweight in-memory state store with zero local storage leaks. |
+| **Framework** | Next.js (App Router) | `15.5.29` | Route groups `(auth)` (`/login`, `/signup`, `/auth/callback`) and `(dashboard)` (`/chat`). |
+| **UI Library** | React | `19.3.1` | Controlled OTP inputs, modal state, and async transitions. |
+| **Styling** | Tailwind CSS | `v4.0.0` | Monochromatic design tokens (`#000000`, `#1B1B1B`, `#292929`). |
+| **Icons** | Lucide React | `^1.16.0` | Minimal outline icons (`Brain`, `Loader2`, `AlertCircle`, `Eye`, `EyeOff`, `Link2`, `Unlink`). |
+| **State** | Zustand | `^5.0.0` | Strictly in-memory `authStore` with zero browser-storage token persistence. |

@@ -6,11 +6,13 @@ This document defines all external network protocols, REST/SSE schemas, internal
 
 ## 1. Ingress HTTP & SSE Endpoints
 
-All public endpoints reside under the `/api/v1` namespace and require a valid Bearer JWT header unless explicitly marked public.
+All public endpoints reside under the `/api/v1` namespace and require a valid `HS256` Bearer Access JWT (`15m` default TTL, held strictly in browser memory) unless explicitly marked public or cookie-authenticated:
 
 ```http
 Authorization: Bearer <JWT_ACCESS_TOKEN>
 ```
+
+Long-lived session continuity uses an opaque CSPRNG refresh token stored as a SHA-256 `token_hash` in PostgreSQL `refresh_sessions` (with `family_id` rotation and reuse detection) and transmitted exclusively via the `HttpOnly; SameSite=Lax; Path=/api/v1/auth` cookie `wikime_refresh` (`Secure` controlled by `COOKIE_SECURE`).
 
 ### 1.1 `POST /api/v1/ingest`
 Submits content (URL or manual text) into the knowledge capture pipeline.
@@ -224,6 +226,48 @@ Kubernetes liveness and readiness health probe.
     }
   }
   ```
+
+---
+
+### 1.9 Authentication, Signup & OAuth Endpoints (`/api/v1/auth/*`)
+
+All session-issuing endpoints (`login`, `refresh`, `signup/verify`, `oauth/exchange`) set `Set-Cookie: wikime_refresh=<OPAQUE_TOKEN>; HttpOnly; SameSite=Lax; Path=/api/v1/auth` (`Secure` per `COOKIE_SECURE`) and return the shared `TokenResponse` contract:
+
+```json
+{
+  "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...",
+  "token_type": "bearer",
+  "expires_in": 900,
+  "user": {
+    "id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+    "email": "user@example.com",
+    "display_name": "Man37",
+    "is_active": true
+  },
+  "workspace": {
+    "id": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
+    "org_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+    "name": "Personal Workspace",
+    "role": "OWNER"
+  }
+}
+```
+
+| Method & Path | Auth | Request Summary | Success Response | Error Codes |
+| :--- | :--- | :--- | :--- | :--- |
+| `POST /api/v1/auth/login` | Public | `{ email, password }` (constant-time dummy Argon2id check for unknown/passwordless users) | `200 OK` `TokenResponse` + `wikime_refresh` cookie | `401 INVALID_CREDENTIALS`, `429` (`Retry-After` on 5-attempt lockout) |
+| `POST /api/v1/auth/refresh` | `wikime_refresh` cookie | Rotates `wikime_refresh` cookie & `refresh_sessions` row; revokes entire `family_id` on token reuse | `200 OK` `TokenResponse` + rotated `wikime_refresh` cookie | `401` missing/expired/reused refresh session |
+| `POST /api/v1/auth/logout` | Cookie / Bearer | Revokes `refresh_sessions` row and clears `wikime_refresh` cookie (`Max-Age=0`) | `200 OK` `{ "status": "logged_out" }` | — |
+| `GET /api/v1/auth/me` | Bearer JWT | — | `200 OK` `{ user, workspace }` | `401` invalid/expired Bearer token |
+| `POST /api/v1/auth/signup/start` | Public | `{ display_name, email, password (>=8 chars) }` -> stages `signup_challenges` & sends 6-digit OTP via Resend (`WikiMe <no-reply@wikime.dev>`, async + idempotency key) | `200 OK` `{ status: "verification_required", email, expires_in: 600, resend_cooldown_seconds: 60 }` | `409 EMAIL_ALREADY_EXISTS`, `429` daily cap, `503 EMAIL_DELIVERY_FAILED` (leaves no usable OTP challenge) |
+| `POST /api/v1/auth/signup/resend` | Public | `{ email }` -> invalidates prior OTP & dispatches fresh OTP via Resend; generic `200` if no pending challenge exists | `200 OK` generic verification metadata | `429 RESEND_COOLDOWN` (60s) / daily cap, `503 EMAIL_DELIVERY_FAILED` |
+| `POST /api/v1/auth/signup/verify` | Public | `{ email, otp }` -> atomic `FOR UPDATE` check, creates `users` + org/workspace + `user_credentials`, queues `welcome:{user_id}` in `email_outbox` | `200 OK` `TokenResponse` + `wikime_refresh` cookie | `400 OTP_INVALID`, `400 OTP_EXPIRED` (10m), `429 OTP_MAX_ATTEMPTS` (5 attempts) |
+| `GET /api/v1/auth/oauth/{provider}/start` | Public | `provider` in `google \| github`; sets `HttpOnly` `wikime_oauth_state` cookie, stores PKCE (`S256`) + `nonce` in `oauth_states` | `302 Found` redirect to Google (`openid email profile`) or GitHub (`read:user user:email`) | `400` unsupported provider |
+| `POST /api/v1/auth/oauth/{provider}/link/start` | Bearer JWT | Binds `oauth_states` (`intent = 'link'`) to authenticated `user_id` & sets `wikime_oauth_state` cookie | `200 OK` `{ authorization_url }` | `401`, `400` |
+| `GET /api/v1/auth/oauth/{provider}/callback` (and `/link/callback`) | Public | Validates state + `wikime_oauth_state` cookie, verifies Google RS256 ID token + `email_verified` or GitHub `/user` numeric ID + `/user/emails` verified email; refuses auto-link on email collision | `302 Found` to `{PUBLIC_WEB_URL}/auth/callback?code=<60s_one_use_code>&provider=...&intent=...` (or `?error=email_collision...`) | Redirect query `error` (`email_collision`, `invalid_state`, `provider_error`, `already_linked`) |
+| `POST /api/v1/auth/oauth/exchange` | Public | `{ code }` -> consumes 60s one-use `auth_exchange_codes` row | `200 OK` `TokenResponse` + `wikime_refresh` cookie | `400` / `401` invalid, expired, or consumed code |
+| `GET /api/v1/auth/identities` | Bearer JWT | — | `200 OK` `{ identities, has_password, can_unlink }` | `401` |
+| `DELETE /api/v1/auth/identities/{provider}` | Bearer JWT | Unlinks `google` or `github` when another sign-in method exists | `200 OK` updated identities payload | `400 LAST_SIGN_IN_METHOD`, `404` |
 
 ---
 

@@ -77,18 +77,17 @@ CREATE INDEX idx_workspaces_org_id ON workspaces(org_id);
 
 ---
 
-### 1.4 Users Table
+### 1.4 Users Table (`0001_initial_auth_schema.sql` + `0002_signup_oauth_and_outbox.sql`)
 
-Global user accounts and identity records.
+Global user accounts and identity records. Password credentials are stored separately in `user_credentials` so users created via OAuth have no dummy password row. Existing and seeded users have `email_verified_at` backfilled as verified.
 
 ```sql
 CREATE TABLE users (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    email VARCHAR(320) NOT NULL UNIQUE,
-    password_hash VARCHAR(255) NOT NULL,
-    full_name VARCHAR(255) NOT NULL,
-    avatar_url TEXT NULL,
+    email VARCHAR(320) NOT NULL,
+    display_name VARCHAR(255) NOT NULL,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    email_verified_at TIMESTAMPTZ NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -98,7 +97,135 @@ BEFORE UPDATE ON users
 FOR EACH ROW
 EXECUTE FUNCTION trigger_set_timestamp();
 
-CREATE INDEX idx_users_email ON users(email);
+CREATE UNIQUE INDEX uq_users_email_lower ON users (LOWER(email));
+```
+
+---
+
+### 1.4b User Credentials & Stateful Refresh Sessions (`0001_initial_auth_schema.sql`)
+
+Separates Argon2id password hashes and per-account lockout tracking from `users`, and stores opaque CSPRNG refresh tokens (`wikime_refresh` cookie) as SHA-256 `token_hash` values with `family_id` rotation and token-reuse detection.
+
+```sql
+CREATE TABLE user_credentials (
+    user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    password_hash TEXT NOT NULL, -- Argon2id
+    failed_attempts INTEGER NOT NULL DEFAULT 0,
+    locked_until TIMESTAMPTZ NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE refresh_sessions (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    family_id UUID NOT NULL,
+    token_hash CHAR(64) NOT NULL UNIQUE, -- SHA-256 of opaque wikime_refresh cookie
+    expires_at TIMESTAMPTZ NOT NULL,
+    revoked_at TIMESTAMPTZ NULL,
+    replaced_by_id UUID NULL REFERENCES refresh_sessions(id) ON DELETE SET NULL,
+    ip_address VARCHAR(64) NULL,
+    user_agent TEXT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_refresh_sessions_user_id ON refresh_sessions(user_id);
+CREATE INDEX idx_refresh_sessions_family_id ON refresh_sessions(family_id);
+```
+
+---
+
+### 1.4c Email OTP Signup, OAuth Identities, Exchange Codes & Email Outbox (`0002_signup_oauth_and_outbox.sql`)
+
+Supports staged email OTP verification (zero premature `users`/workspace creation), immutable-subject OAuth linking (`google` `sub`, `github` numeric `id`), browser-bound PKCE (`S256`) state, 60-second one-use session exchange codes, and retryable welcome emails.
+
+```sql
+-- Pending email OTP signups (no user, workspace, or session until consumed)
+CREATE TABLE signup_challenges (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    email VARCHAR(320) NOT NULL,
+    display_name VARCHAR(255) NOT NULL,
+    password_hash TEXT NOT NULL,        -- Argon2id
+    otp_hash VARCHAR(64) NOT NULL,      -- Keyed HMAC-SHA256
+    expires_at TIMESTAMPTZ NOT NULL,    -- 10-minute TTL
+    resend_available_at TIMESTAMPTZ NOT NULL, -- 60-second cooldown
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 5,
+    consumed_at TIMESTAMPTZ NULL,
+    invalidated_at TIMESTAMPTZ NULL,
+    ip_address VARCHAR(64) NULL,
+    user_agent TEXT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE UNIQUE INDEX uq_signup_challenges_active_email
+ON signup_challenges (LOWER(email))
+WHERE consumed_at IS NULL AND invalidated_at IS NULL;
+
+-- Connected external OAuth identities (stores immutable provider subject IDs only; never provider tokens)
+CREATE TABLE oauth_identities (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    provider VARCHAR(32) NOT NULL CHECK (provider IN ('google', 'github')),
+    provider_subject VARCHAR(255) NOT NULL,
+    provider_email VARCHAR(320) NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_oauth_provider_subject UNIQUE (provider, provider_subject),
+    CONSTRAINT uq_oauth_user_provider UNIQUE (user_id, provider)
+);
+
+-- Short-lived one-use OAuth authorization state + PKCE (S256) + OIDC nonce + browser cookie binding
+CREATE TABLE oauth_states (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    state_hash VARCHAR(64) NOT NULL UNIQUE,
+    browser_binding_hash VARCHAR(64) NOT NULL, -- SHA-256 of HttpOnly wikime_oauth_state cookie
+    provider VARCHAR(32) NOT NULL CHECK (provider IN ('google', 'github')),
+    intent VARCHAR(32) NOT NULL CHECK (intent IN ('authenticate', 'link')),
+    user_id UUID NULL REFERENCES users(id) ON DELETE CASCADE,
+    code_verifier TEXT NOT NULL,
+    nonce VARCHAR(255) NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    consumed_at TIMESTAMPTZ NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT chk_oauth_states_intent_user CHECK (
+        (intent = 'authenticate' AND user_id IS NULL)
+        OR (intent = 'link' AND user_id IS NOT NULL)
+    )
+);
+
+-- 60-second one-use backend session exchange codes redeemed by /auth/callback
+CREATE TABLE auth_exchange_codes (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    code_hash VARCHAR(64) NOT NULL UNIQUE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    provider VARCHAR(32) NOT NULL CHECK (provider IN ('google', 'github')),
+    intent VARCHAR(32) NOT NULL CHECK (intent IN ('authenticate', 'link')),
+    expires_at TIMESTAMPTZ NOT NULL,
+    consumed_at TIMESTAMPTZ NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Retryable transactional email outbox (e.g., welcome:{user_id})
+CREATE TABLE email_outbox (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    recipient_email VARCHAR(320) NOT NULL,
+    template_type VARCHAR(64) NOT NULL DEFAULT 'welcome',
+    event_key VARCHAR(255) NOT NULL UNIQUE, -- welcome:{user_id}
+    delivery_status VARCHAR(32) NOT NULL DEFAULT 'pending' CHECK (delivery_status IN ('pending', 'sent', 'failed')),
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    resend_message_id VARCHAR(255) NULL,
+    last_error TEXT NULL,
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    sent_at TIMESTAMPTZ NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_email_outbox_pending ON email_outbox (delivery_status, next_attempt_at)
+WHERE delivery_status IN ('pending', 'failed');
 ```
 
 ---
