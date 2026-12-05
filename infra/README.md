@@ -3,7 +3,8 @@
 Production runs on a single Oracle Linux 9 VPS using **rootless Podman** (`wikime-deploy` user with systemd lingering) behind **Caddy** (`wikime.dev` TLS reverse proxy):
 
 - `wikime-postgres` (`postgres:16-alpine`, managed via Podman Quadlet `wikime-postgres.service`) on internal bridge network `wikime-net`
-- `wikime-backend` bound strictly to `127.0.0.1:8100` (`/api/v1/*` proxied by Caddy)
+- `wikime-backend` bound strictly to `127.0.0.1:8100` (`/healthz` and `/api/v1/*` proxied by Caddy)
+- `wikime-outbox-worker` (`python -m app.auth.worker`) running on `wikime-net` for lease-based asynchronous email outbox delivery & reconciliation
 - `wikime-web` bound strictly to `127.0.0.1:3001` (all other routes proxied by Caddy)
 - `wikime-db-migrate` run as one-shot `migrate` and `seed-owner` jobs during deployment
 - `podman-restart.service` enabled under `wikime-deploy` to restart `unless-stopped` containers on reboot
@@ -13,6 +14,7 @@ Host directory layout under `/opt/wikime`:
 
 - `/opt/wikime/bootstrap.version` (`BOOTSTRAP_VERSION=1`)
 - `/opt/wikime/env/prod.env` (mode `0600`, rendered by Ansible)
+- `/opt/wikime/env/openbao.env` (mode `0600`, rendered by Ansible when `wikime_openbao_enabled: "true"`)
 - `/opt/wikime/bin/pull-deploy.sh`, `/opt/wikime/bin/deploy.sh`, and `/opt/wikime/bin/healthcheck.sh`
 - `/opt/wikime/releases/` (`deploy.lock`, `current.env`, `previous.env`)
 - `/opt/wikime/logs/` (`failed-*.log`, `candidate-failed-*.log`)
@@ -55,6 +57,8 @@ Variables in `infra/ansible/group_vars/all/vault.yml` (see `vault.example.yml`):
 | `vault_google_client_secret` | Required when `wikime_google_oauth_enabled: "true"` | Google OIDC OAuth 2.0 Client Secret (server-side only) |
 | `vault_github_client_id` | Required when `wikime_github_oauth_enabled: "true"` | GitHub OAuth App Client ID |
 | `vault_github_client_secret` | Required when `wikime_github_oauth_enabled: "true"` | GitHub OAuth App Client Secret (server-side only) |
+| `vault_openbao_role_id` | Required when `wikime_openbao_enabled: "true"` | OpenBao AppRole `role_id` for deployment-time KV v2 secret injection |
+| `vault_openbao_secret_id` | Required when `wikime_openbao_enabled: "true"` | OpenBao AppRole `secret_id` for deployment-time KV v2 secret injection |
 
 Public GHCR packages (`wikime-web`, `wikime-backend`, `wikime-db-migrate`) can be pulled anonymously without `vault_ghcr_username` or `vault_ghcr_read_token`. Leave the optional variables unset/empty unless using private GHCR packages or granting direct SSH access to `wikime-deploy`.
 
@@ -71,9 +75,12 @@ Wrap the resulting `$argon2id$v=19$...` string in YAML quotes in `vault.yml`.
 
 In `infra/ansible/group_vars/all/main.yml`, `wikime_resend_enabled`, `wikime_google_oauth_enabled`, and `wikime_github_oauth_enabled` default to `"false"` so existing deployments remain non-breaking until DNS records and OAuth applications are provisioned. When any flag is set to `"true"`, `playbooks/bootstrap.yml` runs pre-flight `ansible.builtin.assert` checks (`no_log: true`) verifying the corresponding `vault_*` secrets are populated without `CHANGE_ME_` placeholders.
 
-1. **Resend Transactional Email (`wikime.dev`)**:
-   - In the Resend dashboard, add and verify the `wikime.dev` domain (configure the required SPF and DKIM DNS records) so `WikiMe <no-reply@wikime.dev>` (`wikime_resend_from_email`) is authorized to send verification and welcome emails.
+1. **Resend Transactional Email (`wikime.dev`) — Separate OTP & Welcome Senders**:
+   - In the Resend dashboard, add and verify the `wikime.dev` domain (configure the required **SPF** and **DKIM** DNS records) so both sender identities are authorized:
+     - `RESEND_FROM_EMAIL`: `WikiMe <no-reply@wikime.dev>` (`wikime_resend_from_email`) — used for signup OTP verification codes.
+     - `RESEND_WELCOME_FROM_EMAIL`: `WikiMe <welcome-no-reply@wikime.dev>` (`wikime_resend_welcome_from_email`) — used for post-verification welcome emails dispatched by `wikime-outbox-worker`.
    - Generate a sending-scoped Resend API key, add `vault_resend_api_key` to encrypted `group_vars/all/vault.yml` (server-side only; never expose via `NEXT_PUBLIC_*`), and set `wikime_resend_enabled: "true"` in `group_vars/all/main.yml`.
+   - Outbox worker tuning defaults (`OUTBOX_WORKER_POLL_SECONDS=5`, `OUTBOX_WORKER_BATCH_SIZE=10`, `OUTBOX_WORKER_LEASE_SECONDS=60`, `OUTBOX_MAX_ATTEMPTS=5`) can be adjusted in `group_vars/all/main.yml`.
 
 2. **Google OIDC (`Google Cloud Console`)**:
    - Configure the Google OAuth consent screen and create a **Web application** OAuth 2.0 Client ID under **APIs & Services -> Credentials**.
@@ -88,9 +95,17 @@ In `infra/ansible/group_vars/all/main.yml`, `wikime_resend_enabled`, `wikime_goo
      - Local development Authorization callback URL: `http://localhost:3001/api/v1/auth/oauth/github/callback`
    - Store the production app credentials in `vault_github_client_id` and `vault_github_client_secret` inside `group_vars/all/vault.yml`, then set `wikime_github_oauth_enabled: "true"` in `group_vars/all/main.yml`.
 
-4. **Apply Updated Environment (`/opt/wikime/env/prod.env`)**:
-   - Re-run `ansible-playbook -i inventory/hosts.yml playbooks/bootstrap.yml --ask-vault-pass` to render `/opt/wikime/env/prod.env` (note `prod.env` renders `RESEND_FROM_EMAIL=WikiMe <no-reply@wikime.dev>` unquoted so Podman `--env-file` does not inject literal quote characters).
-   - Recreate or redeploy `wikime-backend` (via `/opt/wikime/bin/deploy.sh` or the next release) so running containers pick up the updated `/opt/wikime/env/prod.env` values.
+4. **OpenBao AppRole Deployment-Time Secret Injection (Optional)**:
+   - By default `wikime_openbao_enabled: "false"` preserves the existing Ansible Vault `/opt/wikime/env/prod.env` flow with zero changes.
+   - To fetch runtime overrides (such as `RESEND_API_KEY`, `JWT_SECRET`, or OAuth client secrets) from an internal OpenBao instance at deployment time:
+     - Configure `wikime_openbao_enabled: "true"`, `wikime_openbao_addr` (default `https://bao.alpha.internal:8200`), `wikime_openbao_ip` (`10.0.0.143`), `wikime_openbao_hosts_aliases` (`bao.alpha.internal alpha-infra-private`), `wikime_openbao_secret_path` (default `apps/data/wikimi/prod/backend`), `wikime_openbao_ca_cert_dest` (`/etc/pki/ca-trust/source/anchors/alpha-ca.crt`), and optionally `wikime_openbao_ca_cert_src` in `group_vars/all/main.yml`.
+     - Store `vault_openbao_role_id` and `vault_openbao_secret_id` in encrypted `group_vars/all/vault.yml`.
+     - Running `bootstrap.yml` idempotently manages the `/etc/hosts` internal mapping, installs the private CA certificate and runs `update-ca-trust extract` when `wikime_openbao_ca_cert_src` is set, and renders `/opt/wikime/env/openbao.env` (`0600`).
+     - During each run of `/opt/wikime/bin/deploy.sh`, `resolve_runtime_env_file()` authenticates via `POST ${OPENBAO_ADDR}/v1/auth/approle/login`, reads `GET ${OPENBAO_ADDR}/v1/${OPENBAO_SECRET_PATH}` using `X-Vault-Token`, merges non-empty `.data.data` keys over `prod.env` into a temporary `0600` file for `podman run --env-file`, and deletes the temporary file on exit/cleanup without logging tokens or secret values.
+
+5. **Apply Updated Environment (`/opt/wikime/env/prod.env`)**:
+   - Re-run `ansible-playbook -i inventory/hosts.yml playbooks/bootstrap.yml --ask-vault-pass` to render `/opt/wikime/env/prod.env` (and `/opt/wikime/env/openbao.env` when enabled). Note `prod.env` renders `RESEND_FROM_EMAIL` and `RESEND_WELCOME_FROM_EMAIL` unquoted so Podman `--env-file` does not inject literal quote characters.
+   - Recreate or redeploy `wikime-backend`, `wikime-outbox-worker`, and `wikime-web` (via `/opt/wikime/bin/deploy.sh` or the next release) so running containers pick up the updated environment values.
 
 ---
 
@@ -120,15 +135,15 @@ On the VPS, `wikime-auto-deploy.timer` (systemd user unit under `wikime-deploy`)
 4. When a new `:production` digest is detected, `pull-deploy.sh` invokes `/opt/wikime/bin/deploy.sh` with the immutable `@sha256:` digests:
 
    1. Acquires exclusive `flock` on `/opt/wikime/releases/deploy.lock`.
-   2. Runs preflight checks (`bootstrap.version == 1`, >=2 GB free on `/opt/wikime`, `podman`, `caddy`, `prod.env` mode `0600`, `wikime-postgres` running/healthy).
+   2. Runs preflight checks (`bootstrap.version == 1`, >=2 GB free on `/opt/wikime`, `podman`, `caddy`, `prod.env` mode `0600`, OpenBao runtime secret merge if `OPENBAO_ENABLED=true`, `wikime-postgres` running/healthy).
    3. Saves active digests into `/opt/wikime/releases/previous.env`.
    4. Pulls all three images by `@sha256:` digest.
    5. Executes `migrate` and idempotent `seed-owner` via `wikime-db-migrate`.
    6. Launches candidate containers on `127.0.0.1:18100` and `127.0.0.1:13001`.
-   7. Probes candidate `/api/healthz`, backend `/healthz` (`"database":"ok"`), and synthetic `POST /api/v1/auth/login` using `healthcheck-probe@invalid.local` (expects HTTP `401` JSON without risking `OWNER_EMAIL` lockout).
-   8. Cleans up candidates and recreates `wikime-backend` (`127.0.0.1:8100`) and `wikime-web` (`127.0.0.1:3001`).
-   9. Verifies loopback health and live HTTPS endpoints (`/login` -> `200`, `/api/v1/auth/me` -> `401`, `/api/v1/auth/refresh` -> `401`).
-   10. Writes `/opt/wikime/releases/current.env` and prunes dangling images.
+   7. Probes candidate `/api/healthz`, backend `/healthz` (`"database":"ok"`), and synthetic `POST /api/v1/auth/login` using `healthcheck-probe@wikime.dev` (expects HTTP `401` JSON without risking `OWNER_EMAIL` lockout).
+   8. Cleans up candidates and recreates `wikime-backend` (`127.0.0.1:8100`), `wikime-web` (`127.0.0.1:3001`), and `wikime-outbox-worker` (`python -m app.auth.worker`).
+   9. Verifies loopback health, worker process healthcheck, and live HTTPS endpoints (`/` -> `200`, `/login` -> `200`, `/api/v1/auth/capabilities` -> `200` JSON, `/api/v1/auth/me` -> `401`, `/api/v1/auth/refresh` -> `401`).
+   10. Writes `/opt/wikime/releases/current.env`, prunes dangling images, and removes any temporary runtime env file.
 
 If activation or live verification (Steps 8–9) fails, `deploy.sh` automatically captures logs to `/opt/wikime/logs/failed-<timestamp>.log`, restores `previous.env` containers, verifies their health, and exits non-zero.
 
@@ -144,13 +159,25 @@ journalctl --user -u wikime-auto-deploy -n 100
 systemctl --user status wikime-postgres.service podman-restart.service
 ```
 
-Inspect release metadata, failure logs, and running containers as `wikime-deploy`:
+Inspect release metadata, failure logs, running containers, and outbox worker logs/health as `wikime-deploy`:
 
 ```bash
 cat /opt/wikime/releases/current.env
 cat /opt/wikime/releases/previous.env
 ls -lt /opt/wikime/logs/
 podman ps -a
+podman logs --tail 100 wikime-outbox-worker
+podman healthcheck run wikime-outbox-worker
+```
+
+Inspect `email_outbox` delivery/reconciliation state and permanently failed rows in PostgreSQL as `wikime-deploy`:
+
+```bash
+podman exec -i wikime-postgres psql -U wikime -d wikime -c \
+  "SELECT delivery_status, provider_delivery_status, COUNT(*) FROM email_outbox GROUP BY 1, 2 ORDER BY 1, 2;"
+
+podman exec -i wikime-postgres psql -U wikime -d wikime -c \
+  "SELECT id, template_type, attempt_count, last_error, next_attempt_at, updated_at FROM email_outbox WHERE delivery_status = 'failed' ORDER BY updated_at DESC LIMIT 20;"
 ```
 
 To manually roll back to the previous release (migrations are forward-only and backward-compatible):

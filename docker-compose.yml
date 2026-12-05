@@ -126,6 +126,11 @@ services:
       - RESEND_ENABLED=${RESEND_ENABLED:-false}
       - RESEND_API_KEY=${RESEND_API_KEY:-}
       - RESEND_FROM_EMAIL=${RESEND_FROM_EMAIL:-WikiMe <no-reply@wikime.dev>}
+      - RESEND_WELCOME_FROM_EMAIL=${RESEND_WELCOME_FROM_EMAIL:-WikiMe <welcome-no-reply@wikime.dev>}
+      - OUTBOX_WORKER_POLL_SECONDS=${OUTBOX_WORKER_POLL_SECONDS:-5}
+      - OUTBOX_WORKER_BATCH_SIZE=${OUTBOX_WORKER_BATCH_SIZE:-10}
+      - OUTBOX_WORKER_LEASE_SECONDS=${OUTBOX_WORKER_LEASE_SECONDS:-60}
+      - OUTBOX_MAX_ATTEMPTS=${OUTBOX_MAX_ATTEMPTS:-5}
       - GOOGLE_OAUTH_ENABLED=${GOOGLE_OAUTH_ENABLED:-false}
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
       - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
@@ -147,6 +152,45 @@ services:
         condition: service_healthy
       wikime-db:
         condition: service_completed_successfully
+
+  # =========================================================================
+  # 3b. Asynchronous Email Outbox Worker (wikime-outbox-worker)
+  # =========================================================================
+  wikime-outbox-worker:
+    build:
+      context: ./services/wikime-backend
+      dockerfile: Dockerfile
+    container_name: wikime-outbox-worker
+    restart: unless-stopped
+    command: ["python", "-m", "app.auth.worker"]
+    environment:
+      - ENVIRONMENT=${ENVIRONMENT:-development}
+      - POSTGRES_URL=postgresql://${POSTGRES_USER:-wikime_dev}:${POSTGRES_PASSWORD:-wikime_dev_secret}@postgres:5432/${POSTGRES_DB:-wikime}
+      - JWT_SECRET=${JWT_SECRET:-wikime_local_dev_jwt_secret_key_0123456789abcdef}
+      - PUBLIC_WEB_URL=${PUBLIC_WEB_URL:-http://localhost:3001}
+      - RESEND_ENABLED=${RESEND_ENABLED:-false}
+      - RESEND_API_KEY=${RESEND_API_KEY:-}
+      - RESEND_FROM_EMAIL=${RESEND_FROM_EMAIL:-WikiMe <no-reply@wikime.dev>}
+      - RESEND_WELCOME_FROM_EMAIL=${RESEND_WELCOME_FROM_EMAIL:-WikiMe <welcome-no-reply@wikime.dev>}
+      - OUTBOX_WORKER_POLL_SECONDS=${OUTBOX_WORKER_POLL_SECONDS:-5}
+      - OUTBOX_WORKER_BATCH_SIZE=${OUTBOX_WORKER_BATCH_SIZE:-10}
+      - OUTBOX_WORKER_LEASE_SECONDS=${OUTBOX_WORKER_LEASE_SECONDS:-60}
+      - OUTBOX_MAX_ATTEMPTS=${OUTBOX_MAX_ATTEMPTS:-5}
+    volumes:
+      - ./services/wikime-backend:/app
+    networks:
+      - wikime-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+      wikime-db:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, sys; sys.exit(0 if any(b'app.auth.worker' in open(f'/proc/{d}/cmdline', 'rb').read() for d in os.listdir('/proc') if d.isdigit() and os.path.exists(f'/proc/{d}/cmdline')) else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   # =========================================================================
   # 4. AI & Safety Engine (wikime-ai)

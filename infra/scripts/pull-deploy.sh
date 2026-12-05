@@ -19,6 +19,7 @@ GHCR_OWNER="${GHCR_OWNER:-}"
 IMAGE_TAG="${IMAGE_TAG:-}"
 WEB_CONTAINER="${WEB_CONTAINER:-wikime-web}"
 BACKEND_CONTAINER="${BACKEND_CONTAINER:-wikime-backend}"
+WORKER_CONTAINER="${WORKER_CONTAINER:-wikime-outbox-worker}"
 PODMAN_BIN="${PODMAN_BIN:-podman}"
 
 # Ensure rootless Podman runtime directory is set for systemd/non-interactive runs.
@@ -158,7 +159,9 @@ main() {
   if [[ "$new_web_image" == "$cur_web_image" ]] \
     && [[ "$new_backend_image" == "$cur_backend_image" ]] \
     && [[ "$new_migrate_image" == "$cur_migrate_image" ]]; then
-    if container_is_running "$WEB_CONTAINER" && container_is_running "$BACKEND_CONTAINER"; then
+    if container_is_running "$WEB_CONTAINER" \
+      && container_is_running "$BACKEND_CONTAINER" \
+      && container_is_running "$WORKER_CONTAINER"; then
       log "No image digest changes detected; skipping deploy."
       exit 0
     fi

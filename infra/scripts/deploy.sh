@@ -15,6 +15,10 @@ source "${SCRIPT_DIR}/healthcheck.sh"
 DEPLOY_ROOT="${DEPLOY_ROOT:-/opt/wikime}"
 RELEASES_DIR="${DEPLOY_ROOT}/releases"
 ENV_FILE="${DEPLOY_ROOT}/env/prod.env"
+OPENBAO_ENV_FILE="${OPENBAO_ENV_FILE:-${DEPLOY_ROOT}/env/openbao.env}"
+EFFECTIVE_ENV_FILE="$ENV_FILE"
+RUNTIME_ENV_FILE=""
+OPENBAO_TMP_DIR=""
 BOOTSTRAP_VERSION_FILE="${DEPLOY_ROOT}/bootstrap.version"
 LOGS_DIR="${DEPLOY_ROOT}/logs"
 LOCK_FILE="${RELEASES_DIR}/deploy.lock"
@@ -25,6 +29,7 @@ PODMAN_NETWORK="${PODMAN_NETWORK:-wikime-net}"
 POSTGRES_CONTAINER="${POSTGRES_CONTAINER:-wikime-postgres}"
 BACKEND_CONTAINER="${BACKEND_CONTAINER:-wikime-backend}"
 WEB_CONTAINER="${WEB_CONTAINER:-wikime-web}"
+WORKER_CONTAINER="${WORKER_CONTAINER:-wikime-outbox-worker}"
 BACKEND_CAND_CONTAINER="${BACKEND_CAND_CONTAINER:-wikime-backend-cand}"
 WEB_CAND_CONTAINER="${WEB_CAND_CONTAINER:-wikime-web-cand}"
 
@@ -216,17 +221,220 @@ podman_detached() {
   )
 }
 
+cleanup_runtime_env() {
+  if [[ -n "${OPENBAO_TMP_DIR:-}" ]] && [[ -d "$OPENBAO_TMP_DIR" ]]; then
+    rm -rf "$OPENBAO_TMP_DIR"
+    OPENBAO_TMP_DIR=""
+  fi
+  if [[ -n "${RUNTIME_ENV_FILE:-}" ]] && [[ -f "$RUNTIME_ENV_FILE" ]]; then
+    rm -f "$RUNTIME_ENV_FILE"
+    RUNTIME_ENV_FILE=""
+  fi
+}
+
+resolve_runtime_env_file() {
+  EFFECTIVE_ENV_FILE="$ENV_FILE"
+
+  if [[ ! -f "$OPENBAO_ENV_FILE" ]]; then
+    return 0
+  fi
+
+  local openbao_enabled openbao_mode
+  openbao_enabled="$(read_env_key "$OPENBAO_ENV_FILE" "OPENBAO_ENABLED")"
+  openbao_enabled="${openbao_enabled,,}"
+  if [[ "$openbao_enabled" != "true" ]]; then
+    return 0
+  fi
+
+  openbao_mode="$(stat -c '%a' "$OPENBAO_ENV_FILE")"
+  if [[ "$openbao_mode" != "600" ]]; then
+    err "OpenBao config '$OPENBAO_ENV_FILE' has mode '$openbao_mode', expected '600'."
+    return 1
+  fi
+
+  if ! command -v curl >/dev/null 2>&1 || ! command -v python3 >/dev/null 2>&1; then
+    err "Both 'curl' and 'python3' are required when OPENBAO_ENABLED=true."
+    return 1
+  fi
+
+  local openbao_addr openbao_secret_path openbao_ca_cert openbao_role_id openbao_secret_id
+  openbao_addr="$(read_env_key "$OPENBAO_ENV_FILE" "OPENBAO_ADDR")"
+  openbao_secret_path="$(read_env_key "$OPENBAO_ENV_FILE" "OPENBAO_SECRET_PATH")"
+  openbao_ca_cert="$(read_env_key "$OPENBAO_ENV_FILE" "OPENBAO_CA_CERT")"
+  openbao_role_id="$(read_env_key "$OPENBAO_ENV_FILE" "OPENBAO_ROLE_ID")"
+  openbao_secret_id="$(read_env_key "$OPENBAO_ENV_FILE" "OPENBAO_SECRET_ID")"
+
+  if [[ -z "$openbao_addr" ]] || [[ -z "$openbao_secret_path" ]] \
+    || [[ -z "$openbao_role_id" ]] || [[ -z "$openbao_secret_id" ]]; then
+    err "OpenBao is enabled in '$OPENBAO_ENV_FILE', but required fields (OPENBAO_ADDR, OPENBAO_SECRET_PATH, OPENBAO_ROLE_ID, OPENBAO_SECRET_ID) are missing."
+    return 1
+  fi
+
+  openbao_addr="${openbao_addr%/}"
+  openbao_secret_path="${openbao_secret_path#/}"
+
+  local curl_ca_args=()
+  if [[ -n "$openbao_ca_cert" ]] && [[ -r "$openbao_ca_cert" ]]; then
+    curl_ca_args=(--cacert "$openbao_ca_cert")
+  fi
+
+  OPENBAO_TMP_DIR="$(mktemp -d "${RELEASES_DIR}/.openbao.XXXXXX")"
+  chmod 700 "$OPENBAO_TMP_DIR"
+
+  local login_payload_file="${OPENBAO_TMP_DIR}/login.json"
+  local login_resp_file="${OPENBAO_TMP_DIR}/login-resp.json"
+  local curl_cfg_file="${OPENBAO_TMP_DIR}/curl.cfg"
+  local secret_resp_file="${OPENBAO_TMP_DIR}/secret-resp.json"
+
+  log "Fetching runtime secrets from OpenBao (${openbao_addr}/v1/${openbao_secret_path})..."
+
+  OPENBAO_ROLE_ID="$openbao_role_id" OPENBAO_SECRET_ID="$openbao_secret_id" \
+    python3 - "$login_payload_file" <<'PY'
+import json
+import os
+import sys
+
+with open(sys.argv[1], "w", encoding="utf-8") as fh:
+    json.dump(
+        {
+            "role_id": os.environ["OPENBAO_ROLE_ID"],
+            "secret_id": os.environ["OPENBAO_SECRET_ID"],
+        },
+        fh,
+    )
+PY
+  chmod 600 "$login_payload_file"
+
+  if ! curl --fail --silent --show-error --max-time 10 \
+    ${curl_ca_args[@]+"${curl_ca_args[@]}"} \
+    -X POST \
+    -H "Content-Type: application/json" \
+    --data-binary "@${login_payload_file}" \
+    "${openbao_addr}/v1/auth/approle/login" \
+    -o "$login_resp_file"; then
+    err "OpenBao AppRole login request failed."
+    return 1
+  fi
+  rm -f "$login_payload_file"
+
+  if ! python3 - "$login_resp_file" "$curl_cfg_file" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], "r", encoding="utf-8") as fh:
+    payload = json.load(fh)
+
+token = (payload.get("auth") or {}).get("client_token")
+if not isinstance(token, str) or not token.strip() or any(ch in token for ch in ("\r", "\n")):
+    sys.stderr.write("OpenBao AppRole login response missing valid auth.client_token\n")
+    sys.exit(1)
+
+with open(sys.argv[2], "w", encoding="utf-8") as out:
+    out.write(f"header = {json.dumps('X-Vault-Token: ' + token.strip())}\n")
+PY
+  then
+    err "Failed to extract OpenBao AppRole client token."
+    return 1
+  fi
+  chmod 600 "$curl_cfg_file"
+  rm -f "$login_resp_file"
+
+  if ! curl --fail --silent --show-error --max-time 10 \
+    ${curl_ca_args[@]+"${curl_ca_args[@]}"} \
+    -K "$curl_cfg_file" \
+    "${openbao_addr}/v1/${openbao_secret_path}" \
+    -o "$secret_resp_file"; then
+    err "OpenBao KV secret read failed for path '${openbao_secret_path}'."
+    return 1
+  fi
+  rm -f "$curl_cfg_file"
+
+  RUNTIME_ENV_FILE="$(mktemp "${RELEASES_DIR}/.runtime-env.XXXXXX")"
+  chmod 600 "$RUNTIME_ENV_FILE"
+
+  local merged_count
+  if ! merged_count="$(python3 - "$ENV_FILE" "$secret_resp_file" "$RUNTIME_ENV_FILE" <<'PY'
+import json
+import re
+import sys
+
+base_env_path, secret_json_path, out_env_path = sys.argv[1], sys.argv[2], sys.argv[3]
+
+with open(secret_json_path, "r", encoding="utf-8") as fh:
+    payload = json.load(fh)
+
+raw_secrets = (payload.get("data") or {}).get("data")
+if not isinstance(raw_secrets, dict):
+    sys.stderr.write("OpenBao KV v2 response missing .data.data JSON object\n")
+    sys.exit(1)
+
+overrides = {}
+for key, val in raw_secrets.items():
+    if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+        continue
+    if val is None:
+        continue
+    if isinstance(val, bool):
+        rendered = "true" if val else "false"
+    elif isinstance(val, (int, float)):
+        rendered = str(val)
+    elif isinstance(val, str):
+        if val == "":
+            continue
+        if "\n" in val or "\r" in val:
+            sys.stderr.write(f"OpenBao secret value for key '{key}' contains invalid newline characters\n")
+            sys.exit(1)
+        rendered = val
+    else:
+        continue
+    overrides[key] = rendered
+
+written_keys = set()
+out_lines = []
+with open(base_env_path, "r", encoding="utf-8") as base_fh:
+    for line in base_fh:
+        stripped = line.rstrip("\r\n")
+        if not stripped or stripped.lstrip().startswith("#") or "=" not in stripped:
+            out_lines.append(stripped)
+            continue
+        key = stripped.split("=", 1)[0].strip()
+        if key in overrides:
+            out_lines.append(f"{key}={overrides[key]}")
+            written_keys.add(key)
+        else:
+            out_lines.append(stripped)
+
+for key, val in overrides.items():
+    if key not in written_keys:
+        out_lines.append(f"{key}={val}")
+
+with open(out_env_path, "w", encoding="utf-8") as out_fh:
+    out_fh.write("\n".join(out_lines) + "\n")
+
+print(len(overrides))
+PY
+  )"; then
+    err "Failed to merge OpenBao secrets into runtime environment file."
+    return 1
+  fi
+
+  rm -rf "$OPENBAO_TMP_DIR"
+  OPENBAO_TMP_DIR=""
+  EFFECTIVE_ENV_FILE="$RUNTIME_ENV_FILE"
+  log "Injected ${merged_count} non-empty secret key(s) from OpenBao into temporary runtime env."
+}
+
 start_active_pair() {
   local backend_img="$1"
   local web_img="$2"
 
-  podman rm -f "$BACKEND_CONTAINER" "$WEB_CONTAINER" >/dev/null 2>&1 || true
+  podman rm -f "$BACKEND_CONTAINER" "$WEB_CONTAINER" "$WORKER_CONTAINER" >/dev/null 2>&1 || true
 
   podman_detached run -d \
     --name "$BACKEND_CONTAINER" \
     --restart=unless-stopped \
     --network "$PODMAN_NETWORK" \
-    --env-file "$ENV_FILE" \
+    --env-file "$EFFECTIVE_ENV_FILE" \
     -p "127.0.0.1:${BACKEND_HOST_PORT}:8000" \
     "$backend_img" >/dev/null
 
@@ -234,9 +442,21 @@ start_active_pair() {
     --name "$WEB_CONTAINER" \
     --restart=unless-stopped \
     --network "$PODMAN_NETWORK" \
-    --env-file "$ENV_FILE" \
+    --env-file "$EFFECTIVE_ENV_FILE" \
     -p "127.0.0.1:${WEB_HOST_PORT}:3000" \
     "$web_img" >/dev/null
+
+  podman_detached run -d \
+    --name "$WORKER_CONTAINER" \
+    --restart=unless-stopped \
+    --network "$PODMAN_NETWORK" \
+    --env-file "$EFFECTIVE_ENV_FILE" \
+    --health-cmd='["python","-c","import os,sys;sys.exit(0 if any(b\"app.auth.worker\" in open(f\"/proc/{d}/cmdline\",\"rb\").read() for d in os.listdir(\"/proc\") if d.isdigit() and os.path.exists(f\"/proc/{d}/cmdline\")) else 1)"]' \
+    --health-interval=15s \
+    --health-timeout=5s \
+    --health-retries=3 \
+    --health-start-period=10s \
+    "$backend_img" python -m app.auth.worker >/dev/null
 }
 
 cleanup_candidates() {
@@ -260,13 +480,14 @@ on_exit() {
     if [[ "$ROLLBACK_ARMED" -eq 1 ]]; then
       err "Activation or live verification failed (exit=${exit_code}); initiating automatic rollback."
       capture_container_logs "${LOGS_DIR}/failed-${ts}.log" \
-        "$BACKEND_CONTAINER" "$WEB_CONTAINER"
+        "$BACKEND_CONTAINER" "$WEB_CONTAINER" "$WORKER_CONTAINER"
 
       if [[ -n "$PREV_WEB_IMAGE" ]] && [[ -n "$PREV_BACKEND_IMAGE" ]]; then
         log "Restoring previous containers: backend=$PREV_BACKEND_IMAGE web=$PREV_WEB_IMAGE"
         if start_active_pair "$PREV_BACKEND_IMAGE" "$PREV_WEB_IMAGE" \
           && hc_probe_backend_health "http://127.0.0.1:${BACKEND_HOST_PORT}" 60 \
-          && hc_probe_web_health "http://127.0.0.1:${WEB_HOST_PORT}" 60; then
+          && hc_probe_web_health "http://127.0.0.1:${WEB_HOST_PORT}" 60 \
+          && hc_probe_worker_health "$WORKER_CONTAINER" 30; then
           log "Automatic rollback succeeded and previous services are healthy."
         else
           err "CRITICAL: Automatic rollback failed or rolled-back containers failed health checks!"
@@ -279,6 +500,7 @@ on_exit() {
     cleanup_candidates
   fi
 
+  cleanup_runtime_env
   exit "$exit_code"
 }
 
@@ -394,18 +616,20 @@ main() {
     exit 1
   fi
 
+  resolve_runtime_env_file
+
   if [[ -z "${DOMAIN:-}" ]]; then
-    DOMAIN="$(read_env_key "$ENV_FILE" "DOMAIN")"
+    DOMAIN="$(read_env_key "$EFFECTIVE_ENV_FILE" "DOMAIN")"
   fi
   DOMAIN="${DOMAIN:-wikime.dev}"
 
   if [[ -z "${BACKEND_HOST_PORT:-}" ]]; then
-    BACKEND_HOST_PORT="$(read_env_key "$ENV_FILE" "BACKEND_HOST_PORT")"
+    BACKEND_HOST_PORT="$(read_env_key "$EFFECTIVE_ENV_FILE" "BACKEND_HOST_PORT")"
   fi
   BACKEND_HOST_PORT="${BACKEND_HOST_PORT:-8100}"
 
   if [[ -z "${WEB_HOST_PORT:-}" ]]; then
-    WEB_HOST_PORT="$(read_env_key "$ENV_FILE" "WEB_HOST_PORT")"
+    WEB_HOST_PORT="$(read_env_key "$EFFECTIVE_ENV_FILE" "WEB_HOST_PORT")"
   fi
   WEB_HOST_PORT="${WEB_HOST_PORT:-3001}"
 
@@ -437,12 +661,12 @@ main() {
   log "Step 5/10: Running database migrations and idempotent owner seed..."
   podman run --rm \
     --network "$PODMAN_NETWORK" \
-    --env-file "$ENV_FILE" \
+    --env-file "$EFFECTIVE_ENV_FILE" \
     "$MIGRATE_IMAGE" migrate
 
   podman run --rm \
     --network "$PODMAN_NETWORK" \
-    --env-file "$ENV_FILE" \
+    --env-file "$EFFECTIVE_ENV_FILE" \
     "$MIGRATE_IMAGE" seed-owner
 
   # ---------------------------------------------------------------------------
@@ -455,14 +679,14 @@ main() {
   podman_detached run -d \
     --name "$BACKEND_CAND_CONTAINER" \
     --network "$PODMAN_NETWORK" \
-    --env-file "$ENV_FILE" \
+    --env-file "$EFFECTIVE_ENV_FILE" \
     -p "127.0.0.1:${CANDIDATE_BACKEND_PORT}:8000" \
     "$BACKEND_IMAGE" >/dev/null
 
   podman_detached run -d \
     --name "$WEB_CAND_CONTAINER" \
     --network "$PODMAN_NETWORK" \
-    --env-file "$ENV_FILE" \
+    --env-file "$EFFECTIVE_ENV_FILE" \
     -p "127.0.0.1:${CANDIDATE_WEB_PORT}:3000" \
     "$WEB_IMAGE" >/dev/null
 
@@ -490,7 +714,10 @@ main() {
   log "Step 9/10: Verifying live public endpoints (https://${DOMAIN}) and loopback health..."
   hc_probe_backend_health "http://127.0.0.1:${BACKEND_HOST_PORT}" 60
   hc_probe_web_health "http://127.0.0.1:${WEB_HOST_PORT}" 60
+  hc_probe_worker_health "$WORKER_CONTAINER" 30
+  hc_probe_public_page "https://${DOMAIN}/" 30
   hc_probe_public_page "https://${DOMAIN}/login" 30
+  hc_probe_auth_capabilities "https://${DOMAIN}/api/v1/auth/capabilities" 30
   hc_probe_auth_unauthenticated "GET" "https://${DOMAIN}/api/v1/auth/me" 30
   hc_probe_auth_unauthenticated "POST" "https://${DOMAIN}/api/v1/auth/refresh" 30
 
@@ -506,6 +733,7 @@ main() {
     "DEPLOYED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 
   podman image prune -f >/dev/null 2>&1 || true
+  cleanup_runtime_env
   trap - EXIT
   log "Deployment completed successfully."
 }

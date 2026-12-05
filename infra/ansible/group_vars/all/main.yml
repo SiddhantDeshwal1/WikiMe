@@ -34,10 +34,24 @@ wikime_cors_allowed_origins: "https://wikime.dev"
 wikime_public_web_url: "https://{{ wikime_domain }}"
 wikime_resend_enabled: "false"
 wikime_resend_from_email: "WikiMe <no-reply@{{ wikime_domain }}>"
+wikime_resend_welcome_from_email: "WikiMe <welcome-no-reply@{{ wikime_domain }}>"
+wikime_outbox_worker_poll_seconds: 5
+wikime_outbox_worker_batch_size: 10
+wikime_outbox_worker_lease_seconds: 60
+wikime_outbox_max_attempts: 5
 wikime_google_oauth_enabled: "false"
 wikime_google_redirect_uri: "https://{{ wikime_domain }}/api/v1/auth/oauth/google/callback"
 wikime_github_oauth_enabled: "false"
 wikime_github_redirect_uri: "https://{{ wikime_domain }}/api/v1/auth/oauth/github/callback"
+
+# Optional OpenBao AppRole deployment-time secret injection & internal host/CA routing
+wikime_openbao_enabled: "false"
+wikime_openbao_addr: "https://bao.alpha.internal:8200"
+wikime_openbao_ip: "10.0.0.143"
+wikime_openbao_hosts_aliases: "bao.alpha.internal alpha-infra-private"
+wikime_openbao_secret_path: "apps/data/wikimi/prod/backend"
+wikime_openbao_ca_cert_dest: "/etc/pki/ca-trust/source/anchors/alpha-ca.crt"
+wikime_openbao_ca_cert_src: ""
 
 # Caddy & logging
 wikime_caddy_log_dir: "/var/log/caddy"

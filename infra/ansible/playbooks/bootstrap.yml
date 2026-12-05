@@ -31,6 +31,11 @@
         daemon_reload: true
         state: restarted
 
+    - name: Update CA trust
+      ansible.builtin.command:
+        cmd: update-ca-trust extract
+      changed_when: true
+
   tasks:
     # -----------------------------------------------------------------------
     # 1. OS & Pre-flight Validation
@@ -107,6 +112,22 @@
           vault_github_client_secret is missing or uses a CHANGE_ME_ placeholder
           in group_vars/all/vault.yml.
       when: wikime_github_oauth_enabled | bool
+      no_log: true
+
+    - name: Validate OpenBao AppRole vault secrets when OpenBao is enabled
+      ansible.builtin.assert:
+        that:
+          - vault_openbao_role_id is defined
+          - vault_openbao_role_id | trim | length > 0
+          - "'CHANGE_ME_' not in vault_openbao_role_id"
+          - vault_openbao_secret_id is defined
+          - vault_openbao_secret_id | trim | length > 0
+          - "'CHANGE_ME_' not in vault_openbao_secret_id"
+        fail_msg: >-
+          wikime_openbao_enabled is true, but vault_openbao_role_id or
+          vault_openbao_secret_id is missing or uses a CHANGE_ME_ placeholder
+          in group_vars/all/vault.yml.
+      when: wikime_openbao_enabled | bool
       no_log: true
 
     # -----------------------------------------------------------------------
@@ -401,6 +422,33 @@
       changed_when: false
 
     # -----------------------------------------------------------------------
+    # 7b. OpenBao Internal Host Mapping & Private CA Trust (Optional)
+    # -----------------------------------------------------------------------
+    - name: Manage internal OpenBao host entry in /etc/hosts
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: '^{{ wikime_openbao_ip | regex_escape }}\s+'
+        line: "{{ wikime_openbao_ip }} {{ wikime_openbao_hosts_aliases }}"
+        state: present
+        backup: false
+      when:
+        - wikime_openbao_enabled | bool
+        - wikime_openbao_ip | default('') | trim | length > 0
+        - wikime_openbao_hosts_aliases | default('') | trim | length > 0
+
+    - name: Install internal OpenBao CA certificate
+      ansible.builtin.copy:
+        src: "{{ wikime_openbao_ca_cert_src }}"
+        dest: "{{ wikime_openbao_ca_cert_dest }}"
+        owner: root
+        group: root
+        mode: "0644"
+      when:
+        - wikime_openbao_enabled | bool
+        - wikime_openbao_ca_cert_src | default('') | trim | length > 0
+      notify: Update CA trust
+
+    # -----------------------------------------------------------------------
     # 8. Rootless Podman Provisioning under wikime-deploy
     # -----------------------------------------------------------------------
     - name: Provision rootless Podman network, volume, Quadlet PostgreSQL, env, scripts, and auto-deploy
@@ -486,6 +534,16 @@
             owner: "{{ wikime_deploy_user }}"
             group: "{{ wikime_deploy_group }}"
             mode: "0600"
+          no_log: true
+
+        - name: Write OpenBao AppRole deployment configuration file
+          ansible.builtin.template:
+            src: templates/openbao.env.j2
+            dest: "{{ wikime_base_dir }}/env/openbao.env"
+            owner: "{{ wikime_deploy_user }}"
+            group: "{{ wikime_deploy_group }}"
+            mode: "0600"
+          when: wikime_openbao_enabled | bool
           no_log: true
 
         - name: Deploy PostgreSQL Quadlet unit
