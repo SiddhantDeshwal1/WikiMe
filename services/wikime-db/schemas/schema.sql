@@ -146,7 +146,7 @@ CREATE TABLE IF NOT EXISTS auth_exchange_codes (
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
--- Transactional Email Outbox (Durable welcome email queue)
+-- Transactional Email Outbox (Durable welcome email queue with worker leases & delivery tracking)
 CREATE TABLE IF NOT EXISTS email_outbox (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -155,15 +155,81 @@ CREATE TABLE IF NOT EXISTS email_outbox (
     recipient_email TEXT NOT NULL,
     recipient_name TEXT NOT NULL,
     delivery_status TEXT NOT NULL DEFAULT 'pending'
-        CHECK (delivery_status IN ('pending', 'sending', 'sent', 'failed')),
+        CONSTRAINT chk_email_outbox_delivery_status
+        CHECK (delivery_status IN (
+            'pending',
+            'sending',
+            'accepted',
+            'sent',
+            'delivered',
+            'failed',
+            'needs_reconciliation',
+            'dead_letter'
+        )),
     attempt_count INTEGER NOT NULL DEFAULT 0,
     resend_message_id TEXT,
     last_error TEXT,
     next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     sent_at TIMESTAMPTZ,
+    claim_owner TEXT,
+    claimed_at TIMESTAMPTZ,
+    lease_expires_at TIMESTAMPTZ,
+    accepted_at TIMESTAMPTZ,
+    delivered_at TIMESTAMPTZ,
+    provider_delivery_status TEXT NOT NULL DEFAULT 'queued'
+        CONSTRAINT chk_email_outbox_provider_delivery_status
+        CHECK (provider_delivery_status IN (
+            'queued',
+            'accepted',
+            'delivered',
+            'bounced',
+            'complained',
+            'delivery_delayed',
+            'failed',
+            'ambiguous'
+        )),
+    last_event_type TEXT,
+    idempotency_window_expires_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+ALTER TABLE email_outbox
+    ADD COLUMN IF NOT EXISTS claim_owner TEXT,
+    ADD COLUMN IF NOT EXISTS claimed_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS lease_expires_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS accepted_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS delivered_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS provider_delivery_status TEXT NOT NULL DEFAULT 'queued',
+    ADD COLUMN IF NOT EXISTS last_event_type TEXT,
+    ADD COLUMN IF NOT EXISTS idempotency_window_expires_at TIMESTAMPTZ;
+ALTER TABLE email_outbox
+    DROP CONSTRAINT IF EXISTS email_outbox_delivery_status_check,
+    DROP CONSTRAINT IF EXISTS chk_email_outbox_delivery_status,
+    DROP CONSTRAINT IF EXISTS email_outbox_provider_delivery_status_check,
+    DROP CONSTRAINT IF EXISTS chk_email_outbox_provider_delivery_status;
+ALTER TABLE email_outbox
+    ADD CONSTRAINT chk_email_outbox_delivery_status
+        CHECK (delivery_status IN (
+            'pending',
+            'sending',
+            'accepted',
+            'sent',
+            'delivered',
+            'failed',
+            'needs_reconciliation',
+            'dead_letter'
+        )),
+    ADD CONSTRAINT chk_email_outbox_provider_delivery_status
+        CHECK (provider_delivery_status IN (
+            'queued',
+            'accepted',
+            'delivered',
+            'bounced',
+            'complained',
+            'delivery_delayed',
+            'failed',
+            'ambiguous'
+        ));
 
 -- Performance and lookup indices
 CREATE INDEX IF NOT EXISTS idx_workspaces_org_id ON workspaces(org_id);
@@ -190,4 +256,7 @@ CREATE INDEX IF NOT EXISTS idx_auth_exchange_codes_expires_at ON auth_exchange_c
 CREATE INDEX IF NOT EXISTS idx_email_outbox_pending
     ON email_outbox (delivery_status, next_attempt_at)
     WHERE delivery_status IN ('pending', 'failed');
+CREATE INDEX IF NOT EXISTS idx_email_outbox_worker_due
+    ON email_outbox (next_attempt_at, lease_expires_at)
+    WHERE delivery_status IN ('pending', 'failed', 'sending', 'needs_reconciliation');
 CREATE INDEX IF NOT EXISTS idx_email_outbox_user_id ON email_outbox(user_id);

@@ -94,7 +94,7 @@ async def clean_pg_url() -> str:
 async def test_run_migrations_applies_initial_schema_and_records_version(
     clean_pg_url: str,
 ) -> None:
-    """Running migrations on an empty database applies 0001 + 0002 and records checksums."""
+    """Running migrations on an empty database applies 0001..0003 and records checksums."""
     applied = await run_migrations(
         clean_pg_url,
         migrations_dir=DEFAULT_MIGRATIONS_DIR,
@@ -105,6 +105,7 @@ async def test_run_migrations_applies_initial_schema_and_records_version(
     assert applied == [
         "0001_initial_auth_schema.sql",
         "0002_signup_oauth_and_outbox.sql",
+        "0003_outbox_worker_lease_and_delivery.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -112,6 +113,7 @@ async def test_run_migrations_applies_initial_schema_and_records_version(
         for filename in (
             "0001_initial_auth_schema.sql",
             "0002_signup_oauth_and_outbox.sql",
+            "0003_outbox_worker_lease_and_delivery.sql",
         ):
             migration_sql = (DEFAULT_MIGRATIONS_DIR / filename).read_text(
                 encoding="utf-8"
@@ -166,6 +168,7 @@ async def test_run_migrations_is_idempotent(clean_pg_url: str) -> None:
     assert first_applied == [
         "0001_initial_auth_schema.sql",
         "0002_signup_oauth_and_outbox.sql",
+        "0003_outbox_worker_lease_and_delivery.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -521,7 +524,10 @@ async def test_migration_0002_preserves_pre_existing_users_and_sessions_and_back
         max_retries=2,
         retry_delay_seconds=0.1,
     )
-    assert applied_0002 == ["0002_signup_oauth_and_outbox.sql"]
+    assert applied_0002 == [
+        "0002_signup_oauth_and_outbox.sql",
+        "0003_outbox_worker_lease_and_delivery.sql",
+    ]
 
     conn = await asyncpg.connect(clean_pg_url)
     try:
@@ -1030,5 +1036,433 @@ async def test_canonical_schema_sql_executes_idempotently(clean_pg_url: str) -> 
             "auth_exchange_codes",
             "email_outbox",
         }.issubset(table_names)
+
+        outbox_columns = {
+            row["column_name"]
+            for row in await conn.fetch(
+                """
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'email_outbox';
+                """
+            )
+        }
+        assert {
+            "claim_owner",
+            "claimed_at",
+            "lease_expires_at",
+            "accepted_at",
+            "delivered_at",
+            "provider_delivery_status",
+            "last_event_type",
+            "idempotency_window_expires_at",
+        }.issubset(outbox_columns)
+
+        worker_due_index = await conn.fetchval(
+            """
+            SELECT indexdef
+            FROM pg_indexes
+            WHERE schemaname = 'public'
+              AND tablename = 'email_outbox'
+              AND indexname = 'idx_email_outbox_worker_due';
+            """
+        )
+        assert worker_due_index is not None
+        assert "next_attempt_at" in worker_due_index
+        assert "lease_expires_at" in worker_due_index
+    finally:
+        await conn.close()
+
+
+@pytest.mark.asyncio
+async def test_migration_0003_preserves_existing_outbox_and_owner_rows_and_backfills_sent(
+    clean_pg_url: str, tmp_path: Path
+) -> None:
+    """Applying 0003 after 0001+0002 preserves owner/outbox rows, backfills sent rows, and is idempotent."""
+    pre_0003_dir = tmp_path / "migrations_0001_0002"
+    pre_0003_dir.mkdir()
+    for filename in (
+        "0001_initial_auth_schema.sql",
+        "0002_signup_oauth_and_outbox.sql",
+    ):
+        (pre_0003_dir / filename).write_text(
+            (DEFAULT_MIGRATIONS_DIR / filename).read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+
+    applied_pre = await run_migrations(
+        clean_pg_url,
+        migrations_dir=pre_0003_dir,
+        max_retries=2,
+        retry_delay_seconds=0.1,
+    )
+    assert applied_pre == [
+        "0001_initial_auth_schema.sql",
+        "0002_signup_oauth_and_outbox.sql",
+    ]
+
+    created_owner = await run_seed_owner(
+        clean_pg_url,
+        owner_email="outbox-owner@wikime.dev",
+        owner_password_hash=SAMPLE_ARGON2ID_HASH_A,
+        owner_display_name="Outbox Owner",
+        default_org_name="WikiMe",
+        default_workspace_name="Personal",
+        max_retries=2,
+        retry_delay_seconds=0.1,
+    )
+    assert created_owner is True
+
+    conn = await asyncpg.connect(clean_pg_url)
+    try:
+        owner_id = await conn.fetchval(
+            "SELECT id FROM users WHERE email = $1;",
+            "outbox-owner@wikime.dev",
+        )
+        assert owner_id is not None
+
+        sent_with_id = await conn.fetchrow(
+            """
+            INSERT INTO email_outbox (
+                user_id, event_key, template_type, recipient_email, recipient_name,
+                delivery_status, attempt_count, resend_message_id, sent_at
+            )
+            VALUES (
+                $1, 'welcome:sent-with-id', 'welcome', 'outbox-owner@wikime.dev', 'Outbox Owner',
+                'sent', 1, 're_msg_123', CURRENT_TIMESTAMP - INTERVAL '1 hour'
+            )
+            RETURNING id, sent_at;
+            """,
+            owner_id,
+        )
+        sent_without_id = await conn.fetchrow(
+            """
+            INSERT INTO email_outbox (
+                user_id, event_key, template_type, recipient_email, recipient_name,
+                delivery_status, attempt_count, resend_message_id, sent_at
+            )
+            VALUES (
+                $1, 'welcome:sent-no-id', 'welcome', 'outbox-owner@wikime.dev', 'Outbox Owner',
+                'sent', 1, NULL, CURRENT_TIMESTAMP - INTERVAL '30 minutes'
+            )
+            RETURNING id, sent_at;
+            """,
+            owner_id,
+        )
+        pending_id = await conn.fetchval(
+            """
+            INSERT INTO email_outbox (
+                user_id, event_key, template_type, recipient_email, recipient_name,
+                delivery_status, attempt_count
+            )
+            VALUES (
+                $1, 'welcome:pending', 'welcome', 'outbox-owner@wikime.dev', 'Outbox Owner',
+                'pending', 0
+            )
+            RETURNING id;
+            """,
+            owner_id,
+        )
+        failed_id = await conn.fetchval(
+            """
+            INSERT INTO email_outbox (
+                user_id, event_key, template_type, recipient_email, recipient_name,
+                delivery_status, attempt_count, last_error
+            )
+            VALUES (
+                $1, 'welcome:failed', 'welcome', 'outbox-owner@wikime.dev', 'Outbox Owner',
+                'failed', 2, 'temporary 503'
+            )
+            RETURNING id;
+            """,
+            owner_id,
+        )
+    finally:
+        await conn.close()
+
+    applied_0003 = await run_migrations(
+        clean_pg_url,
+        migrations_dir=DEFAULT_MIGRATIONS_DIR,
+        max_retries=2,
+        retry_delay_seconds=0.1,
+    )
+    assert applied_0003 == ["0003_outbox_worker_lease_and_delivery.sql"]
+
+    reapplied = await run_migrations(
+        clean_pg_url,
+        migrations_dir=DEFAULT_MIGRATIONS_DIR,
+        max_retries=2,
+        retry_delay_seconds=0.1,
+    )
+    assert reapplied == []
+
+    migration_0003_sql = (
+        DEFAULT_MIGRATIONS_DIR / "0003_outbox_worker_lease_and_delivery.sql"
+    ).read_text(encoding="utf-8")
+
+    conn = await asyncpg.connect(clean_pg_url)
+    try:
+        # Owner continuity preserved
+        owner_row = await conn.fetchrow(
+            """
+            SELECT u.email, u.email_verified_at, uc.password_hash, wm.role
+            FROM users u
+            JOIN user_credentials uc ON uc.user_id = u.id
+            JOIN workspace_members wm ON wm.user_id = u.id
+            WHERE u.id = $1;
+            """,
+            owner_id,
+        )
+        assert owner_row is not None
+        assert owner_row["email"] == "outbox-owner@wikime.dev"
+        assert owner_row["email_verified_at"] is not None
+        assert owner_row["password_hash"] == SAMPLE_ARGON2ID_HASH_A
+        assert owner_row["role"] == "owner"
+
+        row_sent_with_id = await conn.fetchrow(
+            "SELECT * FROM email_outbox WHERE id = $1;",
+            sent_with_id["id"],
+        )
+        assert row_sent_with_id is not None
+        assert row_sent_with_id["delivery_status"] == "sent"
+        assert row_sent_with_id["accepted_at"] == sent_with_id["sent_at"]
+        assert row_sent_with_id["provider_delivery_status"] == "accepted"
+
+        row_sent_without_id = await conn.fetchrow(
+            "SELECT * FROM email_outbox WHERE id = $1;",
+            sent_without_id["id"],
+        )
+        assert row_sent_without_id is not None
+        assert row_sent_without_id["delivery_status"] == "sent"
+        assert row_sent_without_id["accepted_at"] == sent_without_id["sent_at"]
+        assert row_sent_without_id["provider_delivery_status"] == "queued"
+
+        row_pending = await conn.fetchrow(
+            "SELECT * FROM email_outbox WHERE id = $1;",
+            pending_id,
+        )
+        assert row_pending is not None
+        assert row_pending["delivery_status"] == "pending"
+        assert row_pending["provider_delivery_status"] == "queued"
+        assert row_pending["accepted_at"] is None
+        assert row_pending["claim_owner"] is None
+        assert row_pending["lease_expires_at"] is None
+
+        row_failed = await conn.fetchrow(
+            "SELECT * FROM email_outbox WHERE id = $1;",
+            failed_id,
+        )
+        assert row_failed is not None
+        assert row_failed["delivery_status"] == "failed"
+        assert row_failed["last_error"] == "temporary 503"
+        assert row_failed["provider_delivery_status"] == "queued"
+        assert row_failed["accepted_at"] is None
+
+        # Simulate webhook advancing provider_delivery_status to 'delivered' and verify
+        # re-executing 0003 DDL/backfill SQL directly is idempotent and preserves it.
+        await conn.execute(
+            """
+            UPDATE email_outbox
+            SET provider_delivery_status = 'delivered',
+                delivered_at = CURRENT_TIMESTAMP,
+                last_event_type = 'email.delivered'
+            WHERE id = $1;
+            """,
+            sent_with_id["id"],
+        )
+        await conn.execute(migration_0003_sql)
+
+        after_rerun = await conn.fetchrow(
+            "SELECT provider_delivery_status, delivered_at, last_event_type FROM email_outbox WHERE id = $1;",
+            sent_with_id["id"],
+        )
+        assert after_rerun is not None
+        assert after_rerun["provider_delivery_status"] == "delivered"
+        assert after_rerun["delivered_at"] is not None
+        assert after_rerun["last_event_type"] == "email.delivered"
+    finally:
+        await conn.close()
+
+
+@pytest.mark.asyncio
+async def test_email_outbox_0003_columns_constraints_index_and_event_key(
+    clean_pg_url: str,
+) -> None:
+    """Migration 0003 enforces delivery/provider checks, worker index, and event_key uniqueness."""
+    await run_migrations(
+        clean_pg_url,
+        migrations_dir=DEFAULT_MIGRATIONS_DIR,
+        max_retries=2,
+        retry_delay_seconds=0.1,
+    )
+
+    conn = await asyncpg.connect(clean_pg_url)
+    try:
+        user_id = await conn.fetchval(
+            """
+            INSERT INTO users (email, display_name, email_verified_at)
+            VALUES ('outbox-checks@wikime.dev', 'Outbox Checks', CURRENT_TIMESTAMP)
+            RETURNING id;
+            """
+        )
+
+        # Verify columns on email_outbox
+        columns = {
+            row["column_name"]
+            for row in await conn.fetch(
+                """
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'email_outbox';
+                """
+            )
+        }
+        assert {
+            "claim_owner",
+            "claimed_at",
+            "lease_expires_at",
+            "accepted_at",
+            "delivered_at",
+            "provider_delivery_status",
+            "last_event_type",
+            "idempotency_window_expires_at",
+        }.issubset(columns)
+
+        # Verify named CHECK constraints and removal of legacy auto-named check
+        constraint_names = {
+            row["conname"]
+            for row in await conn.fetch(
+                """
+                SELECT conname
+                FROM pg_constraint
+                WHERE conrelid = 'email_outbox'::regclass
+                  AND contype = 'c';
+                """
+            )
+        }
+        assert "chk_email_outbox_delivery_status" in constraint_names
+        assert "chk_email_outbox_provider_delivery_status" in constraint_names
+        assert "email_outbox_delivery_status_check" not in constraint_names
+
+        # Verify idx_email_outbox_worker_due partial index exists
+        worker_due_index = await conn.fetchval(
+            """
+            SELECT indexdef
+            FROM pg_indexes
+            WHERE schemaname = 'public'
+              AND tablename = 'email_outbox'
+              AND indexname = 'idx_email_outbox_worker_due';
+            """
+        )
+        assert worker_due_index is not None
+        assert "next_attempt_at" in worker_due_index
+        assert "lease_expires_at" in worker_due_index
+        for expected_status in ("pending", "failed", "sending", "needs_reconciliation"):
+            assert expected_status in worker_due_index
+
+        # Verify all allowed delivery_status values succeed
+        allowed_delivery_statuses = (
+            "pending",
+            "sending",
+            "accepted",
+            "sent",
+            "delivered",
+            "failed",
+            "needs_reconciliation",
+            "dead_letter",
+        )
+        for status in allowed_delivery_statuses:
+            await conn.execute(
+                """
+                INSERT INTO email_outbox (
+                    user_id, event_key, template_type, recipient_email, recipient_name,
+                    delivery_status, claim_owner, claimed_at, lease_expires_at,
+                    idempotency_window_expires_at
+                )
+                VALUES (
+                    $1, $2, 'welcome', 'outbox-checks@wikime.dev', 'Outbox Checks',
+                    $3, 'worker-1', CURRENT_TIMESTAMP,
+                    CURRENT_TIMESTAMP + INTERVAL '2 minutes',
+                    CURRENT_TIMESTAMP + INTERVAL '24 hours'
+                );
+                """,
+                user_id,
+                f"delivery:{status}:{user_id}",
+                status,
+            )
+
+        with pytest.raises(asyncpg.CheckViolationError):
+            await conn.execute(
+                """
+                INSERT INTO email_outbox (
+                    user_id, event_key, template_type, recipient_email, recipient_name,
+                    delivery_status
+                )
+                VALUES (
+                    $1, 'delivery:invalid', 'welcome', 'outbox-checks@wikime.dev', 'Outbox Checks',
+                    'invalid_delivery_status'
+                );
+                """,
+                user_id,
+            )
+
+        # Verify all allowed provider_delivery_status values succeed
+        allowed_provider_statuses = (
+            "queued",
+            "accepted",
+            "delivered",
+            "bounced",
+            "complained",
+            "delivery_delayed",
+            "failed",
+            "ambiguous",
+        )
+        for provider_status in allowed_provider_statuses:
+            await conn.execute(
+                """
+                INSERT INTO email_outbox (
+                    user_id, event_key, template_type, recipient_email, recipient_name,
+                    provider_delivery_status, last_event_type
+                )
+                VALUES (
+                    $1, $2, 'welcome', 'outbox-checks@wikime.dev', 'Outbox Checks',
+                    $3, $4
+                );
+                """,
+                user_id,
+                f"provider:{provider_status}:{user_id}",
+                provider_status,
+                f"email.{provider_status}",
+            )
+
+        with pytest.raises(asyncpg.CheckViolationError):
+            await conn.execute(
+                """
+                INSERT INTO email_outbox (
+                    user_id, event_key, template_type, recipient_email, recipient_name,
+                    provider_delivery_status
+                )
+                VALUES (
+                    $1, 'provider:invalid', 'welcome', 'outbox-checks@wikime.dev', 'Outbox Checks',
+                    'invalid_provider_status'
+                );
+                """,
+                user_id,
+            )
+
+        # Verify event_key uniqueness remains enforced
+        with pytest.raises(asyncpg.UniqueViolationError):
+            await conn.execute(
+                """
+                INSERT INTO email_outbox (
+                    user_id, event_key, template_type, recipient_email, recipient_name
+                )
+                VALUES (
+                    $1, $2, 'welcome', 'outbox-checks@wikime.dev', 'Outbox Checks'
+                );
+                """,
+                user_id,
+                f"delivery:pending:{user_id}",
+            )
     finally:
         await conn.close()
