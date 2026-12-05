@@ -18,10 +18,27 @@ const ibmPlexMono = IBM_Plex_Mono({
   display: 'swap',
 });
 
+const siteUrl = process.env.PUBLIC_WEB_URL || 'https://wikime.dev';
+
 export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl),
   title: 'WikiMe — External Knowledge Memory',
   description:
     'Capture links, transcripts, and notes with verifiable recall and source provenance.',
+  openGraph: {
+    type: 'website',
+    url: siteUrl,
+    siteName: 'WikiMe',
+    title: 'WikiMe — External Knowledge Memory',
+    description:
+      'Capture links, transcripts, and notes with verifiable recall and source provenance.',
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: 'WikiMe — External Knowledge Memory',
+    description:
+      'Capture links, transcripts, and notes with verifiable recall and source provenance.',
+  },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -31,7 +48,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       suppressHydrationWarning
       className={`${ibmPlexSans.variable} ${ibmPlexMono.variable}`}
     >
-      <body suppressHydrationWarning className="font-sans antialiased bg-[#141415] text-[#EDEDED]">
+      <body
+        suppressHydrationWarning
+        className="font-sans antialiased bg-[#000000] text-[var(--text-primary)]"
+      >
         <ThemeProvider>
           <QueryProvider>{children}</QueryProvider>
         </ThemeProvider>

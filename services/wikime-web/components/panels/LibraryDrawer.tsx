@@ -111,11 +111,11 @@ export function LibraryDrawer() {
   const getCategoryIcon = (category: KnowledgeItem['category']) => {
     switch (category) {
       case 'Web Articles':
-        return <Globe className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />;
+        return <Globe className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />;
       case 'Manual Notes':
-        return <FileText className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />;
+        return <FileText className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />;
       case 'Code Snippets':
-        return <Code2 className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />;
+        return <Code2 className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />;
     }
   };
 
@@ -126,7 +126,7 @@ export function LibraryDrawer() {
       {/* Backdrop */}
       <div
         className={cn(
-          'fixed inset-0 bg-[#0F0F10]/75 backdrop-blur-[2px] z-40 transition-opacity duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+          'fixed inset-0 bg-[var(--bg-rail)]/80 backdrop-blur-[2px] z-40 transition-opacity duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
           isLibraryDrawerOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none',
         )}
         onClick={() => setLibraryDrawerOpen(false)}
@@ -139,23 +139,23 @@ export function LibraryDrawer() {
         aria-modal="true"
         aria-label="Knowledge Library"
         className={cn(
-          'fixed top-0 left-0 bottom-0 w-[360px] h-screen z-50 bg-[#0F0F10] border-r border-[#EDEDED]/[0.08] flex flex-col',
+          'fixed top-0 left-0 bottom-0 w-[360px] h-screen z-50 bg-[var(--bg-rail)] border-r border-[var(--border-hairline)] flex flex-col',
           'transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
           isLibraryDrawerOpen ? 'translate-x-0' : '-translate-x-full',
         )}
       >
         {/* Header */}
-        <div className="h-14 px-5 border-b border-[#EDEDED]/[0.08] flex items-center justify-between shrink-0">
+        <div className="h-14 px-5 border-b border-[var(--border-hairline)] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
-            <h2 className="text-base font-medium text-[#EDEDED]">Knowledge library</h2>
-            <span className="font-mono text-xs text-[#85858B] tabular-nums">
+            <h2 className="text-base font-medium text-[var(--text-primary)]">Knowledge library</h2>
+            <span className="font-mono text-xs text-[var(--text-muted)] tabular-nums">
               {MOCK_KNOWLEDGE_CARDS.length} items
             </span>
           </div>
           <button
             type="button"
             onClick={() => setLibraryDrawerOpen(false)}
-            className="p-1.5 rounded-lg text-[#85858B] hover:text-[#EDEDED] hover:bg-[#232325] transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70"
+            className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
             aria-label="Close Knowledge Library"
           >
             <X className="w-4 h-4" strokeWidth={1.5} />
@@ -163,7 +163,7 @@ export function LibraryDrawer() {
         </div>
 
         {/* Category Filter Tabs */}
-        <div className="flex items-center gap-1 px-4 py-3 border-b border-[#EDEDED]/[0.08] overflow-x-auto">
+        <div className="flex items-center gap-1 px-4 py-3 border-b border-[var(--border-hairline)] overflow-x-auto">
           {categories.map((cat) => {
             const isActive = activeCategory === cat;
             return (
@@ -174,10 +174,10 @@ export function LibraryDrawer() {
                 className={cn(
                   'px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer',
                   'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
-                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70',
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
                   isActive
-                    ? 'bg-[#232325] text-[#EDEDED] border border-[#EDEDED]/[0.14]'
-                    : 'text-[#85858B] hover:text-[#EDEDED] hover:bg-[#19191B] border border-transparent',
+                    ? 'bg-[var(--bg-raised)] text-[var(--text-primary)] border border-[var(--border-strong)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-card)] border border-transparent',
                 )}
               >
                 {cat}
@@ -193,27 +193,27 @@ export function LibraryDrawer() {
               key={card.id}
               type="button"
               onClick={() => handleCardClick(card)}
-              className="w-full text-left rounded-xl bg-[#19191B] hover:bg-[#232325] border border-[#EDEDED]/[0.08] hover:border-[#EDEDED]/[0.14] p-4 transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70"
+              className="w-full text-left rounded-xl bg-[var(--bg-card)] hover:bg-[var(--bg-raised)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] p-4 transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
             >
               {/* Category & Domain */}
-              <div className="flex items-center justify-between text-xs text-[#85858B] mb-2">
+              <div className="flex items-center justify-between text-xs text-[var(--text-muted)] mb-2">
                 <div className="flex items-center gap-2">
                   {getCategoryIcon(card.category)}
-                  <span className="font-medium text-[#A1A1A6]">{card.category}</span>
+                  <span className="font-medium text-[var(--text-secondary)]">{card.category}</span>
                 </div>
-                <div className="flex items-center gap-1.5 text-[#85858B] group-hover:text-[#A1A1A6] transition-colors duration-150">
+                <div className="flex items-center gap-1.5 text-[var(--text-muted)] group-hover:text-[var(--text-secondary)] transition-colors duration-150">
                   <span className="truncate max-w-[120px] font-mono text-xs">{card.domain}</span>
-                  <ExternalLink className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />
+                  <ExternalLink className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
                 </div>
               </div>
 
               {/* Title */}
-              <h3 className="text-sm font-medium text-[#EDEDED] leading-snug line-clamp-2">
+              <h3 className="text-sm font-medium text-[var(--text-primary)] leading-snug line-clamp-2">
                 {card.title}
               </h3>
 
               {/* Snippet */}
-              <p className="text-xs text-[#A1A1A6] line-clamp-2 mt-2 leading-relaxed">
+              <p className="text-xs text-[var(--text-secondary)] line-clamp-2 mt-2 leading-relaxed">
                 {card.snippet}
               </p>
 
@@ -222,7 +222,7 @@ export function LibraryDrawer() {
                 {card.tags.map((tag) => (
                   <span
                     key={tag}
-                    className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-mono bg-[#232325] text-[#A1A1A6] border border-[#EDEDED]/[0.08]"
+                    className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-mono bg-[var(--bg-raised)] text-[var(--text-secondary)] border border-[var(--border-hairline)]"
                   >
                     {tag}
                   </span>
@@ -230,12 +230,12 @@ export function LibraryDrawer() {
               </div>
 
               {/* Footer */}
-              <div className="flex items-center justify-between mt-3 pt-3 border-t border-[#EDEDED]/[0.08] text-xs text-[#85858B]">
+              <div className="flex items-center justify-between mt-3 pt-3 border-t border-[var(--border-hairline)] text-xs text-[var(--text-muted)]">
                 <div className="flex items-center gap-2 tabular-nums">
-                  <Clock className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />
+                  <Clock className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
                   <span>{card.savedDate}</span>
                 </div>
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-[#E09F3E] opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]">
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-ring)] opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]">
                   <span>Preview</span>
                   <ArrowRight className="w-4 h-4 text-current" strokeWidth={1.5} />
                 </span>
@@ -245,9 +245,9 @@ export function LibraryDrawer() {
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3 border-t border-[#EDEDED]/[0.08] bg-[#0F0F10] text-xs text-[#85858B] flex items-center justify-between">
+        <div className="px-5 py-3 border-t border-[var(--border-hairline)] bg-[var(--bg-rail)] text-xs text-[var(--text-muted)] flex items-center justify-between">
           <span>Synced across workspaces</span>
-          <span className="font-mono text-[#85858B]">WikiMe</span>
+          <span className="font-mono text-[var(--text-muted)]">WikiMe</span>
         </div>
       </aside>
     </>

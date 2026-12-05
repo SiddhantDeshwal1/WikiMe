@@ -12,16 +12,16 @@ export interface TriageItemRowProps {
 
 /**
  * Renders a compact semantic status tag based on error code:
- * - 403 Bot block in archival amber (#E09F3E)
- * - 429 Rate limit in archival amber (#E09F3E)
- * - 404 Not found in negative red (#E5484D)
+ * - 403 Bot block in electric blue accent (--accent-ring)
+ * - 429 Rate limit in electric blue accent (--accent-ring)
+ * - 404 Not found in negative red (--semantic-negative)
  */
 function renderErrorCodeBadge(errorCode: string) {
   const code = errorCode.toUpperCase();
 
   if (code.includes('403') || code.includes('BOT_BLOCK')) {
     return (
-      <span className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-mono tabular-nums bg-[#E09F3E]/12 text-[#E09F3E] border border-[#E09F3E]/30">
+      <span className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-mono tabular-nums bg-[var(--accent-soft)] text-[var(--accent-ring)] border border-[var(--accent-border)]">
         403 Bot block
       </span>
     );
@@ -29,7 +29,7 @@ function renderErrorCodeBadge(errorCode: string) {
 
   if (code.includes('429')) {
     return (
-      <span className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-mono tabular-nums bg-[#E09F3E]/12 text-[#E09F3E] border border-[#E09F3E]/30">
+      <span className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-mono tabular-nums bg-[var(--accent-soft)] text-[var(--accent-ring)] border border-[var(--accent-border)]">
         429 Rate limit
       </span>
     );
@@ -37,14 +37,14 @@ function renderErrorCodeBadge(errorCode: string) {
 
   if (code.includes('404')) {
     return (
-      <span className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-mono tabular-nums bg-[#E5484D]/12 text-[#E5484D] border border-[#E5484D]/30">
+      <span className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-mono tabular-nums bg-[var(--semantic-negative-soft)] text-[var(--semantic-negative)] border border-[var(--semantic-negative-border)]">
         404 Not found
       </span>
     );
   }
 
   return (
-    <span className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-mono tabular-nums bg-[#E5484D]/12 text-[#E5484D] border border-[#E5484D]/30">
+    <span className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-mono tabular-nums bg-[var(--semantic-negative-soft)] text-[var(--semantic-negative)] border border-[var(--semantic-negative-border)]">
       {errorCode}
     </span>
   );
@@ -84,27 +84,30 @@ export function TriageItemRow({ item, onResolve }: TriageItemRowProps) {
   }
 
   return (
-    <tr className="group hover:bg-[#232325]/60 transition-[background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]">
+    <tr className="group hover:bg-[var(--bg-raised)]/60 transition-[background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]">
       {/* Source URL Column */}
       <td className="py-4 px-4 align-top max-w-md">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
-            <span className="text-xs font-mono text-[#85858B]">{hostname}</span>
+            <span className="text-xs font-mono text-[var(--text-muted)]">{hostname}</span>
             <a
               href={item.source_url}
               target="_blank"
               rel="noopener noreferrer"
-              className="rounded text-[#85858B] hover:text-[#EDEDED] transition-[color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70"
+              className="rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-[color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
               title="Open source URL in new tab"
               aria-label={`Open ${hostname} in new tab`}
             >
               <ExternalLink className="w-4 h-4" strokeWidth={1.5} />
             </a>
           </div>
-          <p className="font-mono text-xs text-[#EDEDED] truncate" title={item.source_url}>
+          <p
+            className="font-mono text-xs text-[var(--text-primary)] truncate"
+            title={item.source_url}
+          >
             {item.source_url}
           </p>
-          <p className="text-xs text-[#A1A1A6] line-clamp-1">{item.error_message}</p>
+          <p className="text-xs text-[var(--text-secondary)] line-clamp-1">{item.error_message}</p>
         </div>
       </td>
 
@@ -116,12 +119,12 @@ export function TriageItemRow({ item, onResolve }: TriageItemRowProps) {
       {/* Diagnostic Metadata (Timestamp & Retries) */}
       <td className="py-4 px-4 align-top whitespace-nowrap text-xs">
         <div className="space-y-1">
-          <div className="flex items-center gap-1.5 text-[#A1A1A6]">
-            <Clock className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />
+          <div className="flex items-center gap-1.5 text-[var(--text-secondary)]">
+            <Clock className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
             <span className="tabular-nums">{formatRelativeTime(item.failed_at)}</span>
           </div>
-          <div className="flex items-center gap-1.5 text-[#85858B]">
-            <RotateCcw className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />
+          <div className="flex items-center gap-1.5 text-[var(--text-muted)]">
+            <RotateCcw className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
             <span className="tabular-nums">
               {item.retry_count} {item.retry_count === 1 ? 'attempt' : 'attempts'}
             </span>
@@ -136,12 +139,12 @@ export function TriageItemRow({ item, onResolve }: TriageItemRowProps) {
           onClick={() => onResolve(item)}
           className={cn(
             'inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-medium cursor-pointer',
-            'bg-[#232325] hover:bg-[#2C2C2F] text-[#EDEDED] border border-[#EDEDED]/[0.08]',
+            'bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-hairline)]',
             'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
-            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70',
+            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
           )}
         >
-          <Wrench className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />
+          <Wrench className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
           <span>Resolve</span>
         </button>
       </td>

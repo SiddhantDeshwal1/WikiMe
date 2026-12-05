@@ -99,15 +99,15 @@ export function TriageDashboard() {
   const count404 = items.filter((i) => i.error_code.includes('404')).length;
 
   return (
-    <div className="min-h-full bg-[#141415] text-[#EDEDED] pt-6 md:pt-12 pb-12 px-4 sm:px-8 max-w-7xl mx-auto">
+    <div className="min-h-full bg-[var(--bg-page)] text-[var(--text-primary)] pt-6 md:pt-12 pb-12 px-4 sm:px-8 max-w-7xl mx-auto">
       {/* Header Section */}
-      <div className="pb-6 border-b border-[#EDEDED]/[0.08]">
+      <div className="pb-6 border-b border-[var(--border-hairline)]">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
-            <h1 className="text-[28px] leading-[1.15] font-medium tracking-tight text-[#EDEDED]">
+            <h1 className="text-[28px] leading-[1.15] font-medium tracking-tight text-[var(--text-primary)]">
               Dead-Letter Scraping Triage
             </h1>
-            <p className="mt-2 text-sm text-[#A1A1A6]">
+            <p className="mt-2 text-sm text-[var(--text-secondary)]">
               Recover failed scrapes by pasting source text directly
             </p>
           </div>
@@ -119,16 +119,16 @@ export function TriageDashboard() {
               onClick={handleResetMockItems}
               className={cn(
                 'inline-flex items-center gap-2 h-8 px-3 rounded-lg text-xs font-medium',
-                'bg-[#232325] hover:bg-[#2C2C2F] text-[#EDEDED]',
-                'border border-[#EDEDED]/[0.08] cursor-pointer self-start sm:self-center',
+                'bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)]',
+                'border border-[var(--border-hairline)] cursor-pointer self-start sm:self-center',
                 'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70',
+                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
               )}
             >
-              <RefreshCw className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />
+              <RefreshCw className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
               <span>
                 Reset queue{' '}
-                <span className="tabular-nums text-[#85858B]">
+                <span className="tabular-nums text-[var(--text-muted)]">
                   ({INITIAL_MOCK_FAILED_ITEMS.length})
                 </span>
               </span>
@@ -137,29 +137,29 @@ export function TriageDashboard() {
         </div>
 
         {/* Unified Asymmetric Summary Strip */}
-        <div className="mt-6 bg-[#19191B] border border-[#EDEDED]/[0.08] rounded-xl flex flex-col sm:flex-row sm:items-stretch divide-y sm:divide-y-0 sm:divide-x divide-[#EDEDED]/[0.08]">
+        <div className="mt-6 bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-xl flex flex-col sm:flex-row sm:items-stretch divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-hairline)]">
           <div className="px-5 py-3.5 sm:min-w-[200px] flex items-baseline justify-between sm:block">
-            <span className="text-xs text-[#A1A1A6]">Pending items</span>
-            <div className="text-2xl font-medium text-[#EDEDED] tabular-nums sm:mt-1">
+            <span className="text-xs text-[var(--text-secondary)]">Pending items</span>
+            <div className="text-2xl font-medium text-[var(--text-primary)] tabular-nums sm:mt-1">
               {items.length}
             </div>
           </div>
-          <div className="flex-1 grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[#EDEDED]/[0.08]">
+          <div className="flex-1 grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-hairline)]">
             <div className="px-5 py-3.5 flex items-baseline justify-between sm:block">
-              <span className="text-xs text-[#85858B]">Bot blocks (403)</span>
-              <div className="text-lg font-medium text-[#E09F3E] tabular-nums sm:mt-1">
+              <span className="text-xs text-[var(--text-muted)]">Bot blocks (403)</span>
+              <div className="text-lg font-medium text-[var(--accent-ring)] tabular-nums sm:mt-1">
                 {count403}
               </div>
             </div>
             <div className="px-5 py-3.5 flex items-baseline justify-between sm:block">
-              <span className="text-xs text-[#85858B]">Rate limits (429)</span>
-              <div className="text-lg font-medium text-[#E09F3E] tabular-nums sm:mt-1">
+              <span className="text-xs text-[var(--text-muted)]">Rate limits (429)</span>
+              <div className="text-lg font-medium text-[var(--accent-ring)] tabular-nums sm:mt-1">
                 {count429}
               </div>
             </div>
             <div className="px-5 py-3.5 flex items-baseline justify-between sm:block">
-              <span className="text-xs text-[#85858B]">Not found (404)</span>
-              <div className="text-lg font-medium text-[#E5484D] tabular-nums sm:mt-1">
+              <span className="text-xs text-[var(--text-muted)]">Not found (404)</span>
+              <div className="text-lg font-medium text-[var(--semantic-negative)] tabular-nums sm:mt-1">
                 {count404}
               </div>
             </div>
@@ -172,7 +172,7 @@ export function TriageDashboard() {
         {/* Search */}
         <div className="relative flex-1 max-w-md">
           <Search
-            className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#85858B]"
+            className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)]"
             strokeWidth={1.5}
           />
           <input
@@ -182,10 +182,10 @@ export function TriageDashboard() {
             placeholder="Search"
             aria-label="Search failed scrapes"
             className={cn(
-              'w-full h-9 pl-9 pr-3.5 rounded-lg text-sm bg-[#19191B] text-[#EDEDED]',
-              'border border-[#EDEDED]/[0.08] placeholder:text-[#85858B]',
+              'w-full h-9 pl-9 pr-3.5 rounded-lg text-sm bg-[var(--bg-card)] text-[var(--text-primary)]',
+              'border border-[var(--border-hairline)] placeholder:text-[var(--text-muted)]',
               'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
-              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
             )}
           />
         </div>
@@ -200,10 +200,10 @@ export function TriageDashboard() {
               className={cn(
                 'h-8 px-3 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer tabular-nums',
                 'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70',
+                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
                 selectedFilter === filter
-                  ? 'bg-[#232325] text-[#EDEDED] border border-[#EDEDED]/[0.14]'
-                  : 'bg-transparent text-[#85858B] hover:text-[#EDEDED] hover:bg-[#19191B] border border-transparent',
+                  ? 'bg-[var(--bg-raised)] text-[var(--text-primary)] border border-[var(--border-strong)]'
+                  : 'bg-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-card)] border border-transparent',
               )}
             >
               {FILTER_LABELS[filter]}
@@ -213,19 +213,19 @@ export function TriageDashboard() {
       </div>
 
       {/* Triage Table / Queue Container */}
-      <div className="rounded-xl border border-[#EDEDED]/[0.08] bg-[#19191B] overflow-hidden">
+      <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)] overflow-hidden">
         {filteredItems.length > 0 ? (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b border-[#EDEDED]/[0.08] bg-[#141415] text-xs text-[#85858B]">
+                <tr className="border-b border-[var(--border-hairline)] bg-[var(--bg-rail)] text-xs text-[var(--text-muted)]">
                   <th className="py-3 px-4 font-medium">Source</th>
                   <th className="py-3 px-4 font-medium">Status</th>
                   <th className="py-3 px-4 font-medium">Diagnostics</th>
                   <th className="py-3 px-4 font-medium text-right">Action</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#EDEDED]/[0.08]">
+              <tbody className="divide-y divide-[var(--border-hairline)]">
                 {filteredItems.map((item) => (
                   <TriageItemRow key={item.id} item={item} onResolve={handleOpenResolve} />
                 ))}
@@ -235,11 +235,11 @@ export function TriageDashboard() {
         ) : (
           /* Empty State */
           <div className="py-16 px-4 text-center space-y-3">
-            <div className="w-10 h-10 mx-auto rounded-xl bg-[#4CC38A]/10 text-[#4CC38A] border border-[#4CC38A]/25 flex items-center justify-center">
+            <div className="w-10 h-10 mx-auto rounded-xl bg-[var(--semantic-positive-soft)] text-[var(--semantic-positive)] border border-[var(--semantic-positive-border)] flex items-center justify-center">
               <CheckCircle2 className="w-[18px] h-[18px]" strokeWidth={1.5} />
             </div>
-            <h3 className="text-sm font-medium text-[#EDEDED]">Queue clear</h3>
-            <p className="text-xs text-[#A1A1A6] max-w-sm mx-auto">
+            <h3 className="text-sm font-medium text-[var(--text-primary)]">Queue clear</h3>
+            <p className="text-xs text-[var(--text-secondary)] max-w-sm mx-auto">
               All failed scrapes have been resolved or dismissed
             </p>
             {items.length === 0 && (
@@ -248,9 +248,9 @@ export function TriageDashboard() {
                 onClick={handleResetMockItems}
                 className={cn(
                   'mt-4 h-8 px-3 rounded-lg text-xs font-medium cursor-pointer',
-                  'bg-[#232325] hover:bg-[#2C2C2F] text-[#EDEDED] border border-[#EDEDED]/[0.08]',
+                  'bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-hairline)]',
                   'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
-                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70',
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
                 )}
               >
                 Reload sample queue

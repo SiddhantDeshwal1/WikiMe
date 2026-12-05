@@ -93,12 +93,12 @@ export function UserAvatar({ className }: UserAvatarProps) {
             type="button"
             aria-label="User profile menu"
             className={cn(
-              'w-8 h-8 rounded-lg bg-[#232325] border border-[#EDEDED]/[0.12] flex items-center justify-center cursor-pointer select-none shrink-0',
-              'hover:bg-[#2C2C2F] hover:border-[#EDEDED]/[0.14] transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70',
+              'w-8 h-8 rounded-lg bg-[var(--bg-raised)] border border-[var(--border-hairline)] flex items-center justify-center cursor-pointer select-none shrink-0',
+              'hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
               className,
             )}
           >
-            <span className="text-xs font-medium text-[#EDEDED]">{initials}</span>
+            <span className="text-xs font-medium text-[var(--text-primary)]">{initials}</span>
           </button>
         </DropdownMenu.Trigger>
 
@@ -113,30 +113,30 @@ export function UserAvatar({ className }: UserAvatarProps) {
                 openingConnectedAccountsRef.current = false;
               }
             }}
-            className="z-50 min-w-[232px] max-w-[280px] rounded-xl border border-[#EDEDED]/[0.14] bg-[#19191B] p-1.5 text-sm text-[#EDEDED] animate-in fade-in-0 zoom-in-95 focus:outline-none"
+            className="z-50 min-w-[232px] max-w-[280px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-card)] p-1.5 text-sm text-[var(--text-primary)] animate-in fade-in-0 zoom-in-95 focus:outline-none"
           >
             <div className="px-3 py-2 space-y-1">
-              <p className="text-sm font-medium text-[#EDEDED] truncate flex items-center gap-2">
+              <p className="text-sm font-medium text-[var(--text-primary)] truncate flex items-center gap-2">
                 <User
-                  className="w-4 h-4 shrink-0 text-[#85858B]"
+                  className="w-4 h-4 shrink-0 text-[var(--text-muted)]"
                   strokeWidth={1.5}
                   aria-hidden="true"
                 />
                 <span className="truncate">{primaryLabel}</span>
               </p>
               {email?.trim() && (
-                <p className="text-xs text-[#A1A1A6] truncate flex items-center gap-2">
+                <p className="text-xs text-[var(--text-secondary)] truncate flex items-center gap-2">
                   <Mail
-                    className="w-4 h-4 shrink-0 text-[#85858B]"
+                    className="w-4 h-4 shrink-0 text-[var(--text-muted)]"
                     strokeWidth={1.5}
                     aria-hidden="true"
                   />
                   <span className="truncate">{email.trim()}</span>
                 </p>
               )}
-              <p className="text-xs text-[#85858B] truncate flex items-center gap-2">
+              <p className="text-xs text-[var(--text-muted)] truncate flex items-center gap-2">
                 <Folder
-                  className="w-4 h-4 shrink-0 text-[#85858B]"
+                  className="w-4 h-4 shrink-0 text-[var(--text-muted)]"
                   strokeWidth={1.5}
                   aria-hidden="true"
                 />
@@ -144,7 +144,7 @@ export function UserAvatar({ className }: UserAvatarProps) {
               </p>
             </div>
 
-            <DropdownMenu.Separator className="h-px bg-[#EDEDED]/[0.08] my-1" />
+            <DropdownMenu.Separator className="h-px bg-[var(--border-hairline)] my-1" />
 
             <DropdownMenu.Item
               onSelect={() => {
@@ -152,20 +152,24 @@ export function UserAvatar({ className }: UserAvatarProps) {
                 triggerRef.current?.focus();
                 setIsConnectedAccountsOpen(true);
               }}
-              className="flex items-center gap-2 px-3 py-2 text-sm text-[#EDEDED] rounded-lg cursor-pointer hover:bg-[#232325] focus:bg-[#232325] focus:outline-none transition-[color,background-color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150"
+              className="flex items-center gap-2 px-3 py-2 text-sm text-[var(--text-primary)] rounded-lg cursor-pointer hover:bg-[var(--bg-raised)] focus:bg-[var(--bg-raised)] focus:outline-none transition-[color,background-color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150"
             >
-              <Link2 className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} aria-hidden="true" />
+              <Link2
+                className="w-4 h-4 text-[var(--text-muted)]"
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
               <span>Connected accounts</span>
             </DropdownMenu.Item>
 
-            <DropdownMenu.Separator className="h-px bg-[#EDEDED]/[0.08] my-1" />
+            <DropdownMenu.Separator className="h-px bg-[var(--border-hairline)] my-1" />
 
             <DropdownMenu.Item
               onSelect={() => {
                 void handleLogout();
               }}
               disabled={isLoggingOut}
-              className="flex items-center gap-2 px-3 py-2 text-sm text-[#E5484D] rounded-lg cursor-pointer hover:bg-[#E5484D]/10 focus:bg-[#E5484D]/10 focus:outline-none transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 disabled:opacity-50"
+              className="flex items-center gap-2 px-3 py-2 text-sm text-[var(--semantic-negative)] rounded-lg cursor-pointer hover:bg-[var(--semantic-negative-soft)] focus:bg-[var(--semantic-negative-soft)] focus:outline-none transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 disabled:opacity-50"
             >
               <LogOut className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
               <span>{isLoggingOut ? 'Logging out...' : 'Log out'}</span>

@@ -82,7 +82,7 @@ export function ChatComposer({ onSubmit, className = '', autoFocus = false }: Ch
 
   return (
     <div
-      className={`w-full max-w-[760px] mx-auto bg-[#19191B] border border-[#EDEDED]/[0.08] focus-within:border-[#EDEDED]/[0.20] rounded-2xl p-3 transition-[border-color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] ${className}`}
+      className={`w-full max-w-[760px] mx-auto bg-[var(--bg-card)] border border-[var(--border-hairline)] focus-within:border-[var(--accent-border)] rounded-2xl p-3 transition-[border-color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] ${className}`}
     >
       {/* Hidden file input for attachment dialog */}
       <input
@@ -103,19 +103,19 @@ export function ChatComposer({ onSubmit, className = '', autoFocus = false }: Ch
           onKeyDown={handleKeyDown}
           autoFocus={autoFocus}
           placeholder="Ask your saved memories"
-          className="w-full min-w-0 bg-transparent border-0 px-2 py-1 text-[15px] leading-6 text-[#EDEDED] placeholder:text-[#85858B] font-sans selection:bg-[#E09F3E]/25 focus:outline-none focus:ring-0"
+          className="w-full min-w-0 bg-transparent border-0 px-2 py-1 text-[15px] leading-6 text-[var(--text-primary)] placeholder:text-[var(--text-muted)] font-sans selection:bg-[var(--accent-soft)] focus:outline-none focus:ring-0"
         />
       </div>
 
       {/* Bottom Action Bar */}
-      <div className="mt-2 pt-2 border-t border-[#EDEDED]/[0.08] flex items-center justify-between gap-2">
+      <div className="mt-2 pt-2 border-t border-[var(--border-hairline)] flex items-center justify-between gap-2">
         <div className="flex items-center gap-1">
           {/* Attach Action */}
           <button
             type="button"
             onClick={handlePlusClick}
             aria-label="Attach file or tool"
-            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs text-[#A1A1A6] hover:text-[#EDEDED] hover:bg-[#232325] cursor-pointer transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70"
+            className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] cursor-pointer transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
           >
             <Plus className="w-4 h-4 shrink-0" strokeWidth={1.5} />
             <span>Attach</span>
@@ -127,10 +127,10 @@ export function ChatComposer({ onSubmit, className = '', autoFocus = false }: Ch
             onClick={toggleThinkMode}
             aria-label="Toggle think mode"
             aria-pressed={isThinkModeActive}
-            className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs cursor-pointer select-none transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70 ${
+            className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs cursor-pointer select-none transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
               isThinkModeActive
-                ? 'bg-[#E09F3E]/12 text-[#E09F3E] border border-[#E09F3E]/30'
-                : 'text-[#A1A1A6] border border-transparent hover:text-[#EDEDED] hover:bg-[#232325]'
+                ? 'bg-[var(--accent-soft)] text-[var(--accent-ring)] border border-[var(--accent-border)]'
+                : 'text-[var(--text-secondary)] border border-transparent hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)]'
             }`}
           >
             <Brain className="w-4 h-4 shrink-0" strokeWidth={1.5} />
@@ -143,10 +143,10 @@ export function ChatComposer({ onSubmit, className = '', autoFocus = false }: Ch
             onClick={handleMicClick}
             aria-label="Microphone voice input"
             aria-pressed={isMicListening}
-            className={`inline-flex items-center justify-center h-8 w-8 rounded-lg cursor-pointer transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70 ${
+            className={`inline-flex items-center justify-center h-8 w-8 rounded-lg cursor-pointer transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
               isMicListening
-                ? 'text-[#E09F3E] bg-[#E09F3E]/12'
-                : 'text-[#85858B] hover:text-[#EDEDED] hover:bg-[#232325]'
+                ? 'text-[var(--accent-ring)] bg-[var(--accent-soft)]'
+                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)]'
             }`}
           >
             <Mic className="w-4 h-4" strokeWidth={1.5} />
@@ -158,10 +158,10 @@ export function ChatComposer({ onSubmit, className = '', autoFocus = false }: Ch
             onClick={handleVoiceToggle}
             aria-label="Toggle live voice interaction"
             aria-pressed={isVoiceActive}
-            className={`inline-flex items-center justify-center h-8 w-8 rounded-lg cursor-pointer transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70 ${
+            className={`inline-flex items-center justify-center h-8 w-8 rounded-lg cursor-pointer transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
               isVoiceActive
-                ? 'bg-[#E09F3E]/12 text-[#E09F3E]'
-                : 'text-[#85858B] hover:text-[#EDEDED] hover:bg-[#232325]'
+                ? 'bg-[var(--accent-soft)] text-[var(--accent-ring)]'
+                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)]'
             }`}
           >
             <AudioLines className="w-4 h-4" strokeWidth={1.5} />
@@ -174,7 +174,7 @@ export function ChatComposer({ onSubmit, className = '', autoFocus = false }: Ch
           onClick={handleFormSubmit}
           disabled={!hasQuery}
           aria-label="Send message"
-          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[#EDEDED] text-[#141415] hover:bg-[#D6D6D8] disabled:opacity-40 disabled:cursor-not-allowed font-medium text-xs cursor-pointer transition-[color,background-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70"
+          className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg bg-[var(--accent)] text-[var(--accent-ink)] hover:bg-[var(--accent-hover)] disabled:opacity-40 disabled:cursor-not-allowed font-medium text-xs cursor-pointer transition-[color,background-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
         >
           <ArrowUp className="w-4 h-4" strokeWidth={1.5} />
           <span>Send</span>

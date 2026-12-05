@@ -25,13 +25,15 @@ export function CitationCardsTray({ citations, className = '' }: CitationCardsTr
 
   return (
     <div
-      className={`mt-4 pt-3 border-t border-[#EDEDED]/[0.08] space-y-2 select-none ${className}`}
+      className={`mt-4 pt-3 border-t border-[var(--border-hairline)] space-y-2 select-none ${className}`}
     >
       {/* Sources tray header */}
       <div className="flex items-center gap-2 mb-2">
-        <BookOpen className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />
-        <span className="text-xs font-medium text-[#A1A1A6]">Sources</span>
-        <span className="text-xs font-mono text-[#85858B] tabular-nums">{citations.length}</span>
+        <BookOpen className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+        <span className="text-xs font-medium text-[var(--text-secondary)]">Sources</span>
+        <span className="text-xs font-mono text-[var(--text-muted)] tabular-nums">
+          {citations.length}
+        </span>
       </div>
 
       {/* Citation cards */}
@@ -46,8 +48,8 @@ export function CitationCardsTray({ citations, className = '' }: CitationCardsTr
           return (
             <div
               key={citation.item_id}
-              className={`rounded-xl border border-[#EDEDED]/[0.08] bg-[#19191B] overflow-hidden ${
-                hasAccentRule ? 'border-l-2 border-l-[#E09F3E]' : ''
+              className={`rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)] overflow-hidden ${
+                hasAccentRule ? 'border-l-2 border-l-[var(--accent)]' : ''
               }`}
             >
               {/* Card Header Row (Clickable) */}
@@ -55,10 +57,10 @@ export function CitationCardsTray({ citations, className = '' }: CitationCardsTr
                 type="button"
                 onClick={() => toggleExpand(citation.item_id)}
                 aria-expanded={isExpanded}
-                className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[#232325] transition-[background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70"
+                className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-raised)] transition-[background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
               >
                 <div className="flex items-center gap-2 min-w-0 flex-1">
-                  <span className="text-[13px] font-medium text-[#EDEDED] truncate">
+                  <span className="text-[13px] font-medium text-[var(--text-primary)] truncate">
                     {citation.title}
                   </span>
                 </div>
@@ -67,25 +69,25 @@ export function CitationCardsTray({ citations, className = '' }: CitationCardsTr
                   {/* Similarity rank */}
                   <span
                     className={`text-xs font-mono tabular-nums ${
-                      isHighMatch ? 'text-[#4CC38A]' : 'text-[#E09F3E]'
+                      isHighMatch ? 'text-[var(--semantic-positive)]' : 'text-[var(--accent-ring)]'
                     }`}
                   >
                     {percentage}% match
                   </span>
 
                   {isExpanded ? (
-                    <ChevronUp className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />
+                    <ChevronUp className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
                   ) : (
-                    <ChevronDown className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />
+                    <ChevronDown className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
                   )}
                 </div>
               </button>
 
               {/* Expanded excerpt drawer */}
               {isExpanded && (
-                <div className="px-4 pb-3 pt-2 border-t border-[#EDEDED]/[0.08] bg-[#141415] text-left">
+                <div className="px-4 pb-3 pt-2 border-t border-[var(--border-hairline)] bg-[var(--bg-page)] text-left">
                   {citation.snippet && (
-                    <p className="text-[13px] leading-[1.55] text-[#A1A1A6] select-text">
+                    <p className="text-[13px] leading-[1.55] text-[var(--text-secondary)] select-text">
                       {citation.snippet}
                     </p>
                   )}
@@ -96,7 +98,7 @@ export function CitationCardsTray({ citations, className = '' }: CitationCardsTr
                         href={citation.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 text-xs text-[#E09F3E] hover:underline underline-offset-4 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70"
+                        className="inline-flex items-center gap-1.5 text-xs text-[var(--accent-ring)] hover:underline underline-offset-4 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                       >
                         <span className="truncate max-w-[280px] sm:max-w-[400px]">
                           {citation.url}
@@ -104,12 +106,12 @@ export function CitationCardsTray({ citations, className = '' }: CitationCardsTr
                         <ExternalLink className="w-4 h-4 shrink-0" strokeWidth={1.5} />
                       </a>
 
-                      <span className="tabular-nums font-mono text-[11px] text-[#85858B] shrink-0">
+                      <span className="tabular-nums font-mono text-[11px] text-[var(--text-muted)] shrink-0">
                         ID: {citation.item_id}
                       </span>
                     </div>
                   ) : (
-                    <div className="mt-2 tabular-nums font-mono text-[11px] text-[#85858B]">
+                    <div className="mt-2 tabular-nums font-mono text-[11px] text-[var(--text-muted)]">
                       ID: {citation.item_id} · Internal note
                     </div>
                   )}

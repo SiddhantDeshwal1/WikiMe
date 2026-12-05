@@ -191,17 +191,17 @@ export function SearchModal() {
   const getCategoryIcon = (category: SearchResultItem['category']) => {
     switch (category) {
       case 'Memories':
-        return <BookOpen className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />;
+        return <BookOpen className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />;
       case 'Notes':
-        return <StickyNote className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />;
+        return <StickyNote className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />;
       case 'Chats':
-        return <MessageSquare className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />;
+        return <MessageSquare className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />;
     }
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0F0F10]/75 backdrop-blur-sm transition-opacity duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[var(--bg-rail)]/80 backdrop-blur-sm transition-opacity duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]"
       onClick={() => setSearchModalOpen(false)}
       onKeyDown={handleModalKeyDown}
       role="dialog"
@@ -209,38 +209,41 @@ export function SearchModal() {
       aria-label="Universal Search"
     >
       <div
-        className="relative w-full max-w-[580px] max-h-[70vh] bg-[#19191B] border border-[#EDEDED]/[0.14] rounded-2xl p-5 flex flex-col text-[#EDEDED] overflow-hidden"
+        className="relative w-full max-w-[580px] max-h-[70vh] bg-[var(--bg-card)] border border-[var(--border-strong)] rounded-2xl p-5 flex flex-col text-[var(--text-primary)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Search Input Header */}
-        <div className="flex items-center gap-3 pb-4 border-b border-[#EDEDED]/[0.08]">
-          <Search className="w-[18px] h-[18px] text-[#85858B] shrink-0" strokeWidth={1.5} />
+        <div className="flex items-center gap-3 pb-4 border-b border-[var(--border-hairline)]">
+          <Search
+            className="w-[18px] h-[18px] text-[var(--text-muted)] shrink-0"
+            strokeWidth={1.5}
+          />
           <input
             ref={inputRef}
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search"
-            className="flex-1 bg-transparent text-[#EDEDED] placeholder:text-[#85858B] text-sm outline-none font-normal focus-visible:outline-none selection:bg-[#E09F3E]/25 selection:text-[#EDEDED]"
+            className="flex-1 bg-transparent text-[var(--text-primary)] placeholder:text-[var(--text-muted)] text-sm outline-none font-normal focus-visible:outline-none selection:bg-[var(--accent-soft)] selection:text-[var(--text-primary)]"
           />
           {query ? (
             <button
               type="button"
               onClick={() => setQuery('')}
               aria-label="Clear search"
-              className="text-[#85858B] hover:text-[#EDEDED] hover:bg-[#232325] p-1 rounded-lg transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70"
+              className="text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] p-1 rounded-lg transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
             >
               <X className="w-4 h-4" strokeWidth={1.5} />
             </button>
           ) : (
-            <kbd className="hidden sm:inline-block px-1.5 py-0.5 rounded bg-[#232325] border border-[#EDEDED]/[0.08] text-xs text-[#85858B] font-mono">
+            <kbd className="hidden sm:inline-block px-1.5 py-0.5 rounded bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-xs text-[var(--text-muted)] font-mono">
               Esc
             </kbd>
           )}
         </div>
 
         {/* Filter Tabs */}
-        <div className="flex items-center gap-2 py-3 border-b border-[#EDEDED]/[0.08]">
+        <div className="flex items-center gap-2 py-3 border-b border-[var(--border-hairline)]">
           {tabs.map((tab) => {
             const isActive = activeTab === tab;
             return (
@@ -251,10 +254,10 @@ export function SearchModal() {
                 className={cn(
                   'px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer',
                   'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
-                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70',
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
                   isActive
-                    ? 'bg-[#232325] text-[#EDEDED] border border-[#EDEDED]/[0.14]'
-                    : 'text-[#85858B] hover:text-[#EDEDED] hover:bg-[#232325]/60 border border-transparent',
+                    ? 'bg-[var(--bg-raised)] text-[var(--text-primary)] border border-[var(--border-strong)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)]/60 border border-transparent',
                 )}
               >
                 {tab}
@@ -269,10 +272,10 @@ export function SearchModal() {
           className="flex-1 overflow-y-auto py-3 space-y-2 max-h-[calc(70vh-180px)]"
         >
           {filteredResults.length === 0 ? (
-            <div className="py-12 text-center text-[#85858B]">
-              <Search className="w-4 h-4 mx-auto mb-2 text-[#85858B]" strokeWidth={1.5} />
-              <p className="text-sm text-[#A1A1A6]">No matching results</p>
-              <p className="text-xs text-[#85858B] mt-1">
+            <div className="py-12 text-center text-[var(--text-muted)]">
+              <Search className="w-4 h-4 mx-auto mb-2 text-[var(--text-muted)]" strokeWidth={1.5} />
+              <p className="text-sm text-[var(--text-secondary)]">No matching results</p>
+              <p className="text-xs text-[var(--text-muted)] mt-1">
                 Try keywords like &ldquo;vector&rdquo;, &ldquo;docker&rdquo;, or
                 &ldquo;fastapi&rdquo;
               </p>
@@ -289,23 +292,25 @@ export function SearchModal() {
                     'p-3 rounded-xl border cursor-pointer',
                     'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
                     isSelected
-                      ? 'bg-[#232325] border-[#EDEDED]/[0.14] border-l-2 border-l-[#E09F3E]'
-                      : 'bg-transparent border-transparent hover:bg-[#232325]/60',
+                      ? 'bg-[var(--bg-raised)] border-[var(--border-strong)] border-l-2 border-l-[var(--accent)]'
+                      : 'bg-transparent border-transparent hover:bg-[var(--bg-raised)]/60',
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-medium text-[#EDEDED] truncate">
+                    <span className="text-sm font-medium text-[var(--text-primary)] truncate">
                       {item.title}
                     </span>
                     <div className="flex items-center gap-2 shrink-0">
-                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#232325] border border-[#EDEDED]/[0.08] text-[11px] font-mono text-[#A1A1A6]">
+                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[11px] font-mono text-[var(--text-secondary)]">
                         {getCategoryIcon(item.category)}
                         <span>{item.category}</span>
                       </span>
                       <span
                         className={cn(
                           'text-xs font-mono font-medium tabular-nums',
-                          item.similarity >= 90 ? 'text-[#4CC38A]' : 'text-[#E09F3E]',
+                          item.similarity >= 90
+                            ? 'text-[var(--semantic-positive)]'
+                            : 'text-[var(--accent-ring)]',
                         )}
                       >
                         {item.similarity}%
@@ -313,16 +318,19 @@ export function SearchModal() {
                     </div>
                   </div>
 
-                  <p className="text-xs text-[#A1A1A6] line-clamp-2 mt-1 leading-relaxed">
+                  <p className="text-xs text-[var(--text-secondary)] line-clamp-2 mt-1 leading-relaxed">
                     {item.snippet}
                   </p>
 
-                  <div className="flex items-center justify-between mt-2 text-xs text-[#85858B]">
+                  <div className="flex items-center justify-between mt-2 text-xs text-[var(--text-muted)]">
                     <span className="tabular-nums">{item.date}</span>
                     {isSelected && (
-                      <span className="inline-flex items-center gap-1 text-xs text-[#A1A1A6] font-mono">
+                      <span className="inline-flex items-center gap-1 text-xs text-[var(--text-secondary)] font-mono">
                         <span>Select</span>
-                        <CornerDownLeft className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />
+                        <CornerDownLeft
+                          className="w-4 h-4 text-[var(--text-muted)]"
+                          strokeWidth={1.5}
+                        />
                       </span>
                     )}
                   </div>
@@ -333,22 +341,22 @@ export function SearchModal() {
         </div>
 
         {/* Modal Footer */}
-        <div className="pt-3 border-t border-[#EDEDED]/[0.08] flex items-center justify-between text-xs text-[#85858B]">
+        <div className="pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between text-xs text-[var(--text-muted)]">
           <div className="flex items-center gap-3">
             <span className="flex items-center gap-1.5">
-              <kbd className="px-1.5 py-0.5 rounded bg-[#232325] border border-[#EDEDED]/[0.08] text-xs font-mono text-[#A1A1A6]">
+              <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-xs font-mono text-[var(--text-secondary)]">
                 ↑↓
               </kbd>
               <span>navigate</span>
             </span>
             <span className="flex items-center gap-1.5">
-              <kbd className="px-1.5 py-0.5 rounded bg-[#232325] border border-[#EDEDED]/[0.08] text-xs font-mono text-[#A1A1A6]">
+              <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-xs font-mono text-[var(--text-secondary)]">
                 ↵
               </kbd>
               <span>select</span>
             </span>
             <span className="flex items-center gap-1.5">
-              <kbd className="px-1.5 py-0.5 rounded bg-[#232325] border border-[#EDEDED]/[0.08] text-xs font-mono text-[#A1A1A6]">
+              <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-xs font-mono text-[var(--text-secondary)]">
                 Esc
               </kbd>
               <span>close</span>

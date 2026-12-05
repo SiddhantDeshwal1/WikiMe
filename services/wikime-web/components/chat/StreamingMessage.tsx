@@ -16,7 +16,7 @@ export function WikiMeAvatar({ size = 24 }: { size?: number }) {
   return (
     <div
       style={{ width: size, height: size }}
-      className="shrink-0 rounded-lg bg-[#232325] border border-[#EDEDED]/[0.08] flex items-center justify-center text-[#EDEDED] select-none"
+      className="shrink-0 rounded-lg bg-[var(--bg-raised)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-primary)] select-none"
       title="WikiMe"
       aria-label="WikiMe AI Avatar"
     >
@@ -43,13 +43,13 @@ export function StreamingMessage({
           <div>
             <RichContent content={content} />
             <span
-              className="inline-block w-[2px] h-[1em] bg-[#E09F3E] align-text-bottom ml-1 select-none"
+              className="inline-block w-[2px] h-[1em] bg-[var(--accent)] align-text-bottom ml-1 select-none"
               aria-label="streaming cursor"
             />
           </div>
         ) : (
-          <div className="flex items-center gap-2 py-1 text-xs font-mono text-[#85858B]">
-            <span className="inline-block w-1.5 h-1.5 rounded-full bg-[#E09F3E]" />
+          <div className="flex items-center gap-2 py-1 text-xs font-mono text-[var(--text-muted)]">
+            <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
             <span>Retrieving sources</span>
           </div>
         )}

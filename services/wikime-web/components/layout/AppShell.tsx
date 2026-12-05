@@ -17,28 +17,28 @@ export function AppShell({ children }: AppShellProps) {
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
 
   return (
-    <div className="flex h-[100dvh] w-screen overflow-hidden bg-[#141415] text-[#EDEDED]">
+    <div className="flex h-[100dvh] w-screen overflow-hidden bg-[var(--bg-page)] text-[var(--text-primary)]">
       {/* Responsive Sidebar: 248px archival sidebar on md+ desktop, collapsible drawer on mobile */}
       <Sidebar isMobileOpen={isMobileNavOpen} onMobileClose={() => setIsMobileNavOpen(false)} />
 
       {/* Main content container */}
-      <main className="relative flex flex-1 min-w-0 flex-col h-[100dvh] overflow-hidden bg-[#141415]">
+      <main className="relative flex flex-1 min-w-0 flex-col h-[100dvh] overflow-hidden bg-[var(--bg-page)]">
         {/* Top Bar (56px) across desktop & mobile */}
-        <header className="flex items-center justify-between h-14 px-4 sm:px-6 border-b border-[#EDEDED]/[0.08] bg-[#0F0F10] shrink-0 z-20">
+        <header className="flex items-center justify-between h-14 px-4 sm:px-6 border-b border-[var(--border-hairline)] bg-[var(--bg-rail)] shrink-0 z-20">
           <div className="flex items-center gap-2.5 md:hidden">
             <button
               type="button"
               onClick={() => setIsMobileNavOpen(true)}
               aria-label="Open navigation menu"
               aria-expanded={isMobileNavOpen}
-              className="p-2 -ml-1 rounded-lg text-[#A1A1A6] hover:text-[#EDEDED] hover:bg-[#2C2C2F] transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70 cursor-pointer"
+              className="p-2 -ml-1 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] cursor-pointer"
             >
               <Menu className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
             </button>
 
             <div className="flex items-center gap-2 select-none">
-              <WikiMeMark size={20} className="text-[#EDEDED]" />
-              <span className="hidden min-[380px]:inline text-sm font-medium text-[#EDEDED]">
+              <WikiMeMark size={20} className="text-[var(--text-primary)]" />
+              <span className="hidden min-[380px]:inline text-sm font-medium text-[var(--text-primary)]">
                 WikiMe
               </span>
             </div>
@@ -60,7 +60,18 @@ export function AppShell({ children }: AppShellProps) {
       <QuickCaptureBar />
 
       {/* Toast notifications */}
-      <Toaster position="bottom-right" theme="dark" closeButton />
+      <Toaster
+        position="bottom-right"
+        theme="dark"
+        closeButton
+        toastOptions={{
+          style: {
+            background: 'var(--bg-card)',
+            borderColor: 'var(--border-strong)',
+            color: 'var(--text-primary)',
+          },
+        }}
+      />
     </div>
   );
 }

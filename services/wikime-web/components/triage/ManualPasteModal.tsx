@@ -32,7 +32,7 @@ function formatStatusLabel(errorCode: string): { label: string; isNegative: bool
  *
  * Specifications:
  * - Dialog for pasting raw article text or video transcript
- * - Multi-line textarea (min-height 200px, background #141415)
+ * - Multi-line textarea (min-height 200px, OLED canvas background)
  * - "Submit for AI Structuring" button
  * - On submit:
  *   - toast "Pasted content enqueued for AI Structuring (Flow A)"
@@ -94,7 +94,7 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6">
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-[#0F0F10]/80 backdrop-blur-sm transition-[opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]"
+        className="fixed inset-0 bg-[var(--bg-rail)]/80 backdrop-blur-sm transition-[opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]"
         onClick={onClose}
         aria-hidden="true"
       />
@@ -105,20 +105,23 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
         aria-modal="true"
         aria-labelledby="manual-paste-title"
         className={cn(
-          'relative z-50 w-full max-w-[680px] rounded-2xl bg-[#19191B]',
-          'border border-[#EDEDED]/[0.14] p-6 text-[#EDEDED]',
+          'relative z-50 w-full max-w-[680px] rounded-2xl bg-[var(--bg-card)]',
+          'border border-[var(--border-strong)] p-6 text-[var(--text-primary)]',
         )}
       >
         {/* Header */}
-        <div className="flex items-start justify-between pb-4 border-b border-[#EDEDED]/[0.08]">
+        <div className="flex items-start justify-between pb-4 border-b border-[var(--border-hairline)]">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
-              <FileText className="w-4 h-4 text-[#85858B]" strokeWidth={1.5} />
-              <h2 id="manual-paste-title" className="text-base font-medium text-[#EDEDED]">
+              <FileText className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+              <h2
+                id="manual-paste-title"
+                className="text-base font-medium text-[var(--text-primary)]"
+              >
                 Manual scrape recovery
               </h2>
             </div>
-            <p className="text-xs text-[#A1A1A6]">
+            <p className="text-xs text-[var(--text-secondary)]">
               Paste article text or video transcript from your browser to bypass scraper blocks
             </p>
           </div>
@@ -126,9 +129,9 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
             type="button"
             onClick={onClose}
             className={cn(
-              'p-1.5 rounded-lg text-[#85858B] hover:text-[#EDEDED] hover:bg-[#232325] cursor-pointer',
+              'p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] cursor-pointer',
               'transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
-              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
             )}
             aria-label="Close dialog"
           >
@@ -137,19 +140,24 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
         </div>
 
         {/* Target Source URL Info */}
-        <div className="mt-4 p-3 rounded-lg bg-[#141415] border border-[#EDEDED]/[0.08] text-xs">
+        <div className="mt-4 p-3 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)] text-xs">
           <div className="flex items-center justify-between mb-1">
-            <span className="text-xs text-[#85858B]">Failed source</span>
+            <span className="text-xs text-[var(--text-muted)]">Failed source</span>
             <span
               className={cn(
                 'font-mono text-xs tabular-nums',
-                statusInfo.isNegative ? 'text-[#E5484D]' : 'text-[#E09F3E]',
+                statusInfo.isNegative
+                  ? 'text-[var(--semantic-negative)]'
+                  : 'text-[var(--accent-ring)]',
               )}
             >
               {statusInfo.label}
             </span>
           </div>
-          <p className="font-mono text-xs text-[#A1A1A6] truncate" title={item.source_url}>
+          <p
+            className="font-mono text-xs text-[var(--text-secondary)] truncate"
+            title={item.source_url}
+          >
             {item.source_url}
           </p>
         </div>
@@ -159,9 +167,9 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
           <div>
             <label
               htmlFor="manual-paste-custom-title"
-              className="block text-xs font-medium text-[#A1A1A6] mb-1.5"
+              className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
             >
-              Custom title <span className="text-[#85858B] font-normal">(optional)</span>
+              Custom title <span className="text-[var(--text-muted)] font-normal">(optional)</span>
             </label>
             <input
               id="manual-paste-custom-title"
@@ -170,10 +178,10 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
               onChange={(e) => setTitle(e.target.value)}
               placeholder="e.g. Distributed Consensus in Distributed RAG Architectures"
               className={cn(
-                'w-full h-9 px-3 rounded-lg bg-[#141415] text-sm text-[#EDEDED]',
-                'border border-[#EDEDED]/[0.08] placeholder:text-[#85858B]',
+                'w-full h-9 px-3 rounded-lg bg-[var(--bg-page)] text-sm text-[var(--text-primary)]',
+                'border border-[var(--border-hairline)] placeholder:text-[var(--text-muted)]',
                 'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70',
+                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
               )}
             />
           </div>
@@ -182,11 +190,11 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
             <div className="flex items-center justify-between mb-1.5">
               <label
                 htmlFor="manual-paste-raw-text"
-                className="block text-xs font-medium text-[#A1A1A6]"
+                className="block text-xs font-medium text-[var(--text-secondary)]"
               >
-                Raw content or transcript <span className="text-[#E5484D]">*</span>
+                Raw content or transcript <span className="text-[var(--semantic-negative)]">*</span>
               </label>
-              <span className="text-xs font-mono text-[#85858B] tabular-nums">
+              <span className="text-xs font-mono text-[var(--text-muted)] tabular-nums">
                 {wordCount} words · {charCount} chars
               </span>
             </div>
@@ -199,17 +207,17 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
               placeholder="Paste article body paragraphs, markdown, or YouTube auto-transcript here"
               className={cn(
                 'w-full min-h-[200px] p-3 rounded-lg text-xs leading-relaxed font-mono',
-                'bg-[#141415] text-[#EDEDED] border border-[#EDEDED]/[0.08]',
-                'placeholder:text-[#85858B] resize-y',
+                'bg-[var(--bg-page)] text-[var(--text-primary)] border border-[var(--border-hairline)]',
+                'placeholder:text-[var(--text-muted)] resize-y',
                 'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70',
+                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
               )}
             />
           </div>
 
           {/* Footer Actions */}
-          <div className="pt-4 border-t border-[#EDEDED]/[0.08] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <span className="text-xs text-[#85858B]">
+          <div className="pt-4 border-t border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <span className="text-xs text-[var(--text-muted)]">
               Enqueues directly for content structuring
             </span>
 
@@ -218,9 +226,9 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
                 type="button"
                 onClick={onClose}
                 className={cn(
-                  'h-9 px-3 rounded-lg text-xs font-medium text-[#A1A1A6] hover:text-[#EDEDED] hover:bg-[#232325] cursor-pointer',
+                  'h-9 px-3 rounded-lg text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] cursor-pointer',
                   'transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
-                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70',
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
                 )}
               >
                 Cancel
@@ -230,9 +238,9 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
                 disabled={isSubmitting || !text.trim()}
                 className={cn(
                   'inline-flex items-center gap-2 h-9 px-4 rounded-lg text-xs font-medium cursor-pointer',
-                  'bg-[#EDEDED] text-[#141415] hover:bg-[#D6D6D8]',
+                  'bg-[var(--accent)] text-[var(--accent-ink)] hover:bg-[var(--accent-hover)]',
                   'transition-[color,background-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
-                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70',
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
                   'disabled:opacity-40 disabled:cursor-not-allowed',
                 )}
               >
