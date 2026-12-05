@@ -1807,5 +1807,12 @@ A secure, collaborative enterprise second brain where organizations can create t
   - [x] Add Resend, Google, GitHub, and callback settings to backend config, `.env.example`, `docker-compose.yml`, and Ansible vault/templates with production fail-fast credential checks
   - [x] Update auth API, DB, and web contract docs and pass all DB, backend, frontend, E2E, infra lint, and container build checks
 
+- [x] **V1_016: WikiMe Public Home Page, OLED Theme, Auth Hardening, Email Outbox Worker & OpenBao Deployment Injection**
+  - [x] Add forward-only migration `0003_outbox_worker_lease_and_delivery.sql` adding multi-instance claim/lease fields, Resend accepted vs confirmed inbox delivery status fields, and due-message partial index on `email_outbox`
+  - [x] Harden backend OTP challenge send/persist atomicity, configure separate `no-reply@wikime.dev` (OTP) and `welcome-no-reply@wikime.dev` (welcome) Resend senders, add public nonsecret `GET /api/v1/auth/capabilities`, and build dedicated multi-instance `wikime-outbox-worker` with atomic claim/lease recovery, bounded backoff, and 24h Resend idempotency reconciliation
+  - [x] Establish OLED `#000000` + near-black surface + restrained electric blue + green design tokens (removing amber) and apply consistently across dashboard navigation, chat, composer, capture, triage, conflicts, and overlays
+  - [x] Replace `/` redirect with honest public home landing page (keeping `/` visible to signed-in users via updated `AuthGuard`), redesign `/login`, `/signup`, OTP, and `/auth/callback`, and gate Google/GitHub options via `/api/v1/auth/capabilities`
+  - [x] Deploy `wikime-outbox-worker` in Compose and Podman/`deploy.sh`, add OpenBao AppRole deployment-time secret injection + internal host/CA routing in Ansible/scripts, and update docs & verification suites
+
 
 

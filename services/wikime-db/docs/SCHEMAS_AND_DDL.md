@@ -135,9 +135,9 @@ CREATE INDEX idx_refresh_sessions_family_id ON refresh_sessions(family_id);
 
 ---
 
-### 1.4c Email OTP Signup, OAuth Identities, Exchange Codes & Email Outbox (`0002_signup_oauth_and_outbox.sql`)
+### 1.4c Email OTP Signup, OAuth Identities, Exchange Codes & Email Outbox (`0002_signup_oauth_and_outbox.sql` + `0003_outbox_worker_lease_and_delivery.sql`)
 
-Supports staged email OTP verification (zero premature `users`/workspace creation), immutable-subject OAuth linking (`google` `sub`, `github` numeric `id`), browser-bound PKCE (`S256`) state, 60-second one-use session exchange codes, and retryable welcome emails.
+Supports staged email OTP verification (zero premature `users`/workspace creation), immutable-subject OAuth linking (`google` `sub`, `github` numeric `id`), browser-bound PKCE (`S256`) state, 60-second one-use session exchange codes, and durable multi-instance `wikime-outbox-worker` welcome email delivery (`WikiMe <welcome-no-reply@wikime.dev>`).
 
 ```sql
 -- Pending email OTP signups (no user, workspace, or session until consumed)
@@ -208,25 +208,65 @@ CREATE TABLE auth_exchange_codes (
 );
 
 -- Retryable transactional email outbox (e.g., welcome:{user_id})
+-- Includes 0003_outbox_worker_lease_and_delivery.sql lease & provider-delivery columns
 CREATE TABLE email_outbox (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     recipient_email VARCHAR(320) NOT NULL,
+    recipient_name VARCHAR(255) NOT NULL DEFAULT '',
     template_type VARCHAR(64) NOT NULL DEFAULT 'welcome',
     event_key VARCHAR(255) NOT NULL UNIQUE, -- welcome:{user_id}
-    delivery_status VARCHAR(32) NOT NULL DEFAULT 'pending' CHECK (delivery_status IN ('pending', 'sent', 'failed')),
+    delivery_status VARCHAR(32) NOT NULL DEFAULT 'pending'
+        CHECK (delivery_status IN (
+            'pending',
+            'sending',
+            'accepted',
+            'delivered',
+            'sent',
+            'failed',
+            'needs_reconciliation',
+            'dead_letter'
+        )),
     attempt_count INTEGER NOT NULL DEFAULT 0,
     resend_message_id VARCHAR(255) NULL,
+    provider_delivery_status TEXT NOT NULL DEFAULT 'queued'
+        CHECK (provider_delivery_status IN (
+            'queued',
+            'accepted',
+            'delivered',
+            'bounced',
+            'complained',
+            'delivery_delayed',
+            'failed',
+            'ambiguous'
+        )),
+    last_event_type TEXT NULL,
     last_error TEXT NULL,
+    claim_owner TEXT NULL,
+    claimed_at TIMESTAMPTZ NULL,
+    lease_expires_at TIMESTAMPTZ NULL,
     next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    accepted_at TIMESTAMPTZ NULL,
+    delivered_at TIMESTAMPTZ NULL,
     sent_at TIMESTAMPTZ NULL,
+    idempotency_window_expires_at TIMESTAMPTZ NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX idx_email_outbox_pending ON email_outbox (delivery_status, next_attempt_at)
 WHERE delivery_status IN ('pending', 'failed');
+
+-- Partial index added by 0003_outbox_worker_lease_and_delivery.sql for due-row polling & stale-lease recovery
+CREATE INDEX idx_email_outbox_worker_due ON email_outbox (next_attempt_at, lease_expires_at)
+WHERE delivery_status IN ('pending', 'failed', 'sending', 'needs_reconciliation');
 ```
+
+**Migration `0003_outbox_worker_lease_and_delivery.sql` Highlights:**
+- Adds multi-instance worker lease columns (`claim_owner`, `claimed_at`, `lease_expires_at`) so `wikime-outbox-worker` (`python -m app.auth.worker`) can atomically claim due rows via `FOR UPDATE SKIP LOCKED` and reclaim expired leases on crashed workers.
+- Separates API acceptance (`accepted_at`, `delivery_status = 'accepted'`) from confirmed provider inbox delivery (`delivered_at`, `delivery_status = 'delivered'`), tracking `provider_delivery_status` and `last_event_type`.
+- Tracks `idempotency_window_expires_at` (24-hour Resend idempotency window) and expands `delivery_status` with `'accepted'`, `'delivered'`, `'needs_reconciliation'`, and `'dead_letter'`.
+- Adds partial index `idx_email_outbox_worker_due` to keep worker polling and stale-lease scans selective.
 
 ---
 

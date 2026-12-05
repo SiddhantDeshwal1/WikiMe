@@ -272,6 +272,20 @@ export interface IdentitiesResponseDTO {
   can_unlink: boolean;
   identities: ConnectedIdentityDTO[];
 }
+
+export interface AuthCapabilitiesDTO {
+  email_signup: {
+    enabled: boolean;
+  };
+  oauth: {
+    google: {
+      enabled: boolean;
+    };
+    github: {
+      enabled: boolean;
+    };
+  };
+}
 ```
 
 ---
@@ -488,13 +502,14 @@ All session-issuing routes (`login`, `refresh`, `signup/verify`, `oauth/exchange
 
 | Endpoint | Auth | Request Body | Success Response | Key Error States |
 | :--- | :--- | :--- | :--- | :--- |
+| `GET /api/v1/auth/capabilities` | Public | — | `200 OK` `AuthCapabilitiesDTO` (`{"email_signup": {"enabled": bool}, "oauth": {"google": {"enabled": bool}, "github": {"enabled": bool}}}`) | — |
 | `POST /api/v1/auth/login` | Public | `{ email, password }` | `200 OK` `TokenResponseDTO` + `wikime_refresh` cookie | `401 INVALID_CREDENTIALS`, `429` (`Retry-After` on 5-attempt lockout) |
 | `POST /api/v1/auth/refresh` | `wikime_refresh` cookie | — | `200 OK` `TokenResponseDTO` + rotated `wikime_refresh` cookie | `401` expired/missing/reused session (reused token revokes entire `family_id`) |
 | `POST /api/v1/auth/logout` | Cookie / Bearer | — | `200 OK` `{ "status": "logged_out" }` + cleared `wikime_refresh` cookie | — |
 | `GET /api/v1/auth/me` | Bearer JWT | — | `200 OK` `{ user: AuthUserDTO, workspace: AuthWorkspaceDTO }` | `401` |
-| `POST /api/v1/auth/signup/start` | Public | `SignupStartPayloadDTO` | `200 OK` `SignupChallengeResponseDTO` | `409 EMAIL_ALREADY_EXISTS`, `429` daily cap, `503 EMAIL_DELIVERY_FAILED` |
-| `POST /api/v1/auth/signup/resend` | Public | `SignupResendPayloadDTO` | `200 OK` `SignupChallengeResponseDTO` (generic `200` when no challenge exists) | `429 RESEND_COOLDOWN` (60s) / daily cap, `503 EMAIL_DELIVERY_FAILED` |
-| `POST /api/v1/auth/signup/verify` | Public | `SignupVerifyPayloadDTO` | `200 OK` `TokenResponseDTO` + `wikime_refresh` cookie | `400 OTP_INVALID`, `400 OTP_EXPIRED`, `429 OTP_MAX_ATTEMPTS` |
+| `POST /api/v1/auth/signup/start` | Public | `SignupStartPayloadDTO` | `200 OK` `SignupChallengeResponseDTO` (transactional OTP persistence + Resend send via `WikiMe <no-reply@wikime.dev>` / `RESEND_FROM_EMAIL`; OTP never reaches user without valid DB challenge) | `409 EMAIL_ALREADY_EXISTS`, `429` daily cap, `503 EMAIL_DELIVERY_FAILED` |
+| `POST /api/v1/auth/signup/resend` | Public | `SignupResendPayloadDTO` | `200 OK` `SignupChallengeResponseDTO` (failed resend never invalidates active valid code; generic `200` when no challenge exists) | `429 RESEND_COOLDOWN` (60s) / daily cap, `503 EMAIL_DELIVERY_FAILED` |
+| `POST /api/v1/auth/signup/verify` | Public | `SignupVerifyPayloadDTO` | `200 OK` `TokenResponseDTO` + `wikime_refresh` cookie + queues `welcome:{user_id}` in `email_outbox` for `wikime-outbox-worker` (`WikiMe <welcome-no-reply@wikime.dev>` / `RESEND_WELCOME_FROM_EMAIL`) | `400 OTP_INVALID`, `400 OTP_EXPIRED`, `429 OTP_MAX_ATTEMPTS` |
 | `GET /api/v1/auth/oauth/{provider}/start` | Public navigation | — | `302 Found` to Google (`openid email profile`) or GitHub (`read:user user:email`) + `wikime_oauth_state` cookie | `400` invalid provider |
 | `POST /api/v1/auth/oauth/{provider}/link/start` | Bearer JWT | — | `200 OK` `OAuthLinkStartResponseDTO` + `wikime_oauth_state` cookie | `401`, `400` |
 | `GET /api/v1/auth/oauth/{provider}/callback` (and `/link/callback`) | Public redirect | Query `code`, `state` | `302 Found` to `{PUBLIC_WEB_URL}/auth/callback?code=<60s_one_use_code>&provider=...&intent=...` | Redirects with `?error=email_collision` (refuses silent auto-link) or provider/state errors |

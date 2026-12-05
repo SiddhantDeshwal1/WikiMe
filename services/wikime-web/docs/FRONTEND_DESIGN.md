@@ -114,15 +114,16 @@ wikime-web/
 │
 ├── app/                               # Next.js 15 App Router
 │   ├── layout.tsx                     # Root layout (ThemeProvider, QueryProvider, AuthGuard)
-│   ├── page.tsx                       # Root redirect (/ -> /chat)
-│   ├── globals.css                    # Tailwind v4 @theme design tokens
+│   ├── page.tsx                       # Public home page (/) visible to guests & signed-in users
+│   ├── globals.css                    # Tailwind v4 @theme OLED Black design tokens & reduced-motion rules
 │   ├── (auth)/
 │   │   ├── layout.tsx                 # Centered card layout for authentication
-│   │   ├── login/page.tsx             # Login view (email, password)
-│   │   └── register/page.tsx          # Registration / workspace onboarding view
+│   │   ├── login/page.tsx             # Login view (email, password, gated Google/GitHub OAuth)
+│   │   ├── signup/page.tsx            # Two-step email signup & 6-slot OTP verification view
+│   │   └── auth/callback/page.tsx     # One-use OAuth exchange code handoff (/auth/callback)
 │   ├── (dashboard)/
 │   │   ├── layout.tsx                 # Authenticated layout with Sidebar & Shell
-│   │   ├── chat/page.tsx              # Primary ChatStreamView view
+│   │   ├── chat/page.tsx              # Authenticated workspace entry (ChatStreamView)
 │   │   ├── triage/page.tsx            # TriageDashboard view for dead-letter scrapes
 │   │   └── conflicts/page.tsx         # Dedicated full-page conflict reconciliation
 │
@@ -145,7 +146,13 @@ wikime-web/
 │   │   └── ThemeToggle.tsx            # Dark/light mode switcher
 │   ├── auth/
 │   │   ├── LoginForm.tsx              # Form validation and login mutation
-│   │   └── RegisterForm.tsx           # Account registration component
+│   │   ├── SignupForm.tsx             # Email OTP signup initiation form
+│   │   ├── OtpVerificationForm.tsx    # 6-slot OTP entry, paste, and 60s resend countdown
+│   │   ├── SocialAuthButtons.tsx      # Capabilities-gated Google & GitHub OAuth actions
+│   │   ├── ConnectedAccountsModal.tsx # Authenticated OAuth linking / unlinking modal
+│   │   └── LoginModal.tsx             # In-session re-authentication modal
+│   ├── home/
+│   │   └── LandingPage.tsx            # Public / landing page with honest preview/live framing & Open WikiMe CTA
 │   ├── capture/
 │   │   └── QuickCaptureBar.tsx        # Sub-200ms omnibar (Cmd/Ctrl + K)
 │   ├── chat/
@@ -326,14 +333,19 @@ Diagnostic interface for failed web scrapes (`GET /api/v1/dead-reports`, `status
 
 ---
 
-### 5.6 Authentication & Multi-Tenant Session Management (`BrowserAuthStore`)
+### 5.6 Public Home (`/`), Authentication & Multi-Tenant Session Management (`BrowserAuthStore` & `AuthGuard`)
+
+#### Route & AuthGuard Behavior:
+* **Public `/` Home (`app/page.tsx` & `LandingPage.tsx`)**: Visible to both guests and signed-in users without blocking first paint. Displays an honest preview/live capability walkthrough (**Capture → Organize → Recall**), clearly distinguishing simulated preview mockups from live backend features. When authenticated, the primary CTA switches to **`Open WikiMe`** (routing to `/chat`).
+* **Authenticated Workspace Entry (`/chat`)**: Protected by `AuthGuard` alongside `/triage` and `/conflicts`; unauthenticated visitors on protected routes are redirected to `/login`.
+* **Auth Routes (`/login`, `/signup`, `/auth/callback`)**: `/login` and `/signup` (two-step email + 6-slot OTP) gate provider buttons and email signup via `GET /api/v1/auth/capabilities` and redirect already-authenticated users to `/chat`. `/auth/callback` exchanges one-use OAuth codes via `POST /api/v1/auth/oauth/exchange`.
 
 #### Security & Storage Model:
 * **Access JWT**: Stored strictly in **memory** within the Zustand `authStore`. Never persisted in `localStorage` or `sessionStorage` to mitigate cross-site scripting (XSS) extraction risks.
-* **Refresh Token**: Managed via secure `HttpOnly`, `SameSite=Lax` cookie set by the FastAPI Gateway. Inaccessible to JavaScript.
+* **Refresh Token**: Managed via secure `HttpOnly`, `SameSite=Lax`, `Path=/api/v1/auth` cookie `wikime_refresh` set by the FastAPI Gateway. Inaccessible to JavaScript.
 * **Conversational `session_id`**: Persisted in `sessionStorage` so multi-turn conversations survive page refreshes, but clear automatically when the browser tab is closed.
 * **Multi-Tenancy**: Active `workspace_id` and `org_id` are stored in `authStore`. The HTTP client interceptor automatically injects `X-Workspace-Id` and `X-Org-Id` into all outgoing requests.
-* **Silent Token Refresh**: If an API request returns `401 Unauthorized`, the client interceptor halts pending requests, calls `POST /api/v1/auth/refresh`, updates the in-memory access token, and retries the original request transparently.
+* **Silent Token Refresh**: If an API request returns `401 Unauthorized`, the client interceptor halts pending requests under a single-flight mutex, calls `POST /api/v1/auth/refresh`, updates the in-memory access token, and retries the original request transparently.
 
 ```mermaid
 sequenceDiagram
@@ -487,34 +499,39 @@ export interface ResolveDeadReportPayloadDTO {
 
 ---
 
-## 8. Design Tokens & Visual Language (Desktop AI Chat Specification)
+## 8. Design Tokens & Visual Language (OLED Black Desktop & Public Home Specification)
 
-The interface follows a minimalist, dark-themed AI chat desktop layout (1920 × 1080 reference geometry) defined by its intentional use of negative space, pure black background, and zero decorative noise.
+The interface follows a unified **OLED Black** visual system across the public `/` home page, `/login`, `/signup`, `/auth/callback`, and the authenticated `/chat`, `/triage`, and `/conflicts` workspace — replacing all legacy graphite + amber tokens with pure black canvas, near-black layered surfaces, electric blue primary/focus controls, green verification/success indicators, and red error states.
 
 ### 8.1 Color Palette & Theme Tokens
 
-| Element | Hex Color | Role / Purpose |
+| Element | Hex / Value | Role / Purpose |
 | :--- | :--- | :--- |
-| **Main Background** | `#000000` | Pure black canvas across the entire viewport |
-| **Sidebar Background** | `#000000` | Fixed 80px navigation rail |
-| **Sidebar Border** | `#1A1A1A` | 1px subtle divider between sidebar and workspace |
-| **Composer Background** | `#1B1B1B` | Pill-shaped input container and New Chat button fill |
-| **Composer Border** | `#292929` | 1px border around the composer pill |
-| **Primary Text** | `#EDEDED` | Main greeting, user messages, and composer text |
-| **Secondary Text** | `#B4B4B4` | Input placeholder ("Ask WikiMe") and Think button label |
-| **Muted Icons** | `#A6A6A6` | Unfocused navigation icons, incognito toggle |
-| **Accent Blue** | `#63A8F8` | Upgrade sparkle icon and action text |
-| **Voice Button Green** | `#48A04C` | 54px circular voice action button with audio waveform |
-| **Avatar Background** | `#7F8C8D` | 36px circular user avatar with white "SD" initials |
+| **OLED Black Canvas** | `#000000` | Primary pure-black viewport (`--bg-page`) |
+| **Sidebar Rail Surface** | `#070709` | Navigation rail background (`--bg-rail`) |
+| **Near-Black Surface** | `#0D0D10` | Cards, composer pill, auth panels, and secondary surfaces (`--bg-card`) |
+| **Raised Surface** | `#16161B` | Elevated containers, interactive controls, and active surfaces (`--bg-raised`, hover `#1F1F26`) |
+| **Hairline Border** | `rgba(255, 255, 255, 0.09)` | Subtle 1px structural dividers (`--border-hairline`; strong `rgba(255, 255, 255, 0.16)`) |
+| **Primary Text** | `#F4F4F6` | Headings, greetings, user messages, and primary labels (`--text-primary`) |
+| **Secondary Text** | `#A1A1AA` | Input placeholders, helper copy, and secondary descriptions (`--text-secondary`) |
+| **Muted Text / Icons** | `#7E7E88` | Unfocused icons, timestamps, and preview disclaimers (`--text-muted`) |
+| **Primary / Focus (Electric Blue)** | `#3B82F6` | Primary CTAs (`Open WikiMe`, submit actions), hover `#2563EB`, focus ring `#60A5FA` |
+| **Verification / Success (Green)** | `#22C55E` | OTP verification confirmation, healthy service status, and success states |
+| **Error (Red)** | `#EF4444` | Inline validation errors, failed delivery alerts, and destructive actions |
 
 > [!IMPORTANT]
-> **Strict Visual Restraint**: There are NO gradients, colorful cards, glassmorphism, or decorative illustrations. The dominant visual element is empty black space surrounding the centered greeting and floating pill-shaped composer.
+> **Strict Visual Restraint & Honest Framing**: No decorative gradients, neon glows, or legacy amber (`#E09F3E`) accents. Public `/` walkthroughs and workspace previews clearly distinguish interactive preview samples from live authenticated capabilities.
 
-### 8.2 Geometric Specifications (1920 × 1080 Canvas)
+### 8.2 Motion & Reduced-Motion Accessibility
+
+* **Standard Transitions:** Micro-interactions use short `150ms–240ms` `cubic-bezier(0.22, 1, 0.36, 1)` curves.
+* **Reduced Motion (`prefers-reduced-motion: reduce`):** Global CSS rules in `app/globals.css` disable non-essential transitions, transforms, and keyframe animations when the user agent requests reduced motion.
+
+### 8.3 Geometric Specifications (1920 × 1080 Workspace Canvas)
 
 ```
 ┌──────┬───────────────────────────────────────────────────────────────────┐
-│ 80px │                       TOP ACTIONS (Upgrade ✦, Incognito 👓)       │
+│ 80px │                       TOP ACTIONS                                 │
 │      │                                                                   │
 │ [☲]  │                                                                   │
 │ Logo │                                                                   │
@@ -522,61 +539,84 @@ The interface follows a minimalist, dark-themed AI chat desktop layout (1920 × 
 │ [✏️]  │                          (y ≈ 405px)                              │
 │ New  │                                                                   │
 │ Chat │              ┌─────────────────────────────────────┐              │
-│      │              │  +  Ask WikiMe    Think  🎤  (●)   │              │
+│      │              │  +  Ask WikiMe    Think        (●)  │              │
 │ [🔍]  │              └─────────────────────────────────────┘              │
 │ [💬]  │                          (y ≈ 497px)                              │
 │ [📚]  │                                                                   │
 │      │                                                                   │
-│      │                     EMPTY BLACK NEGATIVE SPACE                    │
+│      │                     OLED BLACK NEGATIVE SPACE                     │
 │      │                                                                   │
 │ (SD) │                                                                   │
 └──────┴───────────────────────────────────────────────────────────────────┘
 ```
 
-* **Sidebar Dimensions**: `width: 80px`, `height: 100vh`, fixed left.
-  - Application Logo: `28 × 28px`, top spacing 24px.
-  - New Chat Button: `52 × 52px` rounded square (`border-radius: 14px`), background `#1B1B1B`, icon 23px `#EDEDED`.
-  - Nav Icons (Search, Conversations, Library): `24px` outline, `#EDEDED`, vertical spacing 28px.
-  - User Avatar: `36 × 36px` circle (`#7F8C8D`) at bottom (20px bottom margin).
-* **Workspace Centering**:
-  - Main workspace width: $1920\text{px} - 80\text{px} = 1840\text{px}$.
-  - Horizontal center relative to viewport: $x = \frac{1920 + 80}{2} = 1000\text{px}$.
-  - The greeting and composer are centered at $x = 1000\text{px}$, NOT $x = 960\text{px}$.
-* **Vertical Positioning**:
-  - Greeting text begins around $y \approx 405\text{px}$ (upper-middle, 45–47% of viewport height).
-  - Composer begins around $y \approx 497\text{px}$ (52px vertical gap below greeting).
+* **Sidebar Dimensions**: `width: 80px` (or collapsible rail), `height: 100vh`, fixed left, OLED black `#000000`.
+  - New Chat Button: rounded square (`border-radius: 14px`), surface `#0D0D10` / `#16161B`, icon `#EDEDED`.
+  - Nav Icons (Search, Conversations, Library, Triage, Conflicts): `24px` outline, `#EDEDED`.
 * **Composer Geometry**:
   - `width: min(1140px, calc(100% - 48px))`, `height: 78px`, `border-radius: 999px`.
-  - Fill `#1B1B1B`, border `1px solid #292929`, horizontal padding `24px`.
-  - Voice action button: `54 × 54px` circle, background `#48A04C`, white waveform icon.
+  - Fill `#0D0D10`, border `1px solid rgba(255, 255, 255, 0.09)`, focus ring `#3B82F6`.
 * **Typography Stack**:
-  - Greeting: `"SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace`, 34px, weight 500, color `#EDEDED`.
+  - Sans: `IBM Plex Sans`, system sans; Mono: `IBM Plex Mono`, `"SFMono-Regular", Consolas, Menlo, monospace`.
 
-### 8.3 CSS Design Tokens (`app/globals.css`)
+### 8.4 CSS Design Tokens (`app/globals.css`)
 
 ```css
 @import "tailwindcss";
 
 :root {
-  --bg-main: #000000;
-  --bg-sidebar: #000000;
-  --border-sidebar: #1A1A1A;
-  --bg-composer: #1B1B1B;
-  --border-composer: #292929;
-  --text-primary: #EDEDED;
-  --text-secondary: #B4B4B4;
-  --text-muted: #A6A6A6;
-  --accent-blue: #63A8F8;
-  --voice-green: #48A04C;
-  --avatar-bg: #7F8C8D;
-  --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  color-scheme: dark;
+
+  --bg-rail: #070709;
+  --bg-page: #000000;
+  --bg-card: #0d0d10;
+  --bg-raised: #16161b;
+  --bg-hover: #1f1f26;
+
+  --border-hairline: rgba(255, 255, 255, 0.09);
+  --border-strong: rgba(255, 255, 255, 0.16);
+
+  --text-primary: #f4f4f6;
+  --text-secondary: #a1a1aa;
+  --text-muted: #7e7e88;
+
+  --accent: #3b82f6;
+  --accent-hover: #2563eb;
+  --accent-ring: #60a5fa;
+  --accent-ink: #ffffff;
+  --accent-soft: rgba(59, 130, 246, 0.14);
+  --accent-border: rgba(59, 130, 246, 0.34);
+
+  --semantic-positive: #22c55e;
+  --semantic-positive-soft: rgba(34, 197, 94, 0.14);
+  --semantic-positive-border: rgba(34, 197, 94, 0.34);
+  --semantic-negative: #ef4444;
+  --semantic-negative-soft: rgba(239, 68, 68, 0.12);
+  --semantic-negative-border: rgba(239, 68, 68, 0.32);
+
+  --sidebar-width: 248px;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --duration-fast: 150ms;
+  --duration-menu: 180ms;
+  --duration-panel: 300ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 body {
-  background-color: var(--bg-main);
+  background-color: var(--bg-page);
   color: var(--text-primary);
   overflow-x: hidden;
-  height: 100dvh;
+  height: 100%;
   margin: 0;
   padding: 0;
 }

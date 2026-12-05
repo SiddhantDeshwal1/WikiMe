@@ -18,9 +18,10 @@ In WikiMe, `wikime-backend` serves as the authoritative authentication gateway a
 2. **Separated Credential Storage & Brute-Force Lockout:**
    - Password hashes (Argon2id) live in `user_credentials` rather than on `users`, allowing OAuth-created accounts to exist cleanly without dummy passwords.
    - Unknown or passwordless accounts execute a constant-time dummy Argon2id verification on `/login` to prevent timing-based account enumeration, while 5 consecutive failed attempts lock `user_credentials` (`locked_until`, returning `429` + `Retry-After`).
-3. **Staged Email OTP Signup & Transactional Welcome Outbox:**
+3. **Staged Email OTP Signup, Separate Senders & Transactional Outbox Worker:**
    - Unverified signups remain isolated in `signup_challenges` (with HMAC-SHA256 `otp_hash` and Argon2id `password_hash`) with zero `users`, workspace, or session records until atomic OTP verification succeeds.
-   - Transactional OTP emails are dispatched asynchronously via Resend (`WikiMe <no-reply@wikime.dev>`) with idempotency keys. Welcome emails are queued in `email_outbox` (`event_key = "welcome:{user_id}"`) so transient email failure never rolls back a completed signup.
+   - Transactional OTP verification codes are dispatched asynchronously via Resend from `WikiMe <no-reply@wikime.dev>` (`RESEND_FROM_EMAIL`) with idempotency keys under strict persistence + send semantics: an OTP cannot reach the user without a valid persisted DB challenge, and a failed resend never invalidates an existing active valid code.
+   - Welcome emails are queued in `email_outbox` (`event_key = "welcome:{user_id}"`) and delivered by the dedicated `wikime-outbox-worker` (`python -m app.auth.worker`) from `WikiMe <welcome-no-reply@wikime.dev>` (`RESEND_WELCOME_FROM_EMAIL`) so transient email failures never block or roll back signup.
 4. **Hardened OAuth 2.0 + PKCE (`S256`) + One-Use Session Exchange:**
    - Supports Google (OIDC `openid email profile` + `nonce` + RS256 JWKS verification) and GitHub (`read:user user:email` + verified email lookup), binding flows to the initiating browser via an `HttpOnly` `wikime_oauth_state` cookie (`browser_binding_hash`).
    - Callbacks never place JWTs, refresh cookies, or provider tokens into URLs; instead they issue a 60-second one-use `auth_exchange_codes` code redeemed via `POST /api/v1/auth/oauth/exchange`.
@@ -139,8 +140,8 @@ Issued identically by `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`, `P
   - Validates `display_name` (non-empty), `email`, and `password` (`>= 8` characters).
   - Rejects duplicate existing `users` email (`LOWER(email)`) with `409 EMAIL_ALREADY_EXISTS`.
   - Enforces daily per-email and per-IP OTP send caps (`429`).
-  - Invalidates any prior unconsumed challenge for that email, persists a `signup_challenges` record (`password_hash` via Argon2id, `otp_hash` via HMAC-SHA256, `expires_at` = 10m, `resend_available_at` = 60s, `max_attempts` = 5), and dispatches the 6-digit OTP via Resend (`WikiMe <no-reply@wikime.dev>`, async HTTP call with idempotency key).
-  - If Resend delivery fails, invalidates the challenge so no usable OTP remains and returns `503 EMAIL_DELIVERY_FAILED`.
+  - Uses transactional OTP persistence + send semantics: stages the `signup_challenges` record (`password_hash` via Argon2id, `otp_hash` via HMAC-SHA256, `expires_at` = 10m, `resend_available_at` = 60s, `max_attempts` = 5) and dispatches the 6-digit OTP via Resend (`WikiMe <no-reply@wikime.dev>` / `RESEND_FROM_EMAIL`, async HTTP call with idempotency key) so an OTP can never reach the user without a valid persisted DB challenge.
+  - If Resend delivery fails, rolls back/invalidates the staged challenge so no usable OTP remains and returns `503 EMAIL_DELIVERY_FAILED`.
 - **Responses:**
   - **`200 OK`:**
     ```json
@@ -169,7 +170,7 @@ Issued identically by `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`, `P
 - **Processing:**
   - If no active pending `signup_challenges` row exists for `email`, returns a generic `200 OK` payload to prevent email/challenge enumeration.
   - Enforces the 60-second cooldown (`resend_available_at`, returning `429 RESEND_COOLDOWN` + `Retry-After`) and daily per-email/IP send caps (`429`).
-  - Invalidates the prior OTP, generates a fresh 6-digit OTP (`expires_at` = 10m, `resend_available_at` = 60s), and sends via Resend (`503 EMAIL_DELIVERY_FAILED` on transport error).
+  - Generates a fresh 6-digit OTP (`expires_at` = 10m, `resend_available_at` = 60s), persists/activates the new challenge and sends via Resend (`WikiMe <no-reply@wikime.dev>` / `RESEND_FROM_EMAIL`) atomically such that a failed resend (`503 EMAIL_DELIVERY_FAILED`) **never invalidates the existing active valid code**, and no new OTP reaches the user without a persisted DB challenge.
 - **Responses:**
   - **`200 OK`:** Generic resend confirmation (`{"status": "verification_required", "email": "ada@example.com", "expires_in": 600, "resend_cooldown_seconds": 60}`).
   - **`429 Too Many Requests`:** `code: "RESEND_COOLDOWN"` or daily cap exceeded.
@@ -194,7 +195,7 @@ Issued identically by `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`, `P
   - On match, atomically within PostgreSQL:
     1. Marks challenge `consumed_at = NOW()`.
     2. Inserts `users` (`email_verified_at = NOW()`), personal `organizations` + `workspaces` + `workspace_members` (`OWNER`), and `user_credentials` (`password_hash`).
-    3. Inserts `email_outbox` row (`event_key = "welcome:{user_id}"`) and triggers non-blocking welcome email dispatch (any delivery failure stays in `email_outbox` for retry and never rolls back signup).
+    3. Inserts `email_outbox` row (`event_key = "welcome:{user_id}"`) for asynchronous pickup and delivery by `wikime-outbox-worker` via `WikiMe <welcome-no-reply@wikime.dev>` (`RESEND_WELCOME_FROM_EMAIL`); transient email failures remain durable in `email_outbox` and never roll back signup.
     4. Creates a `refresh_sessions` row, sets `wikime_refresh` cookie, and returns `TokenResponse`.
 - **Responses:**
   - **`200 OK`:** Sets `wikime_refresh` cookie and returns `TokenResponse`.
@@ -287,6 +288,39 @@ Issued identically by `POST /api/v1/auth/login`, `POST /api/v1/auth/refresh`, `P
   - **`200 OK`:** Unlinks `{provider}` (`google` | `github`) and returns updated identity state.
   - **`400 Bad Request`:** `code: "LAST_SIGN_IN_METHOD"` — refuses to unlink when the user has neither a `user_credentials` password nor another linked OAuth identity.
   - **`404 Not Found`:** Provider is not linked to the user.
+
+---
+
+### 2.13 Public Auth Capabilities (`GET /api/v1/auth/capabilities`)
+
+- **Access Level:** Public (nonsecret runtime configuration probe).
+- **Processing:**
+  - Evaluates server configuration (`RESEND_ENABLED` / Resend credentials, `GOOGLE_OAUTH_ENABLED` / Google credentials, `GITHUB_OAUTH_ENABLED` / GitHub credentials) without exposing secrets, keys, or redirect credentials.
+- **Responses:**
+  - **`200 OK`:**
+    ```json
+    {
+      "email_signup": { "enabled": true },
+      "oauth": {
+        "google": { "enabled": true },
+        "github": { "enabled": false }
+      }
+    }
+    ```
+
+---
+
+### 2.14 Dedicated Outbox Worker Lifecycle (`wikime-outbox-worker`)
+
+- **Entrypoint:** `python -m app.auth.worker` (runs as an independent container/process sharing PostgreSQL with `wikime-backend`).
+- **Sender Identity:** Sends welcome emails exclusively via `RESEND_WELCOME_FROM_EMAIL` (`WikiMe <welcome-no-reply@wikime.dev>`), keeping reputation and DMARC/reply expectations isolated from `RESEND_FROM_EMAIL` (`WikiMe <no-reply@wikime.dev>`) OTP messages.
+- **Multi-Instance Claim & Lease Recovery:**
+  - Polls due `email_outbox` rows using partial index `idx_email_outbox_worker_due` and claims batches atomically via `SELECT ... FOR UPDATE SKIP LOCKED`, writing `claim_owner`, `claimed_at`, and `lease_expires_at` (`delivery_status = 'sending'`).
+  - Any row left in `'sending'` past `lease_expires_at` is eligible for automatic lease recovery by another healthy worker instance.
+- **Delivery Status Progression & Backoff:**
+  - **Accepted vs. Delivered:** Successful Resend submission records `resend_message_id`, `accepted_at`, `provider_delivery_status`, `last_event_type`, and `delivery_status = 'accepted'`. Confirmed inbox delivery updates `delivered_at` and `delivery_status = 'delivered'`.
+  - **Bounded Exponential Backoff:** Send errors update `last_error`, increment `attempt_count`, set `delivery_status = 'failed'`, and compute a bounded `next_attempt_at` backoff until max attempts are reached, at which point the row moves to `'dead_letter'`.
+  - **24-Hour Idempotency-Window Reconciliation:** Tracks `idempotency_window_expires_at` (matching Resend's 24h idempotency window). Entries unresolved or requiring verification beyond the 24h window transition to `'needs_reconciliation'` rather than blindly re-sending without idempotency guarantees.
 
 ---
 

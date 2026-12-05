@@ -2,7 +2,7 @@
 
 > **Service Target:** `wikime-db` (PostgreSQL Relational Auth & Session Layer)  
 > **Target Consumer:** `wikime-backend` Authentication Gateway  
-> **Status:** Implemented Specification (`0001_initial_auth_schema.sql` + `0002_signup_oauth_and_outbox.sql`)  
+> **Status:** Implemented Specification (`0001_initial_auth_schema.sql` + `0002_signup_oauth_and_outbox.sql` + `0003_outbox_worker_lease_and_delivery.sql`)  
 > **Document Location:** `services/wikime-db/docs/LOGIN_DB_REQUIREMENTS.md`
 
 ---
@@ -101,8 +101,16 @@ erDiagram
         varchar delivery_status
         int attempt_count
         varchar resend_message_id
+        text provider_delivery_status
+        text last_event_type
+        text claim_owner
+        timestamptz claimed_at
+        timestamptz lease_expires_at
         timestamptz next_attempt_at
+        timestamptz accepted_at
+        timestamptz delivered_at
         timestamptz sent_at
+        timestamptz idempotency_window_expires_at
     }
 ```
 
@@ -260,23 +268,66 @@ CREATE TABLE IF NOT EXISTS auth_exchange_codes (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- 11. Email Outbox (Retryable welcome emails keyed by welcome:{user_id})
+-- 11. Email Outbox (Durable welcome emails keyed by welcome:{user_id})
 CREATE TABLE IF NOT EXISTS email_outbox (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     recipient_email VARCHAR(320) NOT NULL,
+    recipient_name VARCHAR(255) NOT NULL DEFAULT '',
     template_type VARCHAR(64) NOT NULL DEFAULT 'welcome',
     event_key VARCHAR(255) NOT NULL UNIQUE,
-    delivery_status VARCHAR(32) NOT NULL DEFAULT 'pending' CHECK (delivery_status IN ('pending', 'sent', 'failed')),
+    delivery_status VARCHAR(32) NOT NULL DEFAULT 'pending'
+        CHECK (delivery_status IN (
+            'pending',
+            'sending',
+            'accepted',
+            'delivered',
+            'sent',
+            'failed',
+            'needs_reconciliation',
+            'dead_letter'
+        )),
     attempt_count INTEGER NOT NULL DEFAULT 0,
     resend_message_id VARCHAR(255) NULL,
+    provider_delivery_status TEXT NOT NULL DEFAULT 'queued'
+        CHECK (provider_delivery_status IN (
+            'queued',
+            'accepted',
+            'delivered',
+            'bounced',
+            'complained',
+            'delivery_delayed',
+            'failed',
+            'ambiguous'
+        )),
+    last_event_type TEXT NULL,
     last_error TEXT NULL,
+    claim_owner TEXT NULL,
+    claimed_at TIMESTAMPTZ NULL,
+    lease_expires_at TIMESTAMPTZ NULL,
     next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    accepted_at TIMESTAMPTZ NULL,
+    delivered_at TIMESTAMPTZ NULL,
     sent_at TIMESTAMPTZ NULL,
+    idempotency_window_expires_at TIMESTAMPTZ NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 ```
+
+### 2.3 Outbox Worker Leases & Delivery Lifecycle (`0003_outbox_worker_lease_and_delivery.sql`)
+
+Migration `0003_outbox_worker_lease_and_delivery.sql` extends `email_outbox` for the dedicated multi-instance `wikime-outbox-worker` (`python -m app.auth.worker`):
+
+- **Lease & Claim Columns:** `claim_owner`, `claimed_at`, and `lease_expires_at` coordinate atomic `FOR UPDATE SKIP LOCKED` claims across worker replicas and enable safe recovery when a worker crashes mid-send.
+- **Provider Delivery Tracking:** `accepted_at`, `delivered_at`, `provider_delivery_status`, `last_event_type`, and `idempotency_window_expires_at` distinguish API acceptance (`'accepted'`) from confirmed inbox delivery (`'delivered'`) and enforce the 24-hour Resend idempotency window (`'needs_reconciliation'`).
+- **Expanded `delivery_status` States:** `'pending'`, `'sending'`, `'accepted'`, `'delivered'`, `'sent'`, `'failed'`, `'needs_reconciliation'`, `'dead_letter'`.
+- **Worker Due-Row Index:**
+  ```sql
+  CREATE INDEX IF NOT EXISTS idx_email_outbox_worker_due
+  ON email_outbox (next_attempt_at, lease_expires_at)
+  WHERE delivery_status IN ('pending', 'failed', 'sending', 'needs_reconciliation');
+  ```
 
 ---
 
@@ -287,7 +338,8 @@ CREATE TABLE IF NOT EXISTS email_outbox (
 3. **Row-Locked Atomic OTP Verification (`SELECT ... FOR UPDATE`):** `POST /api/v1/auth/signup/verify` locks the active `signup_challenges` row before checking `attempt_count < max_attempts` (`5`) and `expires_at` (`10m`), preventing parallel brute-force race conditions.
 4. **Immutable External Subject Binding:** `oauth_identities` enforces `UNIQUE (provider, provider_subject)` and `UNIQUE (user_id, provider)` using Google's OIDC `sub` and GitHub's immutable numeric `id` (never mutable usernames or provider OAuth tokens).
 5. **Token-Family Reuse Revocation (`refresh_sessions`):** Indexed on `token_hash` (unique), `family_id`, and `user_id`. Presenting a rotated/revoked `token_hash` triggers an immediate `UPDATE refresh_sessions SET revoked_at = NOW() WHERE family_id = :family_id AND revoked_at IS NULL`.
-6. **Idempotent Welcome Outbox (`email_outbox.event_key`):** `UNIQUE (event_key)` (`welcome:{user_id}`) guarantees each newly verified or OAuth-registered user queues at most one welcome email, with transient Resend failures captured in `last_error` / `next_attempt_at` without rolling back user creation.
+6. **Idempotent Welcome Outbox & Multi-Instance Worker Leases (`email_outbox`):** `UNIQUE (event_key)` (`welcome:{user_id}`) guarantees each newly verified or OAuth-registered user queues at most one welcome email. Dedicated `wikime-outbox-worker` instances poll `idx_email_outbox_worker_due`, claim due rows atomically with `FOR UPDATE SKIP LOCKED` (`claim_owner`, `claimed_at`, `lease_expires_at`), recover expired leases on `'sending'` rows, distinguish `'accepted'` (`accepted_at`) from `'delivered'` (`delivered_at`, `provider_delivery_status`, `last_event_type`), apply bounded exponential backoff on `'failed'` rows before `'dead_letter'` exhaustion, and transition entries past the 24-hour `idempotency_window_expires_at` to `'needs_reconciliation'`.
+7. **Transactional OTP Persistence & Send Safety (`signup_challenges`):** A valid OTP cannot reach the user without a corresponding active `signup_challenges` row, and a failed Resend call during `/signup/resend` never invalidates the user's existing active valid OTP challenge.
 
 ---
 

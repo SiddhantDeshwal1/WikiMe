@@ -255,19 +255,30 @@ All session-issuing endpoints (`login`, `refresh`, `signup/verify`, `oauth/excha
 
 | Method & Path | Auth | Request Summary | Success Response | Error Codes |
 | :--- | :--- | :--- | :--- | :--- |
+| `GET /api/v1/auth/capabilities` | Public | Nonsecret auth provider & email signup availability probe | `200 OK` `{"email_signup": {"enabled": bool}, "oauth": {"google": {"enabled": bool}, "github": {"enabled": bool}}}` | — |
 | `POST /api/v1/auth/login` | Public | `{ email, password }` (constant-time dummy Argon2id check for unknown/passwordless users) | `200 OK` `TokenResponse` + `wikime_refresh` cookie | `401 INVALID_CREDENTIALS`, `429` (`Retry-After` on 5-attempt lockout) |
 | `POST /api/v1/auth/refresh` | `wikime_refresh` cookie | Rotates `wikime_refresh` cookie & `refresh_sessions` row; revokes entire `family_id` on token reuse | `200 OK` `TokenResponse` + rotated `wikime_refresh` cookie | `401` missing/expired/reused refresh session |
 | `POST /api/v1/auth/logout` | Cookie / Bearer | Revokes `refresh_sessions` row and clears `wikime_refresh` cookie (`Max-Age=0`) | `200 OK` `{ "status": "logged_out" }` | — |
 | `GET /api/v1/auth/me` | Bearer JWT | — | `200 OK` `{ user, workspace }` | `401` invalid/expired Bearer token |
-| `POST /api/v1/auth/signup/start` | Public | `{ display_name, email, password (>=8 chars) }` -> stages `signup_challenges` & sends 6-digit OTP via Resend (`WikiMe <no-reply@wikime.dev>`, async + idempotency key) | `200 OK` `{ status: "verification_required", email, expires_in: 600, resend_cooldown_seconds: 60 }` | `409 EMAIL_ALREADY_EXISTS`, `429` daily cap, `503 EMAIL_DELIVERY_FAILED` (leaves no usable OTP challenge) |
-| `POST /api/v1/auth/signup/resend` | Public | `{ email }` -> invalidates prior OTP & dispatches fresh OTP via Resend; generic `200` if no pending challenge exists | `200 OK` generic verification metadata | `429 RESEND_COOLDOWN` (60s) / daily cap, `503 EMAIL_DELIVERY_FAILED` |
-| `POST /api/v1/auth/signup/verify` | Public | `{ email, otp }` -> atomic `FOR UPDATE` check, creates `users` + org/workspace + `user_credentials`, queues `welcome:{user_id}` in `email_outbox` | `200 OK` `TokenResponse` + `wikime_refresh` cookie | `400 OTP_INVALID`, `400 OTP_EXPIRED` (10m), `429 OTP_MAX_ATTEMPTS` (5 attempts) |
+| `POST /api/v1/auth/signup/start` | Public | `{ display_name, email, password (>=8 chars) }` -> transactional `signup_challenges` persistence + 6-digit OTP via Resend (`WikiMe <no-reply@wikime.dev>` / `RESEND_FROM_EMAIL`, idempotency key); OTP never reaches user without valid DB challenge | `200 OK` `{ status: "verification_required", email, expires_in: 600, resend_cooldown_seconds: 60 }` | `409 EMAIL_ALREADY_EXISTS`, `429` daily cap, `503 EMAIL_DELIVERY_FAILED` (leaves no usable OTP challenge) |
+| `POST /api/v1/auth/signup/resend` | Public | `{ email }` -> dispatches fresh OTP via `WikiMe <no-reply@wikime.dev>` (`RESEND_FROM_EMAIL`) and rotates challenge only on confirmed send (failed resend never invalidates existing active valid code); generic `200` if no pending challenge exists | `200 OK` generic verification metadata | `429 RESEND_COOLDOWN` (60s) / daily cap, `503 EMAIL_DELIVERY_FAILED` |
+| `POST /api/v1/auth/signup/verify` | Public | `{ email, otp }` -> atomic `FOR UPDATE` check, creates `users` + org/workspace + `user_credentials`, enqueues `welcome:{user_id}` in `email_outbox` for `wikime-outbox-worker` (`WikiMe <welcome-no-reply@wikime.dev>` / `RESEND_WELCOME_FROM_EMAIL`) | `200 OK` `TokenResponse` + `wikime_refresh` cookie | `400 OTP_INVALID`, `400 OTP_EXPIRED` (10m), `429 OTP_MAX_ATTEMPTS` (5 attempts) |
 | `GET /api/v1/auth/oauth/{provider}/start` | Public | `provider` in `google \| github`; sets `HttpOnly` `wikime_oauth_state` cookie, stores PKCE (`S256`) + `nonce` in `oauth_states` | `302 Found` redirect to Google (`openid email profile`) or GitHub (`read:user user:email`) | `400` unsupported provider |
 | `POST /api/v1/auth/oauth/{provider}/link/start` | Bearer JWT | Binds `oauth_states` (`intent = 'link'`) to authenticated `user_id` & sets `wikime_oauth_state` cookie | `200 OK` `{ authorization_url }` | `401`, `400` |
 | `GET /api/v1/auth/oauth/{provider}/callback` (and `/link/callback`) | Public | Validates state + `wikime_oauth_state` cookie, verifies Google RS256 ID token + `email_verified` or GitHub `/user` numeric ID + `/user/emails` verified email; refuses auto-link on email collision | `302 Found` to `{PUBLIC_WEB_URL}/auth/callback?code=<60s_one_use_code>&provider=...&intent=...` (or `?error=email_collision...`) | Redirect query `error` (`email_collision`, `invalid_state`, `provider_error`, `already_linked`) |
 | `POST /api/v1/auth/oauth/exchange` | Public | `{ code }` -> consumes 60s one-use `auth_exchange_codes` row | `200 OK` `TokenResponse` + `wikime_refresh` cookie | `400` / `401` invalid, expired, or consumed code |
 | `GET /api/v1/auth/identities` | Bearer JWT | — | `200 OK` `{ identities, has_password, can_unlink }` | `401` |
 | `DELETE /api/v1/auth/identities/{provider}` | Bearer JWT | Unlinks `google` or `github` when another sign-in method exists | `200 OK` updated identities payload | `400 LAST_SIGN_IN_METHOD`, `404` |
+
+### 1.10 Transactional Email Outbox Worker (`wikime-outbox-worker`)
+
+Welcome emails queued into `email_outbox` (`welcome:{user_id}`) are processed asynchronously by the dedicated `wikime-outbox-worker` process (`python -m app.auth.worker`) using `RESEND_WELCOME_FROM_EMAIL` (`WikiMe <welcome-no-reply@wikime.dev>`):
+
+- **Atomic Multi-Instance Claim:** Polls due rows via `idx_email_outbox_worker_due` and claims batches atomically using `FOR UPDATE SKIP LOCKED`, recording `claim_owner`, `claimed_at`, and `lease_expires_at`.
+- **Lease Recovery:** Stale `'sending'` rows whose `lease_expires_at` has elapsed are automatically reclaimed by healthy worker instances.
+- **Accepted vs. Confirmed Delivery:** Initial Resend API acceptance records `resend_message_id`, `accepted_at`, `provider_delivery_status`, `last_event_type`, and status `'accepted'`; confirmed inbox delivery transitions to `'delivered'` (`delivered_at`).
+- **Bounded Exponential Backoff & Dead-Lettering:** Transient send failures schedule `next_attempt_at` with bounded exponential backoff (`delivery_status = 'failed'`) and move permanently exhausted entries to `'dead_letter'`.
+- **24-Hour Idempotency Reconciliation:** Tracks `idempotency_window_expires_at` (24h Resend idempotency window) and transitions overdue/unresolved rows to `'needs_reconciliation'` instead of issuing duplicate un-idempotent sends.
 
 ---
 
