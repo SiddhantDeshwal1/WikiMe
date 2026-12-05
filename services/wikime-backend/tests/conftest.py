@@ -208,6 +208,7 @@ def build_test_auth_settings(**overrides: Any) -> Settings:
         "RESEND_ENABLED": True,
         "RESEND_API_KEY": "re_test_valid_api_key_2026",
         "RESEND_FROM_EMAIL": "WikiMe <no-reply@wikime.dev>",
+        "RESEND_WELCOME_FROM_EMAIL": "WikiMe <welcome-no-reply@wikime.dev>",
         "GOOGLE_OAUTH_ENABLED": True,
         "GOOGLE_CLIENT_ID": "test-google-client-id.apps.googleusercontent.com",
         "GOOGLE_CLIENT_SECRET": "test-google-client-secret-2026",
@@ -227,8 +228,10 @@ class FakeEmailService:
     def __init__(self) -> None:
         self.otp_emails: list[dict[str, Any]] = []
         self.welcome_emails: list[dict[str, Any]] = []
+        self.delivery_statuses: dict[str, str | None] = {}
         self.fail_otp: bool = False
         self.fail_welcome: bool = False
+        self.fail_status_lookup: bool = False
         self._counter = 0
 
     async def send_signup_otp(
@@ -278,6 +281,11 @@ class FakeEmailService:
             }
         )
         return message_id
+
+    async def get_email_delivery_status(self, *, message_id: str) -> str | None:
+        if self.fail_status_lookup:
+            raise EmailDeliveryError("Simulated Resend status lookup failure.")
+        return self.delivery_statuses.get(message_id)
 
 
 class OAuthTestHarness:

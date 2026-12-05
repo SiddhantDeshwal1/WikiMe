@@ -61,6 +61,16 @@ class Settings(BaseSettings):
     RESEND_ENABLED: bool = False
     RESEND_API_KEY: str = ""
     RESEND_FROM_EMAIL: str = "WikiMe <no-reply@wikime.dev>"
+    RESEND_WELCOME_FROM_EMAIL: str = "WikiMe <welcome-no-reply@wikime.dev>"
+
+    OUTBOX_WORKER_POLL_SECONDS: float = Field(default=5.0, ge=0.5)
+    OUTBOX_WORKER_BATCH_SIZE: int = Field(default=20, ge=1, le=200)
+    OUTBOX_WORKER_LEASE_SECONDS: int = Field(default=60, ge=15)
+    OUTBOX_MAX_ATTEMPTS: int = Field(default=5, ge=1, le=20)
+    OUTBOX_BASE_BACKOFF_SECONDS: int = Field(default=30, ge=5)
+    OUTBOX_MAX_BACKOFF_SECONDS: int = Field(default=3600, ge=60)
+    OUTBOX_IDEMPOTENCY_TTL_HOURS: int = Field(default=24, ge=1)
+    OUTBOX_METRICS_LOG_INTERVAL_SECONDS: int = Field(default=60, ge=5)
 
     SIGNUP_OTP_TTL_SECONDS: int = Field(default=600, ge=60)
     SIGNUP_RESEND_COOLDOWN_SECONDS: int = Field(default=60, ge=1)
@@ -107,6 +117,7 @@ class Settings(BaseSettings):
             (self.RESEND_ENABLED or not self.is_production)
             and self.RESEND_API_KEY.strip()
             and self.RESEND_FROM_EMAIL.strip()
+            and self.RESEND_WELCOME_FROM_EMAIL.strip()
         )
 
     @property
@@ -171,6 +182,12 @@ def validate_runtime_settings(cfg: Settings) -> None:
             if not resend_from or "@" not in resend_from:
                 raise ValueError(
                     "RESEND_FROM_EMAIL must contain a valid '@' email address "
+                    "when RESEND_ENABLED is true in production."
+                )
+            resend_welcome_from = cfg.RESEND_WELCOME_FROM_EMAIL.strip()
+            if not resend_welcome_from or "@" not in resend_welcome_from:
+                raise ValueError(
+                    "RESEND_WELCOME_FROM_EMAIL must contain a valid '@' email address "
                     "when RESEND_ENABLED is true in production."
                 )
 

@@ -27,11 +27,14 @@ from app.auth.oauth import (
     get_oauth_client,
 )
 from app.auth.schemas import (
+    AuthCapabilitiesResponse,
+    CapabilityFlag,
     ConnectedIdentityItem,
     IdentitiesResponse,
     LoginRequest,
     LogoutResponse,
     MeResponse,
+    OAuthCapabilities,
     OAuthExchangeRequest,
     OAuthLinkStartResponse,
     SignupChallengeResponse,
@@ -343,6 +346,14 @@ def _email_delivery_failed_response() -> JSONResponse:
     )
 
 
+class _ChallengeTransactionAbort(Exception):
+    """Internal control-flow exception to roll back a signup challenge transaction."""
+
+    def __init__(self, response: Response | SignupChallengeResponse) -> None:
+        self.response = response
+        super().__init__("Aborting signup challenge transaction")
+
+
 async def _send_signup_otp_or_503(
     email_service: EmailService,
     *,
@@ -367,6 +378,80 @@ async def _send_signup_otp_or_503(
     return None
 
 
+async def _persist_and_send_signup_challenge(
+    conn: asyncpg.Connection,
+    *,
+    email_service: EmailService,
+    cfg: Settings,
+    request: Request,
+    email: str,
+    display_name: str,
+    password_hash: str,
+    client_ip: str | None,
+    conflict_response: Response | SignupChallengeResponse,
+    success_response: SignupChallengeResponse,
+) -> Response | SignupChallengeResponse:
+    """Persist a signup OTP challenge and send it atomically inside one DB transaction."""
+    challenge_id = uuid.uuid4()
+    otp_code = generate_otp_code()
+    otp_hash = hash_otp_code(email, otp_code, cfg.JWT_SECRET)
+
+    try:
+        async with conn.transaction():
+            now = datetime.now(UTC)
+            created = await repository.create_signup_challenge(
+                conn,
+                challenge_id=challenge_id,
+                email=email,
+                display_name=display_name,
+                password_hash=password_hash,
+                otp_hash=otp_hash,
+                expires_at=now + timedelta(seconds=cfg.SIGNUP_OTP_TTL_SECONDS),
+                resend_available_at=now
+                + timedelta(seconds=cfg.SIGNUP_RESEND_COOLDOWN_SECONDS),
+                max_attempts=cfg.SIGNUP_MAX_VERIFY_ATTEMPTS,
+                ip_address=client_ip,
+                user_agent=_extract_user_agent(request),
+            )
+            if not created:
+                raise _ChallengeTransactionAbort(conflict_response)
+
+            delivery_error = await _send_signup_otp_or_503(
+                email_service,
+                to_email=email,
+                display_name=display_name,
+                otp_code=otp_code,
+                expires_minutes=max(1, cfg.SIGNUP_OTP_TTL_SECONDS // 60),
+                idempotency_key=f"signup-otp:{challenge_id}",
+            )
+            if delivery_error is not None:
+                raise _ChallengeTransactionAbort(delivery_error)
+    except _ChallengeTransactionAbort as abort:
+        return abort.response
+
+    return success_response
+
+
+@router.get(
+    "/capabilities",
+    response_model=AuthCapabilitiesResponse,
+    summary="Get Public Auth Capabilities",
+)
+async def get_auth_capabilities(
+    response: Response,
+    cfg: SettingsDep,
+) -> AuthCapabilitiesResponse:
+    """Return non-secret auth method availability without exposing provider secrets."""
+    response.headers["Cache-Control"] = "no-store"
+    return AuthCapabilitiesResponse(
+        email_signup=CapabilityFlag(enabled=True),
+        oauth=OAuthCapabilities(
+            google=CapabilityFlag(enabled=cfg.is_google_configured),
+            github=CapabilityFlag(enabled=cfg.is_github_configured),
+        ),
+    )
+
+
 @router.post(
     "/signup/start",
     response_model=SignupChallengeResponse,
@@ -379,7 +464,7 @@ async def signup_start(
     cfg: SettingsDep,
     email_service: EmailServiceDep,
 ):
-    """Validate signup details, send an email OTP code, and persist the challenge."""
+    """Validate signup details, persist the challenge, and send an email OTP atomically."""
     display_name = payload.display_name.strip()
     if not display_name:
         return JSONResponse(
@@ -419,45 +504,22 @@ async def signup_start(
     ):
         return _daily_send_limit_response()
 
-    await repository.invalidate_active_signup_challenges(conn, normalized_email)
-
-    challenge_id = uuid.uuid4()
-    otp_code = generate_otp_code()
-    otp_hash = hash_otp_code(normalized_email, otp_code, cfg.JWT_SECRET)
-
-    delivery_error = await _send_signup_otp_or_503(
-        email_service,
-        to_email=normalized_email,
-        display_name=display_name,
-        otp_code=otp_code,
-        expires_minutes=max(1, cfg.SIGNUP_OTP_TTL_SECONDS // 60),
-        idempotency_key=f"signup-otp:{challenge_id}",
-    )
-    if delivery_error is not None:
-        return delivery_error
-
-    now = datetime.now(UTC)
-    created = await repository.create_signup_challenge(
+    return await _persist_and_send_signup_challenge(
         conn,
-        challenge_id=challenge_id,
+        email_service=email_service,
+        cfg=cfg,
+        request=request,
         email=normalized_email,
         display_name=display_name,
         password_hash=password_hash,
-        otp_hash=otp_hash,
-        expires_at=now + timedelta(seconds=cfg.SIGNUP_OTP_TTL_SECONDS),
-        resend_available_at=now + timedelta(seconds=cfg.SIGNUP_RESEND_COOLDOWN_SECONDS),
-        max_attempts=cfg.SIGNUP_MAX_VERIFY_ATTEMPTS,
-        ip_address=client_ip,
-        user_agent=_extract_user_agent(request),
-    )
-    if not created:
-        return _email_already_exists_response()
-
-    return SignupChallengeResponse(
-        status="verification_required",
-        email=normalized_email,
-        expires_in=cfg.SIGNUP_OTP_TTL_SECONDS,
-        resend_cooldown_seconds=cfg.SIGNUP_RESEND_COOLDOWN_SECONDS,
+        client_ip=client_ip,
+        conflict_response=_email_already_exists_response(),
+        success_response=SignupChallengeResponse(
+            status="verification_required",
+            email=normalized_email,
+            expires_in=cfg.SIGNUP_OTP_TTL_SECONDS,
+            resend_cooldown_seconds=cfg.SIGNUP_RESEND_COOLDOWN_SECONDS,
+        ),
     )
 
 
@@ -473,7 +535,7 @@ async def signup_resend(
     cfg: SettingsDep,
     email_service: EmailServiceDep,
 ):
-    """Issue a fresh signup OTP code when resend cooldown and rate caps allow."""
+    """Issue a fresh signup OTP code atomically when resend cooldown and rate caps allow."""
     normalized_email = payload.email.strip().lower()
     client_ip = _extract_client_ip(request)
     if client_ip is not None:
@@ -518,40 +580,18 @@ async def signup_resend(
     if email_count >= cfg.SIGNUP_DAILY_EMAIL_CAP:
         return _daily_send_limit_response()
 
-    await repository.invalidate_active_signup_challenges(conn, normalized_email)
-
-    challenge_id = uuid.uuid4()
-    otp_code = generate_otp_code()
-    otp_hash = hash_otp_code(normalized_email, otp_code, cfg.JWT_SECRET)
-
-    delivery_error = await _send_signup_otp_or_503(
-        email_service,
-        to_email=normalized_email,
-        display_name=latest["display_name"],
-        otp_code=otp_code,
-        expires_minutes=max(1, cfg.SIGNUP_OTP_TTL_SECONDS // 60),
-        idempotency_key=f"signup-otp:{challenge_id}",
-    )
-    if delivery_error is not None:
-        return delivery_error
-
-    send_now = datetime.now(UTC)
-    await repository.create_signup_challenge(
+    return await _persist_and_send_signup_challenge(
         conn,
-        challenge_id=challenge_id,
+        email_service=email_service,
+        cfg=cfg,
+        request=request,
         email=normalized_email,
         display_name=latest["display_name"],
         password_hash=latest["password_hash"],
-        otp_hash=otp_hash,
-        expires_at=send_now + timedelta(seconds=cfg.SIGNUP_OTP_TTL_SECONDS),
-        resend_available_at=send_now
-        + timedelta(seconds=cfg.SIGNUP_RESEND_COOLDOWN_SECONDS),
-        max_attempts=cfg.SIGNUP_MAX_VERIFY_ATTEMPTS,
-        ip_address=client_ip,
-        user_agent=_extract_user_agent(request),
+        client_ip=client_ip,
+        conflict_response=generic_response,
+        success_response=generic_response,
     )
-
-    return generic_response
 
 
 @router.post(

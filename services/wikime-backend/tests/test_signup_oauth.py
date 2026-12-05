@@ -145,6 +145,29 @@ def test_validate_runtime_settings_rejects_invalid_resend_and_oauth_in_productio
             )
         )
 
+    with pytest.raises(ValueError, match="RESEND_WELCOME_FROM_EMAIL"):
+        validate_runtime_settings(
+            Settings(
+                **{
+                    **base_prod,
+                    "RESEND_ENABLED": True,
+                    "RESEND_API_KEY": "re_live_1234567890abcdef",
+                    "RESEND_WELCOME_FROM_EMAIL": "invalid-welcome-without-at",
+                }
+            )
+        )
+
+    # Extra OPENBAO_* deployment env vars are ignored cleanly
+    cfg_with_openbao = Settings(
+        **{
+            **base_prod,
+            "OPENBAO_ADDR": "https://bao.alpha.internal",
+            "OPENBAO_ROLE_ID": "role-123",
+            "OPENBAO_SECRET_ID": "secret-456",
+        }
+    )
+    validate_runtime_settings(cfg_with_openbao)
+
     # Google OAuth validation failures
     with pytest.raises(ValueError, match="GOOGLE_CLIENT_ID"):
         validate_runtime_settings(Settings(**{**base_prod, "GOOGLE_OAUTH_ENABLED": True}))
@@ -317,6 +340,48 @@ async def test_signup_start_delivery_failure_returns_503_and_cleans_challenge(
 
 
 @pytest.mark.asyncio
+async def test_signup_start_concurrent_user_race_never_sends_otp_email(
+    client: AsyncClient,
+    db_pool: asyncpg.Pool,
+    seeded_user: dict[str, Any],
+    fake_email_service: FakeEmailService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """If an account is created before challenge insert, /signup/start rolls back and sends zero emails."""
+    cfg = build_test_auth_settings()
+    app.dependency_overrides[get_settings] = lambda: cfg
+
+    from app.auth import repository as auth_repo
+
+    original_user_exists = auth_repo.user_exists_by_email
+    call_count = 0
+
+    async def race_user_exists(conn: asyncpg.Connection, email: str) -> bool:
+        nonlocal call_count
+        call_count += 1
+        if call_count == 1:
+            return False
+        return await original_user_exists(conn, email)
+
+    monkeypatch.setattr(auth_repo, "user_exists_by_email", race_user_exists)
+
+    resp = await client.post(
+        "/api/v1/auth/signup/start",
+        json={
+            "display_name": "Race Signup",
+            "email": seeded_user["email"],
+            "password": "CorrectHorseBatteryStaple!",
+        },
+    )
+    assert resp.status_code == 409
+    assert _extract_error_fields(resp)["code"] == "EMAIL_ALREADY_EXISTS"
+    assert len(fake_email_service.otp_emails) == 0
+
+    async with db_pool.acquire() as conn:
+        assert await conn.fetchval("SELECT COUNT(*) FROM signup_challenges;") == 0
+
+
+@pytest.mark.asyncio
 async def test_signup_start_duplicate_existing_email_returns_409(
     client: AsyncClient,
     seeded_user: dict[str, Any],
@@ -402,7 +467,7 @@ async def test_signup_resend_cooldown_invalidation_and_delivery_failure(
         assert old_verify_resp.status_code == 400
         assert _extract_error_fields(old_verify_resp)["code"] == "OTP_INVALID"
 
-    # Simulate Resend delivery failure on resend -> leaves zero usable active challenges
+    # Simulate Resend delivery failure on resend -> transaction rolls back so prior valid OTP remains usable!
     async with db_pool.acquire() as conn:
         await conn.execute(
             "UPDATE signup_challenges SET resend_available_at = NOW() - INTERVAL '1 second' WHERE email = $1;",
@@ -415,15 +480,23 @@ async def test_signup_resend_cooldown_invalidation_and_delivery_failure(
     assert _extract_error_fields(fail_resend_resp)["code"] == "EMAIL_DELIVERY_FAILED"
 
     async with db_pool.acquire() as conn:
-        active_count = await conn.fetchval(
+        active_rows = await conn.fetch(
             """
-            SELECT COUNT(*)
+            SELECT id, otp_hash
             FROM signup_challenges
             WHERE email = $1 AND consumed_at IS NULL AND invalidated_at IS NULL;
             """,
             email,
         )
-        assert active_count == 0
+        assert len(active_rows) == 1
+        assert verify_otp_code(email, second_otp, active_rows[0]["otp_hash"], cfg.JWT_SECRET)
+
+    # The prior valid OTP still verifies successfully after a failed resend
+    verify_after_failed_resend = await client.post(
+        "/api/v1/auth/signup/verify",
+        json={"email": email, "code": second_otp},
+    )
+    assert verify_after_failed_resend.status_code == 200
 
 
 @pytest.mark.asyncio
@@ -667,7 +740,9 @@ async def test_signup_verify_provisions_account_outbox_and_full_session_lifecycl
         )
         assert len(outbox_rows) == 1
         assert outbox_rows[0]["event_key"] == f"welcome:{user_row['id']}"
-        assert outbox_rows[0]["delivery_status"] == "sent"
+        assert outbox_rows[0]["delivery_status"] == "accepted"
+        assert outbox_rows[0]["provider_delivery_status"] == "accepted"
+        assert outbox_rows[0]["accepted_at"] is not None
         assert outbox_rows[0]["resend_message_id"]
 
     assert len(fake_email_service.welcome_emails) == 1
@@ -752,7 +827,8 @@ async def test_signup_verify_welcome_failure_still_succeeds_and_retries_outbox(
             user_id,
         )
         assert len(outbox_after) == 1
-        assert outbox_after[0]["delivery_status"] == "sent"
+        assert outbox_after[0]["delivery_status"] == "accepted"
+        assert outbox_after[0]["provider_delivery_status"] == "accepted"
         assert outbox_after[0]["attempt_count"] == 2
         assert outbox_after[0]["resend_message_id"]
         assert await conn.fetchval("SELECT COUNT(*) FROM users WHERE email = $1;", email) == 1
@@ -912,7 +988,7 @@ async def test_google_oauth_signup_creates_passwordless_user_and_one_use_exchang
                 "SELECT delivery_status FROM email_outbox WHERE user_id = $1;",
                 user_id,
             )
-            == "sent"
+            == "accepted"
         )
 
 
@@ -1332,17 +1408,77 @@ async def test_identities_list_and_unlink_last_method_protection(
 
 
 # ---------------------------------------------------------------------------
-# Email Service Unit Test
+# Public Capabilities & Email Service Unit Tests
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_auth_capabilities_endpoint_reflects_providers_and_hides_secrets(
+    client: AsyncClient,
+) -> None:
+    """GET /api/v1/auth/capabilities returns non-secret flags with Cache-Control: no-store."""
+    disabled_cfg = build_test_auth_settings(
+        GOOGLE_OAUTH_ENABLED=False,
+        GITHUB_OAUTH_ENABLED=False,
+    )
+    app.dependency_overrides[get_settings] = lambda: disabled_cfg
+
+    resp_none = await client.get("/api/v1/auth/capabilities")
+    assert resp_none.status_code == 200
+    assert resp_none.headers.get("cache-control") == "no-store"
+    assert resp_none.json() == {
+        "email_signup": {"enabled": True},
+        "oauth": {"google": {"enabled": False}, "github": {"enabled": False}},
+    }
+
+    google_only_cfg = build_test_auth_settings(
+        GOOGLE_OAUTH_ENABLED=True,
+        GITHUB_OAUTH_ENABLED=False,
+    )
+    app.dependency_overrides[get_settings] = lambda: google_only_cfg
+
+    resp_google = await client.get("/api/v1/auth/capabilities")
+    assert resp_google.status_code == 200
+    assert resp_google.headers.get("cache-control") == "no-store"
+    assert resp_google.json() == {
+        "email_signup": {"enabled": True},
+        "oauth": {"google": {"enabled": True}, "github": {"enabled": False}},
+    }
+
+    both_cfg = build_test_auth_settings(
+        GOOGLE_OAUTH_ENABLED=True,
+        GITHUB_OAUTH_ENABLED=True,
+    )
+    app.dependency_overrides[get_settings] = lambda: both_cfg
+
+    resp_both = await client.get("/api/v1/auth/capabilities")
+    assert resp_both.status_code == 200
+    raw_text = resp_both.text
+    assert resp_both.json() == {
+        "email_signup": {"enabled": True},
+        "oauth": {"google": {"enabled": True}, "github": {"enabled": True}},
+    }
+    for secret in (
+        both_cfg.GOOGLE_CLIENT_ID,
+        both_cfg.GOOGLE_CLIENT_SECRET,
+        both_cfg.GITHUB_CLIENT_ID,
+        both_cfg.GITHUB_CLIENT_SECRET,
+        both_cfg.RESEND_API_KEY,
+        both_cfg.RESEND_FROM_EMAIL,
+        both_cfg.RESEND_WELCOME_FROM_EMAIL,
+    ):
+        assert secret not in raw_text
 
 
 @pytest.mark.asyncio
 async def test_resend_email_service_renders_escaped_html_text_and_idempotency_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """ResendEmailService sends from WikiMe <no-reply@wikime.dev> with HTML escaping and idempotency."""
+    """ResendEmailService sends OTP and Welcome from distinct senders with OLED HTML and status lookup."""
     mock_send_async = AsyncMock(return_value={"id": "re_unit_msg_1"})
+    mock_get_async = AsyncMock(return_value={"id": "re_unit_msg_1", "last_event": "delivered"})
     monkeypatch.setattr(resend.Emails, "send_async", mock_send_async)
+    monkeypatch.setattr(resend.Emails, "get_async", mock_get_async)
 
     cfg = build_test_auth_settings()
     service = ResendEmailService(cfg)
@@ -1363,6 +1499,12 @@ async def test_resend_email_service_renders_escaped_html_text_and_idempotency_ke
     assert otp_params["to"] == ["ada@example.com"]
     assert "654321" in otp_params["html"]
     assert "654321" in otp_params["text"]
+    assert "10 minutes" in otp_params["html"]
+    assert "10 minutes" in otp_params["text"]
+    assert "#000000" in otp_params["html"]
+    assert "#0d0d10" in otp_params["html"]
+    assert "#3b82f6" in otp_params["html"]
+    assert "#22c55e" in otp_params["html"]
     assert "&lt;Ada &amp; &quot;Bob&quot;&gt;" in otp_params["html"]
     assert "<Ada" not in otp_params["html"]
     assert otp_options == {"idempotency_key": "otp-idem-123"}
@@ -1378,10 +1520,18 @@ async def test_resend_email_service_renders_escaped_html_text_and_idempotency_ke
     welcome_call = mock_send_async.call_args_list[1]
     welcome_params = welcome_call.args[0]
     welcome_options = welcome_call.kwargs["options"]
-    assert welcome_params["from"] == "WikiMe <no-reply@wikime.dev>"
+    assert welcome_params["from"] == "WikiMe <welcome-no-reply@wikime.dev>"
     assert welcome_params["to"] == ["ada@example.com"]
     assert "https://wikime.dev/chat" in welcome_params["html"]
     assert "https://wikime.dev/chat" in welcome_params["text"]
+    assert "#000000" in welcome_params["html"]
+    assert "#0d0d10" in welcome_params["html"]
+    assert "#3b82f6" in welcome_params["html"]
+    assert "#22c55e" in welcome_params["html"]
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in welcome_params["html"]
     assert "<script>" not in welcome_params["html"]
     assert welcome_options == {"idempotency_key": "welcome:user-1"}
+
+    delivery_status = await service.get_email_delivery_status(message_id="re_unit_msg_1")
+    assert delivery_status == "delivered"
+    mock_get_async.assert_awaited_once_with("re_unit_msg_1")

@@ -110,3 +110,23 @@ class LogoutResponse(BaseModel):
     """Logout confirmation payload."""
 
     status: str = "logged_out"
+
+
+class CapabilityFlag(BaseModel):
+    """Boolean availability flag for a public authentication capability."""
+
+    enabled: bool
+
+
+class OAuthCapabilities(BaseModel):
+    """Configured OAuth provider availability flags."""
+
+    google: CapabilityFlag
+    github: CapabilityFlag
+
+
+class AuthCapabilitiesResponse(BaseModel):
+    """Public non-secret authentication capabilities exposed to clients."""
+
+    email_signup: CapabilityFlag
+    oauth: OAuthCapabilities
