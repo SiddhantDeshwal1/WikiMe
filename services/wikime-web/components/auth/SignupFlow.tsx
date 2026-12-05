@@ -7,7 +7,7 @@ import { OtpVerificationForm } from '@/components/auth/OtpVerificationForm';
 import { SocialAuthButtons } from '@/components/auth/SocialAuthButtons';
 import { WikiMeMark } from '@/components/brand/WikiMeMark';
 import { ApiError, startEmailSignup } from '@/lib/apiClient';
-import type { SignupChallengeResponseDTO } from '@/lib/dtos';
+import type { AuthCapabilitiesDTO, SignupChallengeResponseDTO } from '@/lib/dtos';
 
 type SignupStep = 'details' | 'verify';
 type SignupErrorField = 'displayName' | 'email' | 'password' | 'all' | null;
@@ -35,12 +35,17 @@ export function SignupFlow() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [emailSignupEnabled, setEmailSignupEnabled] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [errorField, setErrorField] = useState<SignupErrorField>(null);
   const [errorKind, setErrorKind] = useState<SignupErrorKind>(null);
   const [challenge, setChallenge] = useState<SignupChallengeResponseDTO | null>(null);
 
   const errorAlertId = 'signup-form-error';
+
+  const handleCapabilitiesLoaded = (capabilities: AuthCapabilitiesDTO) => {
+    setEmailSignupEnabled(capabilities.email_signup.enabled);
+  };
 
   const clearError = () => {
     if (error) {
@@ -97,7 +102,7 @@ export function SignupFlow() {
 
   const handleStartSignup = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isLoading || !validateDetails()) return;
+    if (!emailSignupEnabled || isLoading || !validateDetails()) return;
 
     setIsLoading(true);
     try {
@@ -169,30 +174,45 @@ export function SignupFlow() {
   const isDisplayNameInvalid = errorField === 'displayName' || errorField === 'all';
   const isEmailInvalid = errorField === 'email' || errorField === 'all';
   const isPasswordInvalid = errorField === 'password' || errorField === 'all';
+  const formDisabled = isLoading || !emailSignupEnabled;
 
   return (
-    <div className="w-full max-w-md bg-[#19191B] border border-[#EDEDED]/[0.08] rounded-2xl p-6 sm:p-8">
+    <div className="w-full max-w-md bg-[var(--bg-card,#0D0D10)] border border-[var(--border-hairline,rgba(255,255,255,0.09))] rounded-2xl p-6 sm:p-8">
       <div className="flex flex-col items-center text-center mb-6">
-        <WikiMeMark size={20} className="text-[#EDEDED] mb-3" />
-        <h1 className="text-[20px] sm:text-[22px] font-medium text-[#EDEDED]">
+        <span className="mb-3 inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-border,rgba(59,130,246,0.34))] bg-[var(--accent-soft,rgba(59,130,246,0.14))] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[var(--accent-ring,#60A5FA)]">
+          Step 1 of 2
+        </span>
+        <WikiMeMark size={20} className="text-[var(--text-primary,#F4F4F6)] mb-3" />
+        <h1 className="text-[20px] sm:text-[22px] font-medium text-[var(--text-primary,#F4F4F6)]">
           Create your WikiMe account
         </h1>
-        <p className="text-sm text-[#A1A1A6] mt-1">
+        <p className="text-sm text-[var(--text-secondary,#A1A1AA)] mt-1">
           Start your personal knowledge and recall index
         </p>
       </div>
 
-      <SocialAuthButtons disabled={isLoading} />
+      <SocialAuthButtons disabled={isLoading} onCapabilitiesLoaded={handleCapabilitiesLoaded} />
+
+      {!emailSignupEnabled && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mb-5 p-3 rounded-lg bg-[var(--bg-raised,#16161B)] border border-[var(--border-hairline,rgba(255,255,255,0.09))] text-[var(--text-secondary,#A1A1AA)] text-xs leading-relaxed"
+        >
+          Email sign-up is not enabled in this environment. Use an enabled sign-in provider or sign
+          in with an existing account.
+        </div>
+      )}
 
       {error && (
         <div
           id={errorAlertId}
           role="alert"
           aria-live="assertive"
-          className="mb-5 p-3 rounded-lg bg-[#E5484D]/10 border border-[#E5484D]/30 text-[#F26B70] text-xs flex items-start gap-2.5 animate-in fade-in duration-150"
+          className="mb-5 p-3 rounded-lg bg-[var(--semantic-negative,#EF4444)]/10 border border-[var(--semantic-negative,#EF4444)]/30 text-[#FCA5A5] text-xs flex items-start gap-2.5 animate-in fade-in duration-150 motion-reduce:animate-none"
         >
           <AlertCircle
-            className="w-4 h-4 shrink-0 text-[#E5484D] mt-0.5"
+            className="w-4 h-4 shrink-0 text-[var(--semantic-negative,#EF4444)] mt-0.5"
             strokeWidth={1.5}
             aria-hidden="true"
           />
@@ -202,7 +222,7 @@ export function SignupFlow() {
               <p>
                 <Link
                   href="/login"
-                  className="font-medium text-[#EDEDED] underline underline-offset-4 decoration-[#EDEDED]/40 hover:decoration-[#EDEDED] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70 rounded-sm"
+                  className="font-medium text-[var(--text-primary,#F4F4F6)] underline underline-offset-4 decoration-white/40 hover:decoration-[var(--accent,#3B82F6)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)] rounded-sm"
                 >
                   Sign in instead
                 </Link>
@@ -214,7 +234,10 @@ export function SignupFlow() {
 
       <form onSubmit={handleStartSignup} noValidate className="space-y-4">
         <div>
-          <label htmlFor="display-name" className="block text-xs font-medium text-[#A1A1A6] mb-1.5">
+          <label
+            htmlFor="display-name"
+            className="block text-xs font-medium text-[var(--text-secondary,#A1A1AA)] mb-1.5"
+          >
             Display name
           </label>
           <input
@@ -228,15 +251,18 @@ export function SignupFlow() {
               clearError();
             }}
             placeholder="Ada Lovelace"
-            disabled={isLoading}
+            disabled={formDisabled}
             aria-invalid={isDisplayNameInvalid}
             aria-describedby={isDisplayNameInvalid && error ? errorAlertId : undefined}
-            className="w-full h-11 px-3.5 rounded-lg bg-[#232325] border border-[#EDEDED]/[0.08] text-[#EDEDED] text-sm placeholder:text-[#8E8E95] caret-[#E09F3E] focus:border-[#EDEDED]/[0.14] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70 aria-[invalid=true]:border-[#E5484D]/70 transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
+            className="w-full h-11 px-3.5 rounded-lg bg-[var(--bg-raised,#16161B)] border border-[var(--border-hairline,rgba(255,255,255,0.09))] text-[var(--text-primary,#F4F4F6)] text-sm placeholder:text-[var(--text-muted,#7E7E88)] caret-[var(--accent,#3B82F6)] focus:border-[var(--border-strong,rgba(255,255,255,0.16))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)] aria-[invalid=true]:border-[var(--semantic-negative,#EF4444)]/70 transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
           />
         </div>
 
         <div>
-          <label htmlFor="email" className="block text-xs font-medium text-[#A1A1A6] mb-1.5">
+          <label
+            htmlFor="email"
+            className="block text-xs font-medium text-[var(--text-secondary,#A1A1AA)] mb-1.5"
+          >
             Email
           </label>
           <input
@@ -251,15 +277,18 @@ export function SignupFlow() {
               clearError();
             }}
             placeholder="name@example.com"
-            disabled={isLoading}
+            disabled={formDisabled}
             aria-invalid={isEmailInvalid}
             aria-describedby={isEmailInvalid && error ? errorAlertId : undefined}
-            className="w-full h-11 px-3.5 rounded-lg bg-[#232325] border border-[#EDEDED]/[0.08] text-[#EDEDED] text-sm placeholder:text-[#8E8E95] caret-[#E09F3E] focus:border-[#EDEDED]/[0.14] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70 aria-[invalid=true]:border-[#E5484D]/70 transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
+            className="w-full h-11 px-3.5 rounded-lg bg-[var(--bg-raised,#16161B)] border border-[var(--border-hairline,rgba(255,255,255,0.09))] text-[var(--text-primary,#F4F4F6)] text-sm placeholder:text-[var(--text-muted,#7E7E88)] caret-[var(--accent,#3B82F6)] focus:border-[var(--border-strong,rgba(255,255,255,0.16))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)] aria-[invalid=true]:border-[var(--semantic-negative,#EF4444)]/70 transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
           />
         </div>
 
         <div>
-          <label htmlFor="password" className="block text-xs font-medium text-[#A1A1A6] mb-1.5">
+          <label
+            htmlFor="password"
+            className="block text-xs font-medium text-[var(--text-secondary,#A1A1AA)] mb-1.5"
+          >
             Password
           </label>
           <div className="relative">
@@ -274,18 +303,18 @@ export function SignupFlow() {
                 clearError();
               }}
               placeholder="At least 8 characters"
-              disabled={isLoading}
+              disabled={formDisabled}
               aria-invalid={isPasswordInvalid}
               aria-describedby={isPasswordInvalid && error ? errorAlertId : undefined}
-              className="w-full h-11 pl-3.5 pr-11 rounded-lg bg-[#232325] border border-[#EDEDED]/[0.08] text-[#EDEDED] text-sm placeholder:text-[#8E8E95] caret-[#E09F3E] focus:border-[#EDEDED]/[0.14] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70 aria-[invalid=true]:border-[#E5484D]/70 transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="w-full h-11 pl-3.5 pr-11 rounded-lg bg-[var(--bg-raised,#16161B)] border border-[var(--border-hairline,rgba(255,255,255,0.09))] text-[var(--text-primary,#F4F4F6)] text-sm placeholder:text-[var(--text-muted,#7E7E88)] caret-[var(--accent,#3B82F6)] focus:border-[var(--border-strong,rgba(255,255,255,0.16))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)] aria-[invalid=true]:border-[var(--semantic-negative,#EF4444)]/70 transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
             />
             <button
               type="button"
               onClick={() => setShowPassword((prev) => !prev)}
-              disabled={isLoading}
+              disabled={formDisabled}
               aria-label={showPassword ? 'Hide password' : 'Show password'}
               aria-pressed={showPassword}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-md text-[#85858B] hover:text-[#EDEDED] hover:bg-[#2C2C2F] transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-md text-[var(--text-muted,#7E7E88)] hover:text-[var(--text-primary,#F4F4F6)] hover:bg-[var(--bg-hover,#1F1F26)] transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               {showPassword ? (
                 <EyeOff className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
@@ -298,28 +327,28 @@ export function SignupFlow() {
 
         <button
           type="submit"
-          disabled={isLoading}
-          className="w-full h-11 rounded-lg bg-[#EDEDED] text-[#141415] font-medium text-sm hover:bg-[#D6D6D8] transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#19191B] disabled:opacity-50 disabled:cursor-not-allowed mt-2"
+          disabled={formDisabled}
+          className="w-full h-11 rounded-lg bg-[var(--accent,#3B82F6)] text-[var(--accent-ink,#FFFFFF)] font-medium text-sm hover:bg-[var(--accent-hover,#2563EB)] transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-card,#0D0D10)] disabled:opacity-50 disabled:cursor-not-allowed mt-2"
         >
           {isLoading ? (
             <>
-              <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} aria-hidden="true" />
+              <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.75} aria-hidden="true" />
               <span>Sending verification code...</span>
             </>
           ) : (
             <>
               <span>Create account</span>
-              <ArrowRight className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+              <ArrowRight className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
             </>
           )}
         </button>
       </form>
 
-      <p className="mt-6 text-center text-xs text-[#A1A1A6]">
+      <p className="mt-6 text-center text-xs text-[var(--text-secondary,#A1A1AA)]">
         Already have an account?{' '}
         <Link
           href="/login"
-          className="font-medium text-[#EDEDED] underline underline-offset-4 decoration-[#EDEDED]/30 hover:decoration-[#EDEDED] transition-[color,text-decoration-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70 rounded-sm"
+          className="font-medium text-[var(--text-primary,#F4F4F6)] underline underline-offset-4 decoration-white/30 hover:decoration-[var(--accent,#3B82F6)] transition-[color,text-decoration-color] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)] rounded-sm"
         >
           Sign in
         </Link>

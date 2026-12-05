@@ -192,6 +192,69 @@ describe('AuthGuard & Session Refresh', () => {
     expect(screen.queryByText('Signup Page Content')).not.toBeInTheDocument();
   });
 
+  it('renders / immediately without blocking spinner while running silent background refresh when unauthenticated', async () => {
+    currentPathname = '/';
+    let resolveRefresh: ((value: Response) => void) | undefined;
+    const pendingRefresh = new Promise<Response>((resolve) => {
+      resolveRefresh = resolve;
+    });
+    const fetchMock = vi.mocked(global.fetch).mockReturnValueOnce(pendingRefresh);
+
+    render(
+      <AuthGuard>
+        <div>Public Landing Content</div>
+      </AuthGuard>,
+    );
+
+    // Public home renders synchronously without waiting for refresh or showing AuthLoadingState
+    expect(screen.getByText('Public Landing Content')).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: /checking session/i })).not.toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith('/api/v1/auth/refresh', {
+        method: 'POST',
+        credentials: 'include',
+      });
+    });
+
+    resolveRefresh?.(
+      new Response(JSON.stringify({ detail: 'No cookie' }), {
+        status: 401,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    await waitFor(() => {
+      expect(useAuthStore.getState().authChecked).toBe(true);
+    });
+    expect(useAuthStore.getState().isAuthenticated).toBe(false);
+    expect(screen.getByText('Public Landing Content')).toBeInTheDocument();
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  it('keeps authenticated users on / without redirecting and hydrates session via background refresh', async () => {
+    currentPathname = '/';
+    const fetchMock = vi.mocked(global.fetch).mockResolvedValueOnce(
+      new Response(JSON.stringify(makeSessionPayload('home.refreshed.jwt')), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    );
+
+    render(
+      <AuthGuard>
+        <div>Public Landing Content</div>
+      </AuthGuard>,
+    );
+
+    expect(screen.getByText('Public Landing Content')).toBeInTheDocument();
+    await waitFor(() => {
+      expect(useAuthStore.getState().isAuthenticated).toBe(true);
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
   it('renders /auth/callback children without calling refresh when unauthenticated', async () => {
     currentPathname = '/auth/callback';
     const fetchMock = vi.mocked(global.fetch);

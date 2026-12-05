@@ -17,6 +17,36 @@ interface MockIdentity {
   can_unlink: boolean;
 }
 
+interface MockAuthCapabilities {
+  email_signup: { enabled: boolean };
+  oauth: {
+    google: { enabled: boolean };
+    github: { enabled: boolean };
+  };
+}
+
+const DEFAULT_MOCK_CAPABILITIES: MockAuthCapabilities = {
+  email_signup: { enabled: true },
+  oauth: {
+    google: { enabled: true },
+    github: { enabled: true },
+  },
+};
+
+async function mockAuthCapabilitiesRoute(page: Page, capabilities: MockAuthCapabilities) {
+  await page.route('**/api/v1/auth/capabilities', async (route) => {
+    if (route.request().method() === 'GET') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(capabilities),
+      });
+      return;
+    }
+    await route.continue();
+  });
+}
+
 function buildSessionPayload(userOverrides?: Partial<MockUser>) {
   return {
     access_token: 'e2e.mock.access.jwt',
@@ -36,8 +66,9 @@ function buildSessionPayload(userOverrides?: Partial<MockUser>) {
   };
 }
 
-async function setupMockAuthRoutes(page: Page) {
+async function setupMockAuthRoutes(page: Page, options?: { capabilities?: MockAuthCapabilities }) {
   let hasSession = false;
+  let capabilities: MockAuthCapabilities = options?.capabilities ?? DEFAULT_MOCK_CAPABILITIES;
   let currentUser: MockUser = {
     id: 'usr_e2e_1',
     email: TEST_EMAIL,
@@ -71,6 +102,15 @@ async function setupMockAuthRoutes(page: Page) {
     const request = route.request();
     const url = new URL(request.url());
     const pathname = url.pathname;
+
+    if (pathname.endsWith('/capabilities') && request.method() === 'GET') {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(capabilities),
+      });
+      return;
+    }
 
     if (pathname.endsWith('/login') && request.method() === 'POST') {
       const body = request.postDataJSON() as { email?: string; password?: string } | null;
@@ -325,6 +365,9 @@ async function setupMockAuthRoutes(page: Page) {
   return {
     setAuthenticated: (value: boolean) => {
       hasSession = value;
+    },
+    setCapabilities: (next: MockAuthCapabilities) => {
+      capabilities = next;
     },
   };
 }
@@ -624,5 +667,129 @@ test.describe('Authentication E2E Flows', () => {
 
     await page.waitForURL('**/chat**');
     await expect(page.getByRole('button', { name: 'User profile menu' })).toBeVisible();
+  });
+
+  test('renders public / cleanly on desktop and mobile (375x812) with zero overflow and keyboard focusability', async ({
+    page,
+  }) => {
+    for (const viewport of [
+      { width: 375, height: 812 },
+      { width: 1280, height: 800 },
+    ]) {
+      await page.setViewportSize(viewport);
+      await page.goto('/');
+
+      await expect(
+        page.getByRole('heading', {
+          level: 1,
+          name: /save links, notes, and transcripts in one structured index/i,
+        }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole('heading', { level: 3, name: 'Capture', exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole('heading', { level: 3, name: 'Organize', exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByRole('heading', { level: 3, name: 'Recall', exact: true }),
+      ).toBeVisible();
+      await expect(
+        page.getByText(
+          /MVP Preview — Simulated chat & capture streams while real account\/OAuth\/PostgreSQL auth is live/i,
+        ),
+      ).toBeVisible();
+
+      const header = page.getByRole('banner');
+      await expect(header.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/login');
+      await expect(header.getByRole('link', { name: 'Get started' })).toHaveAttribute(
+        'href',
+        '/signup',
+      );
+      await expect(page.getByRole('link', { name: /open wikime/i })).toHaveCount(0);
+
+      const hasOverflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+      );
+      expect(hasOverflow).toBe(false);
+    }
+
+    // Keyboard focusability across header links at desktop width
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/');
+    const brandLink = page.getByRole('banner').getByRole('link', { name: 'WikiMe' });
+    await brandLink.focus();
+    await expect(brandLink).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('banner').getByRole('link', { name: 'Workflow' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(
+      page.getByRole('banner').getByRole('link', { name: 'Capabilities' }),
+    ).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('banner').getByRole('link', { name: 'Sign in' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('banner').getByRole('link', { name: 'Get started' })).toBeFocused();
+  });
+
+  test('keeps signed-in user on / and shows Open WikiMe linking to /chat', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/login');
+
+    await page.getByLabel(/email/i).fill(TEST_EMAIL);
+    await page.getByLabel(/^password$/i).fill(TEST_PASSWORD);
+    await page.getByRole('button', { name: /sign in/i }).click();
+    await page.waitForURL('**/chat');
+
+    await page.goto('/');
+    await expect(page).toHaveURL(/\/$/);
+
+    const openCtas = page.getByRole('link', { name: /open wikime/i });
+    await expect(openCtas.first()).toBeVisible();
+    expect(await openCtas.count()).toBeGreaterThanOrEqual(2);
+    await expect(openCtas.first()).toHaveAttribute('href', '/chat');
+    await expect(page.getByRole('banner').getByRole('link', { name: /get started/i })).toHaveCount(
+      0,
+    );
+
+    await openCtas.first().click();
+    await page.waitForURL('**/chat');
+    await expect(page.getByRole('button', { name: 'User profile menu' })).toBeVisible();
+  });
+
+  test('gates disabled OAuth providers and email signup from /api/v1/auth/capabilities', async ({
+    page,
+  }) => {
+    test.skip(IS_LIVE, 'Uses mocked auth capabilities endpoint');
+
+    await mockAuthCapabilitiesRoute(page, {
+      email_signup: { enabled: false },
+      oauth: {
+        google: { enabled: false },
+        github: { enabled: true },
+      },
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/login');
+
+    await expect(page.getByRole('button', { name: /continue with google/i })).toBeDisabled();
+    await expect(
+      page.getByText('Google sign-in is not enabled in this environment.'),
+    ).toBeVisible();
+    await expect(page.getByRole('button', { name: /continue with github/i })).toBeEnabled();
+    await expect(page.getByRole('button', { name: /^sign in$/i })).toBeEnabled();
+
+    await page.goto('/signup');
+
+    await expect(page.getByRole('button', { name: /continue with google/i })).toBeDisabled();
+    await expect(page.getByRole('button', { name: /continue with github/i })).toBeEnabled();
+    await expect(page.getByRole('status')).toContainText(
+      'Email sign-up is not enabled in this environment.',
+    );
+    await expect(page.getByLabel(/display name/i)).toBeDisabled();
+    await expect(page.getByLabel(/^email$/i)).toBeDisabled();
+    await expect(page.getByLabel(/^password$/i)).toBeDisabled();
+    await expect(page.getByRole('button', { name: /create account/i })).toBeDisabled();
   });
 });

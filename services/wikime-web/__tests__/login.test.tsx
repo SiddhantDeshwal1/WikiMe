@@ -4,11 +4,19 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LoginForm } from '@/components/auth/LoginForm';
 import { SocialAuthButtons } from '@/components/auth/SocialAuthButtons';
-import type { AuthSessionResponseDTO } from '@/lib/dtos';
+import type { AuthCapabilitiesDTO, AuthSessionResponseDTO } from '@/lib/dtos';
 import { useAuthStore } from '@/stores/authStore';
 
 const mockReplace = vi.fn();
 const mockPush = vi.fn();
+
+const DEFAULT_CAPABILITIES: AuthCapabilitiesDTO = {
+  email_signup: { enabled: true },
+  oauth: {
+    google: { enabled: true },
+    github: { enabled: true },
+  },
+};
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({
@@ -52,12 +60,35 @@ function makeSessionPayload(): AuthSessionResponseDTO {
   };
 }
 
+function setupFetchMock(
+  loginResponder?: (url: string, init?: RequestInit) => Response | Promise<Response>,
+) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    if (url === '/api/v1/auth/capabilities') {
+      return new Response(JSON.stringify(DEFAULT_CAPABILITIES), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (loginResponder) {
+      return loginResponder(url, init);
+    }
+    return new Response(JSON.stringify({ detail: `Unexpected fetch: ${url}` }), {
+      status: 500,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
 describe('LoginForm', () => {
   beforeEach(() => {
     resetAuthStore();
     mockReplace.mockReset();
     mockPush.mockReset();
-    vi.stubGlobal('fetch', vi.fn());
+    setupFetchMock();
   });
 
   afterEach(() => {
@@ -65,7 +96,7 @@ describe('LoginForm', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders accessible email, password, social auth buttons, and create account link without guest bypass', () => {
+  it('renders accessible email, password, social auth buttons, and create account link without guest bypass', async () => {
     render(<LoginForm />);
 
     const emailInput = screen.getByLabelText(/email/i);
@@ -86,6 +117,12 @@ describe('LoginForm', () => {
     expect(signupLink).toHaveAttribute('href', '/signup');
 
     expect(screen.queryByText(/continue as guest/i)).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(vi.mocked(global.fetch)).toHaveBeenCalledWith('/api/v1/auth/capabilities', {
+        method: 'GET',
+        credentials: 'include',
+      });
+    });
   });
 
   it('toggles password visibility with accessible aria-label and aria-pressed state', async () => {
@@ -113,37 +150,38 @@ describe('LoginForm', () => {
     );
   });
 
-  it('validates empty and malformed inputs before making network calls', async () => {
+  it('validates empty and malformed inputs before making login network calls', async () => {
     const user = userEvent.setup();
     const fetchMock = vi.mocked(global.fetch);
     render(<LoginForm />);
 
     await user.click(screen.getByRole('button', { name: /sign in/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Email is required.');
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.filter(([url]) => url === '/api/v1/auth/login')).toHaveLength(0);
 
     await user.type(screen.getByLabelText(/email/i), 'invalid-email');
     await user.click(screen.getByRole('button', { name: /sign in/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Please enter a valid email address.',
     );
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.filter(([url]) => url === '/api/v1/auth/login')).toHaveLength(0);
 
     await user.clear(screen.getByLabelText(/email/i));
     await user.type(screen.getByLabelText(/email/i), 'owner@wikime.dev');
     await user.click(screen.getByRole('button', { name: /sign in/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Password is required.');
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.filter(([url]) => url === '/api/v1/auth/login')).toHaveLength(0);
   });
 
   it('authenticates via POST /api/v1/auth/login, populates authStore, and redirects to /chat', async () => {
     const user = userEvent.setup();
     const session = makeSessionPayload();
-    const fetchMock = vi.mocked(global.fetch).mockResolvedValueOnce(
-      new Response(JSON.stringify(session), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
+    const fetchMock = setupFetchMock(
+      () =>
+        new Response(JSON.stringify(session), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
     );
 
     render(<LoginForm />);
@@ -156,8 +194,9 @@ describe('LoginForm', () => {
       expect(mockReplace).toHaveBeenCalledWith('/chat');
     });
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchMock.mock.calls[0];
+    const loginCalls = fetchMock.mock.calls.filter(([url]) => url === '/api/v1/auth/login');
+    expect(loginCalls).toHaveLength(1);
+    const [url, init] = loginCalls[0];
     expect(url).toBe('/api/v1/auth/login');
     expect(init?.method).toBe('POST');
     expect(init?.credentials).toBe('include');
@@ -176,11 +215,12 @@ describe('LoginForm', () => {
 
   it('displays generic 401 error alert without storing session or navigating', async () => {
     const user = userEvent.setup();
-    vi.mocked(global.fetch).mockResolvedValueOnce(
-      new Response(JSON.stringify({ detail: 'Invalid email or password.' }), {
-        status: 401,
-        headers: { 'Content-Type': 'application/json' },
-      }),
+    setupFetchMock(
+      () =>
+        new Response(JSON.stringify({ detail: 'Invalid email or password.' }), {
+          status: 401,
+          headers: { 'Content-Type': 'application/json' },
+        }),
     );
 
     render(<LoginForm />);
@@ -198,14 +238,15 @@ describe('LoginForm', () => {
 
   it('displays rate-limit feedback with Retry-After duration on HTTP 429', async () => {
     const user = userEvent.setup();
-    vi.mocked(global.fetch).mockResolvedValueOnce(
-      new Response(JSON.stringify({ detail: 'Too many failed attempts.' }), {
-        status: 429,
-        headers: {
-          'Content-Type': 'application/json',
-          'Retry-After': '120',
-        },
-      }),
+    setupFetchMock(
+      () =>
+        new Response(JSON.stringify({ detail: 'Too many failed attempts.' }), {
+          status: 429,
+          headers: {
+            'Content-Type': 'application/json',
+            'Retry-After': '120',
+          },
+        }),
     );
 
     render(<LoginForm />);

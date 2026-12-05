@@ -16,6 +16,7 @@ export const API_ENDPOINTS = {
   AUTH_OAUTH_GITHUB_START: '/api/v1/auth/oauth/github/start',
   AUTH_OAUTH_EXCHANGE: '/api/v1/auth/oauth/exchange',
   AUTH_IDENTITIES: '/api/v1/auth/identities',
+  AUTH_CAPABILITIES: '/api/v1/auth/capabilities',
 } as const;
 
 export function getOAuthStartUrl(provider: 'google' | 'github'): string {
@@ -32,13 +33,23 @@ export function getIdentityUnlinkUrl(provider: 'google' | 'github'): string {
 
 export const PALETTE = {
   BG_MAIN: '#000000',
-  BG_COMPOSER: '#1B1B1B',
-  BORDER_COMPOSER: '#292929',
-  TEXT_PRIMARY: '#EDEDED',
-  TEXT_SECONDARY: '#B4B4B4',
-  ACCENT_BLUE: '#63A8F8',
-  VOICE_GREEN: '#48A04C',
-  AVATAR_BG: '#7F8C8D',
+  BG_RAIL: '#070709',
+  BG_CARD: '#0D0D10',
+  BG_RAISED: '#16161B',
+  BG_HOVER: '#1F1F26',
+  BG_COMPOSER: '#16161B',
+  BORDER_COMPOSER: 'rgba(255, 255, 255, 0.09)',
+  TEXT_PRIMARY: '#F4F4F6',
+  TEXT_SECONDARY: '#A1A1AA',
+  TEXT_MUTED: '#7E7E88',
+  ACCENT: '#3B82F6',
+  ACCENT_HOVER: '#2563EB',
+  ACCENT_RING: '#60A5FA',
+  ACCENT_BLUE: '#3B82F6',
+  SEMANTIC_POSITIVE: '#22C55E',
+  SEMANTIC_NEGATIVE: '#EF4444',
+  VOICE_GREEN: '#22C55E',
+  AVATAR_BG: '#16161B',
 } as const;
 
 export const BG_MAIN = PALETTE.BG_MAIN;

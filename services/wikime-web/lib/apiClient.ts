@@ -1,5 +1,6 @@
 import { API_ENDPOINTS, getIdentityUnlinkUrl, getOAuthLinkStartUrl } from '@/lib/constants';
 import type {
+  AuthCapabilitiesDTO,
   AuthIdentitiesResponseDTO,
   AuthSessionResponseDTO,
   LoginRequestDTO,
@@ -48,7 +49,16 @@ const AUTH_NO_REFRESH_PATHS: readonly string[] = [
   API_ENDPOINTS.AUTH_SIGNUP_RESEND,
   API_ENDPOINTS.AUTH_SIGNUP_VERIFY,
   API_ENDPOINTS.AUTH_OAUTH_EXCHANGE,
+  API_ENDPOINTS.AUTH_CAPABILITIES,
 ];
+
+export const DEFAULT_AUTH_CAPABILITIES: AuthCapabilitiesDTO = {
+  email_signup: { enabled: true },
+  oauth: {
+    google: { enabled: true },
+    github: { enabled: true },
+  },
+};
 
 let inFlightRefresh: Promise<AuthSessionResponseDTO | null> | null = null;
 
@@ -457,4 +467,45 @@ export async function unlinkOAuthProvider(
   }
 
   return (await response.json()) as AuthIdentitiesResponseDTO;
+}
+
+/**
+ * Fetches nonsecret public auth capability flags for login/signup UI gating.
+ * Falls back to enabled defaults on local/network errors so dev and mocked test
+ * environments remain usable without requiring provider configuration.
+ */
+export async function fetchAuthCapabilities(): Promise<AuthCapabilitiesDTO> {
+  try {
+    const response = await fetch(API_ENDPOINTS.AUTH_CAPABILITIES, {
+      method: 'GET',
+      credentials: 'include',
+    });
+
+    if (!response || !response.ok) {
+      return DEFAULT_AUTH_CAPABILITIES;
+    }
+
+    const data = (await response.json()) as Partial<AuthCapabilitiesDTO> | null;
+    if (!data || typeof data !== 'object') {
+      return DEFAULT_AUTH_CAPABILITIES;
+    }
+
+    return {
+      email_signup: {
+        enabled: typeof data.email_signup?.enabled === 'boolean' ? data.email_signup.enabled : true,
+      },
+      oauth: {
+        google: {
+          enabled:
+            typeof data.oauth?.google?.enabled === 'boolean' ? data.oauth.google.enabled : true,
+        },
+        github: {
+          enabled:
+            typeof data.oauth?.github?.enabled === 'boolean' ? data.oauth.github.enabled : true,
+        },
+      },
+    };
+  } catch {
+    return DEFAULT_AUTH_CAPABILITIES;
+  }
 }

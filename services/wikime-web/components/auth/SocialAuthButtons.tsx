@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
+import { DEFAULT_AUTH_CAPABILITIES, fetchAuthCapabilities } from '@/lib/apiClient';
 import { getOAuthStartUrl } from '@/lib/constants';
-import type { OAuthProviderType } from '@/lib/dtos';
+import type { AuthCapabilitiesDTO, OAuthProviderType } from '@/lib/dtos';
 
 export function navigateToUrl(url: string): void {
   if (typeof window !== 'undefined') {
@@ -14,6 +15,8 @@ export function navigateToUrl(url: string): void {
 export interface SocialAuthButtonsProps {
   disabled?: boolean;
   onNavigate?: (url: string) => void;
+  capabilities?: AuthCapabilitiesDTO;
+  onCapabilitiesLoaded?: (capabilities: AuthCapabilitiesDTO) => void;
 }
 
 function GoogleMark() {
@@ -54,7 +57,7 @@ function GitHubMark() {
       viewBox="0 0 24 24"
       fill="currentColor"
       aria-hidden="true"
-      className="shrink-0 text-[#EDEDED]"
+      className="shrink-0 text-[var(--text-primary,#F4F4F6)]"
     >
       <path
         fillRule="evenodd"
@@ -65,12 +68,45 @@ function GitHubMark() {
   );
 }
 
-export function SocialAuthButtons({ disabled = false, onNavigate }: SocialAuthButtonsProps) {
+export function SocialAuthButtons({
+  disabled = false,
+  onNavigate,
+  capabilities: controlledCapabilities,
+  onCapabilitiesLoaded,
+}: SocialAuthButtonsProps) {
   const [activeProvider, setActiveProvider] = useState<OAuthProviderType | null>(null);
+  const [fetchedCapabilities, setFetchedCapabilities] = useState<AuthCapabilitiesDTO>(
+    controlledCapabilities ?? DEFAULT_AUTH_CAPABILITIES,
+  );
+
+  useEffect(() => {
+    if (controlledCapabilities) {
+      setFetchedCapabilities(controlledCapabilities);
+      onCapabilitiesLoaded?.(controlledCapabilities);
+      return;
+    }
+
+    let cancelled = false;
+
+    void fetchAuthCapabilities().then((caps) => {
+      if (cancelled) return;
+      setFetchedCapabilities(caps);
+      onCapabilitiesLoaded?.(caps);
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [controlledCapabilities, onCapabilitiesLoaded]);
+
+  const capabilities = controlledCapabilities ?? fetchedCapabilities;
+  const googleEnabled = capabilities.oauth.google.enabled;
+  const githubEnabled = capabilities.oauth.github.enabled;
   const isBusy = disabled || activeProvider !== null;
 
   const handleSelectProvider = (provider: OAuthProviderType) => {
-    if (isBusy) return;
+    const providerEnabled = provider === 'google' ? googleEnabled : githubEnabled;
+    if (isBusy || !providerEnabled) return;
     setActiveProvider(provider);
     const targetUrl = getOAuthStartUrl(provider);
     if (onNavigate) {
@@ -83,51 +119,73 @@ export function SocialAuthButtons({ disabled = false, onNavigate }: SocialAuthBu
   return (
     <div>
       <div className="flex flex-col gap-2.5">
-        <button
-          type="button"
-          onClick={() => handleSelectProvider('google')}
-          disabled={isBusy}
-          aria-busy={activeProvider === 'google'}
-          className="w-full h-11 px-4 rounded-lg bg-[#232325] hover:bg-[#2C2C2F] border border-[#EDEDED]/[0.08] hover:border-[#EDEDED]/[0.14] text-[#EDEDED] font-medium text-sm flex items-center justify-center gap-2.5 cursor-pointer transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#19191B] disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {activeProvider === 'google' ? (
-            <Loader2
-              className="w-[18px] h-[18px] animate-spin text-[#A1A1A6] shrink-0"
-              strokeWidth={1.5}
-              aria-hidden="true"
-            />
-          ) : (
-            <GoogleMark />
+        <div>
+          <button
+            type="button"
+            onClick={() => handleSelectProvider('google')}
+            disabled={isBusy || !googleEnabled}
+            aria-busy={activeProvider === 'google'}
+            aria-describedby={!googleEnabled ? 'oauth-google-unavailable' : undefined}
+            className="w-full h-11 px-4 rounded-lg bg-[var(--bg-raised,#16161B)] hover:bg-[var(--bg-hover,#1F1F26)] border border-[var(--border-hairline,rgba(255,255,255,0.09))] hover:border-[var(--border-strong,rgba(255,255,255,0.16))] text-[var(--text-primary,#F4F4F6)] font-medium text-sm flex items-center justify-center gap-2.5 cursor-pointer transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-card,#0D0D10)] disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {activeProvider === 'google' ? (
+              <Loader2
+                className="w-[18px] h-[18px] animate-spin text-[var(--accent,#3B82F6)] shrink-0"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+            ) : (
+              <GoogleMark />
+            )}
+            <span>Continue with Google</span>
+          </button>
+          {!googleEnabled && (
+            <p
+              id="oauth-google-unavailable"
+              className="mt-1.5 text-center text-[11px] text-[var(--text-muted,#7E7E88)]"
+            >
+              Google sign-in is not enabled in this environment.
+            </p>
           )}
-          <span>Continue with Google</span>
-        </button>
+        </div>
 
-        <button
-          type="button"
-          onClick={() => handleSelectProvider('github')}
-          disabled={isBusy}
-          aria-busy={activeProvider === 'github'}
-          className="w-full h-11 px-4 rounded-lg bg-[#232325] hover:bg-[#2C2C2F] border border-[#EDEDED]/[0.08] hover:border-[#EDEDED]/[0.14] text-[#EDEDED] font-medium text-sm flex items-center justify-center gap-2.5 cursor-pointer transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#19191B] disabled:opacity-50 disabled:cursor-not-allowed"
-        >
-          {activeProvider === 'github' ? (
-            <Loader2
-              className="w-[18px] h-[18px] animate-spin text-[#A1A1A6] shrink-0"
-              strokeWidth={1.5}
-              aria-hidden="true"
-            />
-          ) : (
-            <GitHubMark />
+        <div>
+          <button
+            type="button"
+            onClick={() => handleSelectProvider('github')}
+            disabled={isBusy || !githubEnabled}
+            aria-busy={activeProvider === 'github'}
+            aria-describedby={!githubEnabled ? 'oauth-github-unavailable' : undefined}
+            className="w-full h-11 px-4 rounded-lg bg-[var(--bg-raised,#16161B)] hover:bg-[var(--bg-hover,#1F1F26)] border border-[var(--border-hairline,rgba(255,255,255,0.09))] hover:border-[var(--border-strong,rgba(255,255,255,0.16))] text-[var(--text-primary,#F4F4F6)] font-medium text-sm flex items-center justify-center gap-2.5 cursor-pointer transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-card,#0D0D10)] disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {activeProvider === 'github' ? (
+              <Loader2
+                className="w-[18px] h-[18px] animate-spin text-[var(--accent,#3B82F6)] shrink-0"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+            ) : (
+              <GitHubMark />
+            )}
+            <span>Continue with GitHub</span>
+          </button>
+          {!githubEnabled && (
+            <p
+              id="oauth-github-unavailable"
+              className="mt-1.5 text-center text-[11px] text-[var(--text-muted,#7E7E88)]"
+            >
+              GitHub sign-in is not enabled in this environment.
+            </p>
           )}
-          <span>Continue with GitHub</span>
-        </button>
+        </div>
       </div>
 
       <div className="relative my-5 flex items-center" role="separator">
-        <div className="grow border-t border-[#EDEDED]/[0.08]" />
-        <span className="mx-3 shrink-0 text-xs text-[#85858B] select-none">
+        <div className="grow border-t border-[var(--border-hairline,rgba(255,255,255,0.09))]" />
+        <span className="mx-3 shrink-0 text-xs text-[var(--text-muted,#7E7E88)] select-none">
           or continue with email
         </span>
-        <div className="grow border-t border-[#EDEDED]/[0.08]" />
+        <div className="grow border-t border-[var(--border-hairline,rgba(255,255,255,0.09))]" />
       </div>
     </div>
   );

@@ -60,7 +60,7 @@ function GitHubMark({ className }: { className?: string }) {
     <svg
       viewBox="0 0 24 24"
       fill="currentColor"
-      className={cn('w-4 h-4 shrink-0 text-[#EDEDED]', className)}
+      className={cn('w-4 h-4 shrink-0 text-[var(--text-primary,#F4F4F6)]', className)}
       aria-hidden="true"
       focusable="false"
     >
@@ -201,22 +201,22 @@ export function ConnectedAccountsModal({
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
-        <Dialog.Overlay className="fixed inset-0 z-50 bg-[#0F0F10]/75 backdrop-blur-sm transition-opacity duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]" />
+        <Dialog.Overlay className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm transition-opacity duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none" />
         <Dialog.Content
           className={cn(
             'fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-[460px] -translate-x-1/2 -translate-y-1/2',
-            'rounded-2xl border border-[#EDEDED]/[0.12] bg-[#19191B] p-5 sm:p-6 text-[#EDEDED]',
-            'shadow-[0_20px_48px_rgba(0,0,0,0.56)] selection:bg-[#E09F3E]/25 selection:text-[#EDEDED]',
+            'rounded-2xl border border-[var(--border-strong,rgba(255,255,255,0.16))] bg-[var(--bg-card,#0D0D10)] p-5 sm:p-6 text-[var(--text-primary,#F4F4F6)]',
+            'shadow-[0_20px_48px_rgba(0,0,0,0.72)] selection:bg-[var(--accent-soft,rgba(59,130,246,0.14))] selection:text-[var(--text-primary,#F4F4F6)]',
             'focus:outline-none',
           )}
         >
           {/* Header */}
-          <div className="flex items-start justify-between gap-4 pb-4 border-b border-[#EDEDED]/[0.08]">
+          <div className="flex items-start justify-between gap-4 pb-4 border-b border-[var(--border-hairline,rgba(255,255,255,0.09))]">
             <div className="min-w-0 space-y-1">
-              <Dialog.Title className="text-base font-semibold tracking-[-0.01em] text-[#EDEDED]">
+              <Dialog.Title className="text-base font-semibold tracking-[-0.01em] text-[var(--text-primary,#F4F4F6)]">
                 Connected accounts
               </Dialog.Title>
-              <Dialog.Description className="text-xs leading-relaxed text-[#A1A1A6]">
+              <Dialog.Description className="text-xs leading-relaxed text-[var(--text-secondary,#A1A1AA)]">
                 Manage the sign-in methods linked to your WikiMe account.
               </Dialog.Description>
             </div>
@@ -225,9 +225,9 @@ export function ConnectedAccountsModal({
                 type="button"
                 aria-label="Close connected accounts"
                 className={cn(
-                  'rounded-lg p-1.5 text-[#85858B] hover:bg-[#232325] hover:text-[#EDEDED] cursor-pointer shrink-0',
-                  'transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
-                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70',
+                  'rounded-lg p-1.5 text-[var(--text-muted,#7E7E88)] hover:bg-[var(--bg-raised,#16161B)] hover:text-[var(--text-primary,#F4F4F6)] cursor-pointer shrink-0',
+                  'transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)]',
                 )}
               >
                 <X className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
@@ -241,12 +241,15 @@ export function ConnectedAccountsModal({
             aria-live="polite"
             className={cn(
               statusMessage
-                ? 'mt-4 flex items-center gap-2 rounded-xl border border-[#4CC38A]/25 bg-[#4CC38A]/[0.08] px-3.5 py-2.5 text-xs text-[#EDEDED]'
+                ? 'mt-4 flex items-center gap-2 rounded-xl border border-[var(--semantic-positive,#22C55E)]/30 bg-[var(--semantic-positive,#22C55E)]/[0.08] px-3.5 py-2.5 text-xs text-[var(--text-primary,#F4F4F6)]'
                 : 'sr-only',
             )}
           >
             {statusMessage && (
-              <span className="h-1.5 w-1.5 rounded-full bg-[#4CC38A] shrink-0" aria-hidden="true" />
+              <span
+                className="h-1.5 w-1.5 rounded-full bg-[var(--semantic-positive,#22C55E)] shrink-0"
+                aria-hidden="true"
+              />
             )}
             <span>{statusMessage}</span>
           </div>
@@ -255,10 +258,10 @@ export function ConnectedAccountsModal({
           {actionError && (
             <div
               role="alert"
-              className="mt-4 flex items-start gap-2.5 rounded-xl border border-[#E5484D]/35 bg-[#E5484D]/[0.08] px-3.5 py-2.5 text-xs text-[#EDEDED]"
+              className="mt-4 flex items-start gap-2.5 rounded-xl border border-[var(--semantic-negative,#EF4444)]/35 bg-[var(--semantic-negative,#EF4444)]/[0.08] px-3.5 py-2.5 text-xs text-[var(--text-primary,#F4F4F6)]"
             >
               <AlertCircle
-                className="w-4 h-4 text-[#E5484D] shrink-0 mt-0.5"
+                className="w-4 h-4 text-[var(--semantic-negative,#EF4444)] shrink-0 mt-0.5"
                 strokeWidth={1.5}
                 aria-hidden="true"
               />
@@ -271,27 +274,31 @@ export function ConnectedAccountsModal({
             <div
               aria-busy="true"
               aria-label="Loading connected accounts"
-              className="py-8 flex flex-col items-center justify-center gap-2.5 text-[#A1A1A6]"
+              className="py-8 flex flex-col items-center justify-center gap-2.5 text-[var(--text-secondary,#A1A1AA)]"
             >
               <Loader2
-                className="w-5 h-5 animate-spin text-[#85858B]"
-                strokeWidth={1.5}
+                className="w-5 h-5 animate-spin text-[var(--accent,#3B82F6)]"
+                strokeWidth={1.75}
                 aria-hidden="true"
               />
-              <p className="text-xs text-[#A1A1A6]">Loading sign-in methods...</p>
+              <p className="text-xs text-[var(--text-secondary,#A1A1AA)]">
+                Loading sign-in methods...
+              </p>
             </div>
           ) : loadError ? (
             <div
               role="alert"
-              className="mt-4 rounded-xl border border-[#E5484D]/35 bg-[#E5484D]/[0.08] p-4 space-y-3"
+              className="mt-4 rounded-xl border border-[var(--semantic-negative,#EF4444)]/35 bg-[var(--semantic-negative,#EF4444)]/[0.08] p-4 space-y-3"
             >
               <div className="flex items-start gap-2.5">
                 <AlertCircle
-                  className="w-4 h-4 text-[#E5484D] shrink-0 mt-0.5"
+                  className="w-4 h-4 text-[var(--semantic-negative,#EF4444)] shrink-0 mt-0.5"
                   strokeWidth={1.5}
                   aria-hidden="true"
                 />
-                <p className="text-xs leading-relaxed text-[#EDEDED]">{loadError}</p>
+                <p className="text-xs leading-relaxed text-[var(--text-primary,#F4F4F6)]">
+                  {loadError}
+                </p>
               </div>
               <button
                 type="button"
@@ -299,9 +306,9 @@ export function ConnectedAccountsModal({
                   void loadIdentities();
                 }}
                 className={cn(
-                  'inline-flex items-center gap-1.5 rounded-lg border border-[#EDEDED]/[0.12] bg-[#232325] px-3 py-1.5 text-xs font-medium text-[#EDEDED] cursor-pointer',
-                  'hover:bg-[#2C2C2F] transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
-                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70',
+                  'inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-strong,rgba(255,255,255,0.16))] bg-[var(--bg-raised,#16161B)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary,#F4F4F6)] cursor-pointer',
+                  'hover:bg-[var(--bg-hover,#1F1F26)] transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)]',
                 )}
               >
                 <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
@@ -309,31 +316,37 @@ export function ConnectedAccountsModal({
               </button>
             </div>
           ) : identitiesData ? (
-            <div className="divide-y divide-[#EDEDED]/[0.08]">
+            <div className="divide-y divide-[var(--border-hairline,rgba(255,255,255,0.09))]">
               {/* Primary Email & Password Summary Row */}
               <div className="py-4 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-9 h-9 rounded-lg bg-[#232325] border border-[#EDEDED]/[0.10] flex items-center justify-center shrink-0">
-                    <Mail className="w-4 h-4 text-[#A1A1A6]" strokeWidth={1.5} aria-hidden="true" />
+                  <div className="w-9 h-9 rounded-lg bg-[var(--bg-raised,#16161B)] border border-[var(--border-hairline,rgba(255,255,255,0.09))] flex items-center justify-center shrink-0">
+                    <Mail
+                      className="w-4 h-4 text-[var(--text-secondary,#A1A1AA)]"
+                      strokeWidth={1.5}
+                      aria-hidden="true"
+                    />
                   </div>
                   <div className="min-w-0">
-                    <p className="text-sm font-medium text-[#EDEDED] truncate">
+                    <p className="text-sm font-medium text-[var(--text-primary,#F4F4F6)] truncate">
                       {identitiesData.email}
                     </p>
-                    <p className="text-xs text-[#85858B]">Email &amp; password</p>
+                    <p className="text-xs text-[var(--text-muted,#7E7E88)]">Email &amp; password</p>
                   </div>
                 </div>
                 <div className="shrink-0 flex items-center gap-1.5 text-xs">
                   {identitiesData.has_password ? (
                     <>
                       <span
-                        className="h-1.5 w-1.5 rounded-full bg-[#4CC38A] shrink-0"
+                        className="h-1.5 w-1.5 rounded-full bg-[var(--semantic-positive,#22C55E)] shrink-0"
                         aria-hidden="true"
                       />
-                      <span className="text-[#A1A1A6]">Password configured</span>
+                      <span className="text-[var(--text-secondary,#A1A1AA)]">
+                        Password configured
+                      </span>
                     </>
                   ) : (
-                    <span className="text-[#85858B]">No password set</span>
+                    <span className="text-[var(--text-muted,#7E7E88)]">No password set</span>
                   )}
                 </div>
               </div>
@@ -344,6 +357,9 @@ export function ConnectedAccountsModal({
                   (item) => item.provider === provider.id,
                 );
                 const isConnected = Boolean(identity);
+                const isProviderEnabled =
+                  !Array.isArray(identitiesData.enabled_providers) ||
+                  identitiesData.enabled_providers.includes(provider.id);
                 const isConnectingThis = connectingProvider === provider.id;
                 const isConfirmingThis = confirmingProvider === provider.id;
                 const isUnlinkingThis = unlinkingProvider === provider.id;
@@ -352,28 +368,30 @@ export function ConnectedAccountsModal({
                   <div key={provider.id} className="py-4 space-y-2.5">
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-9 h-9 rounded-lg bg-[#232325] border border-[#EDEDED]/[0.10] flex items-center justify-center shrink-0">
+                        <div className="w-9 h-9 rounded-lg bg-[var(--bg-raised,#16161B)] border border-[var(--border-hairline,rgba(255,255,255,0.09))] flex items-center justify-center shrink-0">
                           {provider.id === 'google' ? <GoogleMark /> : <GitHubMark />}
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className="text-sm font-medium text-[#EDEDED]">
+                            <span className="text-sm font-medium text-[var(--text-primary,#F4F4F6)]">
                               {provider.label}
                             </span>
                             {isConnected ? (
-                              <span className="inline-flex items-center gap-1.5 text-xs text-[#A1A1A6]">
+                              <span className="inline-flex items-center gap-1.5 text-xs text-[var(--text-secondary,#A1A1AA)]">
                                 <span
-                                  className="h-1.5 w-1.5 rounded-full bg-[#4CC38A] shrink-0"
+                                  className="h-1.5 w-1.5 rounded-full bg-[var(--semantic-positive,#22C55E)] shrink-0"
                                   aria-hidden="true"
                                 />
                                 <span>Connected</span>
                               </span>
                             ) : (
-                              <span className="text-xs text-[#85858B]">Not connected</span>
+                              <span className="text-xs text-[var(--text-muted,#7E7E88)]">
+                                Not connected
+                              </span>
                             )}
                           </div>
                           {isConnected && identity?.provider_email && (
-                            <p className="text-xs text-[#A1A1A6] truncate mt-0.5">
+                            <p className="text-xs text-[var(--text-secondary,#A1A1AA)] truncate mt-0.5">
                               {identity.provider_email}
                             </p>
                           )}
@@ -385,15 +403,15 @@ export function ConnectedAccountsModal({
                         <button
                           type="button"
                           aria-label={`Connect ${provider.label}`}
-                          disabled={isAnyActionInFlight}
+                          disabled={isAnyActionInFlight || !isProviderEnabled}
                           onClick={() => {
                             void handleConnect(provider.id, provider.label);
                           }}
                           className={cn(
-                            'inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#EDEDED]/[0.12] bg-[#232325] px-3 py-1.5 text-xs font-medium text-[#EDEDED] shrink-0 cursor-pointer',
-                            'hover:bg-[#2C2C2F] transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
-                            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70',
-                            'disabled:opacity-50 disabled:cursor-not-allowed',
+                            'inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--accent-border,rgba(59,130,246,0.34))] bg-[var(--accent-soft,rgba(59,130,246,0.14))] px-3 py-1.5 text-xs font-medium text-[var(--text-primary,#F4F4F6)] shrink-0 cursor-pointer',
+                            'hover:bg-[var(--accent,#3B82F6)] hover:text-[var(--accent-ink,#FFFFFF)] transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+                            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)]',
+                            'disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-[var(--accent-soft,rgba(59,130,246,0.14))] disabled:hover:text-[var(--text-primary,#F4F4F6)]',
                           )}
                         >
                           {isConnectingThis && (
@@ -411,7 +429,7 @@ export function ConnectedAccountsModal({
                           aria-label={`Disconnect ${provider.label}`}
                           disabled
                           className={cn(
-                            'inline-flex items-center justify-center rounded-lg border border-[#EDEDED]/[0.08] bg-[#232325] px-3 py-1.5 text-xs font-medium text-[#85858B] shrink-0',
+                            'inline-flex items-center justify-center rounded-lg border border-[var(--border-hairline,rgba(255,255,255,0.09))] bg-[var(--bg-raised,#16161B)] px-3 py-1.5 text-xs font-medium text-[var(--text-muted,#7E7E88)] shrink-0',
                             'opacity-50 cursor-not-allowed',
                           )}
                         >
@@ -428,9 +446,9 @@ export function ConnectedAccountsModal({
                             setConfirmingProvider(provider.id);
                           }}
                           className={cn(
-                            'inline-flex items-center justify-center rounded-lg border border-[#EDEDED]/[0.12] bg-[#232325] px-3 py-1.5 text-xs font-medium text-[#A1A1A6] shrink-0 cursor-pointer',
-                            'hover:bg-[#2C2C2F] hover:text-[#EDEDED] transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
-                            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70',
+                            'inline-flex items-center justify-center rounded-lg border border-[var(--border-strong,rgba(255,255,255,0.16))] bg-[var(--bg-raised,#16161B)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary,#A1A1AA)] shrink-0 cursor-pointer',
+                            'hover:bg-[var(--bg-hover,#1F1F26)] hover:text-[var(--text-primary,#F4F4F6)] transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+                            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)]',
                             'disabled:opacity-50 disabled:cursor-not-allowed',
                           )}
                         >
@@ -439,17 +457,23 @@ export function ConnectedAccountsModal({
                       ) : null}
                     </div>
 
+                    {!isConnected && !isProviderEnabled && (
+                      <p className="text-xs leading-relaxed text-[var(--text-muted,#7E7E88)] pl-12">
+                        {provider.label} sign-in is not enabled in this environment.
+                      </p>
+                    )}
+
                     {/* Last Active Sign-in Method Guardrail Helper */}
                     {isConnected && !identity?.can_unlink && (
-                      <p className="text-xs leading-relaxed text-[#85858B] pl-12">
+                      <p className="text-xs leading-relaxed text-[var(--text-muted,#7E7E88)] pl-12">
                         Only active sign-in method — connect another account before disconnecting.
                       </p>
                     )}
 
                     {/* Inline Disconnect Confirmation Bar */}
                     {isConnected && identity?.can_unlink && isConfirmingThis && (
-                      <div className="rounded-xl border border-[#E5484D]/30 bg-[#E5484D]/[0.08] px-3.5 py-2.5 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-                        <p className="text-xs text-[#EDEDED]">
+                      <div className="rounded-xl border border-[var(--semantic-negative,#EF4444)]/30 bg-[var(--semantic-negative,#EF4444)]/[0.08] px-3.5 py-2.5 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                        <p className="text-xs text-[var(--text-primary,#F4F4F6)]">
                           Disconnect {provider.label} from your account?
                         </p>
                         <div className="flex items-center justify-end gap-2 shrink-0">
@@ -458,9 +482,9 @@ export function ConnectedAccountsModal({
                             disabled={isUnlinkingThis}
                             onClick={() => setConfirmingProvider(null)}
                             className={cn(
-                              'rounded-lg border border-[#EDEDED]/[0.12] bg-[#232325] px-2.5 py-1.5 text-xs font-medium text-[#EDEDED] cursor-pointer',
-                              'hover:bg-[#2C2C2F] transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
-                              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70',
+                              'rounded-lg border border-[var(--border-strong,rgba(255,255,255,0.16))] bg-[var(--bg-raised,#16161B)] px-2.5 py-1.5 text-xs font-medium text-[var(--text-primary,#F4F4F6)] cursor-pointer',
+                              'hover:bg-[var(--bg-hover,#1F1F26)] transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+                              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)]',
                               'disabled:opacity-50 disabled:cursor-not-allowed',
                             )}
                           >
@@ -474,9 +498,9 @@ export function ConnectedAccountsModal({
                               void handleConfirmUnlink(provider.id, provider.label);
                             }}
                             className={cn(
-                              'inline-flex items-center gap-1.5 rounded-lg border border-[#E5484D]/40 bg-[#E5484D]/20 px-2.5 py-1.5 text-xs font-medium text-[#FCA5A5] cursor-pointer',
-                              'hover:bg-[#E5484D]/30 hover:text-[#EDEDED] transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
-                              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70',
+                              'inline-flex items-center gap-1.5 rounded-lg border border-[var(--semantic-negative,#EF4444)]/40 bg-[var(--semantic-negative,#EF4444)]/20 px-2.5 py-1.5 text-xs font-medium text-[#FCA5A5] cursor-pointer',
+                              'hover:bg-[var(--semantic-negative,#EF4444)]/30 hover:text-[var(--text-primary,#F4F4F6)] transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+                              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)]',
                               'disabled:opacity-50 disabled:cursor-not-allowed',
                             )}
                           >

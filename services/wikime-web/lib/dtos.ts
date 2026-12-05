@@ -183,3 +183,15 @@ export interface AuthIdentitiesResponseDTO {
   enabled_providers: OAuthProviderType[];
   identities: ConnectedIdentityDTO[];
 }
+
+export interface AuthCapabilityStatusDTO {
+  enabled: boolean;
+}
+
+export interface AuthCapabilitiesDTO {
+  email_signup: AuthCapabilityStatusDTO;
+  oauth: {
+    google: AuthCapabilityStatusDTO;
+    github: AuthCapabilityStatusDTO;
+  };
+}

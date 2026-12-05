@@ -9,14 +9,15 @@ interface AuthGuardProps {
   children: React.ReactNode;
 }
 
+const PUBLIC_ROUTES = ['/'];
 const GUEST_ONLY_AUTH_ROUTES = ['/login', '/signup'];
 const CALLBACK_ROUTES = ['/auth/callback'];
 
 function AuthLoadingState() {
   return (
-    <div className="flex h-screen w-screen items-center justify-center bg-[#141415] text-[#85858B]">
+    <div className="flex h-screen w-screen items-center justify-center bg-[var(--bg-page,#000000)] text-[var(--text-muted,#7E7E88)]">
       <div
-        className="h-5 w-5 animate-spin rounded-full border-2 border-[#EDEDED]/20 border-t-[#E09F3E]"
+        className="h-5 w-5 animate-spin rounded-full border-2 border-white/15 border-t-[var(--accent,#3B82F6)]"
         role="status"
         aria-label="Checking session"
       />
@@ -34,6 +35,7 @@ export function AuthGuard({ children }: AuthGuardProps) {
   const setAuthChecked = useAuthStore((s) => s.setAuthChecked);
   const [mounted, setMounted] = useState(false);
 
+  const isPublicRoute = PUBLIC_ROUTES.includes(pathname ?? '');
   const isGuestOnlyAuthRoute = GUEST_ONLY_AUTH_ROUTES.some(
     (route) => pathname === route || pathname?.startsWith(`${route}/`),
   );
@@ -57,14 +59,26 @@ export function AuthGuard({ children }: AuthGuardProps) {
   }, [mounted, isCallbackRoute, authChecked, accessToken, setBootstrapping, setAuthChecked]);
 
   useEffect(() => {
-    if (!mounted || isCallbackRoute || !authChecked) return;
+    if (!mounted || isCallbackRoute || isPublicRoute || !authChecked) return;
 
     if (!isAuthenticated && !isGuestOnlyAuthRoute) {
       router.replace('/login');
     } else if (isAuthenticated && isGuestOnlyAuthRoute) {
       router.replace('/chat');
     }
-  }, [mounted, isCallbackRoute, authChecked, isAuthenticated, isGuestOnlyAuthRoute, router]);
+  }, [
+    mounted,
+    isCallbackRoute,
+    isPublicRoute,
+    authChecked,
+    isAuthenticated,
+    isGuestOnlyAuthRoute,
+    router,
+  ]);
+
+  if (isPublicRoute) {
+    return <>{children}</>;
+  }
 
   if (!mounted) {
     return <AuthLoadingState />;

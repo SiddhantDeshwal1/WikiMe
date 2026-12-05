@@ -4,11 +4,23 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OtpVerificationForm } from '@/components/auth/OtpVerificationForm';
 import { SignupFlow } from '@/components/auth/SignupFlow';
-import type { AuthSessionResponseDTO, SignupChallengeResponseDTO } from '@/lib/dtos';
+import type {
+  AuthCapabilitiesDTO,
+  AuthSessionResponseDTO,
+  SignupChallengeResponseDTO,
+} from '@/lib/dtos';
 import { useAuthStore } from '@/stores/authStore';
 
 const mockReplace = vi.fn();
 const mockPush = vi.fn();
+
+const DEFAULT_CAPABILITIES: AuthCapabilitiesDTO = {
+  email_signup: { enabled: true },
+  oauth: {
+    google: { enabled: true },
+    github: { enabled: true },
+  },
+};
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({
@@ -64,11 +76,45 @@ function makeSessionPayload(): AuthSessionResponseDTO {
   };
 }
 
+function setupFetchMock(
+  routes?: Record<string, (init?: RequestInit) => Response | Promise<Response>>,
+) {
+  const queue: Response[] = [];
+  const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    if (url === '/api/v1/auth/capabilities') {
+      return new Response(JSON.stringify(DEFAULT_CAPABILITIES), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (routes && routes[url]) {
+      return routes[url](init);
+    }
+    if (queue.length > 0) {
+      return queue.shift() as Response;
+    }
+    return new Response(JSON.stringify({ detail: `Unexpected fetch: ${url}` }), {
+      status: 500,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  });
+
+  vi.stubGlobal('fetch', fetchMock);
+  return {
+    fetchMock,
+    enqueue: (...responses: Response[]) => {
+      queue.push(...responses);
+    },
+  };
+}
+
 async function advanceToOtpStep(
   user: ReturnType<typeof userEvent.setup>,
+  enqueue: (...responses: Response[]) => void,
   challenge: SignupChallengeResponseDTO = makeChallengePayload(),
 ) {
-  vi.mocked(global.fetch).mockResolvedValueOnce(
+  enqueue(
     new Response(JSON.stringify(challenge), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
@@ -86,13 +132,16 @@ async function advanceToOtpStep(
 }
 
 describe('SignupFlow & OtpVerificationForm', () => {
+  let enqueueFetchResponse: (...responses: Response[]) => void;
+
   beforeEach(() => {
     resetAuthStore();
     mockReplace.mockReset();
     mockPush.mockReset();
     window.localStorage.clear();
     window.sessionStorage.clear();
-    vi.stubGlobal('fetch', vi.fn());
+    const { enqueue } = setupFetchMock();
+    enqueueFetchResponse = enqueue;
   });
 
   afterEach(() => {
@@ -101,7 +150,7 @@ describe('SignupFlow & OtpVerificationForm', () => {
     vi.restoreAllMocks();
   });
 
-  it('validates display name, email, and minimum password length before making network calls', async () => {
+  it('validates display name, email, and minimum password length before making signup network calls', async () => {
     const user = userEvent.setup();
     const fetchMock = vi.mocked(global.fetch);
 
@@ -109,7 +158,9 @@ describe('SignupFlow & OtpVerificationForm', () => {
 
     await user.click(screen.getByRole('button', { name: /create account/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Display name is required.');
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(
+      fetchMock.mock.calls.filter(([url]) => url === '/api/v1/auth/signup/start'),
+    ).toHaveLength(0);
 
     await user.type(screen.getByLabelText(/display name/i), 'Ada Lovelace');
     await user.type(screen.getByLabelText(/^email$/i), 'not-an-email');
@@ -117,7 +168,9 @@ describe('SignupFlow & OtpVerificationForm', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Please enter a valid email address.',
     );
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(
+      fetchMock.mock.calls.filter(([url]) => url === '/api/v1/auth/signup/start'),
+    ).toHaveLength(0);
 
     await user.clear(screen.getByLabelText(/^email$/i));
     await user.type(screen.getByLabelText(/^email$/i), 'ada@wikime.dev');
@@ -126,12 +179,14 @@ describe('SignupFlow & OtpVerificationForm', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Password must be at least 8 characters.',
     );
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(
+      fetchMock.mock.calls.filter(([url]) => url === '/api/v1/auth/signup/start'),
+    ).toHaveLength(0);
   });
 
   it('renders duplicate email error alert with Sign in instead link on 409 EMAIL_ALREADY_EXISTS', async () => {
     const user = userEvent.setup();
-    vi.mocked(global.fetch).mockResolvedValueOnce(
+    enqueueFetchResponse(
       new Response(
         JSON.stringify({
           detail: {
@@ -161,7 +216,7 @@ describe('SignupFlow & OtpVerificationForm', () => {
 
   it('preserves display name and email on 503 EMAIL_DELIVERY_FAILED for retry', async () => {
     const user = userEvent.setup();
-    vi.mocked(global.fetch).mockResolvedValueOnce(
+    enqueueFetchResponse(
       new Response(
         JSON.stringify({
           detail: {
@@ -193,10 +248,13 @@ describe('SignupFlow & OtpVerificationForm', () => {
     const user = userEvent.setup();
     const fetchMock = vi.mocked(global.fetch);
 
-    await advanceToOtpStep(user);
+    await advanceToOtpStep(user, enqueueFetchResponse);
 
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    const [url, init] = fetchMock.mock.calls[0];
+    const signupStartCalls = fetchMock.mock.calls.filter(
+      ([url]) => url === '/api/v1/auth/signup/start',
+    );
+    expect(signupStartCalls).toHaveLength(1);
+    const [url, init] = signupStartCalls[0];
     expect(url).toBe('/api/v1/auth/signup/start');
     expect(init?.method).toBe('POST');
     expect(init?.credentials).toBe('include');
@@ -222,7 +280,7 @@ describe('SignupFlow & OtpVerificationForm', () => {
 
   it('returns to signup details preserving display name and email with password cleared on Use a different email', async () => {
     const user = userEvent.setup();
-    await advanceToOtpStep(user);
+    await advanceToOtpStep(user, enqueueFetchResponse);
 
     await user.click(screen.getByRole('button', { name: /use a different email/i }));
 
@@ -285,7 +343,6 @@ describe('SignupFlow & OtpVerificationForm', () => {
 
   it('handles OTP_INVALID, OTP_EXPIRED, OTP_MAX_ATTEMPTS lockout, and EMAIL_ALREADY_EXISTS errors', async () => {
     const user = userEvent.setup();
-    const fetchMock = vi.mocked(global.fetch);
 
     render(
       <OtpVerificationForm
@@ -299,7 +356,7 @@ describe('SignupFlow & OtpVerificationForm', () => {
     await user.paste('111111');
 
     // 1. OTP_INVALID with attempts_remaining
-    fetchMock.mockResolvedValueOnce(
+    enqueueFetchResponse(
       new Response(
         JSON.stringify({
           detail: {
@@ -319,7 +376,7 @@ describe('SignupFlow & OtpVerificationForm', () => {
     expect(screen.getByRole('button', { name: /verify email/i })).toBeEnabled();
 
     // 2. OTP_EXPIRED
-    fetchMock.mockResolvedValueOnce(
+    enqueueFetchResponse(
       new Response(
         JSON.stringify({
           detail: {
@@ -337,7 +394,7 @@ describe('SignupFlow & OtpVerificationForm', () => {
     expect(screen.getByRole('button', { name: /resend code/i })).toBeEnabled();
 
     // 3. EMAIL_ALREADY_EXISTS during verify
-    fetchMock.mockResolvedValueOnce(
+    enqueueFetchResponse(
       new Response(
         JSON.stringify({
           detail: {
@@ -358,7 +415,7 @@ describe('SignupFlow & OtpVerificationForm', () => {
     );
 
     // 4. OTP_MAX_ATTEMPTS disables Verify email
-    fetchMock.mockResolvedValueOnce(
+    enqueueFetchResponse(
       new Response(
         JSON.stringify({
           detail: {
@@ -396,7 +453,7 @@ describe('SignupFlow & OtpVerificationForm', () => {
     });
 
     // Lock out via OTP_MAX_ATTEMPTS
-    fetchMock.mockResolvedValueOnce(
+    enqueueFetchResponse(
       new Response(
         JSON.stringify({
           detail: {
@@ -431,7 +488,7 @@ describe('SignupFlow & OtpVerificationForm', () => {
     expect(resendBtn).toHaveTextContent('Resend code');
     expect(resendBtn).toBeEnabled();
 
-    fetchMock.mockResolvedValueOnce(
+    enqueueFetchResponse(
       new Response(
         JSON.stringify(
           makeChallengePayload({
@@ -468,10 +525,10 @@ describe('SignupFlow & OtpVerificationForm', () => {
     const user = userEvent.setup();
     const fetchMock = vi.mocked(global.fetch);
 
-    await advanceToOtpStep(user);
+    await advanceToOtpStep(user, enqueueFetchResponse);
 
     const session = makeSessionPayload();
-    fetchMock.mockResolvedValueOnce(
+    enqueueFetchResponse(
       new Response(JSON.stringify(session), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
@@ -486,8 +543,11 @@ describe('SignupFlow & OtpVerificationForm', () => {
       expect(mockReplace).toHaveBeenCalledWith('/chat');
     });
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    const [verifyUrl, verifyInit] = fetchMock.mock.calls[1];
+    const verifyCalls = fetchMock.mock.calls.filter(
+      ([url]) => url === '/api/v1/auth/signup/verify',
+    );
+    expect(verifyCalls).toHaveLength(1);
+    const [verifyUrl, verifyInit] = verifyCalls[0];
     expect(verifyUrl).toBe('/api/v1/auth/signup/verify');
     expect(verifyInit?.method).toBe('POST');
     expect(verifyInit?.credentials).toBe('include');

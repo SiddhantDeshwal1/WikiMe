@@ -305,19 +305,24 @@ export function OtpVerificationForm({
   const markSlotsInvalid = errorKind === 'invalid' || errorKind === 'incomplete';
 
   return (
-    <div className="w-full max-w-md bg-[#19191B] border border-[#EDEDED]/[0.08] rounded-2xl p-6 sm:p-8">
+    <div className="w-full max-w-md bg-[var(--bg-card,#0D0D10)] border border-[var(--border-hairline,rgba(255,255,255,0.09))] rounded-2xl p-6 sm:p-8">
       <div className="flex flex-col items-center text-center mb-6">
-        <WikiMeMark size={20} className="text-[#EDEDED] mb-3" />
-        <h1 className="text-[20px] sm:text-[22px] font-medium text-[#EDEDED]">Verify your email</h1>
-        <p className="text-sm text-[#A1A1A6] mt-1.5 leading-relaxed">
+        <span className="mb-3 inline-flex items-center gap-1.5 rounded-full border border-[var(--semantic-positive,#22C55E)]/30 bg-[var(--semantic-positive,#22C55E)]/10 px-2.5 py-0.5 font-mono text-[11px] font-medium text-[var(--semantic-positive,#22C55E)]">
+          Step 2 of 2
+        </span>
+        <WikiMeMark size={20} className="text-[var(--text-primary,#F4F4F6)] mb-3" />
+        <h1 className="text-[20px] sm:text-[22px] font-medium text-[var(--text-primary,#F4F4F6)]">
+          Verify your email
+        </h1>
+        <p className="text-sm text-[var(--text-secondary,#A1A1AA)] mt-1.5 leading-relaxed">
           We sent a 6-digit verification code to{' '}
-          <span className="font-medium text-[#EDEDED] break-all">{email}</span>
+          <span className="font-medium text-[var(--text-primary,#F4F4F6)] break-all">{email}</span>
         </p>
         <button
           type="button"
           onClick={onBackToSignup}
           disabled={isVerifying || isResending}
-          className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-[#A1A1A6] hover:text-[#EDEDED] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70 rounded-sm disabled:opacity-50 disabled:cursor-not-allowed"
+          className="mt-3 inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary,#A1A1AA)] hover:text-[var(--text-primary,#F4F4F6)] transition-colors duration-150 motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)] rounded-sm disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <ArrowLeft className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
           <span>Use a different email</span>
@@ -328,10 +333,10 @@ export function OtpVerificationForm({
         <div
           role="status"
           aria-live="polite"
-          className="mb-5 p-3 rounded-lg bg-[#4CC38A]/10 border border-[#4CC38A]/30 text-[#4CC38A] text-xs flex items-start gap-2.5 animate-in fade-in duration-150"
+          className="mb-5 p-3 rounded-lg bg-[var(--semantic-positive,#22C55E)]/10 border border-[var(--semantic-positive,#22C55E)]/30 text-[var(--semantic-positive,#22C55E)] text-xs flex items-start gap-2.5 animate-in fade-in duration-150 motion-reduce:animate-none"
         >
           <CheckCircle2
-            className="w-4 h-4 shrink-0 text-[#4CC38A] mt-0.5"
+            className="w-4 h-4 shrink-0 text-[var(--semantic-positive,#22C55E)] mt-0.5"
             strokeWidth={1.5}
             aria-hidden="true"
           />
@@ -344,10 +349,10 @@ export function OtpVerificationForm({
           id={errorAlertId}
           role="alert"
           aria-live="assertive"
-          className="mb-5 p-3 rounded-lg bg-[#E5484D]/10 border border-[#E5484D]/30 text-[#F26B70] text-xs flex items-start gap-2.5 animate-in fade-in duration-150"
+          className="mb-5 p-3 rounded-lg bg-[var(--semantic-negative,#EF4444)]/10 border border-[var(--semantic-negative,#EF4444)]/30 text-[#FCA5A5] text-xs flex items-start gap-2.5 animate-in fade-in duration-150 motion-reduce:animate-none"
         >
           <AlertCircle
-            className="w-4 h-4 shrink-0 text-[#E5484D] mt-0.5"
+            className="w-4 h-4 shrink-0 text-[var(--semantic-negative,#EF4444)] mt-0.5"
             strokeWidth={1.5}
             aria-hidden="true"
           />
@@ -357,7 +362,7 @@ export function OtpVerificationForm({
               <p>
                 <Link
                   href="/login"
-                  className="font-medium text-[#EDEDED] underline underline-offset-4 decoration-[#EDEDED]/40 hover:decoration-[#EDEDED] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70 rounded-sm"
+                  className="font-medium text-[var(--text-primary,#F4F4F6)] underline underline-offset-4 decoration-white/40 hover:decoration-[var(--accent,#3B82F6)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)] rounded-sm"
                 >
                   Sign in instead
                 </Link>
@@ -392,7 +397,7 @@ export function OtpVerificationForm({
               onKeyDown={(e) => handleSlotKeyDown(index, e)}
               onPaste={handleSlotPaste}
               onFocus={(e) => e.currentTarget.select()}
-              className="w-full min-w-0 h-12 sm:h-[52px] rounded-lg bg-[#232325] border border-[#EDEDED]/[0.08] text-[#EDEDED] font-mono tabular-nums text-lg font-medium text-center caret-[#E09F3E] focus:border-[#EDEDED]/[0.18] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70 aria-[invalid=true]:border-[#E5484D]/70 transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="w-full min-w-0 h-12 sm:h-[52px] rounded-lg bg-[var(--bg-raised,#16161B)] border border-[var(--border-hairline,rgba(255,255,255,0.09))] text-[var(--text-primary,#F4F4F6)] font-mono tabular-nums text-lg font-medium text-center caret-[var(--accent,#3B82F6)] focus:border-[var(--border-strong,rgba(255,255,255,0.16))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)] aria-[invalid=true]:border-[var(--semantic-negative,#EF4444)]/70 transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
             />
           ))}
         </div>
@@ -400,17 +405,17 @@ export function OtpVerificationForm({
         <button
           type="submit"
           disabled={isVerifying || isLockedOut}
-          className="w-full h-11 rounded-lg bg-[#EDEDED] text-[#141415] font-medium text-sm hover:bg-[#D6D6D8] transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#19191B] disabled:opacity-50 disabled:cursor-not-allowed"
+          className="w-full h-11 rounded-lg bg-[var(--accent,#3B82F6)] text-[var(--accent-ink,#FFFFFF)] font-medium text-sm hover:bg-[var(--accent-hover,#2563EB)] transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-card,#0D0D10)] disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {isVerifying ? (
             <>
-              <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.5} aria-hidden="true" />
+              <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.75} aria-hidden="true" />
               <span>Verifying...</span>
             </>
           ) : (
             <>
               <span>Verify email</span>
-              <ArrowRight className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+              <ArrowRight className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
             </>
           )}
         </button>
@@ -421,7 +426,7 @@ export function OtpVerificationForm({
           type="button"
           onClick={handleResend}
           disabled={cooldown > 0 || isResending || isVerifying}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-[#A1A1A6] hover:text-[#EDEDED] hover:bg-[#232325] transition-[color,background-color,opacity] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E09F3E]/70 disabled:opacity-60 disabled:hover:bg-transparent disabled:hover:text-[#A1A1A6] disabled:cursor-not-allowed"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium text-[var(--text-secondary,#A1A1AA)] hover:text-[var(--text-primary,#F4F4F6)] hover:bg-[var(--bg-raised,#16161B)] transition-[color,background-color,opacity] duration-150 motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)] disabled:opacity-60 disabled:hover:bg-transparent disabled:hover:text-[var(--text-secondary,#A1A1AA)] disabled:cursor-not-allowed"
         >
           {isResending ? (
             <>
