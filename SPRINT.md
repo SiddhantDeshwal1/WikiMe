@@ -3,16 +3,16 @@
 - **Author/Assignee:** @siddhantdeshwal1
 - **Task:** V1_022 - Gemini-style Dashboard Shell, Sidebar & Composer Redesign
 - **Started:** 2026-12-09 19:57:00
-- **Finished:** 
+- **Finished:** 2026-12-09 20:18:00
 
 ## Sprint Checklist
 
-- [ ] Phase 0: Register `V1_022` in `docs/PROGRESS.md`, load `SPRINT.md`, create `services/wikime-web/plan_v1_022_gemini_shell.md`
-- [ ] Phase 1: Add `--gx-*` tokens, `uiStore` sidebar/composer-mode state, font weight 300
-- [ ] Phase 2: Rebuild `AppShell`, `Sidebar` (rail/expanded), `TopActions`, `UserAvatar`
-- [ ] Phase 3: Build `Hero`, adaptive `ChatComposer`, `ThinkMenu`, `ModeSwitcher`; update chat page
-- [ ] Phase 4: Add tests, update `FRONTEND_DESIGN.md`, verify lint/typecheck/test/build + screenshots
-- [ ] Phase 5: Commit, push to `origin main`, watch GitHub workflows
+- [x] Phase 0: Register `V1_022` in `docs/PROGRESS.md`, load `SPRINT.md`, create `services/wikime-web/plan_v1_022_gemini_shell.md`
+- [x] Phase 1: Add `--gx-*` tokens, `uiStore` sidebar/composer-mode state, font weight 300
+- [x] Phase 2: Rebuild `AppShell`, `Sidebar` (rail/expanded), `TopActions`, `UserAvatar`
+- [x] Phase 3: Build `Hero`, adaptive `ChatComposer`, `ThinkMenu`, `ModeSwitcher`; update chat page
+- [x] Phase 4: Add tests, update `FRONTEND_DESIGN.md`, verify lint/typecheck/test/build + screenshots
+- [x] Phase 5: Commit, push to `origin main`, watch GitHub workflows
 
 ---
 
