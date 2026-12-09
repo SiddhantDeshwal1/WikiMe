@@ -99,7 +99,7 @@ export function Sidebar({
   };
 
   const navRowBase =
-    'group w-full h-9 px-3 rounded-lg flex items-center justify-between text-sm border-l-2 transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]';
+    'group w-full h-9 px-3 rounded-lg flex items-center justify-between text-sm border-l-2 transition-[color,background-color,border-color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]';
 
   const getNavRowClasses = (isActive: boolean) =>
     cn(
@@ -111,7 +111,7 @@ export function Sidebar({
 
   const getIconClasses = (isActive: boolean) =>
     cn(
-      'w-4 h-4 shrink-0 transition-[color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150',
+      'w-4 h-4 shrink-0 transition-[color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none',
       isActive
         ? 'text-[var(--text-primary)]'
         : 'text-[var(--text-muted)] group-hover:text-[var(--text-secondary)]',
@@ -124,12 +124,12 @@ export function Sidebar({
         <button
           type="button"
           onClick={handleLogoClick}
-          className="flex items-center gap-2.5 rounded-md px-1 py-1 -ml-1 text-[var(--text-primary)] hover:opacity-85 transition-[opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+          className="flex items-center gap-2 rounded-md px-1 py-1 -ml-1 text-[var(--text-primary)] hover:opacity-85 transition-[opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
           aria-label="WikiMe Home - Reset chat"
           title="Return to WikiMe chat"
         >
           <WikiMeMark size={20} className="text-[var(--text-primary)]" />
-          <span className="text-[16px] font-medium text-[var(--text-primary)]">WikiMe</span>
+          <span className="text-base font-medium text-[var(--text-primary)]">WikiMe</span>
         </button>
 
         {isMobile && (
@@ -137,7 +137,7 @@ export function Sidebar({
             type="button"
             onClick={() => onMobileClose?.()}
             aria-label="Close navigation menu"
-            className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] cursor-pointer"
+            className="p-2 -mr-2 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-[color,background-color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] cursor-pointer"
           >
             <X className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
           </button>
@@ -150,7 +150,7 @@ export function Sidebar({
         <button
           type="button"
           onClick={handleNewChat}
-          className="w-full h-9 px-3 rounded-lg bg-[var(--bg-raised)] border border-[var(--border-hairline)] hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] flex items-center gap-2.5 text-sm font-medium text-[var(--text-primary)] transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+          className="w-full h-9 px-3 rounded-lg bg-[var(--bg-raised)] border border-[var(--border-hairline)] hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] flex items-center gap-2 text-sm font-medium text-[var(--text-primary)] transition-[color,background-color,border-color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
         >
           <SquarePen
             className="w-4 h-4 shrink-0 text-[var(--text-secondary)]"
@@ -170,11 +170,11 @@ export function Sidebar({
               className={getNavRowClasses(false)}
               aria-label="Search"
             >
-              <span className="flex items-center gap-2.5 min-w-0">
+              <span className="flex items-center gap-2 min-w-0">
                 <Search className={getIconClasses(false)} strokeWidth={1.5} aria-hidden="true" />
                 <span className="truncate">Search</span>
               </span>
-              <kbd className="px-1.5 py-0.5 rounded bg-[var(--bg-card)] border border-[var(--border-hairline)] font-mono text-[11px] leading-none text-[var(--text-muted)] shrink-0">
+              <kbd className="px-2 py-1 rounded bg-[var(--bg-card)] border border-[var(--border-hairline)] font-mono text-xs leading-none text-[var(--text-muted)] shrink-0">
                 ⌘K
               </kbd>
             </button>
@@ -185,7 +185,7 @@ export function Sidebar({
               className={getNavRowClasses(isHistoryDrawerOpen)}
               aria-label="Chat history"
             >
-              <span className="flex items-center gap-2.5 min-w-0">
+              <span className="flex items-center gap-2 min-w-0">
                 <MessageSquare
                   className={getIconClasses(isHistoryDrawerOpen)}
                   strokeWidth={1.5}
@@ -201,7 +201,7 @@ export function Sidebar({
               className={getNavRowClasses(isLibraryDrawerOpen)}
               aria-label="Library"
             >
-              <span className="flex items-center gap-2.5 min-w-0">
+              <span className="flex items-center gap-2 min-w-0">
                 <Library
                   className={getIconClasses(isLibraryDrawerOpen)}
                   strokeWidth={1.5}
@@ -221,7 +221,7 @@ export function Sidebar({
               className={getNavRowClasses(pathname === '/triage')}
               aria-label="Dead reports triage"
             >
-              <span className="flex items-center gap-2.5 min-w-0">
+              <span className="flex items-center gap-2 min-w-0">
                 <AlertCircle
                   className={getIconClasses(pathname === '/triage')}
                   strokeWidth={1.5}
@@ -230,7 +230,7 @@ export function Sidebar({
                 <span className="truncate">Dead reports triage</span>
               </span>
               {failedScrapesCount > 0 && (
-                <span className="font-mono text-xs tabular-nums text-[var(--accent-ring)] shrink-0">
+                <span className="font-mono text-xs tabular-nums text-[var(--text-muted)] shrink-0">
                   {failedScrapesCount}
                 </span>
               )}
@@ -242,7 +242,7 @@ export function Sidebar({
               className={getNavRowClasses(pathname === '/conflicts')}
               aria-label="Conflicts"
             >
-              <span className="flex items-center gap-2.5 min-w-0">
+              <span className="flex items-center gap-2 min-w-0">
                 <GitMerge
                   className={getIconClasses(pathname === '/conflicts')}
                   strokeWidth={1.5}
@@ -251,7 +251,7 @@ export function Sidebar({
                 <span className="truncate">Conflicts</span>
               </span>
               {conflictsCount > 0 && (
-                <span className="font-mono text-xs tabular-nums text-[var(--semantic-negative)] shrink-0">
+                <span className="font-mono text-xs tabular-nums text-[var(--semantic-negative-text)] shrink-0">
                   {conflictsCount}
                 </span>
               )}
@@ -261,11 +261,11 @@ export function Sidebar({
       </div>
 
       {/* Footer with UserAvatar */}
-      <div className="px-3 py-3 border-t border-[var(--border-hairline)] flex items-center gap-2.5 shrink-0">
+      <div className="px-3 py-3 border-t border-[var(--border-hairline)] flex items-center gap-3 shrink-0">
         <UserAvatar />
         <div className="min-w-0 flex-1">
           <p className="text-xs font-medium text-[var(--text-primary)] truncate">{primaryLabel}</p>
-          <p className="text-[11px] text-[var(--text-muted)] truncate">{workspaceName}</p>
+          <p className="text-xs text-[var(--text-muted)] truncate">{workspaceName}</p>
         </div>
       </div>
     </>
@@ -273,10 +273,10 @@ export function Sidebar({
 
   return (
     <>
-      {/* Desktop Archival 248px Sidebar (md+ viewports) */}
+      {/* Desktop Archival 240px Sidebar (md+ viewports) */}
       <aside
         aria-label="Navigation sidebar"
-        className="hidden md:flex w-[248px] shrink-0 h-full bg-[var(--bg-rail)] border-r border-[var(--border-hairline)] flex-col select-none z-30"
+        className="hidden md:flex w-60 shrink-0 h-full bg-[var(--bg-rail)] border-r border-[var(--border-hairline)] flex-col select-none z-30"
       >
         {renderSidebarBody(false)}
       </aside>
@@ -286,7 +286,7 @@ export function Sidebar({
         <div className="md:hidden fixed inset-0 z-50 flex">
           {/* Backdrop */}
           <div
-            className="fixed inset-0 bg-[var(--bg-page)]/80 backdrop-blur-[2px] animate-in fade-in duration-150"
+            className="fixed inset-0 bg-[var(--bg-page)]/80 backdrop-blur-[2px] animate-in fade-in duration-150 motion-reduce:animate-none"
             onClick={() => onMobileClose?.()}
             aria-hidden="true"
           />
@@ -296,7 +296,7 @@ export function Sidebar({
             role="dialog"
             aria-modal="true"
             aria-label="Mobile navigation drawer"
-            className="relative z-10 w-[248px] max-w-[84vw] h-full bg-[var(--bg-rail)] border-r border-[var(--border-hairline)] flex flex-col select-none animate-in slide-in-from-left duration-150"
+            className="relative z-10 w-60 max-w-[84vw] h-full bg-[var(--bg-rail)] border-r border-[var(--border-hairline)] flex flex-col select-none animate-in slide-in-from-left duration-150 motion-reduce:animate-none"
           >
             {renderSidebarBody(true)}
           </aside>

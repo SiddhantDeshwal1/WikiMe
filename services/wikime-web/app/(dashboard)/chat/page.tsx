@@ -47,25 +47,27 @@ export default function ChatPage() {
     <div className="relative flex flex-col h-full w-full overflow-hidden bg-[var(--bg-page)] text-[var(--text-primary)]">
       {isEmptyConversation ? (
         /* Landing View: Archival Context Header + Structured Composer + Quiet Caption */
-        <div className="flex-1 w-full overflow-y-auto">
-          <div className="pt-24 md:pt-32 pb-12 px-6 max-w-3xl mx-auto w-full">
-            <Greeting />
-            <ChatComposer onSubmit={handleSubmit} autoFocus />
-            <p className="mt-3 text-xs text-[var(--text-muted)]">
-              Responses cite saved notes and captured links in this session
-            </p>
+        <div className="flex-1 min-h-0 w-full overflow-y-auto">
+          <div className="pt-24 md:pt-32 pb-12 px-6 w-full">
+            <div className="max-w-[760px] mx-auto w-full">
+              <Greeting />
+              <ChatComposer onSubmit={handleSubmit} autoFocus />
+              <p className="mt-3 text-xs text-[var(--text-muted)]">
+                Responses cite saved notes and captured links in this session
+              </p>
+            </div>
           </div>
         </div>
       ) : (
         /* Active Chat View: Scrollable Message Stream + Docked Bottom Composer */
         <div className="relative flex flex-col h-full w-full justify-between overflow-hidden bg-[var(--bg-page)]">
           {/* Scrollable conversational turn list */}
-          <div className="flex-1 w-full overflow-y-auto">
+          <div className="flex-1 min-h-0 w-full overflow-y-auto">
             <ChatMessageList />
           </div>
 
           {/* Bottom docked composer container */}
-          <div className="w-full shrink-0 px-4 sm:px-6 pb-4 sm:pb-6 pt-2 bg-[var(--bg-page)] z-20">
+          <div className="w-full shrink-0 px-4 sm:px-6 pb-4 pt-2 bg-[var(--bg-page)] z-20">
             <ChatComposer onSubmit={handleSubmit} autoFocus />
           </div>
         </div>

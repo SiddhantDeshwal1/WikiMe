@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { X, FileText, CheckCircle2 } from 'lucide-react';
+import { X, FileText } from 'lucide-react';
 import { toast } from 'sonner';
 import { cn } from '@/lib/utils';
 import type { DeadReportDTO } from '@/lib/dtos';
@@ -94,7 +94,7 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6">
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-[var(--bg-rail)]/80 backdrop-blur-sm transition-[opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]"
+        className="fixed inset-0 bg-black/60 backdrop-blur-[2px] transition-[opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
         onClick={onClose}
         aria-hidden="true"
       />
@@ -129,8 +129,8 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
             type="button"
             onClick={onClose}
             className={cn(
-              'p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] cursor-pointer',
-              'transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+              'p-2 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] cursor-pointer',
+              'transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
             )}
             aria-label="Close dialog"
@@ -140,18 +140,27 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
         </div>
 
         {/* Target Source URL Info */}
-        <div className="mt-4 p-3 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)] text-xs">
-          <div className="flex items-center justify-between mb-1">
+        <div className="mt-4 px-4 py-3 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)] text-xs">
+          <div className="flex items-center justify-between gap-2 mb-1">
             <span className="text-xs text-[var(--text-muted)]">Failed source</span>
             <span
               className={cn(
-                'font-mono text-xs tabular-nums',
+                'inline-flex items-center gap-2 font-mono text-xs tabular-nums',
                 statusInfo.isNegative
                   ? 'text-[var(--semantic-negative)]'
-                  : 'text-[var(--accent-ring)]',
+                  : 'text-[var(--text-secondary)]',
               )}
             >
-              {statusInfo.label}
+              <span
+                className={cn(
+                  'w-1.5 h-1.5 rounded-full shrink-0',
+                  statusInfo.isNegative
+                    ? 'bg-[var(--semantic-negative)]'
+                    : 'bg-[var(--text-muted)]',
+                )}
+                aria-hidden="true"
+              />
+              <span>{statusInfo.label}</span>
             </span>
           </div>
           <p
@@ -167,7 +176,7 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
           <div>
             <label
               htmlFor="manual-paste-custom-title"
-              className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5"
+              className="block text-xs font-medium text-[var(--text-secondary)] mb-2"
             >
               Custom title <span className="text-[var(--text-muted)] font-normal">(optional)</span>
             </label>
@@ -178,16 +187,16 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
               onChange={(e) => setTitle(e.target.value)}
               placeholder="e.g. Distributed Consensus in Distributed RAG Architectures"
               className={cn(
-                'w-full h-9 px-3 rounded-lg bg-[var(--bg-page)] text-sm text-[var(--text-primary)]',
+                'w-full h-9 px-3 rounded-lg bg-[var(--bg-raised)] text-sm text-[var(--text-primary)]',
                 'border border-[var(--border-hairline)] placeholder:text-[var(--text-muted)]',
-                'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+                'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
                 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
               )}
             />
           </div>
 
           <div>
-            <div className="flex items-center justify-between mb-1.5">
+            <div className="flex items-center justify-between gap-2 mb-2">
               <label
                 htmlFor="manual-paste-raw-text"
                 className="block text-xs font-medium text-[var(--text-secondary)]"
@@ -206,10 +215,10 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
               onChange={(e) => setText(e.target.value)}
               placeholder="Paste article body paragraphs, markdown, or YouTube auto-transcript here"
               className={cn(
-                'w-full min-h-[200px] p-3 rounded-lg text-xs leading-relaxed font-mono',
-                'bg-[var(--bg-page)] text-[var(--text-primary)] border border-[var(--border-hairline)]',
+                'w-full min-h-[200px] px-4 py-3 rounded-lg text-xs leading-5 font-mono',
+                'bg-[var(--bg-raised)] text-[var(--text-primary)] border border-[var(--border-hairline)]',
                 'placeholder:text-[var(--text-muted)] resize-y',
-                'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+                'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
                 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
               )}
             />
@@ -227,7 +236,7 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
                 onClick={onClose}
                 className={cn(
                   'h-9 px-3 rounded-lg text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] cursor-pointer',
-                  'transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+                  'transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
                   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
                 )}
               >
@@ -237,15 +246,15 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
                 type="submit"
                 disabled={isSubmitting || !text.trim()}
                 className={cn(
-                  'inline-flex items-center gap-2 h-9 px-4 rounded-lg text-xs font-medium cursor-pointer',
-                  'bg-[var(--accent)] text-[var(--accent-ink)] hover:bg-[var(--accent-hover)]',
-                  'transition-[color,background-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+                  'inline-flex items-center justify-center h-9 px-4 rounded-lg text-xs font-medium cursor-pointer',
+                  'bg-[var(--btn-primary-bg)] hover:bg-[var(--btn-primary-hover)] text-[var(--btn-primary-ink)]',
+                  'shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]',
+                  'transition-[color,background-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
                   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
                   'disabled:opacity-40 disabled:cursor-not-allowed',
                 )}
               >
-                <CheckCircle2 className="w-4 h-4" strokeWidth={1.5} />
-                <span>Submit for AI Structuring</span>
+                Submit for AI Structuring
               </button>
             </div>
           </div>

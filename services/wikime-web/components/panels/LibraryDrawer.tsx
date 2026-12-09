@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useCallback, useState, useMemo } from 'react';
-import { X, Globe, FileText, Code2, Clock, ExternalLink, ArrowRight } from 'lucide-react';
+import { X, Globe, FileText, Code2, Clock, ExternalLink } from 'lucide-react';
 import { useUIStore } from '@/stores/uiStore';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -111,11 +111,29 @@ export function LibraryDrawer() {
   const getCategoryIcon = (category: KnowledgeItem['category']) => {
     switch (category) {
       case 'Web Articles':
-        return <Globe className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />;
+        return (
+          <Globe
+            className="w-4 h-4 text-[var(--text-muted)]"
+            strokeWidth={1.5}
+            aria-hidden="true"
+          />
+        );
       case 'Manual Notes':
-        return <FileText className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />;
+        return (
+          <FileText
+            className="w-4 h-4 text-[var(--text-muted)]"
+            strokeWidth={1.5}
+            aria-hidden="true"
+          />
+        );
       case 'Code Snippets':
-        return <Code2 className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />;
+        return (
+          <Code2
+            className="w-4 h-4 text-[var(--text-muted)]"
+            strokeWidth={1.5}
+            aria-hidden="true"
+          />
+        );
     }
   };
 
@@ -126,7 +144,7 @@ export function LibraryDrawer() {
       {/* Backdrop */}
       <div
         className={cn(
-          'fixed inset-0 bg-[var(--bg-rail)]/80 backdrop-blur-[2px] z-40 transition-opacity duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+          'fixed inset-0 bg-black/60 backdrop-blur-[2px] z-40 transition-[opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
           isLibraryDrawerOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none',
         )}
         onClick={() => setLibraryDrawerOpen(false)}
@@ -140,30 +158,32 @@ export function LibraryDrawer() {
         aria-label="Knowledge Library"
         className={cn(
           'fixed top-0 left-0 bottom-0 w-[360px] h-screen z-50 bg-[var(--bg-rail)] border-r border-[var(--border-hairline)] flex flex-col',
-          'transition-transform duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+          'transition-[transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
           isLibraryDrawerOpen ? 'translate-x-0' : '-translate-x-full',
         )}
       >
         {/* Header */}
-        <div className="h-14 px-5 border-b border-[var(--border-hairline)] flex items-center justify-between shrink-0">
-          <div className="flex items-center gap-3">
-            <h2 className="text-base font-medium text-[var(--text-primary)]">Knowledge library</h2>
-            <span className="font-mono text-xs text-[var(--text-muted)] tabular-nums">
+        <div className="h-14 px-4 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <h2 className="text-base font-medium text-[var(--text-primary)] truncate">
+              Knowledge library
+            </h2>
+            <span className="font-mono text-xs text-[var(--text-muted)] tabular-nums shrink-0">
               {MOCK_KNOWLEDGE_CARDS.length} items
             </span>
           </div>
           <button
             type="button"
             onClick={() => setLibraryDrawerOpen(false)}
-            className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+            className="h-8 w-8 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] shrink-0"
             aria-label="Close Knowledge Library"
           >
-            <X className="w-4 h-4" strokeWidth={1.5} />
+            <X className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
           </button>
         </div>
 
         {/* Category Filter Tabs */}
-        <div className="flex items-center gap-1 px-4 py-3 border-b border-[var(--border-hairline)] overflow-x-auto">
+        <div className="flex items-center gap-2 px-4 py-3 border-b border-[var(--border-hairline)] overflow-x-auto shrink-0">
           {categories.map((cat) => {
             const isActive = activeCategory === cat;
             return (
@@ -172,8 +192,8 @@ export function LibraryDrawer() {
                 type="button"
                 onClick={() => setActiveCategory(cat)}
                 className={cn(
-                  'px-2.5 py-1 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer',
-                  'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+                  'h-8 px-3 inline-flex items-center rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer shrink-0',
+                  'transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
                   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
                   isActive
                     ? 'bg-[var(--bg-raised)] text-[var(--text-primary)] border border-[var(--border-strong)]'
@@ -187,24 +207,18 @@ export function LibraryDrawer() {
         </div>
 
         {/* Cards Scroll Area */}
-        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-3">
+        <div className="flex-1 overflow-y-auto p-4 space-y-3">
           {filteredCards.map((card) => (
             <button
               key={card.id}
               type="button"
               onClick={() => handleCardClick(card)}
-              className="w-full text-left rounded-xl bg-[var(--bg-card)] hover:bg-[var(--bg-raised)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] p-4 transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+              className="w-full text-left rounded-xl bg-[var(--bg-card)] hover:bg-[var(--bg-raised)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] p-4 transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
             >
-              {/* Category & Domain */}
-              <div className="flex items-center justify-between text-xs text-[var(--text-muted)] mb-2">
-                <div className="flex items-center gap-2">
-                  {getCategoryIcon(card.category)}
-                  <span className="font-medium text-[var(--text-secondary)]">{card.category}</span>
-                </div>
-                <div className="flex items-center gap-1.5 text-[var(--text-muted)] group-hover:text-[var(--text-secondary)] transition-colors duration-150">
-                  <span className="truncate max-w-[120px] font-mono text-xs">{card.domain}</span>
-                  <ExternalLink className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
-                </div>
+              {/* Category */}
+              <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)] mb-2">
+                {getCategoryIcon(card.category)}
+                <span className="font-medium">{card.category}</span>
               </div>
 
               {/* Title */}
@@ -217,35 +231,36 @@ export function LibraryDrawer() {
                 {card.snippet}
               </p>
 
-              {/* Tags */}
-              <div className="flex flex-wrap items-center gap-2 mt-3">
-                {card.tags.map((tag) => (
-                  <span
-                    key={tag}
-                    className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-mono bg-[var(--bg-raised)] text-[var(--text-secondary)] border border-[var(--border-hairline)]"
-                  >
-                    {tag}
-                  </span>
-                ))}
-              </div>
+              {/* Inline Mono Metadata Tags */}
+              <p className="mt-3 text-xs font-mono text-[var(--text-muted)] truncate">
+                {card.tags.join(' · ')}
+              </p>
 
-              {/* Footer */}
-              <div className="flex items-center justify-between mt-3 pt-3 border-t border-[var(--border-hairline)] text-xs text-[var(--text-muted)]">
-                <div className="flex items-center gap-2 tabular-nums">
-                  <Clock className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+              {/* Footer: Domain + Date */}
+              <div className="flex items-center justify-between gap-2 mt-3 pt-3 border-t border-[var(--border-hairline)] text-xs text-[var(--text-muted)]">
+                <div className="flex items-center gap-2 min-w-0 font-mono group-hover:text-[var(--text-secondary)] transition-[color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none">
+                  <ExternalLink
+                    className="w-4 h-4 shrink-0 text-[var(--text-muted)]"
+                    strokeWidth={1.5}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{card.domain}</span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                  <Clock
+                    className="w-4 h-4 text-[var(--text-muted)]"
+                    strokeWidth={1.5}
+                    aria-hidden="true"
+                  />
                   <span>{card.savedDate}</span>
                 </div>
-                <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--accent-ring)] opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]">
-                  <span>Preview</span>
-                  <ArrowRight className="w-4 h-4 text-current" strokeWidth={1.5} />
-                </span>
               </div>
             </button>
           ))}
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3 border-t border-[var(--border-hairline)] bg-[var(--bg-rail)] text-xs text-[var(--text-muted)] flex items-center justify-between">
+        <div className="px-4 py-3 border-t border-[var(--border-hairline)] bg-[var(--bg-rail)] text-xs text-[var(--text-muted)] flex items-center justify-between gap-2">
           <span>Synced across workspaces</span>
           <span className="font-mono text-[var(--text-muted)]">WikiMe</span>
         </div>

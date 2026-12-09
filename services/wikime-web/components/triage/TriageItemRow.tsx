@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { ExternalLink, Clock, RotateCcw, Wrench } from 'lucide-react';
+import { ExternalLink, Clock, RotateCcw } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import type { DeadReportDTO } from '@/lib/dtos';
 
@@ -11,41 +11,56 @@ export interface TriageItemRowProps {
 }
 
 /**
- * Renders a compact semantic status tag based on error code:
- * - 403 Bot block in electric blue accent (--accent-ring)
- * - 429 Rate limit in electric blue accent (--accent-ring)
- * - 404 Not found in negative red (--semantic-negative)
+ * Renders a quiet 12px monospace status indicator paired with a 6px dot:
+ * - 403 Bot block / 429 Rate limit in muted neutral (--text-muted dot, --text-secondary text)
+ * - 404 Not found / unknown errors in negative red (--semantic-negative)
  */
 function renderErrorCodeBadge(errorCode: string) {
   const code = errorCode.toUpperCase();
 
   if (code.includes('403') || code.includes('BOT_BLOCK')) {
     return (
-      <span className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-mono tabular-nums bg-[var(--accent-soft)] text-[var(--accent-ring)] border border-[var(--accent-border)]">
-        403 Bot block
+      <span className="inline-flex items-center gap-2 text-xs font-mono tabular-nums text-[var(--text-secondary)]">
+        <span
+          className="w-1.5 h-1.5 rounded-full shrink-0 bg-[var(--text-muted)]"
+          aria-hidden="true"
+        />
+        <span>403 Bot block</span>
       </span>
     );
   }
 
   if (code.includes('429')) {
     return (
-      <span className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-mono tabular-nums bg-[var(--accent-soft)] text-[var(--accent-ring)] border border-[var(--accent-border)]">
-        429 Rate limit
+      <span className="inline-flex items-center gap-2 text-xs font-mono tabular-nums text-[var(--text-secondary)]">
+        <span
+          className="w-1.5 h-1.5 rounded-full shrink-0 bg-[var(--text-muted)]"
+          aria-hidden="true"
+        />
+        <span>429 Rate limit</span>
       </span>
     );
   }
 
   if (code.includes('404')) {
     return (
-      <span className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-mono tabular-nums bg-[var(--semantic-negative-soft)] text-[var(--semantic-negative)] border border-[var(--semantic-negative-border)]">
-        404 Not found
+      <span className="inline-flex items-center gap-2 text-xs font-mono tabular-nums text-[var(--semantic-negative)]">
+        <span
+          className="w-1.5 h-1.5 rounded-full shrink-0 bg-[var(--semantic-negative)]"
+          aria-hidden="true"
+        />
+        <span>404 Not found</span>
       </span>
     );
   }
 
   return (
-    <span className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-mono tabular-nums bg-[var(--semantic-negative-soft)] text-[var(--semantic-negative)] border border-[var(--semantic-negative-border)]">
-      {errorCode}
+    <span className="inline-flex items-center gap-2 text-xs font-mono tabular-nums text-[var(--semantic-negative)]">
+      <span
+        className="w-1.5 h-1.5 rounded-full shrink-0 bg-[var(--semantic-negative)]"
+        aria-hidden="true"
+      />
+      <span>{errorCode}</span>
     </span>
   );
 }
@@ -84,7 +99,7 @@ export function TriageItemRow({ item, onResolve }: TriageItemRowProps) {
   }
 
   return (
-    <tr className="group hover:bg-[var(--bg-raised)]/60 transition-[background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]">
+    <tr className="group hover:bg-[var(--bg-raised)]/60 transition-[background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none">
       {/* Source URL Column */}
       <td className="py-4 px-4 align-top max-w-md">
         <div className="space-y-1">
@@ -94,7 +109,7 @@ export function TriageItemRow({ item, onResolve }: TriageItemRowProps) {
               href={item.source_url}
               target="_blank"
               rel="noopener noreferrer"
-              className="rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-[color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+              className="rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-[color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
               title="Open source URL in new tab"
               aria-label={`Open ${hostname} in new tab`}
             >
@@ -119,11 +134,11 @@ export function TriageItemRow({ item, onResolve }: TriageItemRowProps) {
       {/* Diagnostic Metadata (Timestamp & Retries) */}
       <td className="py-4 px-4 align-top whitespace-nowrap text-xs">
         <div className="space-y-1">
-          <div className="flex items-center gap-1.5 text-[var(--text-secondary)]">
+          <div className="flex items-center gap-2 text-[var(--text-secondary)]">
             <Clock className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
             <span className="tabular-nums">{formatRelativeTime(item.failed_at)}</span>
           </div>
-          <div className="flex items-center gap-1.5 text-[var(--text-muted)]">
+          <div className="flex items-center gap-2 text-[var(--text-muted)]">
             <RotateCcw className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
             <span className="tabular-nums">
               {item.retry_count} {item.retry_count === 1 ? 'attempt' : 'attempts'}
@@ -138,14 +153,14 @@ export function TriageItemRow({ item, onResolve }: TriageItemRowProps) {
           type="button"
           onClick={() => onResolve(item)}
           className={cn(
-            'inline-flex items-center gap-1.5 h-8 px-3 rounded-lg text-xs font-medium cursor-pointer',
-            'bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-hairline)]',
-            'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+            'inline-flex items-center justify-center h-8 px-3 rounded-lg text-xs font-medium cursor-pointer',
+            'bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)]',
+            'border border-[var(--border-hairline)] hover:border-[var(--border-strong)]',
+            'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
             'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
           )}
         >
-          <Wrench className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
-          <span>Resolve</span>
+          Resolve
         </button>
       </td>
     </tr>

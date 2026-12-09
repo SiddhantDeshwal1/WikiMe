@@ -28,8 +28,12 @@ export function CitationCardsTray({ citations, className = '' }: CitationCardsTr
       className={`mt-4 pt-3 border-t border-[var(--border-hairline)] space-y-2 select-none ${className}`}
     >
       {/* Sources tray header */}
-      <div className="flex items-center gap-2 mb-2">
-        <BookOpen className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+      <div className="flex items-center gap-2">
+        <BookOpen
+          className="w-4 h-4 text-[var(--text-muted)] shrink-0"
+          strokeWidth={1.5}
+          aria-hidden="true"
+        />
         <span className="text-xs font-medium text-[var(--text-secondary)]">Sources</span>
         <span className="text-xs font-mono text-[var(--text-muted)] tabular-nums">
           {citations.length}
@@ -48,7 +52,7 @@ export function CitationCardsTray({ citations, className = '' }: CitationCardsTr
           return (
             <div
               key={citation.item_id}
-              className={`rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)] overflow-hidden ${
+              className={`rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)] overflow-hidden transition-[border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none ${
                 hasAccentRule ? 'border-l-2 border-l-[var(--accent)]' : ''
               }`}
             >
@@ -57,7 +61,7 @@ export function CitationCardsTray({ citations, className = '' }: CitationCardsTr
                 type="button"
                 onClick={() => toggleExpand(citation.item_id)}
                 aria-expanded={isExpanded}
-                className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-raised)] transition-[background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left cursor-pointer hover:bg-[var(--bg-raised)] transition-[background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-ring)]"
               >
                 <div className="flex items-center gap-2 min-w-0 flex-1">
                   <span className="text-[13px] font-medium text-[var(--text-primary)] truncate">
@@ -76,42 +80,54 @@ export function CitationCardsTray({ citations, className = '' }: CitationCardsTr
                   </span>
 
                   {isExpanded ? (
-                    <ChevronUp className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+                    <ChevronUp
+                      className="w-4 h-4 text-[var(--text-muted)] shrink-0"
+                      strokeWidth={1.5}
+                      aria-hidden="true"
+                    />
                   ) : (
-                    <ChevronDown className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+                    <ChevronDown
+                      className="w-4 h-4 text-[var(--text-muted)] shrink-0"
+                      strokeWidth={1.5}
+                      aria-hidden="true"
+                    />
                   )}
                 </div>
               </button>
 
               {/* Expanded excerpt drawer */}
               {isExpanded && (
-                <div className="px-4 pb-3 pt-2 border-t border-[var(--border-hairline)] bg-[var(--bg-page)] text-left">
+                <div className="px-4 py-3 border-t border-[var(--border-hairline)] bg-[var(--bg-page)] text-left">
                   {citation.snippet && (
-                    <p className="text-[13px] leading-[1.55] text-[var(--text-secondary)] select-text">
+                    <p className="text-[13px] leading-5 text-[var(--text-secondary)] select-text">
                       {citation.snippet}
                     </p>
                   )}
 
                   {citation.url ? (
-                    <div className="mt-2.5 flex items-center justify-between gap-3">
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                       <a
                         href={citation.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 text-xs text-[var(--accent-ring)] hover:underline underline-offset-4 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                        className="inline-flex items-center gap-2 min-w-0 text-xs text-[var(--accent-ring)] hover:underline underline-offset-4 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                       >
-                        <span className="truncate max-w-[280px] sm:max-w-[400px]">
+                        <span className="truncate max-w-[260px] sm:max-w-[400px]">
                           {citation.url}
                         </span>
-                        <ExternalLink className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+                        <ExternalLink
+                          className="w-4 h-4 shrink-0"
+                          strokeWidth={1.5}
+                          aria-hidden="true"
+                        />
                       </a>
 
-                      <span className="tabular-nums font-mono text-[11px] text-[var(--text-muted)] shrink-0">
+                      <span className="tabular-nums font-mono text-xs text-[var(--text-muted)] shrink-0">
                         ID: {citation.item_id}
                       </span>
                     </div>
                   ) : (
-                    <div className="mt-2 tabular-nums font-mono text-[11px] text-[var(--text-muted)]">
+                    <div className="mt-2 tabular-nums font-mono text-xs text-[var(--text-muted)]">
                       ID: {citation.item_id} · Internal note
                     </div>
                   )}

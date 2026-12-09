@@ -14,38 +14,38 @@ export async function mockAiStream(
   onCitation: (citation: CitationItemDTO) => void,
   onDone: () => void,
 ): Promise<void> {
-  const trimmedQuery = query.trim() || 'second-brain synthesis';
+  const trimmedQuery = query.trim() || 'saved memory synthesis';
 
-  const mockResponseTemplate = `### Synthesis & Retrieval
+  const mockResponseTemplate = `### Retrieval & Synthesis
 
-Based on your ingested second-brain notes and technical documentation for **${trimmedQuery}**:
+Results compiled from your indexed notes, transcripts, and captured links for **${trimmedQuery}**:
 
-WikiMe processes captured entities through dual-tier semantic indexing. The retrieval efficiency model is characterized by:
+WikiMe scores candidate memory chunks with a hybrid ranker combining dense cosine similarity and sparse lexical matching:
 
-$$E = mc^2$$
+$$\\text{sim}(q, d) = \\frac{q \\cdot d}{\\|q\\|\\,\\|d\\|}$$
 
-Where $E$ represents retrieved semantic energy, $m$ the ingested entity mass, and $c$ the speed of conversational recall.
+Here $q$ is the query embedding vector and $d$ is each archived chunk vector, blended with lexical BM25 scores via $s(q, d) = \\alpha \\cdot \\text{sim}(q, d) + (1 - \\alpha) \\cdot \\text{BM25}(q, d)$.
 
-#### Ingestion Architecture
+#### Streaming Recall Pipeline
 
-Here is how the asynchronous token streaming pipeline is implemented:
+Candidate chunks are reranked and streamed incrementally from the retrieval gateway:
 
 \`\`\`python
 import asyncio
-from typing import AsyncGenerator
+from typing import AsyncGenerator, Sequence
 
-async def stream_synthesis(query: str) -> AsyncGenerator[str, None]:
-    """Streams token increments with sub-50ms latency."""
-    tokens = ["Retrieving", " semantic", " vectors...", " Complete."]
-    for token in tokens:
-        await asyncio.sleep(0.04)
-        yield token
+
+async def stream_recall(query: str, chunks: Sequence[str]) -> AsyncGenerator[str, None]:
+    """Yield grounded synthesis tokens from top-ranked memory chunks."""
+    for chunk in chunks:
+        await asyncio.sleep(0.03)
+        yield chunk
 \`\`\`
 
-#### Key Takeaways:
-- **Zero-Latency Ingestion**: Fire-and-forget indexing with sub-200ms user feedback.
-- **Mathematical Rigor**: Native LaTeX support for equations such as $\\lambda = \\frac{h}{p}$.
-- **Provenance Citations**: Every generated statement is anchored to verified source documents.`;
+#### Grounded Summary
+- **Hybrid Indexing**: Dense embeddings capture semantic intent while BM25 preserves exact technical terms and identifiers.
+- **Threshold Filtering**: Candidates below the minimum cosine cut-off are excluded before synthesis to reduce unsupported claims.
+- **Source Provenance**: Every response attaches the matched memory excerpts, URLs, and similarity scores below.`;
 
   // Split response into realistic token chunks (words, punctuation, whitespace preserved)
   const tokens = mockResponseTemplate.match(/(\s+|\S+)/g) || [mockResponseTemplate];
@@ -61,20 +61,20 @@ async def stream_synthesis(query: str) -> AsyncGenerator[str, None]:
 
   const sampleCitations: CitationItemDTO[] = [
     {
-      item_id: 'cit_wiki_001',
-      title: 'WikiMe Core Architecture & Memory Pipeline',
-      url: 'https://docs.wikime.internal/architecture/memory-pipeline',
+      item_id: 'mem_0421',
+      title: 'Hybrid Retrieval & Dual-Tier Memory Indexing',
+      url: 'https://docs.wikime.internal/architecture/hybrid-retrieval',
       similarity: 0.94,
       snippet:
-        'WikiMe operates on dual-tier memory indexing, using dense vector embeddings alongside BM25 sparse indexes to power instantaneous semantic recall.',
+        'Memory chunks are indexed across both dense vector embeddings and a BM25 inverted index, enabling hybrid rank fusion with verifiable chunk offsets.',
     },
     {
-      item_id: 'cit_wiki_002',
-      title: 'FastAPI Gateway & SSE Streaming Protocol',
-      url: 'https://github.com/wikime/wikime-core/blob/main/gateway/chat.py',
+      item_id: 'mem_0389',
+      title: 'SSE Recall Gateway & Citation Provenance',
+      url: 'https://github.com/wikime/wikime-core/blob/main/gateway/recall.py',
       similarity: 0.88,
       snippet:
-        'The central API gateway streams token increments chunked via text/event-stream with sub-50ms inter-token intervals.',
+        'The recall gateway emits incremental text/event-stream tokens followed by structured source citations containing document IDs, excerpts, and cosine match scores.',
     },
   ];
 

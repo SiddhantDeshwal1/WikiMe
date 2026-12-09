@@ -94,7 +94,7 @@ export function UserAvatar({ className }: UserAvatarProps) {
             aria-label="User profile menu"
             className={cn(
               'w-8 h-8 rounded-lg bg-[var(--bg-raised)] border border-[var(--border-hairline)] flex items-center justify-center cursor-pointer select-none shrink-0',
-              'hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
+              'hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] transition-[color,background-color,border-color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
               className,
             )}
           >
@@ -113,7 +113,7 @@ export function UserAvatar({ className }: UserAvatarProps) {
                 openingConnectedAccountsRef.current = false;
               }
             }}
-            className="z-50 min-w-[232px] max-w-[280px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-card)] p-1.5 text-sm text-[var(--text-primary)] animate-in fade-in-0 zoom-in-95 focus:outline-none"
+            className="z-50 min-w-[240px] max-w-[280px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-card)] p-1 text-sm text-[var(--text-primary)] animate-in fade-in-0 zoom-in-95 duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:animate-none focus:outline-none"
           >
             <div className="px-3 py-2 space-y-1">
               <p className="text-sm font-medium text-[var(--text-primary)] truncate flex items-center gap-2">
@@ -152,7 +152,7 @@ export function UserAvatar({ className }: UserAvatarProps) {
                 triggerRef.current?.focus();
                 setIsConnectedAccountsOpen(true);
               }}
-              className="flex items-center gap-2 px-3 py-2 text-sm text-[var(--text-primary)] rounded-lg cursor-pointer hover:bg-[var(--bg-raised)] focus:bg-[var(--bg-raised)] focus:outline-none transition-[color,background-color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150"
+              className="flex items-center gap-2 px-3 py-2 text-sm text-[var(--text-primary)] rounded-lg cursor-pointer hover:bg-[var(--bg-raised)] focus:bg-[var(--bg-raised)] focus:outline-none transition-[color,background-color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none"
             >
               <Link2
                 className="w-4 h-4 text-[var(--text-muted)]"
@@ -169,10 +169,10 @@ export function UserAvatar({ className }: UserAvatarProps) {
                 void handleLogout();
               }}
               disabled={isLoggingOut}
-              className="flex items-center gap-2 px-3 py-2 text-sm text-[var(--semantic-negative)] rounded-lg cursor-pointer hover:bg-[var(--semantic-negative-soft)] focus:bg-[var(--semantic-negative-soft)] focus:outline-none transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 disabled:opacity-50"
+              className="flex items-center gap-2 px-3 py-2 text-sm text-[var(--semantic-negative-text)] rounded-lg cursor-pointer hover:bg-[var(--semantic-negative-soft)] focus:bg-[var(--semantic-negative-soft)] focus:outline-none transition-[color,background-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none disabled:opacity-50"
             >
               <LogOut className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
-              <span>{isLoggingOut ? 'Logging out...' : 'Log out'}</span>
+              <span>{isLoggingOut ? 'Logging out' : 'Log out'}</span>
             </DropdownMenu.Item>
           </DropdownMenu.Content>
         </DropdownMenu.Portal>

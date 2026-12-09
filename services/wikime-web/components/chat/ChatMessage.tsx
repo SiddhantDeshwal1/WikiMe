@@ -18,7 +18,7 @@ export function ChatMessage({ message, className = '' }: ChatMessageProps) {
     return (
       <div className={`flex justify-end w-full ${className}`}>
         {/* User Message */}
-        <div className="max-w-[85%] md:max-w-[70%] bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] rounded-xl px-4 py-3 text-[15px] leading-[1.5] break-words whitespace-pre-wrap select-text">
+        <div className="max-w-[85%] md:max-w-[70%] bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] rounded-xl px-4 py-3 text-sm leading-6 break-words whitespace-pre-wrap select-text">
           {message.content}
         </div>
       </div>
@@ -29,7 +29,7 @@ export function ChatMessage({ message, className = '' }: ChatMessageProps) {
   return (
     <div className={`max-w-[760px] w-full flex items-start gap-3 bg-transparent ${className}`}>
       {/* WikiMe Avatar (24px) on left */}
-      <div className="pt-1">
+      <div className="pt-1 shrink-0">
         <WikiMeAvatar size={24} />
       </div>
 

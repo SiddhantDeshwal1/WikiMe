@@ -36,27 +36,30 @@ export function ChatMessageList({
 
   // Pin scroll to bottom on message list updates or streaming token chunks
   useEffect(() => {
-    bottomAnchorRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    bottomAnchorRef.current?.scrollIntoView({
+      behavior: prefersReducedMotion ? 'auto' : 'smooth',
+    });
   }, [activeMessages.length, activeIsStreaming, activeStreamBuffer]);
 
   return (
-    <div
-      className={`w-full max-w-[760px] mx-auto px-4 sm:px-6 pt-6 pb-8 space-y-6 ${className}`}
-      role="log"
-      aria-live="polite"
-    >
-      {/* Historical conversational turns */}
-      {activeMessages.map((msg) => (
-        <ChatMessage key={msg.id} message={msg} />
-      ))}
+    <div className={`w-full px-4 sm:px-6 pt-6 pb-8 ${className}`}>
+      <div className="w-full max-w-[760px] mx-auto space-y-6" role="log" aria-live="polite">
+        {/* Historical conversational turns */}
+        {activeMessages.map((msg) => (
+          <ChatMessage key={msg.id} message={msg} />
+        ))}
 
-      {/* In-flight streaming message with blinking cursor */}
-      {activeIsStreaming && (
-        <StreamingMessage content={activeStreamBuffer} citations={activeCitations} />
-      )}
+        {/* In-flight streaming message with 2px archival cursor */}
+        {activeIsStreaming && (
+          <StreamingMessage content={activeStreamBuffer} citations={activeCitations} />
+        )}
 
-      {/* Anchor for auto-scroll pinning */}
-      <div ref={bottomAnchorRef} className="h-px w-full" aria-hidden="true" />
+        {/* Anchor for auto-scroll pinning */}
+        <div ref={bottomAnchorRef} className="h-px w-full" aria-hidden="true" />
+      </div>
     </div>
   );
 }

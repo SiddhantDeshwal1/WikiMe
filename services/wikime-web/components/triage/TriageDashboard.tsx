@@ -104,7 +104,7 @@ export function TriageDashboard() {
       <div className="pb-6 border-b border-[var(--border-hairline)]">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
-            <h1 className="text-[28px] leading-[1.15] font-medium tracking-tight text-[var(--text-primary)]">
+            <h1 className="text-[28px] leading-[1.15] font-medium tracking-[-0.02em] text-[var(--text-primary)]">
               Dead-Letter Scraping Triage
             </h1>
             <p className="mt-2 text-sm text-[var(--text-secondary)]">
@@ -120,8 +120,8 @@ export function TriageDashboard() {
               className={cn(
                 'inline-flex items-center gap-2 h-8 px-3 rounded-lg text-xs font-medium',
                 'bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)]',
-                'border border-[var(--border-hairline)] cursor-pointer self-start sm:self-center',
-                'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+                'border border-[var(--border-hairline)] hover:border-[var(--border-strong)] cursor-pointer self-start sm:self-center',
+                'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
                 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
               )}
             >
@@ -138,28 +138,43 @@ export function TriageDashboard() {
 
         {/* Unified Asymmetric Summary Strip */}
         <div className="mt-6 bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-xl flex flex-col sm:flex-row sm:items-stretch divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-hairline)]">
-          <div className="px-5 py-3.5 sm:min-w-[200px] flex items-baseline justify-between sm:block">
+          <div className="px-5 py-3 sm:min-w-[200px] flex items-baseline justify-between sm:block">
             <span className="text-xs text-[var(--text-secondary)]">Pending items</span>
             <div className="text-2xl font-medium text-[var(--text-primary)] tabular-nums sm:mt-1">
               {items.length}
             </div>
           </div>
           <div className="flex-1 grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-hairline)]">
-            <div className="px-5 py-3.5 flex items-baseline justify-between sm:block">
+            <div className="px-5 py-3 flex items-baseline justify-between sm:block">
               <span className="text-xs text-[var(--text-muted)]">Bot blocks (403)</span>
-              <div className="text-lg font-medium text-[var(--accent-ring)] tabular-nums sm:mt-1">
+              <div
+                className={cn(
+                  'text-lg font-medium tabular-nums sm:mt-1',
+                  count403 > 0 ? 'text-[var(--text-secondary)]' : 'text-[var(--text-muted)]',
+                )}
+              >
                 {count403}
               </div>
             </div>
-            <div className="px-5 py-3.5 flex items-baseline justify-between sm:block">
+            <div className="px-5 py-3 flex items-baseline justify-between sm:block">
               <span className="text-xs text-[var(--text-muted)]">Rate limits (429)</span>
-              <div className="text-lg font-medium text-[var(--accent-ring)] tabular-nums sm:mt-1">
+              <div
+                className={cn(
+                  'text-lg font-medium tabular-nums sm:mt-1',
+                  count429 > 0 ? 'text-[var(--text-secondary)]' : 'text-[var(--text-muted)]',
+                )}
+              >
                 {count429}
               </div>
             </div>
-            <div className="px-5 py-3.5 flex items-baseline justify-between sm:block">
+            <div className="px-5 py-3 flex items-baseline justify-between sm:block">
               <span className="text-xs text-[var(--text-muted)]">Not found (404)</span>
-              <div className="text-lg font-medium text-[var(--semantic-negative)] tabular-nums sm:mt-1">
+              <div
+                className={cn(
+                  'text-lg font-medium tabular-nums sm:mt-1',
+                  count404 > 0 ? 'text-[var(--semantic-negative)]' : 'text-[var(--text-muted)]',
+                )}
+              >
                 {count404}
               </div>
             </div>
@@ -182,16 +197,16 @@ export function TriageDashboard() {
             placeholder="Search"
             aria-label="Search failed scrapes"
             className={cn(
-              'w-full h-9 pl-9 pr-3.5 rounded-lg text-sm bg-[var(--bg-card)] text-[var(--text-primary)]',
+              'w-full h-9 pl-9 pr-3 rounded-lg text-sm bg-[var(--bg-raised)] text-[var(--text-primary)]',
               'border border-[var(--border-hairline)] placeholder:text-[var(--text-muted)]',
-              'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+              'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
             )}
           />
         </div>
 
         {/* Filter Buttons */}
-        <div className="flex items-center gap-1.5 overflow-x-auto">
+        <div className="flex items-center gap-2 overflow-x-auto">
           {(['ALL', '403', '429', '404'] as const).map((filter) => (
             <button
               key={filter}
@@ -199,7 +214,7 @@ export function TriageDashboard() {
               onClick={() => setSelectedFilter(filter)}
               className={cn(
                 'h-8 px-3 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer tabular-nums',
-                'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+                'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
                 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
                 selectedFilter === filter
                   ? 'bg-[var(--bg-raised)] text-[var(--text-primary)] border border-[var(--border-strong)]'
@@ -235,8 +250,8 @@ export function TriageDashboard() {
         ) : (
           /* Empty State */
           <div className="py-16 px-4 text-center space-y-3">
-            <div className="w-10 h-10 mx-auto rounded-xl bg-[var(--semantic-positive-soft)] text-[var(--semantic-positive)] border border-[var(--semantic-positive-border)] flex items-center justify-center">
-              <CheckCircle2 className="w-[18px] h-[18px]" strokeWidth={1.5} />
+            <div className="w-10 h-10 mx-auto rounded-lg bg-[var(--semantic-positive-soft)] text-[var(--semantic-positive)] border border-[var(--semantic-positive-border)] flex items-center justify-center">
+              <CheckCircle2 className="w-4 h-4" strokeWidth={1.5} />
             </div>
             <h3 className="text-sm font-medium text-[var(--text-primary)]">Queue clear</h3>
             <p className="text-xs text-[var(--text-secondary)] max-w-sm mx-auto">
@@ -248,8 +263,9 @@ export function TriageDashboard() {
                 onClick={handleResetMockItems}
                 className={cn(
                   'mt-4 h-8 px-3 rounded-lg text-xs font-medium cursor-pointer',
-                  'bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-hairline)]',
-                  'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]',
+                  'bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)]',
+                  'border border-[var(--border-hairline)] hover:border-[var(--border-strong)]',
+                  'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
                   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
                 )}
               >

@@ -81,21 +81,33 @@ function renderConflictBadge(type: ConflictType) {
   switch (type) {
     case 'HIGH_PARTIAL_OVERLAP':
       return (
-        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-mono bg-[var(--accent-soft)] text-[var(--accent-ring)] border border-[var(--accent-border)]">
-          Partial overlap
+        <span className="inline-flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
+          <span
+            className="w-1.5 h-1.5 rounded-full shrink-0 bg-[var(--text-muted)]"
+            aria-hidden="true"
+          />
+          <span>Partial overlap</span>
         </span>
       );
     case 'FACTUAL_CONTRADICTION':
       return (
-        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-mono bg-[var(--semantic-negative-soft)] text-[var(--semantic-negative)] border border-[var(--semantic-negative-border)]">
-          Contradiction
+        <span className="inline-flex items-center gap-2 text-xs font-mono text-[var(--semantic-negative)]">
+          <span
+            className="w-1.5 h-1.5 rounded-full shrink-0 bg-[var(--semantic-negative)]"
+            aria-hidden="true"
+          />
+          <span>Contradiction</span>
         </span>
       );
     case 'EXACT_OVERLAP':
     default:
       return (
-        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-mono bg-[var(--bg-raised)] text-[var(--text-secondary)] border border-[var(--border-hairline)]">
-          Exact overlap
+        <span className="inline-flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
+          <span
+            className="w-1.5 h-1.5 rounded-full shrink-0 bg-[var(--text-muted)]"
+            aria-hidden="true"
+          />
+          <span>Exact overlap</span>
         </span>
       );
   }
@@ -205,7 +217,7 @@ export function ConflictResolutionDrawer({
   };
 
   const transitionClass =
-    'transition-[color,background-color,border-color,opacity,transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)]';
+    'transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none';
   const focusRingClass =
     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]';
 
@@ -220,7 +232,7 @@ export function ConflictResolutionDrawer({
       <div className="pb-6 border-b border-[var(--border-hairline)]">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
-            <h1 className="text-[28px] leading-[1.15] font-medium tracking-tight text-[var(--text-primary)]">
+            <h1 className="text-[28px] leading-[1.15] font-medium tracking-[-0.02em] text-[var(--text-primary)]">
               Knowledge conflict reconciliation
             </h1>
             <p className="mt-2 text-sm text-[var(--text-secondary)]">
@@ -235,7 +247,7 @@ export function ConflictResolutionDrawer({
               onClick={handleResetMock}
               className={cn(
                 'inline-flex items-center gap-2 h-8 px-3 rounded-lg text-xs font-medium tabular-nums self-start sm:self-center cursor-pointer',
-                'bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border border-[var(--border-hairline)]',
+                'bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)]',
                 transitionClass,
                 focusRingClass,
               )}
@@ -265,7 +277,7 @@ export function ConflictResolutionDrawer({
                     focusRingClass,
                     isActive
                       ? 'bg-[var(--bg-raised)] text-[var(--text-primary)] border-[var(--border-strong)] border-l-2 border-l-[var(--accent)]'
-                      : 'bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] border-[var(--border-hairline)]',
+                      : 'bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] border-[var(--border-hairline)] hover:border-[var(--border-strong)]',
                   )}
                 >
                   <span>
@@ -278,7 +290,7 @@ export function ConflictResolutionDrawer({
                   <span
                     className={cn(
                       'font-mono text-xs tabular-nums',
-                      isActive ? 'text-[var(--accent-ring)]' : 'text-[var(--text-muted)]',
+                      isActive ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]',
                     )}
                   >
                     {Math.round(c.similarity_score * 100)}%
@@ -294,12 +306,12 @@ export function ConflictResolutionDrawer({
         <div className="mt-6 space-y-6">
           {/* Reason Banner */}
           <div className="rounded-xl bg-[var(--bg-card)] border border-[var(--border-hairline)] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-            <div className="flex items-start sm:items-center gap-2.5 text-[var(--text-primary)]">
+            <div className="flex items-start sm:items-center gap-2 text-[var(--text-primary)]">
               <AlertTriangle
-                className="w-4 h-4 shrink-0 text-[var(--accent-ring)] mt-0.5 sm:mt-0"
+                className="w-4 h-4 shrink-0 text-[var(--text-secondary)]"
                 strokeWidth={1.5}
               />
-              <span className="leading-relaxed">{activeConflict.reason}</span>
+              <span className="leading-5">{activeConflict.reason}</span>
             </div>
             <span className="font-mono text-xs text-[var(--text-muted)] tabular-nums shrink-0">
               Detected {formatDate(activeConflict.detected_at)}
@@ -311,11 +323,11 @@ export function ConflictResolutionDrawer({
             {/* Left Pane: Existing Memory */}
             <div className="flex flex-col rounded-xl bg-[var(--bg-card)] border border-[var(--border-hairline)] overflow-hidden">
               {/* Left Pane Header */}
-              <div className="px-5 py-3.5 border-b border-[var(--border-hairline)] bg-[var(--bg-rail)] flex flex-wrap items-center justify-between gap-2">
+              <div className="px-5 py-3 border-b border-[var(--border-hairline)] bg-[var(--bg-rail)] flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-medium text-[var(--text-secondary)]">
                   Existing memory
                 </span>
-                <div className="flex items-center gap-1.5 text-xs font-mono text-[var(--text-muted)] tabular-nums">
+                <div className="flex items-center gap-2 text-xs font-mono text-[var(--text-muted)] tabular-nums">
                   <Calendar className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
                   <span>Indexed {formatDate(activeConflict.existing_record.indexed_at)}</span>
                 </div>
@@ -333,7 +345,8 @@ export function ConflictResolutionDrawer({
                       target="_blank"
                       rel="noopener noreferrer"
                       className={cn(
-                        'inline-flex items-center gap-1.5 mt-1.5 text-xs font-mono text-[var(--accent-ring)] hover:underline rounded',
+                        'inline-flex items-center gap-2 mt-1 text-xs font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline underline-offset-4 rounded',
+                        'transition-[color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
                         focusRingClass,
                       )}
                     >
@@ -345,7 +358,7 @@ export function ConflictResolutionDrawer({
                   )}
                 </div>
 
-                <div className="text-[13px] leading-[1.5] text-[var(--text-secondary)] p-3 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)]">
+                <div className="text-[13px] leading-5 text-[var(--text-secondary)] p-3 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)]">
                   {activeConflict.existing_record.summary}
                 </div>
 
@@ -353,7 +366,7 @@ export function ConflictResolutionDrawer({
                   <span className="block text-xs font-medium text-[var(--text-muted)] mb-2">
                     Stored content
                   </span>
-                  <div className="p-4 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)] text-[13px] font-mono leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap">
+                  <div className="p-4 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)] text-[13px] font-mono leading-5 text-[var(--text-primary)] whitespace-pre-wrap">
                     {activeConflict.existing_record.content}
                   </div>
                 </div>
@@ -363,13 +376,13 @@ export function ConflictResolutionDrawer({
             {/* Right Pane: Incoming Claim */}
             <div className="flex flex-col rounded-xl bg-[var(--bg-card)] border border-[var(--border-hairline)] overflow-hidden">
               {/* Right Pane Header */}
-              <div className="px-5 py-3.5 border-b border-[var(--border-hairline)] border-l-2 border-l-[var(--accent)] bg-[var(--bg-rail)] flex flex-wrap items-center justify-between gap-2">
+              <div className="px-5 py-3 border-b border-[var(--border-hairline)] border-l-2 border-l-[var(--accent)] bg-[var(--bg-rail)] flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-medium text-[var(--text-primary)]">
                   Incoming claim
                 </span>
-                <div className="flex flex-wrap items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-3">
                   {renderConflictBadge(activeConflict.conflict_type)}
-                  <span className="font-mono text-xs tabular-nums text-[var(--accent-ring)]">
+                  <span className="font-mono text-xs tabular-nums text-[var(--text-secondary)]">
                     {Math.round(activeConflict.similarity_score * 100)}% match
                   </span>
                 </div>
@@ -387,7 +400,8 @@ export function ConflictResolutionDrawer({
                       target="_blank"
                       rel="noopener noreferrer"
                       className={cn(
-                        'inline-flex items-center gap-1.5 mt-1.5 text-xs font-mono text-[var(--accent-ring)] hover:underline rounded',
+                        'inline-flex items-center gap-2 mt-1 text-xs font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline underline-offset-4 rounded',
+                        'transition-[color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
                         focusRingClass,
                       )}
                     >
@@ -399,7 +413,7 @@ export function ConflictResolutionDrawer({
                   )}
                 </div>
 
-                <div className="text-[13px] leading-[1.5] text-[var(--text-secondary)] p-3 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)]">
+                <div className="text-[13px] leading-5 text-[var(--text-secondary)] p-3 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)]">
                   {activeConflict.incoming_record.summary}
                 </div>
 
@@ -407,7 +421,7 @@ export function ConflictResolutionDrawer({
                   <span className="block text-xs font-medium text-[var(--text-muted)] mb-2">
                     Incoming content
                   </span>
-                  <div className="p-4 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)] text-[13px] font-mono leading-relaxed text-[var(--text-primary)] whitespace-pre-wrap">
+                  <div className="p-4 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)] text-[13px] font-mono leading-5 text-[var(--text-primary)] whitespace-pre-wrap">
                     {activeConflict.incoming_record.content}
                   </div>
                 </div>
@@ -429,8 +443,8 @@ export function ConflictResolutionDrawer({
                   disabled={isProcessing}
                   onClick={() => handleResolve('OVERWRITE_OLD')}
                   className={cn(
-                    'inline-flex items-center justify-center gap-2 rounded-lg h-9 px-3.5 text-xs font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
-                    'border border-[var(--semantic-negative-border)] text-[var(--semantic-negative)] bg-[var(--semantic-negative-soft)] hover:bg-[var(--semantic-negative)]/20',
+                    'inline-flex items-center justify-center gap-2 rounded-lg h-9 px-3 text-xs font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
+                    'border border-[var(--semantic-negative-border)] text-[var(--semantic-negative-text)] bg-[var(--semantic-negative-soft)] hover:bg-[var(--semantic-negative)]/20',
                     transitionClass,
                     focusRingClass,
                   )}
@@ -446,8 +460,8 @@ export function ConflictResolutionDrawer({
                   disabled={isProcessing}
                   onClick={() => handleResolve('STORE_DUPLICATE')}
                   className={cn(
-                    'inline-flex items-center justify-center gap-2 rounded-lg h-9 px-3.5 text-xs font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
-                    'bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[var(--text-primary)]',
+                    'inline-flex items-center justify-center gap-2 rounded-lg h-9 px-3 text-xs font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
+                    'bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] text-[var(--text-primary)]',
                     transitionClass,
                     focusRingClass,
                   )}
@@ -463,8 +477,8 @@ export function ConflictResolutionDrawer({
                   disabled={isProcessing}
                   onClick={() => handleResolve('DISCARD_NEW')}
                   className={cn(
-                    'inline-flex items-center justify-center gap-2 rounded-lg h-9 px-3.5 text-xs font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
-                    'bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] text-[var(--text-primary)]',
+                    'inline-flex items-center justify-center gap-2 rounded-lg h-9 px-3 text-xs font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
+                    'bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] text-[var(--text-primary)]',
                     transitionClass,
                     focusRingClass,
                   )}
@@ -481,7 +495,7 @@ export function ConflictResolutionDrawer({
                   onClick={() => handleResolve('SYNTHESIZE_MERGE')}
                   className={cn(
                     'inline-flex items-center justify-center gap-2 rounded-lg h-9 px-4 text-xs font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
-                    'bg-[var(--accent)] text-[var(--accent-ink)] hover:bg-[var(--accent-hover)]',
+                    'bg-[var(--btn-primary-bg)] hover:bg-[var(--btn-primary-hover)] text-[var(--btn-primary-ink)] shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]',
                     transitionClass,
                     focusRingClass,
                   )}
@@ -496,14 +510,14 @@ export function ConflictResolutionDrawer({
         </div>
       ) : (
         /* Empty State */
-        <div className="mt-12 py-16 px-4 rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-card)] text-center space-y-3">
-          <div className="w-12 h-12 mx-auto rounded-xl bg-[var(--semantic-positive-soft)] text-[var(--semantic-positive)] border border-[var(--semantic-positive-border)] flex items-center justify-center">
-            <CheckCircle2 className="w-[18px] h-[18px]" strokeWidth={1.5} />
+        <div className="mt-12 py-16 px-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)] text-center space-y-3">
+          <div className="w-12 h-12 mx-auto rounded-lg bg-[var(--semantic-positive-soft)] text-[var(--semantic-positive)] border border-[var(--semantic-positive-border)] flex items-center justify-center">
+            <CheckCircle2 className="w-4 h-4" strokeWidth={1.5} />
           </div>
           <h2 className="text-base font-medium text-[var(--text-primary)]">
             No pending knowledge conflicts
           </h2>
-          <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto leading-relaxed">
+          <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto leading-5">
             All detected overlaps and contradictions have been reconciled
           </p>
           <div className="pt-2">
@@ -512,7 +526,7 @@ export function ConflictResolutionDrawer({
               onClick={handleResetMock}
               className={cn(
                 'inline-flex items-center justify-center h-9 px-4 rounded-lg text-xs font-medium cursor-pointer',
-                'bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-hairline)]',
+                'bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)]',
                 transitionClass,
                 focusRingClass,
               )}

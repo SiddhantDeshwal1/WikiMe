@@ -18,20 +18,20 @@ export function AppShell({ children }: AppShellProps) {
 
   return (
     <div className="flex h-[100dvh] w-screen overflow-hidden bg-[var(--bg-page)] text-[var(--text-primary)]">
-      {/* Responsive Sidebar: 248px archival sidebar on md+ desktop, collapsible drawer on mobile */}
+      {/* Responsive Sidebar: 240px archival sidebar on md+ desktop, collapsible drawer on mobile */}
       <Sidebar isMobileOpen={isMobileNavOpen} onMobileClose={() => setIsMobileNavOpen(false)} />
 
       {/* Main content container */}
       <main className="relative flex flex-1 min-w-0 flex-col h-[100dvh] overflow-hidden bg-[var(--bg-page)]">
-        {/* Top Bar (56px) across desktop & mobile */}
-        <header className="flex items-center justify-between h-14 px-4 sm:px-6 border-b border-[var(--border-hairline)] bg-[var(--bg-rail)] shrink-0 z-20">
-          <div className="flex items-center gap-2.5 md:hidden">
+        {/* Top Bar: mobile rail header (< md) and seamless utility bar on md+ desktop */}
+        <header className="flex items-center justify-between h-14 px-4 md:px-6 border-b border-[var(--border-hairline)] md:border-transparent bg-[var(--bg-rail)] md:bg-[var(--bg-page)] shrink-0 z-20">
+          <div className="flex items-center gap-2 md:hidden">
             <button
               type="button"
               onClick={() => setIsMobileNavOpen(true)}
               aria-label="Open navigation menu"
               aria-expanded={isMobileNavOpen}
-              className="p-2 -ml-1 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] cursor-pointer"
+              className="p-2 -ml-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-[color,background-color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] cursor-pointer"
             >
               <Menu className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
             </button>
@@ -69,6 +69,7 @@ export function AppShell({ children }: AppShellProps) {
             background: 'var(--bg-card)',
             borderColor: 'var(--border-strong)',
             color: 'var(--text-primary)',
+            boxShadow: 'none',
           },
         }}
       />

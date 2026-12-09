@@ -13,14 +13,17 @@ export interface StreamingMessageProps {
 }
 
 export function WikiMeAvatar({ size = 24 }: { size?: number }) {
+  const isDefaultSize = size === 24;
   return (
     <div
-      style={{ width: size, height: size }}
-      className="shrink-0 rounded-lg bg-[var(--bg-raised)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-primary)] select-none"
+      style={isDefaultSize ? undefined : { width: size, height: size }}
+      className={`${
+        isDefaultSize ? 'w-6 h-6' : ''
+      } shrink-0 rounded-lg bg-[var(--bg-raised)] border border-[var(--border-hairline)] flex items-center justify-center text-[var(--text-primary)] select-none`}
       title="WikiMe"
       aria-label="WikiMe AI Avatar"
     >
-      <WikiMeMark size={Math.round(size * 0.65)} />
+      <WikiMeMark size={isDefaultSize ? 16 : Math.round(size * 0.65)} />
     </div>
   );
 }
@@ -33,7 +36,7 @@ export function StreamingMessage({
   return (
     <div className={`flex items-start gap-3 w-full max-w-[760px] bg-transparent ${className}`}>
       {/* 24px WikiMe avatar icon on left */}
-      <div className="pt-1">
+      <div className="pt-1 shrink-0">
         <WikiMeAvatar size={24} />
       </div>
 
@@ -43,13 +46,13 @@ export function StreamingMessage({
           <div>
             <RichContent content={content} />
             <span
-              className="inline-block w-[2px] h-[1em] bg-[var(--accent)] align-text-bottom ml-1 select-none"
+              className="inline-block w-[2px] h-4 bg-[var(--accent)] align-text-bottom ml-1 select-none"
               aria-label="streaming cursor"
             />
           </div>
         ) : (
           <div className="flex items-center gap-2 py-1 text-xs font-mono text-[var(--text-muted)]">
-            <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--accent)]" />
+            <span className="inline-block w-[2px] h-3 bg-[var(--accent)]" aria-hidden="true" />
             <span>Retrieving sources</span>
           </div>
         )}
