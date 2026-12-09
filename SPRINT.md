@@ -31,3 +31,14 @@
 - [x] Phase 3: Update `docs/authentication/vault.md` and `infra/README.md` active inventories
 - [x] Phase 4: Run all local infra, syntax, and auth verification checks
 - [x] Phase 5: Selectively commit `V1_023`, push to `origin main`, and watch GitHub Actions workflows pass
+
+## V1_024: Smooth, Lightweight UI Motion
+
+- **Author/Assignee:** @siddhantdeshwal1
+- **Started:** 2026-12-09 20:42:57
+- [x] Shared motion and interaction migration
+- [x] Browser and frontend verification
+- [ ] Commit, push, and Actions verification
+
+- **Implementation finished:** 2026-12-09 20:55:36
+- Verification: 59 unit tests, 13 production-browser tests, build, typecheck, formatting and lint (zero errors).

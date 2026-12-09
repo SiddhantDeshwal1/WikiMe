@@ -1,5 +1,7 @@
 'use client';
 
+import { Collapse } from '@/components/motion/Collapse';
+
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -304,7 +306,7 @@ export function OtpVerificationForm({
   const markSlotsInvalid = errorKind === 'invalid' || errorKind === 'incomplete';
 
   return (
-    <div className="w-full max-w-md bg-[var(--bg-card,#19191B)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] rounded-2xl p-6 sm:p-8">
+    <div className="wm-feedback w-full max-w-md bg-[var(--bg-card,#19191B)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] rounded-2xl p-6 sm:p-8">
       <div className="flex flex-col items-center text-center mb-6">
         <p className="mb-2 font-mono text-xs tabular-nums text-[var(--text-muted,#85858B)]">
           Step 2 of 2
@@ -327,7 +329,7 @@ export function OtpVerificationForm({
         </button>
       </div>
 
-      {statusMessage && (
+      <Collapse open={!!statusMessage}>
         <div
           role="status"
           aria-live="polite"
@@ -340,9 +342,9 @@ export function OtpVerificationForm({
           />
           <span>{statusMessage}</span>
         </div>
-      )}
+      </Collapse>
 
-      {error && (
+      <Collapse open={!!error}>
         <div
           id={errorAlertId}
           role="alert"
@@ -368,7 +370,7 @@ export function OtpVerificationForm({
             )}
           </div>
         </div>
-      )}
+      </Collapse>
 
       <form onSubmit={handleSubmit} noValidate className="space-y-5">
         <div

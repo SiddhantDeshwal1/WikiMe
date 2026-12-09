@@ -113,3 +113,128 @@ body {
     rgba(11, 12, 14, 0) 100%
   );
 }
+
+/* Shared motion: no frame-loop JavaScript and no permanent compositor layers. */
+:root {
+  --motion-feedback: 120ms;
+  --motion-enter: 240ms;
+  --motion-exit: 160ms;
+  --motion-expand: 240ms;
+  --motion-ease: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes wm-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes wm-fade-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+@keyframes wm-dialog-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes wm-dialog-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@keyframes wm-drawer-in {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+@keyframes wm-drawer-out {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-100%);
+  }
+}
+
+.wm-backdrop[data-state='open'] {
+  animation: wm-fade-in var(--motion-enter) var(--motion-ease);
+}
+.wm-backdrop[data-state='closed'] {
+  animation: wm-fade-out var(--motion-exit) ease-in;
+}
+.wm-dialog[data-state='open'],
+.wm-menu[data-state='open'] {
+  animation: wm-dialog-in var(--motion-enter) var(--motion-ease);
+}
+.wm-dialog[data-state='closed'],
+.wm-menu[data-state='closed'] {
+  animation: wm-dialog-out var(--motion-exit) ease-in;
+}
+.wm-drawer[data-state='open'] {
+  animation: wm-drawer-in var(--duration-panel) var(--motion-ease);
+}
+.wm-drawer[data-state='closed'] {
+  animation: wm-drawer-out var(--motion-exit) ease-in;
+}
+.wm-menu {
+  --motion-enter: 160ms;
+  --motion-exit: 120ms;
+}
+.wm-dialog[data-state='closed'],
+.wm-drawer[data-state='closed'] {
+  pointer-events: none;
+}
+.wm-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--motion-expand) var(--motion-ease),
+    opacity var(--motion-exit) ease;
+}
+.wm-collapse[data-open='true'] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.wm-feedback,
+.animate-in {
+  animation: wm-fade-in var(--duration-fast) var(--motion-ease);
+}
+.wm-sidebar-content {
+  animation: wm-fade-in var(--motion-enter) var(--motion-ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wm-collapse {
+    transition: none;
+  }
+  .wm-dialog,
+  .wm-drawer,
+  .wm-menu,
+  .wm-backdrop,
+  .wm-feedback,
+  .wm-sidebar-content,
+  .animate-in {
+    animation: none !important;
+  }
+}

@@ -1,5 +1,7 @@
 'use client';
 
+import { MotionDialog } from '@/components/motion/MotionDialog';
+
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { Search, X, MessageSquare, BookOpen, StickyNote, CornerDownLeft } from 'lucide-react';
 import { useUIStore } from '@/stores/uiStore';
@@ -184,8 +186,6 @@ export function SearchModal() {
     [filteredResults, selectedIndex, handleSelect, setSearchModalOpen],
   );
 
-  if (!isSearchModalOpen) return null;
-
   const tabs: SearchCategory[] = ['All', 'Memories', 'Notes', 'Chats'];
 
   const getCategoryIcon = (category: SearchResultItem['category']) => {
@@ -218,16 +218,14 @@ export function SearchModal() {
   };
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-[2px] transition-[opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
-      onClick={() => setSearchModalOpen(false)}
-      onKeyDown={handleModalKeyDown}
-      role="dialog"
-      aria-modal="true"
-      aria-label="Universal Search"
+    <MotionDialog
+      open={isSearchModalOpen}
+      onOpenChange={setSearchModalOpen}
+      title="Universal Search"
     >
       <div
-        className="relative w-full max-w-[580px] max-h-[70vh] bg-[var(--bg-card)] border border-[var(--border-strong)] rounded-2xl p-4 flex flex-col text-[var(--text-primary)] overflow-hidden"
+        className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[calc(100%-2rem)] max-w-[580px] max-h-[70vh] bg-[var(--bg-card)] border border-[var(--border-strong)] rounded-2xl p-4 flex flex-col text-[var(--text-primary)] overflow-hidden"
+        onKeyDown={handleModalKeyDown}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Search Input Header */}
@@ -392,7 +390,7 @@ export function SearchModal() {
           <span className="font-mono tabular-nums shrink-0">{filteredResults.length} results</span>
         </div>
       </div>
-    </div>
+    </MotionDialog>
   );
 }
 

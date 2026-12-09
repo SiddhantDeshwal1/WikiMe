@@ -195,7 +195,10 @@ export function ChatComposer({ onSubmit, className = '', autoFocus = false }: Ch
     >
       {/* Attachment thumbnail (expanded only) */}
       {attachment && (
-        <div style={{ gridArea: 'thumb' }} className="relative w-24 h-24 justify-self-start">
+        <div
+          style={{ gridArea: 'thumb' }}
+          className="wm-feedback relative w-24 h-24 justify-self-start"
+        >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={attachment.url}
@@ -244,7 +247,7 @@ export function ChatComposer({ onSubmit, className = '', autoFocus = false }: Ch
               side="top"
               align="start"
               sideOffset={8}
-              className="z-50 min-w-[200px] rounded-2xl border border-[var(--gx-border)] bg-[var(--gx-composer)] p-1 text-sm text-[var(--gx-text)] focus:outline-none"
+              className="wm-menu z-50 min-w-[200px] rounded-2xl border border-[var(--gx-border)] bg-[var(--gx-composer)] p-1 text-sm text-[var(--gx-text)] focus:outline-none"
             >
               <DropdownMenu.Item
                 onSelect={() => fileInputRef.current?.click()}

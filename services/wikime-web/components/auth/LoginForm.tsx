@@ -1,5 +1,7 @@
 'use client';
 
+import { Collapse } from '@/components/motion/Collapse';
+
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -127,7 +129,7 @@ export function LoginForm() {
       <SocialAuthButtons disabled={isLoading} />
 
       {/* Inline Error Alert */}
-      {error && (
+      <Collapse open={!!error}>
         <div
           id={errorAlertId}
           role="alert"
@@ -141,7 +143,7 @@ export function LoginForm() {
           />
           <span>{error}</span>
         </div>
-      )}
+      </Collapse>
 
       {/* Sign In Form */}
       <form onSubmit={handleSubmit} noValidate className="space-y-4">

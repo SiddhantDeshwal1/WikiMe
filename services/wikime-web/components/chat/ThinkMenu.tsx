@@ -32,7 +32,7 @@ export function ThinkMenu() {
           side="top"
           align="end"
           sideOffset={8}
-          className="z-50 min-w-[200px] rounded-2xl border border-[var(--gx-border)] bg-[var(--gx-composer)] p-1 text-sm text-[var(--gx-text)] focus:outline-none"
+          className="wm-menu z-50 min-w-[200px] rounded-2xl border border-[var(--gx-border)] bg-[var(--gx-composer)] p-1 text-sm text-[var(--gx-text)] focus:outline-none"
         >
           {[
             { value: false, label: 'Fast', hint: 'Quick answers' },

@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Menu } from 'lucide-react';
 import { Toaster } from 'sonner';
+import { useCanvasMotion } from '@/hooks/useCanvasMotion';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { TopActions } from '@/components/layout/TopActions';
 import { HistoryDrawer, SearchModal, LibraryDrawer } from '@/components/panels';
@@ -14,12 +15,23 @@ interface AppShellProps {
 }
 
 export function AppShell({ children }: AppShellProps) {
+  const expanded = useUIStore((state) => state.isSidebarExpanded);
+  const canvasRef = useCanvasMotion(expanded);
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const mobileMenuTriggerRef = useRef<HTMLButtonElement>(null);
 
   // Restore the persisted sidebar state after mount (store uses skipHydration to avoid SSR mismatch)
   useEffect(() => {
     void useUIStore.persist.rehydrate();
+  }, []);
+
+  useEffect(() => {
+    const desktop = matchMedia('(min-width: 768px)');
+    const closeOnDesktop = () => {
+      if (desktop.matches) setIsMobileNavOpen(false);
+    };
+    desktop.addEventListener('change', closeOnDesktop);
+    return () => desktop.removeEventListener('change', closeOnDesktop);
   }, []);
 
   const handleMobileClose = () => {
@@ -35,7 +47,10 @@ export function AppShell({ children }: AppShellProps) {
       <Sidebar isMobileOpen={isMobileNavOpen} onMobileClose={handleMobileClose} />
 
       {/* Main canvas */}
-      <main className="relative flex flex-1 min-w-0 flex-col h-[100dvh] overflow-hidden bg-[var(--gx-canvas)]">
+      <main
+        ref={canvasRef}
+        className="relative flex flex-1 min-w-0 flex-col h-[100dvh] overflow-hidden bg-[var(--gx-canvas)]"
+      >
         {/* Non-overlapping transparent utility bar */}
         <header className="relative z-20 flex h-14 shrink-0 items-center justify-between px-4 md:px-5 pointer-events-none">
           <div className="md:hidden pointer-events-auto">

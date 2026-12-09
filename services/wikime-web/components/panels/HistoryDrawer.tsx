@@ -1,5 +1,7 @@
 'use client';
 
+import { MotionDialog } from '@/components/motion/MotionDialog';
+
 import React, { useEffect, useCallback } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { X, SquarePen, MessageSquare, Clock } from 'lucide-react';
@@ -52,26 +54,18 @@ export function HistoryDrawer() {
   };
 
   return (
-    <>
-      {/* Backdrop */}
-      <div
-        className={cn(
-          'fixed inset-0 bg-black/60 backdrop-blur-[2px] z-40 transition-[opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
-          isHistoryDrawerOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none',
-        )}
-        onClick={() => setHistoryDrawerOpen(false)}
-        aria-hidden="true"
-      />
-
-      {/* Slide-over panel */}
+    <MotionDialog
+      open={isHistoryDrawerOpen}
+      onOpenChange={setHistoryDrawerOpen}
+      title="Conversations History"
+      side
+    >
       <aside
         role="dialog"
         aria-modal="true"
         aria-label="Conversations History"
         className={cn(
-          'fixed top-0 left-0 bottom-0 w-80 h-screen z-50 bg-[var(--bg-rail)] border-r border-[var(--border-hairline)] flex flex-col',
-          'transition-[transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
-          isHistoryDrawerOpen ? 'translate-x-0' : '-translate-x-full',
+          'fixed top-0 left-0 bottom-0 w-80 h-dvh max-w-[90vw] z-50 bg-[var(--bg-rail)] border-r border-[var(--border-hairline)] flex flex-col',
         )}
       >
         {/* Header */}
@@ -146,7 +140,7 @@ export function HistoryDrawer() {
           <span className="font-mono tabular-nums text-[var(--text-muted)]">WikiMe</span>
         </div>
       </aside>
-    </>
+    </MotionDialog>
   );
 }
 

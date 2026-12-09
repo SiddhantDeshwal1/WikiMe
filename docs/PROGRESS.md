@@ -1854,3 +1854,8 @@ A secure, collaborative enterprise second brain where organizations can create t
   - [x] Update `docs/authentication/vault.md` and `infra/README.md` active secret inventories and provisioning docs
   - [x] Verify all local gates, commit cleanly without disturbing `V1_022`, push to `origin/main`, and watch GitHub Actions workflows to completion
 
+
+- [ ] **V1_024: Smooth, Lightweight UI Motion**
+  - [x] Implement shared dependency-free motion, accessible overlays, expansion, and reduced motion
+  - [x] Verify browser interactions, performance, and frontend gates
+  - [ ] Commit, push, and monitor GitHub Actions

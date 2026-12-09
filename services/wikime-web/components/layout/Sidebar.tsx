@@ -1,5 +1,8 @@
 'use client';
 
+import { Collapse } from '@/components/motion/Collapse';
+import { MotionDialog } from '@/components/motion/MotionDialog';
+
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import {
@@ -83,7 +86,11 @@ export function Sidebar({
   const [activeHistoryId, setActiveHistoryId] = useState<string | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
-  const mobileDrawerRef = useRef<HTMLElement>(null);
+  const filterInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (isFilterOpen) filterInputRef.current?.focus();
+  }, [isFilterOpen]);
+
   const mobileCloseBtnRef = useRef<HTMLButtonElement>(null);
 
   const filteredHistory = useMemo(() => {
@@ -106,45 +113,6 @@ export function Sidebar({
       setActiveHistoryId(null);
     }
   }, [pathname, messagesCount]);
-
-  // Focus management, Tab trap, and Escape handling inside the mobile drawer
-  useEffect(() => {
-    if (!isMobileOpen) return;
-    mobileCloseBtnRef.current?.focus();
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (isFilterOpen) {
-          setIsFilterOpen(false);
-          setFilterText('');
-          return;
-        }
-        onMobileClose?.();
-        return;
-      }
-
-      if (e.key === 'Tab' && mobileDrawerRef.current) {
-        const focusables = Array.from(
-          mobileDrawerRef.current.querySelectorAll<HTMLElement>(
-            'button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])',
-          ),
-        );
-        if (focusables.length === 0) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
-      }
-    };
-
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isMobileOpen, isFilterOpen, onMobileClose]);
 
   const navigateTo = (target: string) => {
     closeAllDrawers();
@@ -452,7 +420,7 @@ export function Sidebar({
             <Filter className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
           </button>
         </div>
-        {isFilterOpen && (
+        <Collapse open={isFilterOpen}>
           <div className="relative mb-1 mx-1">
             <input
               type="text"
@@ -460,7 +428,7 @@ export function Sidebar({
               onChange={(e) => setFilterText(e.target.value)}
               placeholder="Filter by title"
               aria-label="Filter conversations by title"
-              autoFocus
+              ref={filterInputRef}
               className="w-full h-8 pl-3 pr-8 rounded-lg bg-[var(--gx-active-row)] text-[13px] text-[var(--gx-text)] placeholder:text-[var(--gx-text-meta)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
             />
             {filterText.length > 0 && (
@@ -477,7 +445,7 @@ export function Sidebar({
               </button>
             )}
           </div>
-        )}
+        </Collapse>
         <ul className="flex flex-col gap-0.5">
           {filteredHistory.map((item) => {
             const isSelected = activeHistoryId === item.id && pathname === '/chat';
@@ -527,35 +495,40 @@ export function Sidebar({
         data-state={isSidebarExpanded ? 'expanded' : 'collapsed'}
         style={{ width: isSidebarExpanded ? 'var(--gx-sidebar-w)' : 'var(--gx-rail-w)' }}
         className={cn(
-          'hidden md:flex shrink-0 h-full flex-col select-none z-30 overflow-hidden transition-[width,background-color] duration-[220ms] ease-[var(--ease-out)] motion-reduce:transition-none',
+          'hidden md:flex shrink-0 h-full flex-col select-none z-30 overflow-hidden transition-[background-color] duration-[220ms] ease-[var(--ease-out)] motion-reduce:transition-none',
           isSidebarExpanded
             ? 'bg-[var(--gx-sidebar)] border-r border-[var(--gx-border)]/60'
             : 'bg-[var(--gx-canvas)] border-r border-transparent',
         )}
       >
-        {isSidebarExpanded ? renderFull(false) : renderRail()}
+        <div
+          key={String(isSidebarExpanded)}
+          className="wm-sidebar-content flex h-full min-h-0 flex-col"
+          style={{ width: isSidebarExpanded ? 272 : 64 }}
+        >
+          {isSidebarExpanded ? renderFull(false) : renderRail()}
+        </div>
       </aside>
 
       {/* Mobile Collapsible Drawer (< md viewports) */}
-      {isMobileOpen && (
-        <div className="md:hidden fixed inset-0 z-50 flex">
-          <div
-            className="fixed inset-0 bg-[var(--gx-canvas)]/80 backdrop-blur-[2px]"
-            onClick={() => onMobileClose?.()}
-            aria-hidden="true"
-          />
-          <aside
-            ref={mobileDrawerRef}
-            id="mobile-nav-drawer"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Mobile navigation drawer"
-            className="relative z-10 w-[272px] max-w-[84vw] h-full bg-[var(--gx-sidebar)] border-r border-[var(--gx-border)]/60 flex flex-col select-none"
-          >
-            {renderFull(true)}
-          </aside>
-        </div>
-      )}
+      <MotionDialog
+        open={isMobileOpen}
+        onOpenChange={(open) => {
+          if (!open) onMobileClose?.();
+        }}
+        title="Mobile navigation drawer"
+        side
+      >
+        <aside
+          id="mobile-nav-drawer"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mobile navigation drawer"
+          className="fixed inset-y-0 left-0 z-50 w-[272px] max-w-[84vw] h-full bg-[var(--gx-sidebar)] border-r border-[var(--gx-border)]/60 flex flex-col select-none"
+        >
+          {renderFull(true)}
+        </aside>
+      </MotionDialog>
 
       <ConnectedAccountsModal open={isSettingsOpen} onOpenChange={setIsSettingsOpen} />
     </>

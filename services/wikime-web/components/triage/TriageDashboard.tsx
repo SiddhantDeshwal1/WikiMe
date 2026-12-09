@@ -282,7 +282,7 @@ export function TriageDashboard() {
         item={selectedItem}
         onClose={() => {
           setIsModalOpen(false);
-          setSelectedItem(null);
+          // Retain the last item while Radix completes the exit animation.
         }}
         onSuccess={handleResolveSuccess}
       />

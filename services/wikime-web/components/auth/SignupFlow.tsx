@@ -1,5 +1,7 @@
 'use client';
 
+import { Collapse } from '@/components/motion/Collapse';
+
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { AlertCircle, Eye, EyeOff, Loader2 } from 'lucide-react';
@@ -202,7 +204,7 @@ export function SignupFlow() {
         </div>
       )}
 
-      {error && (
+      <Collapse open={!!error}>
         <div
           id={errorAlertId}
           role="alert"
@@ -228,7 +230,7 @@ export function SignupFlow() {
             )}
           </div>
         </div>
-      )}
+      </Collapse>
 
       <form onSubmit={handleStartSignup} noValidate className="space-y-4">
         <div>

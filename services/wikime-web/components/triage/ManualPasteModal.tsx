@@ -1,5 +1,7 @@
 'use client';
 
+import { MotionDialog } from '@/components/motion/MotionDialog';
+
 import React, { useState } from 'react';
 import { X, FileText } from 'lucide-react';
 import { toast } from 'sonner';
@@ -44,7 +46,7 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
   const [title, setTitle] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  if (!isOpen || !item) return null;
+  if (!item) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -91,21 +93,19 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
   const statusInfo = formatStatusLabel(item.error_code);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6">
-      {/* Backdrop */}
-      <div
-        className="fixed inset-0 bg-black/60 backdrop-blur-[2px] transition-[opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
-        onClick={onClose}
-        aria-hidden="true"
-      />
-
-      {/* Dialog Body */}
+    <MotionDialog
+      open={isOpen}
+      onOpenChange={(next) => {
+        if (!next) onClose();
+      }}
+      title="Manual paste"
+    >
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="manual-paste-title"
         className={cn(
-          'relative z-50 w-full max-w-[680px] rounded-2xl bg-[var(--bg-card)]',
+          'fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-50 w-[calc(100%-2rem)] max-h-[90dvh] overflow-y-auto max-w-[680px] rounded-2xl bg-[var(--bg-card)]',
           'border border-[var(--border-strong)] p-6 text-[var(--text-primary)]',
         )}
       >
@@ -260,6 +260,6 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
           </div>
         </form>
       </div>
-    </div>
+    </MotionDialog>
   );
 }

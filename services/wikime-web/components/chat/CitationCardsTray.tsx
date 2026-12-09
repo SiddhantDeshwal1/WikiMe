@@ -1,5 +1,7 @@
 'use client';
 
+import { Collapse } from '@/components/motion/Collapse';
+
 import React, { useState } from 'react';
 import { ExternalLink, ChevronDown, ChevronUp, BookOpen } from 'lucide-react';
 import { CitationItemDTO } from '@/lib/dtos';
@@ -96,7 +98,7 @@ export function CitationCardsTray({ citations, className = '' }: CitationCardsTr
               </button>
 
               {/* Expanded excerpt drawer */}
-              {isExpanded && (
+              <Collapse open={isExpanded}>
                 <div className="px-4 py-3 border-t border-[var(--border-hairline)] bg-[var(--bg-page)] text-left">
                   {citation.snippet && (
                     <p className="text-[13px] leading-5 text-[var(--text-secondary)] select-text">
@@ -132,7 +134,7 @@ export function CitationCardsTray({ citations, className = '' }: CitationCardsTr
                     </div>
                   )}
                 </div>
-              )}
+              </Collapse>
             </div>
           );
         })}

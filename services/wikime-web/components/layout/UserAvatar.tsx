@@ -115,7 +115,7 @@ export function UserAvatar({ className, circle = false }: UserAvatarProps) {
                 openingConnectedAccountsRef.current = false;
               }
             }}
-            className="z-50 min-w-[240px] max-w-[280px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-card)] p-1 text-sm text-[var(--text-primary)] animate-in fade-in-0 zoom-in-95 duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:animate-none focus:outline-none"
+            className="wm-menu z-50 min-w-[240px] max-w-[280px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-card)] p-1 text-sm text-[var(--text-primary)] focus:outline-none"
           >
             <div className="px-3 py-2 space-y-1">
               <p className="text-sm font-medium text-[var(--text-primary)] truncate flex items-center gap-2">

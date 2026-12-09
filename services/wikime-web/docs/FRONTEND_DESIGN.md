@@ -765,3 +765,13 @@ server {
 3. **Capture Latency**: Sonner toast fires in $< 200\text{ms}$ upon Enter key submission in `QuickCaptureBar`.
 4. **SSE Consumption**: Event stream parses token, citation, and confirmation channels without connection drops.
 5. **Session Isolation**: JWT is never visible in `localStorage`; `session_id` persists across browser reloads via `sessionStorage`.
+
+## Shared interaction motion (V1_024)
+
+Motion uses CSS and the browser Web Animations API with the existing Radix primitives; no animation dependency is added. Shared durations are 120ms feedback, 160ms exit, 240ms dialog/expansion, and 300ms drawer entrance. Reduced motion removes spatial movement.
+
+`MotionDialog` supplies portal presence, scroll locking, focus containment/restoration, and exit animations for search, capture, library, history, manual paste, and mobile navigation. Closed drawers unmount instead of retaining focusable offscreen controls. `Collapse` uses bounded grid-row interpolation with inert closed content for citations, filters, and validation feedback. Existing Radix profile/Think/attachment menus and connected accounts use the same state-driven styles.
+
+Desktop navigation commits its new width once. `useCanvasMotion` translates the main canvas from its previous location without scaling text or recalculating chat layout each frame. It cancels on resize, preference changes, and unmount. The composer retains its bounded min-height transition; streaming tokens do not trigger entrance animations.
+
+Use explicit transition properties, avoid permanent `will-change`, and keep background effects static. Browser motion checks cover opening/closing, repeated use, focus restoration, mobile navigation, and reduced motion. Recorded rAF intervals are diagnostic evidence from the host browser, not a guarantee of frame rate on every device. Measure production builds without concurrent build work and keep screenshot capture outside timing samples.

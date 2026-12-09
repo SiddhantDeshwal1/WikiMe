@@ -634,26 +634,53 @@ test.describe('Authentication E2E Flows', () => {
     await page.goto('/auth/callback?code=valid-oauth-code&provider=google&intent=authenticate');
     await page.waitForURL('**/chat');
 
+    // Verify the last-method guard with Google as the only active identity.
+    await page.route(
+      '**/api/v1/auth/identities',
+      async (route) => {
+        await route.fulfill({
+          json: {
+            email: TEST_EMAIL,
+            has_password: false,
+            enabled_providers: ['google'],
+            identities: [
+              {
+                provider: 'google',
+                provider_email: 'owner.google@gmail.com',
+                connected_at: '2026-12-01T10:00:00Z',
+                can_unlink: false,
+              },
+            ],
+          },
+        });
+      },
+      { times: 1 },
+    );
     await page.getByRole('button', { name: 'User profile menu' }).click();
     await page.getByRole('menuitem', { name: /connected accounts/i }).click();
 
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     await expect(dialog.getByText('owner.google@gmail.com')).toBeVisible();
-    await expect(dialog.getByText('owner-gh@users.noreply.github.com')).toBeVisible();
-
-    // Confirmed unlink of Google leaves GitHub as last sign-in method (disabled Disconnect)
-    await dialog.getByRole('button', { name: 'Disconnect Google' }).click();
-    await expect(dialog.getByText('Disconnect Google from your account?')).toBeVisible();
-    await dialog.getByRole('button', { name: 'Confirm disconnect Google' }).click();
-
-    await expect(dialog.getByRole('status')).toContainText('Disconnected Google.');
-    await expect(dialog.getByRole('button', { name: 'Disconnect GitHub' })).toBeDisabled();
+    await expect(dialog.getByText('owner-gh@users.noreply.github.com')).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Disconnect Google' })).toBeDisabled();
     await expect(
       dialog.getByText(
         'Only active sign-in method — connect another account before disconnecting.',
       ),
     ).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await page.getByRole('button', { name: 'User profile menu' }).click();
+    await page.getByRole('menuitem', { name: /connected accounts/i }).click();
+
+    // The default fixture also has a legacy GitHub identity, hidden by the current UI.
+    await dialog.getByRole('button', { name: 'Disconnect Google' }).click();
+    await expect(dialog.getByText('Disconnect Google from your account?')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Confirm disconnect Google' }).click();
+
+    await expect(dialog.getByRole('status')).toContainText('Disconnected Google.');
+    await expect(dialog.getByRole('button', { name: 'Disconnect GitHub' })).toHaveCount(0);
 
     // Link trigger on Google navigates through callback back to /chat
     const linkStartPromise = page.waitForResponse(

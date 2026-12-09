@@ -1,5 +1,7 @@
 'use client';
 
+import { MotionDialog } from '@/components/motion/MotionDialog';
+
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Link2, FileText, Plus, X, CornerDownLeft } from 'lucide-react';
 import { toast } from 'sonner';
@@ -105,24 +107,14 @@ export function QuickCaptureBar({
     }
   };
 
-  if (!isOpen) return null;
-
   return (
-    <div className="fixed inset-0 z-50 flex justify-center items-start pt-16 px-4 sm:px-6">
-      {/* Backdrop */}
-      <div
-        className="fixed inset-0 bg-black/60 backdrop-blur-[2px] transition-[opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
-        onClick={() => setIsOpen(false)}
-        aria-hidden="true"
-      />
-
-      {/* Modal Container */}
+    <MotionDialog open={isOpen} onOpenChange={setIsOpen} title="Quick Capture Bar">
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Quick Capture Bar"
         className={cn(
-          'relative z-50 w-full max-w-[620px] rounded-2xl bg-[var(--bg-card)]',
+          'fixed left-1/2 top-16 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-[620px] rounded-2xl bg-[var(--bg-card)]',
           'border border-[var(--border-strong)] p-4 focus:outline-none',
           className,
         )}
@@ -229,6 +221,6 @@ export function QuickCaptureBar({
           </span>
         </div>
       </div>
-    </div>
+    </MotionDialog>
   );
 }

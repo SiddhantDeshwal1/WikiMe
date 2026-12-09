@@ -1,5 +1,7 @@
 'use client';
 
+import { MotionDialog } from '@/components/motion/MotionDialog';
+
 import React, { useEffect, useCallback, useState, useMemo } from 'react';
 import { X, Globe, FileText, Code2, Clock, ExternalLink } from 'lucide-react';
 import { useUIStore } from '@/stores/uiStore';
@@ -140,26 +142,18 @@ export function LibraryDrawer() {
   const categories: KnowledgeCategory[] = ['All', 'Web Articles', 'Manual Notes', 'Code Snippets'];
 
   return (
-    <>
-      {/* Backdrop */}
-      <div
-        className={cn(
-          'fixed inset-0 bg-black/60 backdrop-blur-[2px] z-40 transition-[opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
-          isLibraryDrawerOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none',
-        )}
-        onClick={() => setLibraryDrawerOpen(false)}
-        aria-hidden="true"
-      />
-
-      {/* Slide-over Panel from Left */}
+    <MotionDialog
+      open={isLibraryDrawerOpen}
+      onOpenChange={setLibraryDrawerOpen}
+      title="Knowledge Library"
+      side
+    >
       <aside
         role="dialog"
         aria-modal="true"
         aria-label="Knowledge Library"
         className={cn(
-          'fixed top-0 left-0 bottom-0 w-[360px] h-screen z-50 bg-[var(--bg-rail)] border-r border-[var(--border-hairline)] flex flex-col',
-          'transition-[transform] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
-          isLibraryDrawerOpen ? 'translate-x-0' : '-translate-x-full',
+          'fixed top-0 left-0 bottom-0 w-[360px] h-dvh max-w-[90vw] z-50 bg-[var(--bg-rail)] border-r border-[var(--border-hairline)] flex flex-col',
         )}
       >
         {/* Header */}
@@ -265,7 +259,7 @@ export function LibraryDrawer() {
           <span className="font-mono text-[var(--text-muted)]">WikiMe</span>
         </div>
       </aside>
-    </>
+    </MotionDialog>
   );
 }
 
