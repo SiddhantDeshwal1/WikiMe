@@ -22,12 +22,12 @@ export interface SocialAuthButtonsProps {
 function GoogleMark() {
   return (
     <svg
-      width="18"
-      height="18"
+      width="16"
+      height="16"
       viewBox="0 0 24 24"
       fill="none"
       aria-hidden="true"
-      className="shrink-0"
+      className="w-4 h-4 shrink-0"
     >
       <path
         d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09Z"
@@ -52,12 +52,12 @@ function GoogleMark() {
 function GitHubMark() {
   return (
     <svg
-      width="18"
-      height="18"
+      width="16"
+      height="16"
       viewBox="0 0 24 24"
       fill="currentColor"
       aria-hidden="true"
-      className="shrink-0 text-[var(--text-primary,#F4F4F6)]"
+      className="w-4 h-4 shrink-0 text-[var(--text-primary,#EDEDED)]"
     >
       <path
         fillRule="evenodd"
@@ -118,7 +118,7 @@ export function SocialAuthButtons({
 
   return (
     <div>
-      <div className="flex flex-col gap-2.5">
+      <div className="flex flex-col gap-3">
         <div>
           <button
             type="button"
@@ -126,12 +126,12 @@ export function SocialAuthButtons({
             disabled={isBusy || !googleEnabled}
             aria-busy={activeProvider === 'google'}
             aria-describedby={!googleEnabled ? 'oauth-google-unavailable' : undefined}
-            className="w-full h-11 px-4 rounded-lg bg-[var(--bg-raised,#16161B)] hover:bg-[var(--bg-hover,#1F1F26)] border border-[var(--border-hairline,rgba(255,255,255,0.09))] hover:border-[var(--border-strong,rgba(255,255,255,0.16))] text-[var(--text-primary,#F4F4F6)] font-medium text-sm flex items-center justify-center gap-2.5 cursor-pointer transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-card,#0D0D10)] disabled:opacity-50 disabled:cursor-not-allowed"
+            className="w-full h-11 px-4 rounded-lg bg-[var(--bg-raised,#232325)] hover:bg-[var(--bg-hover,#2B2B2E)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] hover:border-[var(--border-strong,rgba(237,237,237,0.14))] text-[var(--text-primary,#EDEDED)] font-medium text-sm flex items-center justify-center gap-2 cursor-pointer transition-[color,background-color,border-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-card,#19191B)] disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {activeProvider === 'google' ? (
               <Loader2
-                className="w-[18px] h-[18px] animate-spin text-[var(--accent,#3B82F6)] shrink-0"
-                strokeWidth={1.75}
+                className="w-4 h-4 animate-spin motion-reduce:animate-none text-[var(--text-secondary,#A1A1A6)] shrink-0"
+                strokeWidth={1.5}
                 aria-hidden="true"
               />
             ) : (
@@ -142,7 +142,7 @@ export function SocialAuthButtons({
           {!googleEnabled && (
             <p
               id="oauth-google-unavailable"
-              className="mt-1.5 text-center text-[11px] text-[var(--text-muted,#7E7E88)]"
+              className="mt-2 text-center text-xs text-[var(--text-muted,#85858B)]"
             >
               Google sign-in is not enabled in this environment.
             </p>
@@ -156,12 +156,12 @@ export function SocialAuthButtons({
             disabled={isBusy || !githubEnabled}
             aria-busy={activeProvider === 'github'}
             aria-describedby={!githubEnabled ? 'oauth-github-unavailable' : undefined}
-            className="w-full h-11 px-4 rounded-lg bg-[var(--bg-raised,#16161B)] hover:bg-[var(--bg-hover,#1F1F26)] border border-[var(--border-hairline,rgba(255,255,255,0.09))] hover:border-[var(--border-strong,rgba(255,255,255,0.16))] text-[var(--text-primary,#F4F4F6)] font-medium text-sm flex items-center justify-center gap-2.5 cursor-pointer transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-card,#0D0D10)] disabled:opacity-50 disabled:cursor-not-allowed"
+            className="w-full h-11 px-4 rounded-lg bg-[var(--bg-raised,#232325)] hover:bg-[var(--bg-hover,#2B2B2E)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] hover:border-[var(--border-strong,rgba(237,237,237,0.14))] text-[var(--text-primary,#EDEDED)] font-medium text-sm flex items-center justify-center gap-2 cursor-pointer transition-[color,background-color,border-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-card,#19191B)] disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {activeProvider === 'github' ? (
               <Loader2
-                className="w-[18px] h-[18px] animate-spin text-[var(--accent,#3B82F6)] shrink-0"
-                strokeWidth={1.75}
+                className="w-4 h-4 animate-spin motion-reduce:animate-none text-[var(--text-secondary,#A1A1A6)] shrink-0"
+                strokeWidth={1.5}
                 aria-hidden="true"
               />
             ) : (
@@ -172,7 +172,7 @@ export function SocialAuthButtons({
           {!githubEnabled && (
             <p
               id="oauth-github-unavailable"
-              className="mt-1.5 text-center text-[11px] text-[var(--text-muted,#7E7E88)]"
+              className="mt-2 text-center text-xs text-[var(--text-muted,#85858B)]"
             >
               GitHub sign-in is not enabled in this environment.
             </p>
@@ -181,11 +181,11 @@ export function SocialAuthButtons({
       </div>
 
       <div className="relative my-5 flex items-center" role="separator">
-        <div className="grow border-t border-[var(--border-hairline,rgba(255,255,255,0.09))]" />
-        <span className="mx-3 shrink-0 text-xs text-[var(--text-muted,#7E7E88)] select-none">
+        <div className="grow border-t border-[var(--border-hairline,rgba(237,237,237,0.08))]" />
+        <span className="mx-3 shrink-0 text-xs text-[var(--text-muted,#85858B)] select-none">
           or continue with email
         </span>
-        <div className="grow border-t border-[var(--border-hairline,rgba(255,255,255,0.09))]" />
+        <div className="grow border-t border-[var(--border-hairline,rgba(237,237,237,0.08))]" />
       </div>
     </div>
   );

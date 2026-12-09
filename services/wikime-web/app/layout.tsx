@@ -50,7 +50,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     >
       <body
         suppressHydrationWarning
-        className="font-sans antialiased bg-[#000000] text-[var(--text-primary)]"
+        className="font-sans antialiased bg-[var(--bg-page,#141415)] text-[var(--text-primary,#EDEDED)]"
       >
         <ThemeProvider>
           <QueryProvider>{children}</QueryProvider>

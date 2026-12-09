@@ -15,9 +15,9 @@ const CALLBACK_ROUTES = ['/auth/callback'];
 
 function AuthLoadingState() {
   return (
-    <div className="flex h-screen w-screen items-center justify-center bg-[var(--bg-page,#000000)] text-[var(--text-muted,#7E7E88)]">
+    <div className="flex h-screen w-screen items-center justify-center bg-[var(--bg-page,#141415)] text-[var(--text-muted,#85858B)]">
       <div
-        className="h-5 w-5 animate-spin rounded-full border-2 border-white/15 border-t-[var(--accent,#3B82F6)]"
+        className="h-5 w-5 animate-spin rounded-full border-2 border-[var(--border-strong,rgba(237,237,237,0.14))] border-t-[var(--accent-ring,#7CA6F8)]"
         role="status"
         aria-label="Checking session"
       />

@@ -2,10 +2,9 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { AlertCircle, ArrowRight, Eye, EyeOff, Loader2 } from 'lucide-react';
+import { AlertCircle, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { OtpVerificationForm } from '@/components/auth/OtpVerificationForm';
 import { SocialAuthButtons } from '@/components/auth/SocialAuthButtons';
-import { WikiMeMark } from '@/components/brand/WikiMeMark';
 import { ApiError, startEmailSignup } from '@/lib/apiClient';
 import type { AuthCapabilitiesDTO, SignupChallengeResponseDTO } from '@/lib/dtos';
 
@@ -177,16 +176,15 @@ export function SignupFlow() {
   const formDisabled = isLoading || !emailSignupEnabled;
 
   return (
-    <div className="w-full max-w-md bg-[var(--bg-card,#0D0D10)] border border-[var(--border-hairline,rgba(255,255,255,0.09))] rounded-2xl p-6 sm:p-8">
+    <div className="w-full max-w-md bg-[var(--bg-card,#19191B)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] rounded-2xl p-6 sm:p-8">
       <div className="flex flex-col items-center text-center mb-6">
-        <span className="mb-3 inline-flex items-center gap-1.5 rounded-full border border-[var(--accent-border,rgba(59,130,246,0.34))] bg-[var(--accent-soft,rgba(59,130,246,0.14))] px-2.5 py-0.5 font-mono text-[11px] font-medium text-[var(--accent-ring,#60A5FA)]">
+        <p className="mb-2 font-mono text-xs tabular-nums text-[var(--text-muted,#85858B)]">
           Step 1 of 2
-        </span>
-        <WikiMeMark size={20} className="text-[var(--text-primary,#F4F4F6)] mb-3" />
-        <h1 className="text-[20px] sm:text-[22px] font-medium text-[var(--text-primary,#F4F4F6)]">
+        </p>
+        <h1 className="text-xl font-medium text-[var(--text-primary,#EDEDED)]">
           Create your WikiMe account
         </h1>
-        <p className="text-sm text-[var(--text-secondary,#A1A1AA)] mt-1">
+        <p className="text-sm text-[var(--text-secondary,#A1A1A6)] mt-1">
           Start your personal knowledge and recall index
         </p>
       </div>
@@ -197,7 +195,7 @@ export function SignupFlow() {
         <div
           role="status"
           aria-live="polite"
-          className="mb-5 p-3 rounded-lg bg-[var(--bg-raised,#16161B)] border border-[var(--border-hairline,rgba(255,255,255,0.09))] text-[var(--text-secondary,#A1A1AA)] text-xs leading-relaxed"
+          className="mb-5 p-3 rounded-lg bg-[var(--bg-raised,#232325)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] text-[var(--text-secondary,#A1A1A6)] text-xs leading-5"
         >
           Email sign-up is not enabled in this environment. Use an enabled sign-in provider or sign
           in with an existing account.
@@ -209,10 +207,10 @@ export function SignupFlow() {
           id={errorAlertId}
           role="alert"
           aria-live="assertive"
-          className="mb-5 p-3 rounded-lg bg-[var(--semantic-negative,#EF4444)]/10 border border-[var(--semantic-negative,#EF4444)]/30 text-[#FCA5A5] text-xs flex items-start gap-2.5 animate-in fade-in duration-150 motion-reduce:animate-none"
+          className="mb-5 p-3 rounded-lg bg-[var(--semantic-negative-soft,rgba(229,72,77,0.12))] border border-[var(--semantic-negative-border,rgba(229,72,77,0.28))] text-[var(--semantic-negative-text,#F2A2A5)] text-xs leading-4 flex items-start gap-2 animate-in fade-in duration-150 motion-reduce:animate-none"
         >
           <AlertCircle
-            className="w-4 h-4 shrink-0 text-[var(--semantic-negative,#EF4444)] mt-0.5"
+            className="w-4 h-4 shrink-0 text-[var(--semantic-negative,#E5484D)]"
             strokeWidth={1.5}
             aria-hidden="true"
           />
@@ -222,7 +220,7 @@ export function SignupFlow() {
               <p>
                 <Link
                   href="/login"
-                  className="font-medium text-[var(--text-primary,#F4F4F6)] underline underline-offset-4 decoration-white/40 hover:decoration-[var(--accent,#3B82F6)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)] rounded-sm"
+                  className="font-medium text-[var(--text-primary,#EDEDED)] underline underline-offset-4 decoration-[var(--border-strong,rgba(237,237,237,0.14))] hover:decoration-[var(--accent-ring,#7CA6F8)] transition-[color,text-decoration-color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] rounded-sm"
                 >
                   Sign in instead
                 </Link>
@@ -236,7 +234,7 @@ export function SignupFlow() {
         <div>
           <label
             htmlFor="display-name"
-            className="block text-xs font-medium text-[var(--text-secondary,#A1A1AA)] mb-1.5"
+            className="block text-xs font-medium text-[var(--text-secondary,#A1A1A6)] mb-2"
           >
             Display name
           </label>
@@ -254,14 +252,14 @@ export function SignupFlow() {
             disabled={formDisabled}
             aria-invalid={isDisplayNameInvalid}
             aria-describedby={isDisplayNameInvalid && error ? errorAlertId : undefined}
-            className="w-full h-11 px-3.5 rounded-lg bg-[var(--bg-raised,#16161B)] border border-[var(--border-hairline,rgba(255,255,255,0.09))] text-[var(--text-primary,#F4F4F6)] text-sm placeholder:text-[var(--text-muted,#7E7E88)] caret-[var(--accent,#3B82F6)] focus:border-[var(--border-strong,rgba(255,255,255,0.16))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)] aria-[invalid=true]:border-[var(--semantic-negative,#EF4444)]/70 transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
+            className="w-full h-11 px-3 rounded-lg bg-[var(--bg-raised,#232325)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] text-[var(--text-primary,#EDEDED)] text-sm placeholder:text-[var(--text-muted,#85858B)] caret-[var(--accent,#4B83F2)] focus:border-[var(--border-strong,rgba(237,237,237,0.14))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] aria-[invalid=true]:border-[var(--semantic-negative,#E5484D)] transition-[color,background-color,border-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
           />
         </div>
 
         <div>
           <label
             htmlFor="email"
-            className="block text-xs font-medium text-[var(--text-secondary,#A1A1AA)] mb-1.5"
+            className="block text-xs font-medium text-[var(--text-secondary,#A1A1A6)] mb-2"
           >
             Email
           </label>
@@ -280,14 +278,14 @@ export function SignupFlow() {
             disabled={formDisabled}
             aria-invalid={isEmailInvalid}
             aria-describedby={isEmailInvalid && error ? errorAlertId : undefined}
-            className="w-full h-11 px-3.5 rounded-lg bg-[var(--bg-raised,#16161B)] border border-[var(--border-hairline,rgba(255,255,255,0.09))] text-[var(--text-primary,#F4F4F6)] text-sm placeholder:text-[var(--text-muted,#7E7E88)] caret-[var(--accent,#3B82F6)] focus:border-[var(--border-strong,rgba(255,255,255,0.16))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)] aria-[invalid=true]:border-[var(--semantic-negative,#EF4444)]/70 transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
+            className="w-full h-11 px-3 rounded-lg bg-[var(--bg-raised,#232325)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] text-[var(--text-primary,#EDEDED)] text-sm placeholder:text-[var(--text-muted,#85858B)] caret-[var(--accent,#4B83F2)] focus:border-[var(--border-strong,rgba(237,237,237,0.14))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] aria-[invalid=true]:border-[var(--semantic-negative,#E5484D)] transition-[color,background-color,border-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
           />
         </div>
 
         <div>
           <label
             htmlFor="password"
-            className="block text-xs font-medium text-[var(--text-secondary,#A1A1AA)] mb-1.5"
+            className="block text-xs font-medium text-[var(--text-secondary,#A1A1A6)] mb-2"
           >
             Password
           </label>
@@ -306,7 +304,7 @@ export function SignupFlow() {
               disabled={formDisabled}
               aria-invalid={isPasswordInvalid}
               aria-describedby={isPasswordInvalid && error ? errorAlertId : undefined}
-              className="w-full h-11 pl-3.5 pr-11 rounded-lg bg-[var(--bg-raised,#16161B)] border border-[var(--border-hairline,rgba(255,255,255,0.09))] text-[var(--text-primary,#F4F4F6)] text-sm placeholder:text-[var(--text-muted,#7E7E88)] caret-[var(--accent,#3B82F6)] focus:border-[var(--border-strong,rgba(255,255,255,0.16))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)] aria-[invalid=true]:border-[var(--semantic-negative,#EF4444)]/70 transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
+              className="w-full h-11 pl-3 pr-11 rounded-lg bg-[var(--bg-raised,#232325)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] text-[var(--text-primary,#EDEDED)] text-sm placeholder:text-[var(--text-muted,#85858B)] caret-[var(--accent,#4B83F2)] focus:border-[var(--border-strong,rgba(237,237,237,0.14))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] aria-[invalid=true]:border-[var(--semantic-negative,#E5484D)] transition-[color,background-color,border-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
             />
             <button
               type="button"
@@ -314,7 +312,7 @@ export function SignupFlow() {
               disabled={formDisabled}
               aria-label={showPassword ? 'Hide password' : 'Show password'}
               aria-pressed={showPassword}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-md text-[var(--text-muted,#7E7E88)] hover:text-[var(--text-primary,#F4F4F6)] hover:bg-[var(--bg-hover,#1F1F26)] transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              className="absolute right-1 top-1 flex items-center justify-center w-9 h-9 rounded-sm text-[var(--text-muted,#85858B)] hover:text-[var(--text-primary,#EDEDED)] hover:bg-[var(--bg-hover,#2B2B2E)] transition-[color,background-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               {showPassword ? (
                 <EyeOff className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
@@ -328,27 +326,28 @@ export function SignupFlow() {
         <button
           type="submit"
           disabled={formDisabled}
-          className="w-full h-11 rounded-lg bg-[var(--accent,#3B82F6)] text-[var(--accent-ink,#FFFFFF)] font-medium text-sm hover:bg-[var(--accent-hover,#2563EB)] transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-card,#0D0D10)] disabled:opacity-50 disabled:cursor-not-allowed mt-2"
+          className="w-full h-11 rounded-lg bg-[var(--btn-primary-bg,#EDEDED)] hover:bg-[var(--btn-primary-hover,#FFFFFF)] text-[var(--btn-primary-ink,#141415)] shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] font-medium text-sm transition-[color,background-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-card,#19191B)] disabled:opacity-50 disabled:cursor-not-allowed mt-2"
         >
           {isLoading ? (
             <>
-              <Loader2 className="w-4 h-4 animate-spin" strokeWidth={1.75} aria-hidden="true" />
-              <span>Sending verification code...</span>
+              <Loader2
+                className="w-4 h-4 animate-spin motion-reduce:animate-none"
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
+              <span>Sending verification code</span>
             </>
           ) : (
-            <>
-              <span>Create account</span>
-              <ArrowRight className="w-4 h-4" strokeWidth={1.75} aria-hidden="true" />
-            </>
+            <span>Create account</span>
           )}
         </button>
       </form>
 
-      <p className="mt-6 text-center text-xs text-[var(--text-secondary,#A1A1AA)]">
+      <p className="mt-6 text-center text-xs text-[var(--text-secondary,#A1A1A6)]">
         Already have an account?{' '}
         <Link
           href="/login"
-          className="font-medium text-[var(--text-primary,#F4F4F6)] underline underline-offset-4 decoration-white/30 hover:decoration-[var(--accent,#3B82F6)] transition-[color,text-decoration-color] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)] rounded-sm"
+          className="font-medium text-[var(--text-primary,#EDEDED)] underline underline-offset-4 decoration-[var(--border-strong,rgba(237,237,237,0.14))] hover:decoration-[var(--accent-ring,#7CA6F8)] transition-[color,text-decoration-color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] rounded-sm"
         >
           Sign in
         </Link>

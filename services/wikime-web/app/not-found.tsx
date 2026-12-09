@@ -11,10 +11,10 @@ export default function NotFound() {
         The requested index route does not exist
       </p>
       <Link
-        href="/login"
-        className="h-9 px-4 inline-flex items-center rounded-lg bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] transition-[background-color,border-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+        href="/"
+        className="h-9 px-4 inline-flex items-center rounded-lg bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-sm font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] transition-[background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
       >
-        Return to sign in
+        Return home
       </Link>
     </div>
   );

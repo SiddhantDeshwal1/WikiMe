@@ -3,8 +3,7 @@
 import React, { Suspense, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { AlertCircle, ArrowLeft, ArrowRight, Loader2 } from 'lucide-react';
-import { WikiMeMark } from '@/components/brand/WikiMeMark';
+import { AlertCircle, ArrowLeft, Loader2 } from 'lucide-react';
 import { ApiError, exchangeOAuthCode } from '@/lib/apiClient';
 import type { OAuthProviderType } from '@/lib/dtos';
 
@@ -91,31 +90,28 @@ function CallbackLoadingCard({
   provider: OAuthProviderType | null;
 }) {
   const providerName = getProviderDisplayName(provider);
-  const heading = intent === 'link' ? 'Finishing connection...' : 'Completing sign-in...';
+  const heading = intent === 'link' ? 'Finishing connection' : 'Completing sign-in';
   const statusText =
     intent === 'link'
       ? provider
-        ? `Connecting ${providerName} to your WikiMe account...`
-        : 'Connecting your account...'
+        ? `Connecting ${providerName} to your WikiMe account`
+        : 'Connecting your account'
       : provider
-        ? `Verifying your ${providerName} session...`
-        : 'Verifying your authentication session...';
+        ? `Verifying your ${providerName} session`
+        : 'Verifying your session';
 
   return (
-    <div className="w-full max-w-md bg-[var(--bg-card,#0D0D10)] border border-[var(--border-hairline,rgba(255,255,255,0.09))] rounded-2xl p-6 sm:p-8">
+    <div className="w-full max-w-md bg-[var(--bg-card,#19191B)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] rounded-2xl p-6 sm:p-8">
       <div className="flex flex-col items-center text-center">
-        <WikiMeMark size={20} className="text-[var(--text-primary,#F4F4F6)] mb-3" />
-        <h1 className="text-[20px] sm:text-[22px] font-medium text-[var(--text-primary,#F4F4F6)]">
-          {heading}
-        </h1>
+        <h1 className="text-xl font-medium text-[var(--text-primary,#EDEDED)]">{heading}</h1>
         <div
           role="status"
           aria-live="polite"
-          className="mt-5 flex flex-col items-center gap-3 text-sm text-[var(--text-secondary,#A1A1AA)]"
+          className="mt-4 flex flex-col items-center gap-3 text-sm text-[var(--text-secondary,#A1A1A6)]"
         >
           <Loader2
-            className="w-5 h-5 animate-spin text-[var(--accent,#3B82F6)]"
-            strokeWidth={1.75}
+            className="w-4 h-4 animate-spin motion-reduce:animate-none text-[var(--text-secondary,#A1A1A6)]"
+            strokeWidth={1.5}
             aria-hidden="true"
           />
           <span>{statusText}</span>
@@ -184,10 +180,9 @@ function OAuthCallbackContent() {
   const isEmailCollision = activeErrorCode.toLowerCase() === 'email_collision';
 
   return (
-    <div className="w-full max-w-md bg-[var(--bg-card,#0D0D10)] border border-[var(--border-hairline,rgba(255,255,255,0.09))] rounded-2xl p-6 sm:p-8">
+    <div className="w-full max-w-md bg-[var(--bg-card,#19191B)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] rounded-2xl p-6 sm:p-8">
       <div className="flex flex-col items-center text-center mb-6">
-        <WikiMeMark size={20} className="text-[var(--text-primary,#F4F4F6)] mb-3" />
-        <h1 className="text-[20px] sm:text-[22px] font-medium text-[var(--text-primary,#F4F4F6)]">
+        <h1 className="text-xl font-medium text-[var(--text-primary,#EDEDED)]">
           {errorCopy.title}
         </h1>
       </div>
@@ -195,29 +190,30 @@ function OAuthCallbackContent() {
       <div
         role="alert"
         aria-live="assertive"
-        className="p-3.5 rounded-lg bg-[var(--semantic-negative,#EF4444)]/10 border border-[var(--semantic-negative,#EF4444)]/30 text-[#FCA5A5] text-sm leading-relaxed flex items-start gap-2.5 animate-in fade-in duration-150 motion-reduce:animate-none"
+        className="p-4 rounded-lg bg-[var(--semantic-negative-soft,rgba(229,72,77,0.12))] border border-[var(--semantic-negative-border,rgba(229,72,77,0.28))] text-[var(--semantic-negative-text,#F2A2A5)] text-sm leading-5 flex items-start gap-3 animate-in fade-in duration-150 motion-reduce:animate-none"
       >
-        <AlertCircle
-          className="w-4 h-4 shrink-0 text-[var(--semantic-negative,#EF4444)] mt-0.5"
-          strokeWidth={1.5}
-          aria-hidden="true"
-        />
+        <span className="flex h-5 items-center shrink-0" aria-hidden="true">
+          <AlertCircle
+            className="w-4 h-4 text-[var(--semantic-negative,#E5484D)]"
+            strokeWidth={1.5}
+          />
+        </span>
         <span>{errorCopy.message}</span>
       </div>
 
-      <div className="mt-6 flex flex-col gap-2.5">
+      <div className="mt-6 flex flex-col gap-3">
         {intent === 'link' ? (
           <>
             <Link
               href="/chat"
-              className="w-full h-11 px-4 rounded-lg bg-[var(--accent,#3B82F6)] text-[var(--accent-ink,#FFFFFF)] font-medium text-sm hover:bg-[var(--accent-hover,#2563EB)] transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-card,#0D0D10)]"
+              className="w-full h-11 px-4 rounded-lg bg-[var(--btn-primary-bg,#EDEDED)] hover:bg-[var(--btn-primary-hover,#FFFFFF)] text-[var(--btn-primary-ink,#141415)] shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] font-medium text-sm transition-[color,background-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-card,#19191B)]"
             >
               <ArrowLeft className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
               <span>Return to workspace</span>
             </Link>
             <Link
               href="/login"
-              className="w-full h-11 px-4 rounded-lg bg-[var(--bg-raised,#16161B)] hover:bg-[var(--bg-hover,#1F1F26)] border border-[var(--border-hairline,rgba(255,255,255,0.09))] hover:border-[var(--border-strong,rgba(255,255,255,0.16))] text-[var(--text-primary,#F4F4F6)] font-medium text-sm transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-card,#0D0D10)]"
+              className="w-full h-11 px-4 rounded-lg bg-[var(--bg-raised,#232325)] hover:bg-[var(--bg-hover,#2B2B2E)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] hover:border-[var(--border-strong,rgba(237,237,237,0.14))] text-[var(--text-primary,#EDEDED)] font-medium text-sm transition-[color,background-color,border-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-card,#19191B)]"
             >
               <span>Sign in</span>
             </Link>
@@ -226,14 +222,13 @@ function OAuthCallbackContent() {
           <>
             <Link
               href="/login"
-              className="w-full h-11 px-4 rounded-lg bg-[var(--accent,#3B82F6)] text-[var(--accent-ink,#FFFFFF)] font-medium text-sm hover:bg-[var(--accent-hover,#2563EB)] transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-card,#0D0D10)]"
+              className="w-full h-11 px-4 rounded-lg bg-[var(--btn-primary-bg,#EDEDED)] hover:bg-[var(--btn-primary-hover,#FFFFFF)] text-[var(--btn-primary-ink,#141415)] shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] font-medium text-sm transition-[color,background-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-card,#19191B)]"
             >
               <span>{isEmailCollision ? 'Sign in with existing account' : 'Back to sign in'}</span>
-              <ArrowRight className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
             </Link>
             <Link
               href="/signup"
-              className="w-full h-11 px-4 rounded-lg bg-[var(--bg-raised,#16161B)] hover:bg-[var(--bg-hover,#1F1F26)] border border-[var(--border-hairline,rgba(255,255,255,0.09))] hover:border-[var(--border-strong,rgba(255,255,255,0.16))] text-[var(--text-primary,#F4F4F6)] font-medium text-sm transition-[color,background-color,border-color,opacity,transform] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#60A5FA)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-card,#0D0D10)]"
+              className="w-full h-11 px-4 rounded-lg bg-[var(--bg-raised,#232325)] hover:bg-[var(--bg-hover,#2B2B2E)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] hover:border-[var(--border-strong,rgba(237,237,237,0.14))] text-[var(--text-primary,#EDEDED)] font-medium text-sm transition-[color,background-color,border-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-card,#19191B)]"
             >
               <span>Create an account</span>
             </Link>
