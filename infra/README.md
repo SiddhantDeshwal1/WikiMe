@@ -1,5 +1,7 @@
 # WikiMe Infrastructure & Production Deployment
 
+> **Related Documentation:** [Platform Deployment Hub](../docs/deployment/README.md) · [Secrets & Vault Architecture](../docs/authentication/vault.md) · [Auth & Secret Runbooks](../docs/authentication/runbooks/) · [Auth & Vault Scripts](../scripts/authentication/)
+
 Production runs on a single Oracle Linux 9 VPS using **rootless Podman** (`wikime-deploy` user with systemd lingering) behind **Caddy** (`wikime.dev` TLS reverse proxy):
 
 - `wikime-postgres` (`postgres:16-alpine`, managed via Podman Quadlet `wikime-postgres.service`) on internal bridge network `wikime-net`
@@ -98,10 +100,11 @@ In `infra/ansible/group_vars/all/main.yml`, Resend and OCI Vault are enabled for
    - Store the production app credentials in `vault_github_client_id` and `vault_github_client_secret` inside `group_vars/all/vault.yml`, then set `wikime_github_oauth_enabled: "true"` in `group_vars/all/main.yml`.
 
 4. **OCI Vault Instance Principal Secret Injection (Recommended)**:
+   - See [Secrets & Vault Architecture](../docs/authentication/vault.md), [Auth & Secret Runbooks](../docs/authentication/runbooks/), and [Auth & Vault Scripts](../scripts/authentication/) for full key governance and rotation procedures.
    - Uses host-installed `python39-oci-sdk` with OCI Instance Principal authentication (`InstancePrincipalsSecurityTokenSigner`) and `SecretsClient.get_secret_bundle_by_name` against `alpha-vault-01` (`ap-mumbai-1`). No OCI CLI or in-container OCI SDK is needed.
-   - Non-sensitive mapping lives in `infra/config/oci-secrets.json` (`/opt/wikime/config/oci-secrets.json`), and non-secret config lives in `/opt/wikime/env/oci-vault.env` and `/opt/wikime/env/prod.env`.
-   - Map `POSTGRES_PASSWORD`, `JWT_SECRET`, `OWNER_PASSWORD_HASH`, and `RESEND_API_KEY` to the four `alpha-home-01-wikime-*` secrets. `alpha-global-nvidia-api-key` and `global-nvidia-api-key` are unrelated to WikiMe. Google and GitHub OAuth remain disabled until their own OCI secrets exist.
-   - The host's OCI Instance Principal retrieves and validates the enabled secrets; app containers never use OCI credentials or call Vault. Scoped `0600` env files exist only in RAM-backed `$XDG_RUNTIME_DIR` or `/dev/shm` during deployment. The backend gets its database URL, JWT key, and enabled API keys; the worker gets its database URL, JWT key, and Resend key; migration gets the database URL and owner hash; the web env is secret-free. The PostgreSQL Quadlet fetches only its database password via `--target postgres`. If RAM storage or Vault is unavailable, deployment fails before changing running containers.
+   - Non-sensitive mapping lives in `infra/config/oci-secrets.json` (`/opt/wikime/config/oci-secrets.json`) under an **active-keys-only** rule (only actively consumed WikiMe secrets are mapped and fetched per enabled feature flags), and non-secret config lives in `/opt/wikime/env/oci-vault.env` and `/opt/wikime/env/prod.env`.
+   - Active production secrets on `alpha-home-01` map `POSTGRES_PASSWORD`, `JWT_SECRET`, `OWNER_PASSWORD_HASH`, and `RESEND_API_KEY` to the four `alpha-home-01-wikime-*` OCI secrets. `alpha-global-nvidia-api-key` is unrelated to WikiMe, and legacy `global-nvidia-api-key` is non-compliant with the `alpha-*` secret naming standard; neither is mapped in `oci-secrets.json`. Conditional OAuth entries (`GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_SECRET`) remain skipped while `GOOGLE_OAUTH_ENABLED=false` and `GITHUB_OAUTH_ENABLED=false`.
+   - The host's OCI Instance Principal retrieves and validates only the active enabled secrets; app containers never use OCI credentials or call Vault. Scoped `0600` env files exist only in RAM-backed `$XDG_RUNTIME_DIR` or `/dev/shm` during deployment. `backend` receives `POSTGRES_URL`, `POSTGRES_PASSWORD`, `JWT_SECRET`, and enabled `RESEND_API_KEY` / OAuth secrets; `worker` receives `POSTGRES_URL`, `POSTGRES_PASSWORD`, `JWT_SECRET`, and `RESEND_API_KEY`; `migrate` receives `POSTGRES_URL`, `POSTGRES_PASSWORD`, and `OWNER_PASSWORD_HASH`; `web` receives only non-secret `web_allowed_keys`. The PostgreSQL Quadlet fetches only `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` via `--target postgres`. If RAM storage or Vault is unavailable, deployment fails before changing running containers.
    - The two-minute timer compares image digests and OCI secret version numbers with the last successful release. A changed image or secret version causes a health-gated deployment. Updating a Vault value does not generate a new key; it applies the new CURRENT version at the next successful poll. An existing owner's login hash is not overwritten by `seed-owner`.
    - To verify vault access safely without writing files or printing values:
      ```bash
@@ -130,6 +133,8 @@ In `infra/ansible/group_vars/all/main.yml`, Resend and OCI Vault are enabled for
 ---
 
 ## 3. Native Parallel Dual-Arch CI & GHCR Publishing (Zero SSH Secrets)
+
+> See [Platform Deployment Hub](../docs/deployment/README.md) for the end-to-end release architecture.
 
 `.github/workflows/ci-deploy.yml` uses **Option 1 native parallel dual-arch builds** with **zero QEMU emulation** and **zero GitHub SSH secrets**:
 
