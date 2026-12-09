@@ -75,13 +75,13 @@ Wrap the resulting `$argon2id$v=19$...` string in YAML quotes in `vault.yml`.
 
 ### Email Verification (Resend) & Social OAuth (Google / GitHub) Provisioning
 
-In `infra/ansible/group_vars/all/main.yml`, `wikime_resend_enabled`, `wikime_google_oauth_enabled`, and `wikime_github_oauth_enabled` default to `"false"` so existing deployments remain non-breaking until DNS records and OAuth applications are provisioned. When any flag is set to `"true"`, `playbooks/bootstrap.yml` runs pre-flight `ansible.builtin.assert` checks (`no_log: true`) verifying the corresponding `vault_*` secrets are populated without `CHANGE_ME_` placeholders.
+In `infra/ansible/group_vars/all/main.yml`, Resend and OCI Vault are enabled for production. Google and GitHub OAuth remain disabled until their credentials are provisioned. When a feature is enabled, `playbooks/bootstrap.yml` checks its required configuration before rendering host files.
 
 1. **Resend Transactional Email (`wikime.dev`) — Separate OTP & Welcome Senders**:
    - In the Resend dashboard, add and verify the `wikime.dev` domain (configure the required **SPF** and **DKIM** DNS records) so both sender identities are authorized:
      - `RESEND_FROM_EMAIL`: `WikiMe <no-reply@wikime.dev>` (`wikime_resend_from_email`) — used for signup OTP verification codes.
      - `RESEND_WELCOME_FROM_EMAIL`: `WikiMe <welcome-no-reply@wikime.dev>` (`wikime_resend_welcome_from_email`) — used for post-verification welcome emails dispatched by `wikime-outbox-worker`.
-   - Generate a sending-scoped Resend API key, add `vault_resend_api_key` to encrypted `group_vars/all/vault.yml` (server-side only; never expose via `NEXT_PUBLIC_*`), and set `wikime_resend_enabled: "true"` in `group_vars/all/main.yml`.
+   - The production sending-scoped key is `alpha-home-01-wikime-resend-api-key` in OCI Vault and is injected only into backend and worker runtime env files. Never expose it via `NEXT_PUBLIC_*`.
    - Outbox worker tuning defaults (`OUTBOX_WORKER_POLL_SECONDS=5`, `OUTBOX_WORKER_BATCH_SIZE=10`, `OUTBOX_WORKER_LEASE_SECONDS=60`, `OUTBOX_MAX_ATTEMPTS=5`) can be adjusted in `group_vars/all/main.yml`.
 
 2. **Google OIDC (`Google Cloud Console`)**:

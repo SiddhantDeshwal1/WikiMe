@@ -102,8 +102,7 @@ describe('LoginForm', () => {
     const emailInput = screen.getByLabelText(/email/i);
     const passwordInput = screen.getByLabelText(/^password$/i);
     const submitButton = screen.getByRole('button', { name: /sign in/i });
-    const googleButton = screen.getByRole('button', { name: /continue with google/i });
-    const githubButton = screen.getByRole('button', { name: /continue with github/i });
+    const googleButton = await screen.findByRole('button', { name: /continue with google/i });
     const signupLink = screen.getByRole('link', { name: /create an account/i });
 
     expect(emailInput).toBeInTheDocument();
@@ -112,7 +111,7 @@ describe('LoginForm', () => {
     expect(passwordInput).toHaveAttribute('type', 'password');
     expect(submitButton).toBeInTheDocument();
     expect(googleButton).toBeInTheDocument();
-    expect(githubButton).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /continue with github/i })).not.toBeInTheDocument();
     expect(signupLink).toBeInTheDocument();
     expect(signupLink).toHaveAttribute('href', '/signup');
 
@@ -261,27 +260,14 @@ describe('LoginForm', () => {
     expect(mockReplace).not.toHaveBeenCalled();
   });
 
-  it('triggers OAuth start navigation for Google and GitHub via SocialAuthButtons', async () => {
+  it('starts Google OAuth and hides GitHub', async () => {
     const user = userEvent.setup();
-    const onGoogleNavigate = vi.fn();
-    const { unmount } = render(<SocialAuthButtons onNavigate={onGoogleNavigate} />);
-
-    const googleButton = screen.getByRole('button', { name: /continue with google/i });
+    const onNavigate = vi.fn();
+    render(<SocialAuthButtons onNavigate={onNavigate} />);
+    const googleButton = await screen.findByRole('button', { name: /continue with google/i });
     await user.click(googleButton);
-
-    expect(onGoogleNavigate).toHaveBeenCalledTimes(1);
-    expect(onGoogleNavigate).toHaveBeenCalledWith('/api/v1/auth/oauth/google/start');
+    expect(onNavigate).toHaveBeenCalledWith('/api/v1/auth/oauth/google/start');
     expect(googleButton).toBeDisabled();
-    expect(screen.getByRole('button', { name: /continue with github/i })).toBeDisabled();
-    unmount();
-
-    const onGithubNavigate = vi.fn();
-    render(<SocialAuthButtons onNavigate={onGithubNavigate} />);
-
-    const githubButton = screen.getByRole('button', { name: /continue with github/i });
-    await user.click(githubButton);
-
-    expect(onGithubNavigate).toHaveBeenCalledTimes(1);
-    expect(onGithubNavigate).toHaveBeenCalledWith('/api/v1/auth/oauth/github/start');
+    expect(screen.queryByRole('button', { name: /continue with github/i })).not.toBeInTheDocument();
   });
 });

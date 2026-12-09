@@ -24,7 +24,6 @@ export interface ConnectedAccountsModalProps {
 
 const OAUTH_PROVIDERS: readonly { id: OAuthProviderType; label: string }[] = [
   { id: 'google', label: 'Google' },
-  { id: 'github', label: 'GitHub' },
 ];
 
 function GoogleMark({ className }: { className?: string }) {
@@ -50,24 +49,6 @@ function GoogleMark({ className }: { className?: string }) {
       <path
         fill="#EA4335"
         d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.6l3.98 3.09c.95-2.85 3.6-4.94 6.73-4.94Z"
-      />
-    </svg>
-  );
-}
-
-function GitHubMark({ className }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="currentColor"
-      className={cn('w-4 h-4 shrink-0 text-[var(--text-primary,#EDEDED)]', className)}
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path
-        fillRule="evenodd"
-        clipRule="evenodd"
-        d="M12 .5C5.65.5.5 5.66.5 12.03c0 5.1 3.3 9.42 7.88 10.95.58.1.79-.25.79-.56 0-.28-.01-1.02-.02-2-3.2.7-3.88-1.55-3.88-1.55-.52-1.34-1.28-1.69-1.28-1.69-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.2 1.77 1.2 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.56-.29-5.25-1.28-5.25-5.72 0-1.26.45-2.3 1.19-3.11-.12-.29-.52-1.47.11-3.06 0 0 .97-.31 3.18 1.19a11.02 11.02 0 0 1 5.8 0c2.2-1.5 3.17-1.19 3.17-1.19.63 1.59.23 2.77.12 3.06.74.81 1.18 1.85 1.18 3.11 0 4.45-2.7 5.42-5.27 5.71.41.36.78 1.07.78 2.16 0 1.56-.01 2.82-.01 3.2 0 .31.21.67.8.56A11.54 11.54 0 0 0 23.5 12.03C23.5 5.66 18.35.5 12 .5Z"
       />
     </svg>
   );
@@ -358,7 +339,9 @@ export function ConnectedAccountsModal({
               </div>
 
               {/* OAuth Provider Rows */}
-              {OAUTH_PROVIDERS.map((provider) => {
+              {OAUTH_PROVIDERS.filter((provider) =>
+                identitiesData.enabled_providers.includes(provider.id),
+              ).map((provider) => {
                 const identity: ConnectedIdentityDTO | undefined = identitiesData.identities.find(
                   (item) => item.provider === provider.id,
                 );
@@ -375,7 +358,7 @@ export function ConnectedAccountsModal({
                     <div className="flex items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="w-8 h-8 rounded-lg bg-[var(--bg-raised,#232325)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] flex items-center justify-center shrink-0">
-                          {provider.id === 'google' ? <GoogleMark /> : <GitHubMark />}
+                          <GoogleMark />
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">

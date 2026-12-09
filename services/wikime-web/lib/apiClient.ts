@@ -53,10 +53,10 @@ const AUTH_NO_REFRESH_PATHS: readonly string[] = [
 ];
 
 export const DEFAULT_AUTH_CAPABILITIES: AuthCapabilitiesDTO = {
-  email_signup: { enabled: true },
+  email_signup: { enabled: false },
   oauth: {
-    google: { enabled: true },
-    github: { enabled: true },
+    google: { enabled: false },
+    github: { enabled: false },
   },
 };
 
@@ -492,16 +492,17 @@ export async function fetchAuthCapabilities(): Promise<AuthCapabilitiesDTO> {
 
     return {
       email_signup: {
-        enabled: typeof data.email_signup?.enabled === 'boolean' ? data.email_signup.enabled : true,
+        enabled:
+          typeof data.email_signup?.enabled === 'boolean' ? data.email_signup.enabled : false,
       },
       oauth: {
         google: {
           enabled:
-            typeof data.oauth?.google?.enabled === 'boolean' ? data.oauth.google.enabled : true,
+            typeof data.oauth?.google?.enabled === 'boolean' ? data.oauth.google.enabled : false,
         },
         github: {
           enabled:
-            typeof data.oauth?.github?.enabled === 'boolean' ? data.oauth.github.enabled : true,
+            typeof data.oauth?.github?.enabled === 'boolean' ? data.oauth.github.enabled : false,
         },
       },
     };

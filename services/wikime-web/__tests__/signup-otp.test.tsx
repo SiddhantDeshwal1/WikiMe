@@ -122,6 +122,9 @@ async function advanceToOtpStep(
   );
 
   render(<SignupFlow />);
+  await waitFor(() =>
+    expect(screen.getByRole('button', { name: /create account/i })).toBeEnabled(),
+  );
 
   await user.type(screen.getByLabelText(/display name/i), '  Ada Lovelace  ');
   await user.type(screen.getByLabelText(/^email$/i), '  ada@wikime.dev  ');
@@ -155,6 +158,9 @@ describe('SignupFlow & OtpVerificationForm', () => {
     const fetchMock = vi.mocked(global.fetch);
 
     render(<SignupFlow />);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /create account/i })).toBeEnabled(),
+    );
 
     await user.click(screen.getByRole('button', { name: /create account/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Display name is required.');
@@ -202,6 +208,9 @@ describe('SignupFlow & OtpVerificationForm', () => {
     );
 
     render(<SignupFlow />);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /create account/i })).toBeEnabled(),
+    );
 
     await user.type(screen.getByLabelText(/display name/i), 'Ada Lovelace');
     await user.type(screen.getByLabelText(/^email$/i), 'ada@wikime.dev');
@@ -232,6 +241,9 @@ describe('SignupFlow & OtpVerificationForm', () => {
     );
 
     render(<SignupFlow />);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /create account/i })).toBeEnabled(),
+    );
 
     await user.type(screen.getByLabelText(/display name/i), 'Ada Lovelace');
     await user.type(screen.getByLabelText(/^email$/i), 'ada@wikime.dev');

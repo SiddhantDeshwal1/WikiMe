@@ -11,9 +11,11 @@ from urllib.parse import parse_qs, urlparse
 import asyncpg
 import pytest
 import resend
+from fastapi import Response
 from httpx import ASGITransport, AsyncClient
 
 from app.auth.email import ResendEmailService, retry_pending_outbox_emails
+from app.auth.router import get_auth_capabilities
 from app.config import Settings, get_settings, validate_runtime_settings
 from app.main import app
 from app.security import verify_otp_code
@@ -1410,6 +1412,49 @@ async def test_identities_list_and_unlink_last_method_protection(
 # ---------------------------------------------------------------------------
 # Public Capabilities & Email Service Unit Tests
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_email_signup_capability_requires_configured_resend() -> None:
+    disabled = build_test_auth_settings(RESEND_ENABLED=False, RESEND_API_KEY="")
+    response = await get_auth_capabilities(Response(), disabled)
+    assert response.email_signup.enabled is False
+
+    enabled = build_test_auth_settings()
+    response = await get_auth_capabilities(Response(), enabled)
+    assert response.email_signup.enabled is True
+
+
+@pytest.mark.asyncio
+async def test_unconfigured_resend_hides_signup_and_rejects_challenges(
+    client: AsyncClient,
+    db_pool: asyncpg.Pool,
+    fake_email_service: FakeEmailService,
+) -> None:
+    """An unavailable email provider must not advertise or create signup challenges."""
+    cfg = build_test_auth_settings(RESEND_ENABLED=False, RESEND_API_KEY="")
+    app.dependency_overrides[get_settings] = lambda: cfg
+
+    capabilities = await client.get("/api/v1/auth/capabilities")
+    assert capabilities.status_code == 200
+    assert capabilities.json()["email_signup"] == {"enabled": False}
+
+    start = await client.post(
+        "/api/v1/auth/signup/start",
+        json={
+            "display_name": "Ada Lovelace",
+            "email": "ada@example.com",
+            "password": "CorrectHorseBatteryStaple!",
+        },
+    )
+    resend_response = await client.post(
+        "/api/v1/auth/signup/resend", json={"email": "ada@example.com"}
+    )
+    assert start.status_code == resend_response.status_code == 503
+    assert start.json()["code"] == resend_response.json()["code"] == "EMAIL_DELIVERY_FAILED"
+    assert fake_email_service.otp_emails == []
+    async with db_pool.acquire() as conn:
+        assert await conn.fetchval("SELECT COUNT(*) FROM signup_challenges") == 0
 
 
 @pytest.mark.asyncio

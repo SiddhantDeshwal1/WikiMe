@@ -1829,3 +1829,11 @@ A secure, collaborative enterprise second brain where organizations can create t
   - [x] Unslop dashboard shell, chat workspace, overlays, typography, triage, and conflicts (`AppShell`, `Sidebar`, `TopActions`, `UserAvatar`, `Chat*`, `RichContent`, `CodeBlock`, `QuickCaptureBar`, `SearchModal`, `HistoryDrawer`, `LibraryDrawer`, `Triage*`, `ConflictResolutionDrawer`) migrating all leftover amber hexes and tightening chrome
   - [x] Sync `FRONTEND_DESIGN.md`, Vitest unit tests, Playwright E2E tests, and verify formatting, lint, typecheck, unit, build, E2E, and visual screenshots
 
+- [x] **V1_019: Restore Production Email Signup and Hide Unavailable OAuth**
+  - [x] Report email signup availability from Resend configuration and reject unavailable signup early
+  - [x] Fail closed on unavailable auth capabilities and hide unconfigured Google and GitHub controls
+  - [x] Verify auth tests and complete OCI Vault cutover with a verified backup and healthy services
+
+- [ ] **V1_020: Verify Live Signup Email Delivery**
+  - [ ] Send a signup OTP to an approved test address and confirm delivery and account creation
+

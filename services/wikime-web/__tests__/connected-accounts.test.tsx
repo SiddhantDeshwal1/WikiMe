@@ -116,7 +116,7 @@ describe('Connected Accounts & UserAvatar integration', () => {
     expect(await screen.findByText('Password configured')).toBeInTheDocument();
     expect(screen.getByText('Connected')).toBeInTheDocument();
     expect(screen.getByText('alex.gmail@gmail.com')).toBeInTheDocument();
-    expect(screen.getByText('Not connected')).toBeInTheDocument();
+    expect(screen.queryByText('Not connected')).not.toBeInTheDocument();
     unmount();
 
     // Case 2: has_password false, GitHub connected, Google not connected
@@ -145,7 +145,7 @@ describe('Connected Accounts & UserAvatar integration', () => {
     render(<ConnectedAccountsModal open={true} onOpenChange={vi.fn()} onNavigate={vi.fn()} />);
 
     expect(await screen.findByText('No password set')).toBeInTheDocument();
-    expect(screen.getByText('alex@users.noreply.github.com')).toBeInTheDocument();
+    expect(screen.queryByText('alex@users.noreply.github.com')).not.toBeInTheDocument();
     expect(screen.getByText('Not connected')).toBeInTheDocument();
   });
 
@@ -156,7 +156,7 @@ describe('Connected Accounts & UserAvatar integration', () => {
 
     fetchMock
       .mockResolvedValueOnce(
-        new Response(JSON.stringify(makeIdentitiesPayload()), {
+        new Response(JSON.stringify(makeIdentitiesPayload({ identities: [] })), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         }),
@@ -164,7 +164,7 @@ describe('Connected Accounts & UserAvatar integration', () => {
       .mockResolvedValueOnce(
         new Response(
           JSON.stringify({
-            authorization_url: 'https://github.com/login/oauth/authorize?state=link123',
+            authorization_url: 'https://accounts.google.com/o/oauth2/v2/auth?state=link123',
           }),
           {
             status: 200,
@@ -175,18 +175,18 @@ describe('Connected Accounts & UserAvatar integration', () => {
 
     render(<ConnectedAccountsModal open={true} onOpenChange={vi.fn()} onNavigate={onNavigate} />);
 
-    const connectGithubBtn = await screen.findByRole('button', { name: 'Connect GitHub' });
-    await user.click(connectGithubBtn);
+    const connectGoogleBtn = await screen.findByRole('button', { name: 'Connect Google' });
+    await user.click(connectGoogleBtn);
 
     await waitFor(() => {
       expect(onNavigate).toHaveBeenCalledWith(
-        'https://github.com/login/oauth/authorize?state=link123',
+        'https://accounts.google.com/o/oauth2/v2/auth?state=link123',
       );
     });
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const [linkUrl, linkInit] = fetchMock.mock.calls[1];
-    expect(linkUrl).toBe('/api/v1/auth/oauth/github/link/start');
+    expect(linkUrl).toBe('/api/v1/auth/oauth/google/link/start');
     expect(linkInit?.method).toBe('POST');
     expect(linkInit?.credentials).toBe('include');
     const headers = linkInit?.headers as Headers;
@@ -240,7 +240,7 @@ describe('Connected Accounts & UserAvatar integration', () => {
     expect(headers.get('Authorization')).toBe('Bearer active.jwt.token');
 
     expect(screen.queryByText('alex.gmail@gmail.com')).not.toBeInTheDocument();
-    expect(screen.getAllByText('Not connected')).toHaveLength(2);
+    expect(screen.getAllByText('Not connected')).toHaveLength(1);
   });
 
   it('disables Disconnect button and shows guardrail helper text when can_unlink is false', async () => {

@@ -444,7 +444,7 @@ async def get_auth_capabilities(
     """Return non-secret auth method availability without exposing provider secrets."""
     response.headers["Cache-Control"] = "no-store"
     return AuthCapabilitiesResponse(
-        email_signup=CapabilityFlag(enabled=True),
+        email_signup=CapabilityFlag(enabled=cfg.is_resend_configured),
         oauth=OAuthCapabilities(
             google=CapabilityFlag(enabled=cfg.is_google_configured),
             github=CapabilityFlag(enabled=cfg.is_github_configured),
@@ -465,6 +465,8 @@ async def signup_start(
     email_service: EmailServiceDep,
 ):
     """Validate signup details, persist the challenge, and send an email OTP atomically."""
+    if not cfg.is_resend_configured:
+        return _email_delivery_failed_response()
     display_name = payload.display_name.strip()
     if not display_name:
         return JSONResponse(
@@ -536,6 +538,8 @@ async def signup_resend(
     email_service: EmailServiceDep,
 ):
     """Issue a fresh signup OTP code atomically when resend cooldown and rate caps allow."""
+    if not cfg.is_resend_configured:
+        return _email_delivery_failed_response()
     normalized_email = payload.email.strip().lower()
     client_ip = _extract_client_ip(request)
     if client_ip is not None:

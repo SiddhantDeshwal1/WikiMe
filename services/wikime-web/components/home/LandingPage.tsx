@@ -39,7 +39,7 @@ const CAPABILITIES = [
     status: 'Live foundation',
     isLive: true,
     summary:
-      'Account registration and session persistence run on PostgreSQL with HttpOnly refresh cookies and short-lived access tokens. Includes 6-digit email OTP verification with lockout protection plus environment-gated Google and GitHub OAuth linking.',
+      'Account registration and session persistence run on PostgreSQL with HttpOnly refresh cookies and short-lived access tokens. Includes 6-digit email OTP verification with lockout protection and optional Google account linking.',
   },
   {
     title: 'Dead-scrape triage and conflict resolution',

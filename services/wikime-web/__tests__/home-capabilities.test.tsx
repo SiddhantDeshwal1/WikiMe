@@ -157,72 +157,27 @@ describe('Auth capabilities gating across SocialAuthButtons, LoginForm, and Sign
     vi.restoreAllMocks();
   });
 
-  it('disables Google and GitHub buttons with nonsecret messages when disabled by /api/v1/auth/capabilities', async () => {
-    const user = userEvent.setup();
-    const onNavigate = vi.fn();
-    mockCapabilitiesFetch({
-      email_signup: { enabled: true },
-      oauth: {
-        google: { enabled: false },
-        github: { enabled: false },
-      },
-    });
-
-    render(<SocialAuthButtons onNavigate={onNavigate} />);
-
-    const googleButton = screen.getByRole('button', { name: /continue with google/i });
-    const githubButton = screen.getByRole('button', { name: /continue with github/i });
-
-    await waitFor(() => {
-      expect(googleButton).toBeDisabled();
-      expect(githubButton).toBeDisabled();
-    });
-
-    const googleMessage = screen.getByText('Google sign-in is not enabled in this environment.');
-    const githubMessage = screen.getByText('GitHub sign-in is not enabled in this environment.');
-    expect(googleButton).toHaveAttribute('aria-describedby', googleMessage.id);
-    expect(githubButton).toHaveAttribute('aria-describedby', githubMessage.id);
-
-    // Ensure no secrets or env variable names leak into UI copy
-    const pageText = document.body.textContent ?? '';
-    expect(pageText).not.toMatch(/CLIENT_SECRET|CLIENT_ID|API_KEY/i);
-
-    await user.click(googleButton);
-    await user.click(githubButton);
-    expect(onNavigate).not.toHaveBeenCalled();
-  });
-
-  it('keeps enabled provider active when only one OAuth provider is disabled in LoginForm', async () => {
+  it('hides unavailable social providers and keeps password login usable', async () => {
     const fetchMock = mockCapabilitiesFetch({
       email_signup: { enabled: true },
-      oauth: {
-        google: { enabled: false },
-        github: { enabled: true },
-      },
+      oauth: { google: { enabled: false }, github: { enabled: true } },
     });
-
     render(<LoginForm />);
-
-    const googleButton = screen.getByRole('button', { name: /continue with google/i });
-    const githubButton = screen.getByRole('button', { name: /continue with github/i });
-
-    await waitFor(() => {
-      expect(googleButton).toBeDisabled();
-    });
-    expect(githubButton).toBeEnabled();
-    expect(screen.getByText('Google sign-in is not enabled in this environment.')).toBeVisible();
-    expect(
-      screen.queryByText('GitHub sign-in is not enabled in this environment.'),
-    ).not.toBeInTheDocument();
-
-    // Email/password login remains usable
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: /continue with google/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /continue with github/i })).not.toBeInTheDocument();
     expect(screen.getByLabelText(/email/i)).toBeEnabled();
     expect(screen.getByLabelText(/^password$/i)).toBeEnabled();
-    expect(screen.getByRole('button', { name: /sign in/i })).toBeEnabled();
-    expect(fetchMock).toHaveBeenCalledWith('/api/v1/auth/capabilities', {
-      method: 'GET',
-      credentials: 'include',
+  });
+
+  it('shows only Google when its capability is enabled', async () => {
+    mockCapabilitiesFetch({
+      email_signup: { enabled: true },
+      oauth: { google: { enabled: true }, github: { enabled: true } },
     });
+    render(<SocialAuthButtons onNavigate={vi.fn()} />);
+    expect(await screen.findByRole('button', { name: /continue with google/i })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /continue with github/i })).not.toBeInTheDocument();
   });
 
   it('disables SignupFlow form fields and shows nonsecret status message when email_signup.enabled is false', async () => {
@@ -248,8 +203,8 @@ describe('Auth capabilities gating across SocialAuthButtons, LoginForm, and Sign
     expect(screen.getByRole('button', { name: /show password/i })).toBeDisabled();
     expect(screen.getByRole('button', { name: /create account/i })).toBeDisabled();
 
-    expect(screen.getByRole('button', { name: /continue with google/i })).toBeDisabled();
-    expect(screen.getByRole('button', { name: /continue with github/i })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /continue with google/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /continue with github/i })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /create account/i }));
     expect(
@@ -257,22 +212,14 @@ describe('Auth capabilities gating across SocialAuthButtons, LoginForm, and Sign
     ).toHaveLength(0);
   });
 
-  it('falls back to enabled provider buttons if /api/v1/auth/capabilities fails', async () => {
+  it('hides providers when capabilities cannot be fetched', async () => {
     const fetchMock = vi.fn(async () => {
       throw new Error('Network error');
     });
     vi.stubGlobal('fetch', fetchMock);
-
     render(<SocialAuthButtons onNavigate={vi.fn()} />);
-
-    await waitFor(() => {
-      expect(fetchMock).toHaveBeenCalledWith('/api/v1/auth/capabilities', {
-        method: 'GET',
-        credentials: 'include',
-      });
-    });
-
-    expect(screen.getByRole('button', { name: /continue with google/i })).toBeEnabled();
-    expect(screen.getByRole('button', { name: /continue with github/i })).toBeEnabled();
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: /continue with google/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /continue with github/i })).not.toBeInTheDocument();
   });
 });

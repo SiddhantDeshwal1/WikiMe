@@ -391,7 +391,7 @@ test.describe('Authentication E2E Flows', () => {
 
       await expect(page.getByRole('heading', { name: /sign in to wikime/i })).toBeVisible();
       await expect(page.getByRole('button', { name: /continue with google/i })).toBeVisible();
-      await expect(page.getByRole('button', { name: /continue with github/i })).toBeVisible();
+      await expect(page.getByRole('button', { name: /continue with github/i })).toHaveCount(0);
       await expect(page.getByLabel(/email/i)).toBeVisible();
       await expect(page.getByLabel(/^password$/i)).toBeVisible();
       await expect(page.getByRole('button', { name: /sign in/i })).toBeVisible();
@@ -422,7 +422,7 @@ test.describe('Authentication E2E Flows', () => {
         page.getByRole('heading', { name: /create your wikime account/i }),
       ).toBeVisible();
       await expect(page.getByRole('button', { name: /continue with google/i })).toBeVisible();
-      await expect(page.getByRole('button', { name: /continue with github/i })).toBeVisible();
+      await expect(page.getByRole('button', { name: /continue with github/i })).toHaveCount(0);
       await expect(page.getByLabel(/display name/i)).toBeVisible();
       await expect(page.getByLabel(/^email$/i)).toBeVisible();
       await expect(page.getByLabel(/^password$/i)).toBeVisible();
@@ -769,17 +769,14 @@ test.describe('Authentication E2E Flows', () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/login');
 
-    await expect(page.getByRole('button', { name: /continue with google/i })).toBeDisabled();
-    await expect(
-      page.getByText('Google sign-in is not enabled in this environment.'),
-    ).toBeVisible();
-    await expect(page.getByRole('button', { name: /continue with github/i })).toBeEnabled();
+    await expect(page.getByRole('button', { name: /continue with google/i })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /continue with github/i })).toHaveCount(0);
     await expect(page.getByRole('button', { name: /^sign in$/i })).toBeEnabled();
 
     await page.goto('/signup');
 
-    await expect(page.getByRole('button', { name: /continue with google/i })).toBeDisabled();
-    await expect(page.getByRole('button', { name: /continue with github/i })).toBeEnabled();
+    await expect(page.getByRole('button', { name: /continue with google/i })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /continue with github/i })).toHaveCount(0);
     await expect(page.getByRole('status')).toContainText(
       'Email sign-up is not enabled in this environment.',
     );

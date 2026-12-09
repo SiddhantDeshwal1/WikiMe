@@ -32,7 +32,7 @@ wikime_postgres_user: "wikime"
 wikime_cookie_secure: "true"
 wikime_cors_allowed_origins: "https://wikime.dev"
 wikime_public_web_url: "https://{{ wikime_domain }}"
-wikime_resend_enabled: "false"
+wikime_resend_enabled: "true"
 wikime_resend_from_email: "WikiMe <no-reply@{{ wikime_domain }}>"
 wikime_resend_welcome_from_email: "WikiMe <welcome-no-reply@{{ wikime_domain }}>"
 wikime_outbox_worker_poll_seconds: 5
@@ -50,7 +50,7 @@ wikime_google_client_id: ""
 wikime_github_client_id: ""
 
 # OCI Vault Instance Principal deployment-time secret injection
-wikime_oci_vault_enabled: "false"
+wikime_oci_vault_enabled: "true"
 wikime_oci_vault_ocid: "ocid1.vault.oc1.ap-mumbai-1.fbvrk5lqaaetg.abrg6ljrsh7qr56gcdt3fbe5fuov4cwh62r5k3eaxrqdvlh66sb7lsuml5da"
 wikime_oci_region: "ap-mumbai-1"
 wikime_oci_secret_map_file: "{{ wikime_base_dir }}/config/oci-secrets.json"

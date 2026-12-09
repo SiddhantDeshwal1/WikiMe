@@ -34,7 +34,7 @@ export function SignupFlow() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
-  const [emailSignupEnabled, setEmailSignupEnabled] = useState(true);
+  const [emailSignupEnabled, setEmailSignupEnabled] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [errorField, setErrorField] = useState<SignupErrorField>(null);
   const [errorKind, setErrorKind] = useState<SignupErrorKind>(null);
