@@ -15,10 +15,27 @@ source "${SCRIPT_DIR}/healthcheck.sh"
 DEPLOY_ROOT="${DEPLOY_ROOT:-/opt/wikime}"
 RELEASES_DIR="${DEPLOY_ROOT}/releases"
 ENV_FILE="${DEPLOY_ROOT}/env/prod.env"
+OCI_VAULT_ENV_FILE="${OCI_VAULT_ENV_FILE:-${DEPLOY_ROOT}/env/oci-vault.env}"
+OCI_SECRET_MAP_FILE="${OCI_SECRET_MAP_FILE:-${DEPLOY_ROOT}/config/oci-secrets.json}"
+OCI_FETCH_SCRIPT="${OCI_FETCH_SCRIPT:-${SCRIPT_DIR}/fetch-oci-secrets.py}"
 OPENBAO_ENV_FILE="${OPENBAO_ENV_FILE:-${DEPLOY_ROOT}/env/openbao.env}"
 EFFECTIVE_ENV_FILE="$ENV_FILE"
+BACKEND_ENV_FILE="$ENV_FILE"
+WORKER_ENV_FILE="$ENV_FILE"
+MIGRATE_ENV_FILE="$ENV_FILE"
+WEB_ENV_FILE="$ENV_FILE"
 RUNTIME_ENV_FILE=""
 OPENBAO_TMP_DIR=""
+OCI_TMP_DIR=""
+OCI_OLD_TMP_DIR=""
+OCI_VERSION_FILE=""
+CURRENT_SECRETS_FILE="${CURRENT_SECRETS_FILE:-${DEPLOY_ROOT}/releases/current-secrets.json}"
+LEGACY_ENV_FILE="${LEGACY_ENV_FILE:-}"
+PREV_BACKEND_ENV_FILE=""
+PREV_WORKER_ENV_FILE=""
+PREV_WEB_ENV_FILE=""
+DB_PASSWORD_ROTATED=0
+OLD_DB_PASSWORD=""
 BOOTSTRAP_VERSION_FILE="${DEPLOY_ROOT}/bootstrap.version"
 LOGS_DIR="${DEPLOY_ROOT}/logs"
 LOCK_FILE="${RELEASES_DIR}/deploy.lock"
@@ -222,6 +239,14 @@ podman_detached() {
 }
 
 cleanup_runtime_env() {
+  if [[ -n "${OCI_OLD_TMP_DIR:-}" ]] && [[ -d "$OCI_OLD_TMP_DIR" ]]; then
+    rm -rf "$OCI_OLD_TMP_DIR"
+    OCI_OLD_TMP_DIR=""
+  fi
+  if [[ -n "${OCI_TMP_DIR:-}" ]] && [[ -d "$OCI_TMP_DIR" ]]; then
+    rm -rf "$OCI_TMP_DIR"
+    OCI_TMP_DIR=""
+  fi
   if [[ -n "${OPENBAO_TMP_DIR:-}" ]] && [[ -d "$OPENBAO_TMP_DIR" ]]; then
     rm -rf "$OPENBAO_TMP_DIR"
     OPENBAO_TMP_DIR=""
@@ -232,8 +257,128 @@ cleanup_runtime_env() {
   fi
 }
 
+select_ephemeral_tmp_base() {
+  if [[ -n "${XDG_RUNTIME_DIR:-}" ]] && [[ -d "$XDG_RUNTIME_DIR" ]] && [[ -w "$XDG_RUNTIME_DIR" ]]; then
+    printf '%s' "$XDG_RUNTIME_DIR"
+  elif [[ -d "/dev/shm" ]] && [[ -w "/dev/shm" ]]; then
+    printf '%s' "/dev/shm"
+  else
+    return 1
+  fi
+}
+
+resolve_oci_vault_env_files() {
+  local oci_enabled="${OCI_VAULT_ENABLED:-}"
+  if [[ -z "$oci_enabled" ]] && [[ -f "$OCI_VAULT_ENV_FILE" ]]; then
+    oci_enabled="$(read_env_key "$OCI_VAULT_ENV_FILE" "OCI_VAULT_ENABLED")"
+  fi
+  oci_enabled="${oci_enabled,,}"
+  if [[ "$oci_enabled" != "true" ]]; then
+    return 1
+  fi
+
+  if ! command -v python3 >/dev/null 2>&1; then
+    err "'python3' is required when OCI_VAULT_ENABLED=true."
+    return 2
+  fi
+  if [[ ! -f "$OCI_FETCH_SCRIPT" ]]; then
+    err "OCI Vault fetch script not found: '$OCI_FETCH_SCRIPT'."
+    return 2
+  fi
+  if [[ ! -f "$OCI_SECRET_MAP_FILE" ]]; then
+    err "OCI secret mapping file not found: '$OCI_SECRET_MAP_FILE'."
+    return 2
+  fi
+
+  local tmp_base
+  if ! tmp_base="$(select_ephemeral_tmp_base)"; then
+    err "No RAM-backed runtime directory is available for OCI secrets."
+    return 2
+  fi
+  OCI_TMP_DIR="$(mktemp -d "${tmp_base}/.wikime-oci.XXXXXX")"
+  chmod 700 "$OCI_TMP_DIR"
+  OCI_VERSION_FILE="${OCI_TMP_DIR}/versions.json"
+
+  local vault_env_args=()
+  if [[ -f "$OCI_VAULT_ENV_FILE" ]]; then
+    vault_env_args=(--vault-env "$OCI_VAULT_ENV_FILE")
+  fi
+
+  log "Fetching runtime secrets from OCI Vault via Instance Principal..."
+  local fetch_msg
+  local pin_args=()
+  if [[ -n "${OCI_PIN_VERSIONS_FILE:-}" ]]; then
+    pin_args=(--pin-versions "$OCI_PIN_VERSIONS_FILE")
+  fi
+  if ! fetch_msg="$(python3 "$OCI_FETCH_SCRIPT" \
+    --base-env "$ENV_FILE" \
+    --map "$OCI_SECRET_MAP_FILE" \
+    ${vault_env_args[@]+"${vault_env_args[@]}"} \
+    ${pin_args[@]+"${pin_args[@]}"} \
+    --versions-file "$OCI_VERSION_FILE" \
+    --write-dir "$OCI_TMP_DIR")"; then
+    err "Failed to fetch mandatory runtime secrets from OCI Vault; leaving existing containers untouched."
+    return 2
+  fi
+  log "$fetch_msg"
+
+  BACKEND_ENV_FILE="${OCI_TMP_DIR}/backend.env"
+  WORKER_ENV_FILE="${OCI_TMP_DIR}/worker.env"
+  MIGRATE_ENV_FILE="${OCI_TMP_DIR}/migrate.env"
+  WEB_ENV_FILE="${OCI_TMP_DIR}/web.env"
+  EFFECTIVE_ENV_FILE="$BACKEND_ENV_FILE"
+
+  # Keep the previous credential set in RAM for a complete app and DB rollback.
+  if [[ -f "$CURRENT_SECRETS_FILE" ]] && ! cmp -s "$CURRENT_SECRETS_FILE" "$OCI_VERSION_FILE"; then
+    OCI_OLD_TMP_DIR="$(mktemp -d "${tmp_base}/.wikime-oci-previous.XXXXXX")"
+    chmod 700 "$OCI_OLD_TMP_DIR"
+    if ! python3 "$OCI_FETCH_SCRIPT" --base-env "$ENV_FILE" --map "$OCI_SECRET_MAP_FILE" \
+      ${vault_env_args[@]+"${vault_env_args[@]}"} \
+      --pin-versions "$CURRENT_SECRETS_FILE" --write-dir "$OCI_OLD_TMP_DIR" >/dev/null; then
+      err "Previous OCI secret versions are unavailable; refusing deployment."
+      return 2
+    fi
+    PREV_BACKEND_ENV_FILE="${OCI_OLD_TMP_DIR}/backend.env"
+    PREV_WORKER_ENV_FILE="${OCI_OLD_TMP_DIR}/worker.env"
+    PREV_WEB_ENV_FILE="${OCI_OLD_TMP_DIR}/web.env"
+  elif [[ ! -f "$CURRENT_SECRETS_FILE" && -n "$LEGACY_ENV_FILE" ]]; then
+    if [[ ! -f "$LEGACY_ENV_FILE" ]] || [[ "$(stat -c '%a' "$LEGACY_ENV_FILE")" != "600" ]]; then
+      err "Legacy rollback env must exist with mode 0600."
+      return 2
+    fi
+    PREV_BACKEND_ENV_FILE="$LEGACY_ENV_FILE"
+    PREV_WORKER_ENV_FILE="$LEGACY_ENV_FILE"
+    PREV_WEB_ENV_FILE="$LEGACY_ENV_FILE"
+  elif [[ ! -f "$CURRENT_SECRETS_FILE" ]] && podman container exists "$BACKEND_CONTAINER" >/dev/null 2>&1; then
+    err "First OCI cutover requires LEGACY_ENV_FILE for safe rollback."
+    return 2
+  fi
+
+  local f
+  for f in "$BACKEND_ENV_FILE" "$WORKER_ENV_FILE" "$MIGRATE_ENV_FILE" "$WEB_ENV_FILE"; do
+    if [[ ! -f "$f" ]]; then
+      err "Expected scoped runtime env file missing: '$f'."
+      return 2
+    fi
+  done
+
+  return 0
+}
+
 resolve_runtime_env_file() {
   EFFECTIVE_ENV_FILE="$ENV_FILE"
+  BACKEND_ENV_FILE="$ENV_FILE"
+  WORKER_ENV_FILE="$ENV_FILE"
+  MIGRATE_ENV_FILE="$ENV_FILE"
+  WEB_ENV_FILE="$ENV_FILE"
+
+  local oci_rc=0
+  resolve_oci_vault_env_files || oci_rc=$?
+  if [[ "$oci_rc" -eq 0 ]]; then
+    return 0
+  elif [[ "$oci_rc" -eq 2 ]]; then
+    return 1
+  fi
 
   if [[ ! -f "$OPENBAO_ENV_FILE" ]]; then
     return 0
@@ -421,12 +566,19 @@ PY
   rm -rf "$OPENBAO_TMP_DIR"
   OPENBAO_TMP_DIR=""
   EFFECTIVE_ENV_FILE="$RUNTIME_ENV_FILE"
+  BACKEND_ENV_FILE="$RUNTIME_ENV_FILE"
+  WORKER_ENV_FILE="$RUNTIME_ENV_FILE"
+  MIGRATE_ENV_FILE="$RUNTIME_ENV_FILE"
+  WEB_ENV_FILE="$RUNTIME_ENV_FILE"
   log "Injected ${merged_count} non-empty secret key(s) from OpenBao into temporary runtime env."
 }
 
 start_active_pair() {
   local backend_img="$1"
   local web_img="$2"
+  local backend_env="${3:-$BACKEND_ENV_FILE}"
+  local web_env="${4:-$WEB_ENV_FILE}"
+  local worker_env="${5:-$WORKER_ENV_FILE}"
 
   podman rm -f "$BACKEND_CONTAINER" "$WEB_CONTAINER" "$WORKER_CONTAINER" >/dev/null 2>&1 || true
 
@@ -434,7 +586,7 @@ start_active_pair() {
     --name "$BACKEND_CONTAINER" \
     --restart=unless-stopped \
     --network "$PODMAN_NETWORK" \
-    --env-file "$EFFECTIVE_ENV_FILE" \
+    --env-file "$backend_env" \
     -p "127.0.0.1:${BACKEND_HOST_PORT}:8000" \
     "$backend_img" >/dev/null
 
@@ -442,7 +594,7 @@ start_active_pair() {
     --name "$WEB_CONTAINER" \
     --restart=unless-stopped \
     --network "$PODMAN_NETWORK" \
-    --env-file "$EFFECTIVE_ENV_FILE" \
+    --env-file "$web_env" \
     -p "127.0.0.1:${WEB_HOST_PORT}:3000" \
     "$web_img" >/dev/null
 
@@ -450,7 +602,7 @@ start_active_pair() {
     --name "$WORKER_CONTAINER" \
     --restart=unless-stopped \
     --network "$PODMAN_NETWORK" \
-    --env-file "$EFFECTIVE_ENV_FILE" \
+    --env-file "$worker_env" \
     --health-cmd='["python","-c","import os,sys;sys.exit(0 if any(b\"app.auth.worker\" in open(f\"/proc/{d}/cmdline\",\"rb\").read() for d in os.listdir(\"/proc\") if d.isdigit() and os.path.exists(f\"/proc/{d}/cmdline\")) else 1)"]' \
     --health-interval=15s \
     --health-timeout=5s \
@@ -461,6 +613,50 @@ start_active_pair() {
 
 cleanup_candidates() {
   podman rm -f "$BACKEND_CAND_CONTAINER" "$WEB_CAND_CONTAINER" >/dev/null 2>&1 || true
+}
+
+set_database_role_password() {
+  local password="$1"
+  local sql_file
+  sql_file="$(mktemp "${OCI_TMP_DIR}/.rotate-db.XXXXXX")"
+  chmod 600 "$sql_file"
+  # Pass the password through the child environment, never an argv item or log.
+  WIKIME_ROTATE_PASSWORD="$password" python3 - "$sql_file" <<'PY'
+import os
+import sys
+
+password = os.environ["WIKIME_ROTATE_PASSWORD"]
+escaped = password.replace("'", "''")
+with open(sys.argv[1], "w", encoding="utf-8") as out:
+    out.write("ALTER ROLE wikime PASSWORD '" + escaped + "';\n")
+PY
+  if ! podman exec -i "$POSTGRES_CONTAINER" psql -U wikime -d postgres -v ON_ERROR_STOP=1 < "$sql_file" >/dev/null 2>&1; then
+    rm -f "$sql_file"
+    return 1
+  fi
+  rm -f "$sql_file"
+}
+
+rotate_database_password_if_needed() {
+  [[ -n "$OCI_TMP_DIR" ]] || return 0
+  local old_env="" new_password="" old_password=""
+  if [[ -n "$OCI_OLD_TMP_DIR" ]]; then
+    old_env="${OCI_OLD_TMP_DIR}/postgres.env"
+  elif [[ -n "$LEGACY_ENV_FILE" ]]; then
+    old_env="$LEGACY_ENV_FILE"
+  fi
+  [[ -n "$old_env" ]] || return 0
+  new_password="$(read_env_key "${OCI_TMP_DIR}/postgres.env" "POSTGRES_PASSWORD")"
+  old_password="$(read_env_key "$old_env" "POSTGRES_PASSWORD")"
+  if [[ -z "$new_password" || -z "$old_password" ]]; then
+    err "Database password is missing from the new or previous snapshot."
+    return 1
+  fi
+  if [[ "$new_password" == "$old_password" ]]; then return 0; fi
+  OLD_DB_PASSWORD="$old_password"
+  log "Rotating PostgreSQL role password to the selected OCI version..."
+  DB_PASSWORD_ROTATED=1
+  set_database_role_password "$new_password"
 }
 
 on_exit() {
@@ -477,6 +673,13 @@ on_exit() {
       cleanup_candidates
     fi
 
+    if [[ "$DB_PASSWORD_ROTATED" -eq 1 ]]; then
+      if ! set_database_role_password "$OLD_DB_PASSWORD"; then
+        err "CRITICAL: Database password rollback failed."
+      fi
+      DB_PASSWORD_ROTATED=0
+    fi
+
     if [[ "$ROLLBACK_ARMED" -eq 1 ]]; then
       err "Activation or live verification failed (exit=${exit_code}); initiating automatic rollback."
       capture_container_logs "${LOGS_DIR}/failed-${ts}.log" \
@@ -485,6 +688,9 @@ on_exit() {
       if [[ -n "$PREV_WEB_IMAGE" ]] && [[ -n "$PREV_BACKEND_IMAGE" ]]; then
         log "Restoring previous containers: backend=$PREV_BACKEND_IMAGE web=$PREV_WEB_IMAGE"
         if start_active_pair "$PREV_BACKEND_IMAGE" "$PREV_WEB_IMAGE" \
+          "${PREV_BACKEND_ENV_FILE:-$BACKEND_ENV_FILE}" \
+          "${PREV_WEB_ENV_FILE:-$WEB_ENV_FILE}" \
+          "${PREV_WORKER_ENV_FILE:-$WORKER_ENV_FILE}" \
           && hc_probe_backend_health "http://127.0.0.1:${BACKEND_HOST_PORT}" 60 \
           && hc_probe_web_health "http://127.0.0.1:${WEB_HOST_PORT}" 60 \
           && hc_probe_worker_health "$WORKER_CONTAINER" 30; then
@@ -636,12 +842,15 @@ main() {
   mkdir -p "$LOGS_DIR"
   wait_for_postgres_container
 
+  # Previous image digests are captured before changing database credentials.
+  PREV_WEB_IMAGE="$(resolve_active_digest "$WEB_CONTAINER" "WEB_IMAGE")"
+  PREV_BACKEND_IMAGE="$(resolve_active_digest "$BACKEND_CONTAINER" "BACKEND_IMAGE")"
+  rotate_database_password_if_needed
+
   # ---------------------------------------------------------------------------
   # Step 3: Save currently active digests to /opt/wikime/releases/previous.env
   # ---------------------------------------------------------------------------
   log "Step 3/10: Recording currently active image digests to $PREVIOUS_ENV_FILE..."
-  PREV_WEB_IMAGE="$(resolve_active_digest "$WEB_CONTAINER" "WEB_IMAGE")"
-  PREV_BACKEND_IMAGE="$(resolve_active_digest "$BACKEND_CONTAINER" "BACKEND_IMAGE")"
   write_release_env "$PREVIOUS_ENV_FILE" \
     "WEB_IMAGE=${PREV_WEB_IMAGE}" \
     "BACKEND_IMAGE=${PREV_BACKEND_IMAGE}" \
@@ -661,13 +870,20 @@ main() {
   log "Step 5/10: Running database migrations and idempotent owner seed..."
   podman run --rm \
     --network "$PODMAN_NETWORK" \
-    --env-file "$EFFECTIVE_ENV_FILE" \
+    --env-file "$MIGRATE_ENV_FILE" \
     "$MIGRATE_IMAGE" migrate
 
-  podman run --rm \
-    --network "$PODMAN_NETWORK" \
-    --env-file "$EFFECTIVE_ENV_FILE" \
-    "$MIGRATE_IMAGE" seed-owner
+  local seed_owner_email seed_owner_hash
+  seed_owner_email="$(read_env_key "$MIGRATE_ENV_FILE" "OWNER_EMAIL")"
+  seed_owner_hash="$(read_env_key "$MIGRATE_ENV_FILE" "OWNER_PASSWORD_HASH")"
+  if [[ -n "$seed_owner_email" ]] && [[ -n "$seed_owner_hash" ]]; then
+    podman run --rm \
+      --network "$PODMAN_NETWORK" \
+      --env-file "$MIGRATE_ENV_FILE" \
+      "$MIGRATE_IMAGE" seed-owner
+  else
+    log "Skipping seed-owner: OWNER_EMAIL or OWNER_PASSWORD_HASH not set."
+  fi
 
   # ---------------------------------------------------------------------------
   # Step 6: Start temporary candidate containers
@@ -679,14 +895,14 @@ main() {
   podman_detached run -d \
     --name "$BACKEND_CAND_CONTAINER" \
     --network "$PODMAN_NETWORK" \
-    --env-file "$EFFECTIVE_ENV_FILE" \
+    --env-file "$BACKEND_ENV_FILE" \
     -p "127.0.0.1:${CANDIDATE_BACKEND_PORT}:8000" \
     "$BACKEND_IMAGE" >/dev/null
 
   podman_detached run -d \
     --name "$WEB_CAND_CONTAINER" \
     --network "$PODMAN_NETWORK" \
-    --env-file "$EFFECTIVE_ENV_FILE" \
+    --env-file "$WEB_ENV_FILE" \
     -p "127.0.0.1:${CANDIDATE_WEB_PORT}:3000" \
     "$WEB_IMAGE" >/dev/null
 
@@ -730,7 +946,16 @@ main() {
     "WEB_IMAGE=${WEB_IMAGE}" \
     "BACKEND_IMAGE=${BACKEND_IMAGE}" \
     "MIGRATE_IMAGE=${MIGRATE_IMAGE}" \
+    "OCI_VAULT_ENABLED=$([[ -n "$OCI_VERSION_FILE" ]] && printf true || printf false)" \
     "DEPLOYED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+
+  if [[ -n "$OCI_VERSION_FILE" ]]; then
+    local secret_versions_tmp
+    secret_versions_tmp="$(mktemp "${RELEASES_DIR}/.current-secrets.XXXXXX")"
+    cp "$OCI_VERSION_FILE" "$secret_versions_tmp"
+    chmod 600 "$secret_versions_tmp"
+    mv "$secret_versions_tmp" "$CURRENT_SECRETS_FILE"
+  fi
 
   podman image prune -f >/dev/null 2>&1 || true
   cleanup_runtime_env

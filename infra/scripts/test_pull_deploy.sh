@@ -74,6 +74,7 @@ create_mocks() {
   local bin_dir="$1"
   local mock_podman="${bin_dir}/podman"
   local mock_deploy="${bin_dir}/deploy.sh"
+  local mock_fetch="${bin_dir}/fetch-oci-secrets.py"
 
   cat > "$mock_podman" <<'EOF'
 #!/usr/bin/env bash
@@ -172,6 +173,14 @@ case "$cmd" in
           printf '%s\n' "$running"
         fi
       else
+        if [[ "$format_str" == *"org.opencontainers.image.revision"* ]]; then
+          if [[ "${MOCK_MIXED_REVISION:-false}" == "true" && "$target" == *"wikime-db-migrate"* ]]; then
+            printf '%s\n' 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+          else
+            printf '%s\n' "${MOCK_SOURCE_REVISION:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}"
+          fi
+          continue
+        fi
         digest_ref="$(lookup_digest "$target" || true)"
         if [[ -z "$digest_ref" ]]; then
           printf 'mock podman inspect: unknown target %s\n' "$target" >&2
@@ -285,11 +294,26 @@ mkdir -p "$(dirname "$CURRENT_ENV")"
   printf 'WEB_IMAGE=%s\n' "$web_img"
   printf 'BACKEND_IMAGE=%s\n' "$backend_img"
   printf 'MIGRATE_IMAGE=%s\n' "$migrate_img"
+  printf 'OCI_VAULT_ENABLED=%s\n' "${MOCK_VAULT_ENABLED:-false}"
   printf 'DEPLOYED_AT=2026-12-01T00:00:00Z\n'
 } > "$CURRENT_ENV"
+if [[ "${MOCK_VAULT_ENABLED:-false}" == "true" ]]; then
+  cp "${OCI_PIN_VERSIONS_FILE:?}" "${CURRENT_SECRETS_FILE:?}"
+fi
 EOF
 
-  chmod +x "$mock_podman" "$mock_deploy"
+  cat > "$mock_fetch" <<'EOF'
+#!/usr/bin/env python3
+import json
+import os
+import sys
+from pathlib import Path
+
+target = Path(sys.argv[sys.argv.index("--versions-file") + 1])
+target.write_text(json.dumps({"JWT_SECRET": {"secret_name": "alpha-home-01-wikime-jwt-secret", "version_number": int(os.environ.get("MOCK_SECRET_VERSION", "1"))}}, sort_keys=True), encoding="utf-8")
+EOF
+
+  chmod +x "$mock_podman" "$mock_deploy" "$mock_fetch"
 }
 
 main() {
@@ -309,6 +333,7 @@ main() {
   local deploy_calls_log="${state_dir}/deploy_calls.log"
   local last_deploy_env="${state_dir}/last_deploy.env"
   local podman_calls_log="${state_dir}/podman_calls.log"
+  local current_secrets_file="${deploy_root}/releases/current-secrets.json"
 
   mkdir -p "$bin_dir" "$state_dir" "${deploy_root}/env" "${deploy_root}/releases"
   create_mocks "$bin_dir"
@@ -325,6 +350,8 @@ main() {
   export GHCR_OWNER="testowner"
   export IMAGE_TAG="main"
   export PODMAN_BIN="${bin_dir}/podman"
+  export OCI_FETCH_SCRIPT="${bin_dir}/fetch-oci-secrets.py"
+  export CURRENT_SECRETS_FILE="$current_secrets_file"
   export PATH="${bin_dir}:${PATH}"
 
   local web_v1="ghcr.io/testowner/wikime-web@sha256:1111111111111111111111111111111111111111111111111111111111111111"
@@ -374,6 +401,25 @@ main() {
   assert_eq "Scenario 3 BACKEND_IMAGE" "$backend_v1" "$(read_kv "$last_deploy_env" "BACKEND_IMAGE")"
   assert_eq "Scenario 3 MIGRATE_IMAGE" "$migrate_v1" "$(read_kv "$last_deploy_env" "MIGRATE_IMAGE")"
   pass "Scenario 3 (updated wikime-web digest invokes deploy.sh with updated 3 digests)"
+
+  # Scenario 4: A Vault version change deploys unchanged image digests.
+  printf 'OCI_VAULT_ENABLED=true\n' > "${deploy_root}/env/oci-vault.env"
+  mkdir -p "${deploy_root}/config"
+  printf '{}\n' > "${deploy_root}/config/oci-secrets.json"
+  export MOCK_VAULT_ENABLED=true MOCK_SECRET_VERSION=1
+  printf 'OCI_VAULT_ENABLED=true\n' >> "$current_env_file"
+  printf '{"JWT_SECRET": {"secret_name": "alpha-home-01-wikime-jwt-secret", "version_number": 1}}' > "$current_secrets_file"
+  "$PULL_DEPLOY_SCRIPT"
+  assert_eq "Scenario 4 baseline unchanged" "2" "$(deploy_call_count "$deploy_calls_log")"
+  export MOCK_SECRET_VERSION=2
+  "$PULL_DEPLOY_SCRIPT"
+  assert_eq "Scenario 4 secret-only deploy" "3" "$(deploy_call_count "$deploy_calls_log")"
+  pass "Scenario 4 (Vault version change deploys unchanged images)"
+
+  export MOCK_MIXED_REVISION=true MOCK_SECRET_VERSION=3
+  "$PULL_DEPLOY_SCRIPT"
+  assert_eq "Scenario 5 mixed commits skipped" "3" "$(deploy_call_count "$deploy_calls_log")"
+  pass "Scenario 5 (mixed production image commits are skipped)"
 }
 
 main "$@"

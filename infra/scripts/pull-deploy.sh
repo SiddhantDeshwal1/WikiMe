@@ -14,6 +14,10 @@ CURRENT_ENV_FILE="${CURRENT_ENV_FILE:-${DEPLOY_ROOT}/releases/current.env}"
 PULL_LOCK_FILE="${PULL_LOCK_FILE:-${DEPLOY_ROOT}/releases/pull.lock}"
 DEPLOY_SCRIPT="${DEPLOY_SCRIPT:-${DEPLOY_ROOT}/bin/deploy.sh}"
 BOOTSTRAP_VERSION_FILE="${BOOTSTRAP_VERSION_FILE:-${DEPLOY_ROOT}/bootstrap.version}"
+OCI_VAULT_ENV_FILE="${OCI_VAULT_ENV_FILE:-${DEPLOY_ROOT}/env/oci-vault.env}"
+OCI_SECRET_MAP_FILE="${OCI_SECRET_MAP_FILE:-${DEPLOY_ROOT}/config/oci-secrets.json}"
+OCI_FETCH_SCRIPT="${OCI_FETCH_SCRIPT:-${DEPLOY_ROOT}/bin/fetch-oci-secrets.py}"
+CURRENT_SECRETS_FILE="${CURRENT_SECRETS_FILE:-${DEPLOY_ROOT}/releases/current-secrets.json}"
 
 GHCR_OWNER="${GHCR_OWNER:-}"
 IMAGE_TAG="${IMAGE_TAG:-}"
@@ -21,6 +25,7 @@ WEB_CONTAINER="${WEB_CONTAINER:-wikime-web}"
 BACKEND_CONTAINER="${BACKEND_CONTAINER:-wikime-backend}"
 WORKER_CONTAINER="${WORKER_CONTAINER:-wikime-outbox-worker}"
 PODMAN_BIN="${PODMAN_BIN:-podman}"
+PULL_VERSIONS_DIR=""
 
 # Ensure rootless Podman runtime directory is set for systemd/non-interactive runs.
 if [[ -z "${XDG_RUNTIME_DIR:-}" ]]; then
@@ -92,6 +97,7 @@ main() {
   local web_tag_ref backend_tag_ref migrate_tag_ref
   local new_web_image new_backend_image new_migrate_image
   local cur_web_image cur_backend_image cur_migrate_image
+  local vault_enabled="" versions_dir="" versions_file="" source_revision="" revision=""
 
   # ---------------------------------------------------------------------------
   # Step 1: Acquire non-blocking exclusive flock on pull.lock
@@ -126,6 +132,33 @@ main() {
   fi
   IMAGE_TAG="${IMAGE_TAG:-production}"
 
+  vault_enabled="$(read_env_key "$OCI_VAULT_ENV_FILE" "OCI_VAULT_ENABLED")"
+  vault_enabled="${vault_enabled,,}"
+  if [[ "$vault_enabled" != "true" ]]; then vault_enabled="false"; fi
+  if [[ "$vault_enabled" == "true" ]]; then
+    if [[ ! -x "$OCI_FETCH_SCRIPT" ]] || [[ ! -f "$OCI_SECRET_MAP_FILE" ]]; then
+      err "OCI Vault fetcher or mapping is missing; leaving running containers unchanged."
+      exit 1
+    fi
+    if [[ -n "${XDG_RUNTIME_DIR:-}" && -d "$XDG_RUNTIME_DIR" && -w "$XDG_RUNTIME_DIR" ]]; then
+      versions_dir="$(mktemp -d "${XDG_RUNTIME_DIR}/.wikime-versions.XXXXXX")"
+    elif [[ -d /dev/shm && -w /dev/shm ]]; then
+      versions_dir="$(mktemp -d /dev/shm/.wikime-versions.XXXXXX)"
+    else
+      err "No RAM-backed runtime directory is available."
+      exit 1
+    fi
+    chmod 700 "$versions_dir"
+    PULL_VERSIONS_DIR="$versions_dir"
+    trap '[[ -z "$PULL_VERSIONS_DIR" ]] || rm -rf "$PULL_VERSIONS_DIR"' EXIT
+    versions_file="${versions_dir}/versions.json"
+    python3 "$OCI_FETCH_SCRIPT" --base-env "$ENV_FILE" --map "$OCI_SECRET_MAP_FILE" \
+      --vault-env "$OCI_VAULT_ENV_FILE" --check-only --versions-file "$versions_file" >/dev/null || {
+      err "OCI Vault preflight failed; leaving running containers unchanged."
+      exit 1
+    }
+  fi
+
   web_repo="ghcr.io/${GHCR_OWNER}/wikime-web"
   backend_repo="ghcr.io/${GHCR_OWNER}/wikime-backend"
   migrate_repo="ghcr.io/${GHCR_OWNER}/wikime-db-migrate"
@@ -141,6 +174,21 @@ main() {
   "$PODMAN_BIN" pull --quiet "$web_tag_ref" >/dev/null
   "$PODMAN_BIN" pull --quiet "$backend_tag_ref" >/dev/null
   "$PODMAN_BIN" pull --quiet "$migrate_tag_ref" >/dev/null
+
+  # Production tags are published one by one. Wait until all three images
+  # carry the same source revision before deploying a release.
+  for tag_ref in "$web_tag_ref" "$backend_tag_ref" "$migrate_tag_ref"; do
+    revision="$("$PODMAN_BIN" image inspect --format '{{index .Labels "org.opencontainers.image.revision"}}' "$tag_ref" 2>/dev/null || true)"
+    if [[ ! "$revision" =~ ^[a-fA-F0-9]{40}$ ]]; then
+      err "Image '$tag_ref' has no valid source revision label."
+      exit 1
+    fi
+    if [[ -z "$source_revision" ]]; then source_revision="$revision"; fi
+    if [[ "$revision" != "$source_revision" ]]; then
+      log "Production image tags refer to different commits; retrying next poll."
+      exit 0
+    fi
+  done
 
   # ---------------------------------------------------------------------------
   # Step 4: Resolve immutable @sha256:... digests
@@ -158,7 +206,9 @@ main() {
 
   if [[ "$new_web_image" == "$cur_web_image" ]] \
     && [[ "$new_backend_image" == "$cur_backend_image" ]] \
-    && [[ "$new_migrate_image" == "$cur_migrate_image" ]]; then
+    && [[ "$new_migrate_image" == "$cur_migrate_image" ]] \
+    && [[ "$(read_env_key "$CURRENT_ENV_FILE" "OCI_VAULT_ENABLED")" == "$vault_enabled" ]] \
+    && { [[ -z "$versions_file" ]] || { [[ -f "$CURRENT_SECRETS_FILE" ]] && cmp -s "$versions_file" "$CURRENT_SECRETS_FILE"; }; }; then
     if container_is_running "$WEB_CONTAINER" \
       && container_is_running "$BACKEND_CONTAINER" \
       && container_is_running "$WORKER_CONTAINER"; then
@@ -181,7 +231,11 @@ main() {
   log "Handing off to '$DEPLOY_SCRIPT'..."
   unset WEB_IMAGE BACKEND_IMAGE MIGRATE_IMAGE
   exec 8>&-
-  exec "$DEPLOY_SCRIPT" "$new_web_image" "$new_backend_image" "$new_migrate_image"
+  if [[ -n "$versions_file" ]]; then
+    OCI_PIN_VERSIONS_FILE="$versions_file" "$DEPLOY_SCRIPT" "$new_web_image" "$new_backend_image" "$new_migrate_image"
+  else
+    "$DEPLOY_SCRIPT" "$new_web_image" "$new_backend_image" "$new_migrate_image"
+  fi
 }
 
 main "$@"
