@@ -112,12 +112,8 @@ describe('LandingPage', () => {
     expect(screen.getByRole('heading', { level: 3, name: 'Recall' })).toBeInTheDocument();
 
     // Honest MVP Preview copy
-    expect(
-      screen.getByText(
-        /MVP Preview — Simulated chat & capture streams while real account\/OAuth\/PostgreSQL auth is live/i,
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByText(/Simulated stream/i)).toBeInTheDocument();
+    expect(screen.getByText(/MVP preview · simulated recall/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/Simulated stream/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/PostgreSQL Auth, OTP & OAuth Linking/i)).toBeInTheDocument();
 
     // Zero fake social proof / vanity numbers / testimonials

@@ -499,65 +499,41 @@ export interface ResolveDeadReportPayloadDTO {
 
 ---
 
-## 8. Design Tokens & Visual Language (OLED Black Desktop & Public Home Specification)
+## 8. Design Tokens & Visual Language (Archival Graphite Desktop & Public Home Specification)
 
-The interface follows a unified **OLED Black** visual system across the public `/` home page, `/login`, `/signup`, `/auth/callback`, and the authenticated `/chat`, `/triage`, and `/conflicts` workspace — replacing all legacy graphite + amber tokens with pure black canvas, near-black layered surfaces, electric blue primary/focus controls, green verification/success indicators, and red error states.
+The interface follows a unified **Archival Graphite** visual system across the public `/` home page, `/login`, `/signup`, `/auth/callback`, and the authenticated `/chat`, `/triage`, and `/conflicts` workspace — using Graphite neutral dark surfaces, crisp off-white primary actions, a single restrained archival cobalt accent for selection rules, focus rings, and citations, semantic green verification/positive indicators, and semantic red error states.
 
 ### 8.1 Color Palette & Theme Tokens
 
 | Element | Hex / Value | Role / Purpose |
 | :--- | :--- | :--- |
-| **OLED Black Canvas** | `#000000` | Primary pure-black viewport (`--bg-page`) |
-| **Sidebar Rail Surface** | `#070709` | Navigation rail background (`--bg-rail`) |
-| **Near-Black Surface** | `#0D0D10` | Cards, composer pill, auth panels, and secondary surfaces (`--bg-card`) |
-| **Raised Surface** | `#16161B` | Elevated containers, interactive controls, and active surfaces (`--bg-raised`, hover `#1F1F26`) |
-| **Hairline Border** | `rgba(255, 255, 255, 0.09)` | Subtle 1px structural dividers (`--border-hairline`; strong `rgba(255, 255, 255, 0.16)`) |
-| **Primary Text** | `#F4F4F6` | Headings, greetings, user messages, and primary labels (`--text-primary`) |
-| **Secondary Text** | `#A1A1AA` | Input placeholders, helper copy, and secondary descriptions (`--text-secondary`) |
-| **Muted Text / Icons** | `#7E7E88` | Unfocused icons, timestamps, and preview disclaimers (`--text-muted`) |
-| **Primary / Focus (Electric Blue)** | `#3B82F6` | Primary CTAs (`Open WikiMe`, submit actions), hover `#2563EB`, focus ring `#60A5FA` |
-| **Verification / Success (Green)** | `#22C55E` | OTP verification confirmation, healthy service status, and success states |
-| **Error (Red)** | `#EF4444` | Inline validation errors, failed delivery alerts, and destructive actions |
+| **Deepest Rail Surface** | `#0F0F10` | Navigation rail, drawer headers, and table headers (`--bg-rail`) |
+| **Page Canvas** | `#141415` | Primary viewport background (`--bg-page`) |
+| **Card / Panel Surface** | `#19191B` | Cards, composer frame, auth panels, modals, and preview window (`--bg-card`) |
+| **Raised Control Surface** | `#232325` | Active rows, inputs, secondary controls (`--bg-raised`, hover `#2B2B2E`) |
+| **Hairline Border** | `rgba(237, 237, 237, 0.08)` | Subtle 1px structural dividers (`--border-hairline`; strong `rgba(237, 237, 237, 0.14)`) |
+| **Primary Text** | `#EDEDED` | Headings, user messages, and primary labels (`--text-primary`) |
+| **Secondary Text** | `#A1A1A6` | Helper copy, subtitles, and secondary descriptions (`--text-secondary`) |
+| **Muted Text / Icons** | `#85858B` | Unfocused icons, timestamps, and preview labels (`--text-muted`) |
+| **Primary CTA** | `#EDEDED` / `#141415` | Crisp off-white primary buttons (`--btn-primary-bg`, hover `#FFFFFF`, ink `--btn-primary-ink`) |
+| **Restrained Accent (Archival Cobalt)** | `#4B83F2` / `#7CA6F8` | `2px` active vertical rule signature, selection border, focus ring (`--accent-ring`), links, and citation match ranks |
+| **Verification / Success (Green)** | `#4CC38A` | OTP verification confirmation, healthy service status, and high-confidence states (`--semantic-positive`) |
+| **Error (Red)** | `#E5484D` / `#F2A2A5` | Inline validation errors, failed delivery alerts, and destructive actions (`--semantic-negative` / `--semantic-negative-text`) |
 
 > [!IMPORTANT]
-> **Strict Visual Restraint & Honest Framing**: No decorative gradients, neon glows, or legacy amber (`#E09F3E`) accents. Public `/` walkthroughs and workspace previews clearly distinguish interactive preview samples from live authenticated capabilities.
+> **Strict Visual Restraint & Honest Framing**: No decorative gradients, neon glows, pill badge spam, drop shadows on dark surfaces, or legacy amber (`#E09F3E`) accents. Public `/` walkthroughs and workspace previews clearly distinguish interactive preview samples from live authenticated capabilities.
 
 ### 8.2 Motion & Reduced-Motion Accessibility
 
-* **Standard Transitions:** Micro-interactions use short `150ms–240ms` `cubic-bezier(0.22, 1, 0.36, 1)` curves.
+* **Standard Transitions:** Micro-interactions use short `150ms–240ms` `cubic-bezier(0.22, 1, 0.36, 1)` curves transitioning only `color`, `background-color`, `border-color`, `opacity`, and `transform`.
 * **Reduced Motion (`prefers-reduced-motion: reduce`):** Global CSS rules in `app/globals.css` disable non-essential transitions, transforms, and keyframe animations when the user agent requests reduced motion.
 
-### 8.3 Geometric Specifications (1920 × 1080 Workspace Canvas)
+### 8.3 Geometric Specifications (Workspace & Grid Scale)
 
-```
-┌──────┬───────────────────────────────────────────────────────────────────┐
-│ 80px │                       TOP ACTIONS                                 │
-│      │                                                                   │
-│ [☲]  │                                                                   │
-│ Logo │                                                                   │
-│      │                  "Hey, Man37. Ready to dive in?"                  │
-│ [✏️]  │                          (y ≈ 405px)                              │
-│ New  │                                                                   │
-│ Chat │              ┌─────────────────────────────────────┐              │
-│      │              │  +  Ask WikiMe    Think        (●)  │              │
-│ [🔍]  │              └─────────────────────────────────────┘              │
-│ [💬]  │                          (y ≈ 497px)                              │
-│ [📚]  │                                                                   │
-│      │                                                                   │
-│      │                     OLED BLACK NEGATIVE SPACE                     │
-│      │                                                                   │
-│ (SD) │                                                                   │
-└──────┴───────────────────────────────────────────────────────────────────┘
-```
-
-* **Sidebar Dimensions**: `width: 80px` (or collapsible rail), `height: 100vh`, fixed left, OLED black `#000000`.
-  - New Chat Button: rounded square (`border-radius: 14px`), surface `#0D0D10` / `#16161B`, icon `#EDEDED`.
-  - Nav Icons (Search, Conversations, Library, Triage, Conflicts): `24px` outline, `#EDEDED`.
-* **Composer Geometry**:
-  - `width: min(1140px, calc(100% - 48px))`, `height: 78px`, `border-radius: 999px`.
-  - Fill `#0D0D10`, border `1px solid rgba(255, 255, 255, 0.09)`, focus ring `#3B82F6`.
-* **Typography Stack**:
-  - Sans: `IBM Plex Sans`, system sans; Mono: `IBM Plex Mono`, `"SFMono-Regular", Consolas, Menlo, monospace`.
+* **Sidebar Dimensions**: `width: 240px` (`w-60`, collapsible drawer on mobile `< md`), surface `#0F0F10`, `36px` (`h-9`) nav rows with `4px` (`gap-1`) gaps and `16px` (`strokeWidth={1.5}`) icons.
+* **Composer Geometry**: `max-width: 760px`, `rounded-2xl` (`16px`) outer frame with `8px` (`p-2`) padding and `rounded-lg` (`8px`) inner controls (`outer - padding = inner`), surface `#19191B`, border `1px solid rgba(237, 237, 237, 0.08)`, focus border `--accent-border`.
+* **Typography Stack & Scale**:
+  - Sans: `IBM Plex Sans`, system sans (`400` and `500` weights); Mono: `IBM Plex Mono`, `"SFMono-Regular", Consolas, Menlo, monospace` (`tabular-nums`). Minimum UI text size is `12px` (`text-xs`).
 
 ### 8.4 CSS Design Tokens (`app/globals.css`)
 
@@ -567,34 +543,39 @@ The interface follows a unified **OLED Black** visual system across the public `
 :root {
   color-scheme: dark;
 
-  --bg-rail: #070709;
-  --bg-page: #000000;
-  --bg-card: #0d0d10;
-  --bg-raised: #16161b;
-  --bg-hover: #1f1f26;
+  --bg-rail: #0f0f10;
+  --bg-page: #141415;
+  --bg-card: #19191b;
+  --bg-raised: #232325;
+  --bg-hover: #2b2b2e;
 
-  --border-hairline: rgba(255, 255, 255, 0.09);
-  --border-strong: rgba(255, 255, 255, 0.16);
+  --border-hairline: rgba(237, 237, 237, 0.08);
+  --border-strong: rgba(237, 237, 237, 0.14);
 
-  --text-primary: #f4f4f6;
-  --text-secondary: #a1a1aa;
-  --text-muted: #7e7e88;
+  --text-primary: #ededed;
+  --text-secondary: #a1a1a6;
+  --text-muted: #85858b;
 
-  --accent: #3b82f6;
-  --accent-hover: #2563eb;
-  --accent-ring: #60a5fa;
+  --btn-primary-bg: #ededed;
+  --btn-primary-hover: #ffffff;
+  --btn-primary-ink: #141415;
+
+  --accent: #4b83f2;
+  --accent-hover: #3b73e2;
+  --accent-ring: #7ca6f8;
   --accent-ink: #ffffff;
-  --accent-soft: rgba(59, 130, 246, 0.14);
-  --accent-border: rgba(59, 130, 246, 0.34);
+  --accent-soft: rgba(75, 131, 242, 0.12);
+  --accent-border: rgba(75, 131, 242, 0.28);
 
-  --semantic-positive: #22c55e;
-  --semantic-positive-soft: rgba(34, 197, 94, 0.14);
-  --semantic-positive-border: rgba(34, 197, 94, 0.34);
-  --semantic-negative: #ef4444;
-  --semantic-negative-soft: rgba(239, 68, 68, 0.12);
-  --semantic-negative-border: rgba(239, 68, 68, 0.32);
+  --semantic-positive: #4cc38a;
+  --semantic-positive-soft: rgba(76, 195, 138, 0.12);
+  --semantic-positive-border: rgba(76, 195, 138, 0.28);
+  --semantic-negative: #e5484d;
+  --semantic-negative-text: #f2a2a5;
+  --semantic-negative-soft: rgba(229, 72, 77, 0.12);
+  --semantic-negative-border: rgba(229, 72, 77, 0.28);
 
-  --sidebar-width: 248px;
+  --sidebar-width: 240px;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --duration-fast: 150ms;
   --duration-menu: 180ms;
@@ -612,13 +593,14 @@ The interface follows a unified **OLED Black** visual system across the public `
   }
 }
 
+html,
 body {
-  background-color: var(--bg-page);
-  color: var(--text-primary);
-  overflow-x: hidden;
-  height: 100%;
+  min-height: 100%;
   margin: 0;
   padding: 0;
+  overflow-x: clip;
+  background-color: var(--bg-page);
+  color: var(--text-primary);
 }
 ```
 

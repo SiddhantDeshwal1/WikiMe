@@ -694,11 +694,7 @@ test.describe('Authentication E2E Flows', () => {
       await expect(
         page.getByRole('heading', { level: 3, name: 'Recall', exact: true }),
       ).toBeVisible();
-      await expect(
-        page.getByText(
-          /MVP Preview — Simulated chat & capture streams while real account\/OAuth\/PostgreSQL auth is live/i,
-        ),
-      ).toBeVisible();
+      await expect(page.getByText(/MVP preview · simulated recall/i)).toBeVisible();
 
       const header = page.getByRole('banner');
       await expect(header.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/login');
