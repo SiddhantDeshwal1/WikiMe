@@ -1842,4 +1842,15 @@ A secure, collaborative enterprise second brain where organizations can create t
   - [x] Create domain-first documentation under `docs/architecture/`, `docs/authentication/` (`README.md`, `vault.md`, `ssh.md`, `runbooks/`), `docs/database/`, and `docs/deployment/` incorporating `alpha-home-01` and Vault key audit rules
   - [x] Clean inactive `alpha-home-server-*` entries from `infra/config/oci-secrets.json`, add `scripts/authentication/` validation/wrapper tools, and wire naming & sync checks into CI
 
+- [ ] **V1_022: Gemini-style Dashboard Shell, Sidebar & Composer Redesign**
+  - [ ] Add scoped `--gx-*` dashboard tokens, persisted sidebar-expanded and composer-mode UI state, and IBM Plex Sans 300 weight in `services/wikime-web`
+  - [ ] Rebuild `AppShell`, `Sidebar` (collapsible rail <-> expanded sidebar that pushes the canvas), `TopActions` (single temporary-chat control), and circular `UserAvatar`
+  - [ ] Build centered `Hero` with radial glow, adaptive pill-to-card `ChatComposer` (image preview, Think menu, mic, submit), and Chat/Capture `ModeSwitcher`
+  - [ ] Add Vitest coverage, update `FRONTEND_DESIGN.md`, and pass lint, typecheck, tests, build, and Playwright screenshots
+
+- [x] **V1_023: Enable Google OIDC Login in Production**
+  - [x] Register `GOOGLE_CLIENT_SECRET` (`alpha-home-01-wikime-google-client-secret`) in `infra/config/oci-secrets.json` and enable `wikime_google_oauth_enabled` + `wikime_google_client_id` in `infra/ansible/group_vars/all/main.yml`
+  - [x] Expand OCI secret fetcher (including `worker.env` least-privilege OAuth flag exclusion), naming validator, and backend OIDC readiness verification for enabled Google OAuth
+  - [x] Update `docs/authentication/vault.md` and `infra/README.md` active secret inventories and provisioning docs
+  - [x] Verify all local gates, commit cleanly without disturbing `V1_022`, push to `origin/main`, and watch GitHub Actions workflows to completion
 

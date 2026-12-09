@@ -1,14 +1,33 @@
 # Current Sprint
 
 - **Author/Assignee:** @siddhantdeshwal1
-- **Task:** V1_021 - Establish Root Agent Architecture, Docs Hierarchy, Skills, and OCI Vault Standards
-- **Started:** 2026-12-09 19:43:00
-- **Finished:** 2026-12-09 19:46:34
+- **Task:** V1_022 - Gemini-style Dashboard Shell, Sidebar & Composer Redesign
+- **Started:** 2026-12-09 19:57:00
+- **Finished:** 
 
 ## Sprint Checklist
 
-- [x] Phase 0: Register `V1_021` in `docs/PROGRESS.md`, initialize `SPRINT.md`, and create `plan_v1_021_agent_auth_vault_architecture.md`
-- [x] Phase 1: Create root `AGENTS.md`, synchronize `GEMINI.md` identically, update `RULES.md`, remove `OPENCODE.md` and duplicate `skills/`, and create `.agents/skills/{manage-secrets,manage-database,deploy-service}/SKILL.md`
-- [x] Phase 2: Create `docs/architecture/{overview,network,servers}.md`, `docs/authentication/{README,vault,ssh}.md`, `docs/authentication/runbooks/*.md`, `docs/database/README.md`, `docs/deployment/README.md`, and link from `infra/README.md`
-- [x] Phase 3: Remove inactive `alpha-home-server-*` entries from `infra/config/oci-secrets.json`, add `scripts/authentication/` validators/wrappers, and add checks to `.github/workflows/ci-deploy.yml`
-- [x] Phase 4: Verify all tests, naming checks, `AGENTS.md == GEMINI.md` parity, commit in logical groups, push to `origin main`, and confirm GitHub Actions runs pass
+- [ ] Phase 0: Register `V1_022` in `docs/PROGRESS.md`, load `SPRINT.md`, create `services/wikime-web/plan_v1_022_gemini_shell.md`
+- [ ] Phase 1: Add `--gx-*` tokens, `uiStore` sidebar/composer-mode state, font weight 300
+- [ ] Phase 2: Rebuild `AppShell`, `Sidebar` (rail/expanded), `TopActions`, `UserAvatar`
+- [ ] Phase 3: Build `Hero`, adaptive `ChatComposer`, `ThinkMenu`, `ModeSwitcher`; update chat page
+- [ ] Phase 4: Add tests, update `FRONTEND_DESIGN.md`, verify lint/typecheck/test/build + screenshots
+- [ ] Phase 5: Commit, push to `origin main`, watch GitHub workflows
+
+---
+
+## Parallel Sprint Task: V1_023
+
+- **Author/Assignee:** @siddhantdeshwal1
+- **Task:** V1_023 - Enable Google OIDC Login in Production
+- **Started:** 2026-12-09 20:12:00
+- **Finished:** 2026-12-09 20:14:45
+
+### Sprint Checklist (`V1_023`)
+
+- [x] Phase 0: Register `V1_023` in `docs/PROGRESS.md`, add alongside `V1_022` in `SPRINT.md`, and create `plan_v1_023_google_login.md`
+- [x] Phase 1: Enable Google OAuth client ID/flag in `main.yml`, map active `GOOGLE_CLIENT_SECRET` in `oci-secrets.json`, and strip OAuth flags from `worker.env` in `fetch-oci-secrets.py`
+- [x] Phase 2: Add OCI fetcher/naming unit tests and verify backend OIDC config readiness
+- [x] Phase 3: Update `docs/authentication/vault.md` and `infra/README.md` active inventories
+- [x] Phase 4: Run all local infra, syntax, and auth verification checks
+- [x] Phase 5: Selectively commit `V1_023`, push to `origin main`, and watch GitHub Actions workflows pass

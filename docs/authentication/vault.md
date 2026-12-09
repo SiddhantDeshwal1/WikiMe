@@ -115,6 +115,7 @@ Server names follow `<namespace>-<role>-<index>`. The WikiMe production host is 
 | `alpha-home-01-wikime-jwt-secret` | `JWT_SECRET` | `always` | `backend`, `worker` | Minimum 32 characters |
 | `alpha-home-01-wikime-owner-password-hash` | `OWNER_PASSWORD_HASH` | `when_nonempty:OWNER_EMAIL` | `migrate` | Must be a valid `$argon2id$` hash with no whitespace |
 | `alpha-home-01-wikime-resend-api-key` | `RESEND_API_KEY` | `when:RESEND_ENABLED=true` | `backend`, `worker` | Resend sending key (`wikime_resend_enabled: "true"`) |
+| `alpha-home-01-wikime-google-client-secret` | `GOOGLE_CLIENT_SECRET` | `when:GOOGLE_OAUTH_ENABLED=true` | `backend` | Google OIDC client secret for `alpha-home-01-wikime-web-client` |
 
 #### Valid Non-WikiMe Global Key (Excluded from `oci-secrets.json`)
 
@@ -134,7 +135,6 @@ Provision in `alpha-vault-01` and add to `infra/config/oci-secrets.json` **only*
 
 | Category | Approved OCI Secret Name | Target Env Var (Future) |
 | --- | --- | --- |
-| OAuth | `alpha-home-01-wikime-google-client-secret` | `GOOGLE_CLIENT_SECRET` |
 | OAuth | `alpha-home-01-wikime-github-client-secret` | `GITHUB_CLIENT_SECRET` |
 | Databases | `alpha-home-01-wikime-mongodb-password` | `MONGODB_PASSWORD` |
 | Databases | `alpha-home-01-wikime-cassandra-password` | `CASSANDRA_PASSWORD` |
@@ -158,9 +158,9 @@ oci-secret-add alpha-vault-01 alpha-home-01 wikime-postgres-password
 oci-secret-add alpha-vault-01 alpha-home-01 wikime-jwt-secret
 oci-secret-add alpha-vault-01 alpha-home-01 wikime-owner-password-hash
 oci-secret-add alpha-vault-01 alpha-home-01 wikime-resend-api-key
+oci-secret-add alpha-vault-01 alpha-home-01 wikime-google-client-secret
 
 # Approved future service secrets (provision only when enabling the service)
-oci-secret-add alpha-vault-01 alpha-home-01 wikime-google-client-secret
 oci-secret-add alpha-vault-01 alpha-home-01 wikime-github-client-secret
 oci-secret-add alpha-vault-01 alpha-home-01 wikime-mongodb-password
 oci-secret-add alpha-vault-01 alpha-home-01 wikime-cassandra-password
