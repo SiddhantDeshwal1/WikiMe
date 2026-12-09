@@ -1822,5 +1822,10 @@ A secure, collaborative enterprise second brain where organizations can create t
   - [x] Reconcile OCI secret versions during the two-minute host poll, pin a validated secret snapshot per deployment, and rotate the existing PostgreSQL role password with automatic rollback while preserving its data volume
   - [x] Gate GHCR publication on infra checks, reject mixed image revisions, and add an Ansible timer control for a verified production cutover
 
-
+- [x] **V1_018: Unslop & Clean Redesign of WikiMe Web UI**
+  - [x] Establish calm Archival Graphite palette (`#0f0f10` / `#141415` / `#19191b` / `#232325`), crisp off-white primary actions, restrained archival cobalt accent (`#6e9ef8`), 4px spacing scale, `12px` minimum type, and `min-height: 100%` scroll fix in `services/wikime-web`
+  - [x] Unslop public `/` landing page (`LandingPage.tsx`) removing pill badges, repeated icon-box 3-card grids, uppercase tracked eyebrows, and truncated debug preview in favor of quiet header, clean editorial workflow strip, asymmetric capabilities spec, and realistic product preview
+  - [x] Unslop auth views (`AuthLayout`, `LoginForm`, `SignupFlow`, `OtpVerificationForm`, `SocialAuthButtons`, `CallbackPage`, `ConnectedAccountsModal`) removing pill badges, duplicate logo marks, loading ellipses, hardcoded `#FCA5A5`, and drop shadows
+  - [x] Unslop dashboard shell, chat workspace, overlays, typography, triage, and conflicts (`AppShell`, `Sidebar`, `TopActions`, `UserAvatar`, `Chat*`, `RichContent`, `CodeBlock`, `QuickCaptureBar`, `SearchModal`, `HistoryDrawer`, `LibraryDrawer`, `Triage*`, `ConflictResolutionDrawer`) migrating all leftover amber hexes and tightening chrome
+  - [x] Sync `FRONTEND_DESIGN.md`, Vitest unit tests, Playwright E2E tests, and verify formatting, lint, typecheck, unit, build, E2E, and visual screenshots
 
