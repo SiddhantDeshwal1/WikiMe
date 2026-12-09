@@ -91,7 +91,8 @@ class OciNamingTests(unittest.TestCase):
                 "required": "when:GOOGLE_OAUTH_ENABLED=true",
                 "targets": ["backend"],
             }
-            map_data["secret_keys"].append("GOOGLE_CLIENT_SECRET")
+            if "GOOGLE_CLIENT_SECRET" not in map_data["secret_keys"]:
+                map_data["secret_keys"].append("GOOGLE_CLIENT_SECRET")
             map_file.write_text(json.dumps(map_data), encoding="utf-8")
 
             with self.assertRaises(ValueError) as ctx:
@@ -104,6 +105,39 @@ class OciNamingTests(unittest.TestCase):
                 rc = validator.main(["--map", str(map_file), "--main-yml", str(main_yml)])
             self.assertEqual(rc, 1)
             self.assertIn("ERROR:", stderr_buf.getvalue())
+
+    def test_accepts_active_google_oauth_secret(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            map_file = tmp_dir / "oci-secrets.json"
+            main_yml = tmp_dir / "main.yml"
+
+            main_yml.write_text('wikime_google_oauth_enabled: "true"\n', encoding="utf-8")
+            map_data = {
+                "schema_version": 1,
+                "vault_id_env": "OCI_VAULT_OCID",
+                "region_env": "OCI_REGION",
+                "secrets": {
+                    "GOOGLE_CLIENT_SECRET": {
+                        "secret_name": "alpha-home-01-wikime-google-client-secret",
+                        "required": "when:GOOGLE_OAUTH_ENABLED=true",
+                        "targets": ["backend"],
+                    }
+                },
+                "derived": {},
+                "secret_keys": ["GOOGLE_CLIENT_SECRET"],
+                "web_allowed_keys": ["PORT", "NODE_ENV"],
+            }
+            map_file.write_text(json.dumps(map_data), encoding="utf-8")
+
+            validator.validate_mapping(map_file, main_yml)
+
+            stdout_buf = io.StringIO()
+            stderr_buf = io.StringIO()
+            with redirect_stdout(stdout_buf), redirect_stderr(stderr_buf):
+                rc = validator.main(["--map", str(map_file), "--main-yml", str(main_yml)])
+            self.assertEqual(rc, 0, stderr_buf.getvalue())
+            self.assertIn("OK: validated 1 active OCI secret(s)", stdout_buf.getvalue())
 
     def test_rejects_stale_secret_keys_entry(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

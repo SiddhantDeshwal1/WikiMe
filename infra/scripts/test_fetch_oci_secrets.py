@@ -337,6 +337,133 @@ class FetchOciSecretsTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertFalse(self.out_dir.exists())
 
+    def _write_google_oauth_base_env(self) -> Path:
+        google_env = self.root / "prod-google.env"
+        google_env.write_text(
+            self.base_env.read_text(encoding="utf-8").replace(
+                "GOOGLE_OAUTH_ENABLED=false",
+                "GOOGLE_OAUTH_ENABLED=true\n"
+                "GOOGLE_CLIENT_ID=1234567890-test.apps.googleusercontent.com\n"
+                "GOOGLE_REDIRECT_URI=https://wikime.dev/api/v1/auth/oauth/google/callback",
+            ),
+            encoding="utf-8",
+        )
+        return google_env
+
+    def _write_google_oauth_map(self) -> Path:
+        mapping = json.loads(MAP_PATH.read_text(encoding="utf-8"))
+        mapping.setdefault("secrets", {})["GOOGLE_CLIENT_SECRET"] = {
+            "secret_name": "alpha-home-01-wikime-google-client-secret",
+            "required": "when:GOOGLE_OAUTH_ENABLED=true",
+            "targets": ["backend"],
+        }
+        secret_keys = list(mapping.get("secret_keys") or [])
+        if "GOOGLE_CLIENT_SECRET" not in secret_keys:
+            secret_keys.append("GOOGLE_CLIENT_SECRET")
+        mapping["secret_keys"] = secret_keys
+        map_file = self.root / "oci-secrets-google.json"
+        map_file.write_text(json.dumps(mapping), encoding="utf-8")
+        return map_file
+
+    def _assert_google_oauth_enabled_scoped_to_backend(
+        self, map_path: Path, out_dir: Path
+    ) -> None:
+        google_env = self._write_google_oauth_base_env()
+        synthetic_google_secret = "GOCSPX-synthetic-unit-test-secret-01"
+        secrets = dict(self.valid_secrets)
+        secrets["alpha-home-01-wikime-google-client-secret"] = _b64(synthetic_google_secret)
+        fake_oci, calls = _make_fake_oci(secrets)
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+
+        with mock.patch.dict(sys.modules, {"oci": fake_oci}):
+            with redirect_stdout(stdout_buf), redirect_stderr(stderr_buf):
+                rc = fetcher.main(
+                    [
+                        "--base-env",
+                        str(google_env),
+                        "--map",
+                        str(map_path),
+                        "--vault-env",
+                        str(self.vault_env),
+                        "--write-dir",
+                        str(out_dir),
+                    ]
+                )
+
+        self.assertEqual(rc, 0, stderr_buf.getvalue())
+        self.assertIn(
+            ("alpha-home-01-wikime-google-client-secret", "ocid1.vault.oc1.ap-mumbai-1.testvault"),
+            calls["gets"],
+        )
+        self.assertNotIn(synthetic_google_secret, stdout_buf.getvalue() + stderr_buf.getvalue())
+
+        backend_env = fetcher.parse_env_file(out_dir / "backend.env")
+        self.assertEqual(backend_env.get("GOOGLE_CLIENT_SECRET"), synthetic_google_secret)
+
+        for non_backend in ("worker.env", "migrate.env", "postgres.env", "web.env"):
+            env_path = out_dir / non_backend
+            parsed = fetcher.parse_env_file(env_path)
+            self.assertNotIn("GOOGLE_CLIENT_SECRET", parsed, non_backend)
+            for oauth_key in (
+                "GOOGLE_OAUTH_ENABLED",
+                "GOOGLE_CLIENT_ID",
+                "GOOGLE_REDIRECT_URI",
+                "GITHUB_OAUTH_ENABLED",
+                "GITHUB_CLIENT_ID",
+                "GITHUB_REDIRECT_URI",
+            ):
+                self.assertNotIn(oauth_key, parsed, non_backend)
+            self.assertNotIn(
+                synthetic_google_secret, env_path.read_text(encoding="utf-8"), non_backend
+            )
+
+    def _assert_google_oauth_enabled_missing_secret_fails_closed(
+        self, map_path: Path, out_dir: Path
+    ) -> None:
+        google_env = self._write_google_oauth_base_env()
+        fake_oci, _ = _make_fake_oci(dict(self.valid_secrets))
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+
+        with mock.patch.dict(sys.modules, {"oci": fake_oci}):
+            with redirect_stdout(stdout_buf), redirect_stderr(stderr_buf):
+                rc = fetcher.main(
+                    [
+                        "--base-env",
+                        str(google_env),
+                        "--map",
+                        str(map_path),
+                        "--vault-env",
+                        str(self.vault_env),
+                        "--write-dir",
+                        str(out_dir),
+                    ]
+                )
+
+        self.assertNotEqual(rc, 0)
+        self.assertIn("alpha-home-01-wikime-google-client-secret", stderr_buf.getvalue())
+        self.assertFalse(out_dir.exists())
+
+    def test_google_oauth_enabled_injects_client_secret_only_into_backend(self) -> None:
+        self._assert_google_oauth_enabled_scoped_to_backend(
+            self._write_google_oauth_map(), self.out_dir
+        )
+
+    def test_google_oauth_enabled_missing_client_secret_fails_closed(self) -> None:
+        self._assert_google_oauth_enabled_missing_secret_fails_closed(
+            self._write_google_oauth_map(), self.out_dir
+        )
+
+    def test_live_map_google_oauth_enabled_when_configured(self) -> None:
+        live_map = json.loads(MAP_PATH.read_text(encoding="utf-8"))
+        if "GOOGLE_CLIENT_SECRET" not in (live_map.get("secrets") or {}):
+            self.skipTest("live oci-secrets.json does not yet declare GOOGLE_CLIENT_SECRET")
+        self._assert_google_oauth_enabled_scoped_to_backend(MAP_PATH, self.root / "live-out")
+        self._assert_google_oauth_enabled_missing_secret_fails_closed(
+            MAP_PATH, self.root / "live-missing-out"
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
