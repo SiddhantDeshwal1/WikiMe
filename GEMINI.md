@@ -1,6 +1,6 @@
-# GEMINI.md
+# Agent & Engineering Guidelines
 
-- **Mandatory:** Read the `RULES.md` file first and follow all the rules mentioned in it.
+- **Mandatory:** Read [`RULES.md`](RULES.md), [`docs/PROGRESS.md`](docs/PROGRESS.md), and [`SPRINT.md`](SPRINT.md) first, and follow all governance rules before starting work.
 
 Behavioral guidelines to reduce common LLM coding mistakes. Merge with project-specific instructions as needed.
 
@@ -54,7 +54,7 @@ The test: Every changed line should trace directly to the user's request.
 Transform tasks into verifiable goals:
 
 - "Add validation" → "Write tests for invalid inputs, then make them pass"
-- "Fix the bug" → "Write a test that reproduces it, then make it pass"
+- "Fix the bug" → "Write a test that reproduces it, then make them pass"
 - "Refactor X" → "Ensure tests pass before and after"
 
 For multi-step tasks, state a brief plan:
@@ -88,6 +88,26 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 5. **Post-Task Completion & Commits:**
    - Once all checkboxes in `plan_*.md` are verified, notify the user of successful completion.
    - When the user requests to stage, commit, or push changes, invoke the `git-commit` skill to handle task ID validation against `docs/PROGRESS.md`, sprint timestamps in `SPRINT.md`, `GIT.md` change summary generation, strict commit formatting (`GENAI=YES/NO`), committing, and archiving.
+
+## 6. Secrets, Naming & OCI Vault Guardrails
+
+- **No Plaintext Secrets Anywhere:** Never store passwords, API keys, JWT secrets, password hashes, or private keys in git, docs, logs, or unencrypted code. Production secrets live exclusively in OCI Vault `alpha-vault-01`.
+- **`infra/config/oci-secrets.json` Active-Only Rule:** Must contain **only** secrets actively used by WikiMe right now. Never pre-declare disabled OAuth keys, future databases, or unrelated global keys.
+- **Strict Server Naming (`alpha-home-01`):** The host server name is strictly `alpha-home-01` (never `alpha-home-server`). OCI secret names must follow `alpha-home-01-wikime-<key>`.
+- **Key, Secret, Vault & SSH Requests:** Load [`.agents/skills/manage-secrets/SKILL.md`](.agents/skills/manage-secrets/SKILL.md), never generate or log plaintext secrets, provide **laptop-only** `oci-secret-add` commands for Vault changes, and provide read-only host `--check-only` verification commands.
+
+## 7. Documentation & Progressive Skills Index
+
+| Domain | Canonical Paths |
+| --- | --- |
+| Architecture | [`docs/architecture/overview.md`](docs/architecture/overview.md), [`docs/architecture/network.md`](docs/architecture/network.md), [`docs/architecture/servers.md`](docs/architecture/servers.md) |
+| Authentication & Vault | [`docs/authentication/README.md`](docs/authentication/README.md), [`docs/authentication/vault.md`](docs/authentication/vault.md), [`docs/authentication/ssh.md`](docs/authentication/ssh.md) |
+| Auth & Secret Runbooks | [`docs/authentication/runbooks/add-secret.md`](docs/authentication/runbooks/add-secret.md), [`docs/authentication/runbooks/remove-secret.md`](docs/authentication/runbooks/remove-secret.md), [`docs/authentication/runbooks/rotate-secret.md`](docs/authentication/runbooks/rotate-secret.md), [`docs/authentication/runbooks/manage-access.md`](docs/authentication/runbooks/manage-access.md) |
+| Database Operations | [`docs/database/README.md`](docs/database/README.md), `services/wikime-db/docs/` |
+| Deployment & Infrastructure | [`docs/deployment/README.md`](docs/deployment/README.md), [`infra/README.md`](infra/README.md), [`.github/workflows/ci-deploy.yml`](.github/workflows/ci-deploy.yml) |
+| Service Docs | `services/wikime-web/docs/`, `services/wikime-backend/docs/`, `services/wikime-ai/docs/`, `services/wikime-db/docs/` |
+| Auth & Secret Scripts | `scripts/authentication/` |
+| Progressive Skills | [`.agents/skills/manage-secrets/SKILL.md`](.agents/skills/manage-secrets/SKILL.md), [`.agents/skills/manage-database/SKILL.md`](.agents/skills/manage-database/SKILL.md), [`.agents/skills/deploy-service/SKILL.md`](.agents/skills/deploy-service/SKILL.md), [`.agents/skills/git-commit/SKILL.md`](.agents/skills/git-commit/SKILL.md) |
 
 ---
 

@@ -47,5 +47,14 @@ Any intermediate markdown files, task notes, or scratchpads created during imple
 ## 4. Git Commits
 All staging, pre-commit task verification against `docs/PROGRESS.md`, `GIT.md` change summary creation, commit message formatting, and post-commit archiving are delegated to the `git-commit` skill.
 
+## 5. Secrets, Vault & Naming Governance
+- **Vault-Only Secrets:** Production secrets live exclusively in OCI Vault `alpha-vault-01`. Never store plaintext passwords, API keys, JWT secrets, password hashes, or private keys in git, docs, logs, or unencrypted code.
+- **`infra/config/oci-secrets.json` Active-Keys-Only Rule:** `infra/config/oci-secrets.json` must contain **only** secrets actively consumed by WikiMe right now. Never pre-declare disabled OAuth keys, future databases, or unrelated global keys.
+- **Strict Server Naming (`alpha-home-01`):** The host server name is strictly `alpha-home-01` (never `alpha-home-server`). OCI secret names must follow the `alpha-home-01-wikime-<key>` convention.
+- **Canonical Root Organization:**
+  - `docs/`: Root architecture (`docs/architecture/`), authentication/Vault/SSH (`docs/authentication/` and `docs/authentication/runbooks/`), database (`docs/database/`), and deployment (`docs/deployment/`) documentation alongside `docs/PROGRESS.md` and `docs/history/`.
+  - `scripts/`: Authentication and OCI Vault mapping/naming validation and host verification scripts (`scripts/authentication/`) alongside deployment and runtime scripts in `infra/scripts/`.
+  - `.agents/skills/`: Single canonical directory for progressive agent skills (`manage-secrets`, `manage-database`, `deploy-service`, `git-commit`).
+
 
 
