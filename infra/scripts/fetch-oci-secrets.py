@@ -331,9 +331,21 @@ def build_target_envs(
     postgres_allowed = {"POSTGRES_DB", "POSTGRES_USER"}
     postgres_env = {k: v for k, v in non_secret_base.items() if k in postgres_allowed}
 
+    # The email outbox worker never serves OAuth flows; omit OAuth client flags so
+    # worker runtime validation stays least-privilege without OAuth client secrets.
+    worker_excluded = {
+        "GOOGLE_OAUTH_ENABLED",
+        "GOOGLE_CLIENT_ID",
+        "GOOGLE_REDIRECT_URI",
+        "GITHUB_OAUTH_ENABLED",
+        "GITHUB_CLIENT_ID",
+        "GITHUB_REDIRECT_URI",
+    }
+    worker_env = {k: v for k, v in non_secret_base.items() if k not in worker_excluded}
+
     target_envs: dict[str, dict[str, str]] = {
         "backend": dict(non_secret_base),
-        "worker": dict(non_secret_base),
+        "worker": worker_env,
         "migrate": migrate_env,
         "web": web_env,
         "postgres": postgres_env,

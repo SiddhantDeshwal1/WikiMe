@@ -39,14 +39,14 @@ wikime_outbox_worker_poll_seconds: 5
 wikime_outbox_worker_batch_size: 10
 wikime_outbox_worker_lease_seconds: 60
 wikime_outbox_max_attempts: 5
-wikime_google_oauth_enabled: "false"
+wikime_google_oauth_enabled: "true"
 wikime_google_redirect_uri: "https://{{ wikime_domain }}/api/v1/auth/oauth/google/callback"
 wikime_github_oauth_enabled: "false"
 wikime_github_redirect_uri: "https://{{ wikime_domain }}/api/v1/auth/oauth/github/callback"
 
 # Optional non-secret identity / OAuth client identifiers (override vault_* when OCI Vault is enabled)
 wikime_owner_email: ""
-wikime_google_client_id: ""
+wikime_google_client_id: "72613350826-huvvbkm7ihapoa32lkeh4k1e71g40drb.apps.googleusercontent.com"
 wikime_github_client_id: ""
 
 # OCI Vault Instance Principal deployment-time secret injection
