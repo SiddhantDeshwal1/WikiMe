@@ -1837,3 +1837,9 @@ A secure, collaborative enterprise second brain where organizations can create t
 - [ ] **V1_020: Verify Live Signup Email Delivery**
   - [ ] Send a signup OTP to an approved test address and confirm delivery and account creation
 
+- [x] **V1_021: Establish Root Agent Architecture, Docs Hierarchy, Skills, and OCI Vault Standards**
+  - [x] Unify root `AGENTS.md` and `GEMINI.md` with identical rules/index, remove `OPENCODE.md` and duplicate root `skills/`, update `RULES.md` with active-keys-only Vault policy, and add `.agents/skills/{manage-secrets,manage-database,deploy-service}/SKILL.md`
+  - [x] Create domain-first documentation under `docs/architecture/`, `docs/authentication/` (`README.md`, `vault.md`, `ssh.md`, `runbooks/`), `docs/database/`, and `docs/deployment/` incorporating `alpha-home-01` and Vault key audit rules
+  - [x] Clean inactive `alpha-home-server-*` entries from `infra/config/oci-secrets.json`, add `scripts/authentication/` validation/wrapper tools, and wire naming & sync checks into CI
+
+
