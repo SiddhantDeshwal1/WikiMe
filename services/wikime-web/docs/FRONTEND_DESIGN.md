@@ -606,6 +606,28 @@ body {
 
 ---
 
+### 8.5 Dashboard Shell Tokens & States (`--gx-*`, V1_022)
+
+The signed-in dashboard shell (sidebar, `/chat`, composer, floating controls) uses a scoped `--gx-*` token set so login, landing, triage and conflict surfaces keep the Graphite tokens above. Depth comes from layered matte surfaces, never drop shadows.
+
+| Token | Value | Use |
+| :--- | :--- | :--- |
+| `--gx-canvas` | `#0B0C0E` | Main canvas and collapsed rail |
+| `--gx-sidebar` | `#17181A` | Expanded sidebar |
+| `--gx-composer` | `#1E1F22` | Composer and menu surfaces (1px `--gx-border` `#2E3036`) |
+| `--gx-pill` / `--gx-pill-border` | `#26282D` / `#42454E` | Explore pill, active mode pill, New chat badge, hover fills |
+| `--gx-active-row` | `#121315` | Recessed active nav row |
+| `--gx-submit` / `--gx-submit-hover` | `#3258D6` / `#3B62F6` | Circular submit button |
+| `--gx-rail-w` / `--gx-sidebar-w` | `64px` / `272px` | Collapsed / expanded sidebar widths |
+
+- **Hero glow:** `.gx-glow` radial navy gradient (`#162152` -> `#0F1530` -> canvas) rendered behind the `/chat` empty state only.
+- **Sidebar:** `Sidebar` is one `<aside data-state="expanded|collapsed">` whose width animates and pushes the canvas. `uiStore.isSidebarExpanded` is persisted (`wikime-ui` in localStorage, rehydrated in `AppShell` after mount). Collapsed shows the icon rail; expanded adds the Workspace group, the filterable `All` history list (mock data in `lib/mockHistory.ts`), and the footer identity row. Below `md` it is a drawer.
+- **Composer:** `ChatComposer` is a single CSS-grid form (`data-state="compact|expanded"`). Compact is a 60px pill; it becomes a 26px-radius card (min 210px) on newline, text wrap, or attachment, and stays a card until the draft is cleared. The `⤢` toggle raises it to 340px. Image attachments are local previews only; they are not sent.
+- **Modes:** `ModeSwitcher` toggles `uiStore.composerMode` (`chat` streams a reply; `capture` calls `useQuickCapture` -> `POST /api/v1/ingest`). `ThinkMenu` (Fast / Think) is bound to `isThinkModeActive`.
+- **Top-right control:** a single dashed circle toggles `isIncognitoMode` (temporary chat). Quick capture remains available via the composer `+` menu, Capture mode, and `Cmd/Ctrl+Shift+K`.
+
+---
+
 ## 9. Production Docker & VPS Infrastructure
 
 ### 9.1 Multi-Stage `Dockerfile` (Next.js Standalone Mode)

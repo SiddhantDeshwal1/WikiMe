@@ -12,6 +12,7 @@ import { ConnectedAccountsModal } from '@/components/auth/ConnectedAccountsModal
 
 interface UserAvatarProps {
   className?: string;
+  circle?: boolean;
 }
 
 function computeInitials(displayName?: string | null, email?: string | null): string {
@@ -39,7 +40,7 @@ function computeInitials(displayName?: string | null, email?: string | null): st
   return 'WM';
 }
 
-export function UserAvatar({ className }: UserAvatarProps) {
+export function UserAvatar({ className, circle = false }: UserAvatarProps) {
   const router = useRouter();
   const displayName = useAuthStore((s) => s.displayName);
   const email = useAuthStore((s) => s.email);
@@ -93,7 +94,8 @@ export function UserAvatar({ className }: UserAvatarProps) {
             type="button"
             aria-label="User profile menu"
             className={cn(
-              'w-8 h-8 rounded-lg bg-[var(--bg-raised)] border border-[var(--border-hairline)] flex items-center justify-center cursor-pointer select-none shrink-0',
+              circle ? 'w-8 h-8 rounded-full' : 'w-8 h-8 rounded-lg',
+              'bg-[var(--bg-raised)] border border-[var(--border-hairline)] flex items-center justify-center cursor-pointer select-none shrink-0',
               'hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] transition-[color,background-color,border-color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
               className,
             )}

@@ -1,12 +1,30 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
-import { SquarePen, Search, MessageSquare, Library, AlertCircle, GitMerge, X } from 'lucide-react';
+import {
+  SquarePen,
+  Search,
+  Library,
+  History,
+  AlertCircle,
+  GitMerge,
+  Plus,
+  Folder,
+  Filter,
+  Settings,
+  PanelLeftClose,
+  PanelLeftOpen,
+  X,
+  type LucideIcon,
+} from 'lucide-react';
 import { WikiMeMark } from '@/components/brand/WikiMeMark';
+import { ConnectedAccountsModal } from '@/components/auth/ConnectedAccountsModal';
 import { useUIStore } from '@/stores/uiStore';
 import { useChatStore } from '@/stores/chatStore';
 import { useAuthStore } from '@/stores/authStore';
+import { MOCK_HISTORY_CONVERSATIONS, buildHistorySessionMessages } from '@/lib/mockHistory';
+import type { HistoryItem } from '@/lib/mockHistory';
 import { cn } from '@/lib/utils';
 import { UserAvatar } from './UserAvatar';
 
@@ -17,6 +35,22 @@ interface SidebarProps {
   onMobileClose?: () => void;
 }
 
+interface NavItemConfig {
+  id: string;
+  label: string;
+  icon: LucideIcon;
+  onClick: () => void;
+  isActive: boolean;
+  ariaCurrent?: 'page';
+  ariaPressed?: boolean;
+  badgeCount?: number;
+  badgeTone?: 'muted' | 'negative';
+  railOnly?: boolean;
+}
+
+const focusRing =
+  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]';
+
 export function Sidebar({
   failedScrapesCount = 3,
   conflictsCount = 0,
@@ -26,49 +60,104 @@ export function Sidebar({
   const router = useRouter();
   const pathname = usePathname();
 
-  // Zustand stores
   const setSearchModalOpen = useUIStore((s) => s.setSearchModalOpen);
   const toggleHistoryDrawer = useUIStore((s) => s.toggleHistoryDrawer);
   const toggleLibraryDrawer = useUIStore((s) => s.toggleLibraryDrawer);
   const closeAllDrawers = useUIStore((s) => s.closeAllDrawers);
   const isHistoryDrawerOpen = useUIStore((s) => s.isHistoryDrawerOpen);
   const isLibraryDrawerOpen = useUIStore((s) => s.isLibraryDrawerOpen);
+  const isSidebarExpanded = useUIStore((s) => s.isSidebarExpanded);
+  const toggleSidebar = useUIStore((s) => s.toggleSidebar);
 
+  const messagesCount = useChatStore((s) => s.messages.length);
   const resetChat = useChatStore((s) => s.resetChat);
+  const setMessages = useChatStore((s) => s.setMessages);
   const displayName = useAuthStore((s) => s.displayName);
   const email = useAuthStore((s) => s.email);
   const workspaceName = useAuthStore((s) => s.workspaceName) || 'Personal';
 
   const primaryLabel = displayName?.trim() || email?.trim() || 'WikiMe User';
 
-  // Close mobile drawer on Escape
+  const [isFilterOpen, setIsFilterOpen] = useState(false);
+  const [filterText, setFilterText] = useState('');
+  const [activeHistoryId, setActiveHistoryId] = useState<string | null>(null);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+
+  const mobileDrawerRef = useRef<HTMLElement>(null);
+  const mobileCloseBtnRef = useRef<HTMLButtonElement>(null);
+
+  const filteredHistory = useMemo(() => {
+    const needle = filterText.trim().toLowerCase();
+    if (!needle) return MOCK_HISTORY_CONVERSATIONS;
+    return MOCK_HISTORY_CONVERSATIONS.filter((item) => item.title.toLowerCase().includes(needle));
+  }, [filterText]);
+
+  // Reset transient filter state when sidebar collapses or mobile drawer closes
+  useEffect(() => {
+    if (!isSidebarExpanded && !isMobileOpen) {
+      setIsFilterOpen(false);
+      setFilterText('');
+    }
+  }, [isSidebarExpanded, isMobileOpen]);
+
+  // Clear selected history item when returning to empty chat or leaving /chat
+  useEffect(() => {
+    if (pathname !== '/chat' || messagesCount === 0) {
+      setActiveHistoryId(null);
+    }
+  }, [pathname, messagesCount]);
+
+  // Focus management, Tab trap, and Escape handling inside the mobile drawer
   useEffect(() => {
     if (!isMobileOpen) return;
+    mobileCloseBtnRef.current?.focus();
+
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
+        if (isFilterOpen) {
+          setIsFilterOpen(false);
+          setFilterText('');
+          return;
+        }
         onMobileClose?.();
+        return;
+      }
+
+      if (e.key === 'Tab' && mobileDrawerRef.current) {
+        const focusables = Array.from(
+          mobileDrawerRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
       }
     };
+
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isMobileOpen, onMobileClose]);
+  }, [isMobileOpen, isFilterOpen, onMobileClose]);
 
-  const handleLogoClick = () => {
-    resetChat();
+  const navigateTo = (target: string) => {
     closeAllDrawers();
     onMobileClose?.();
-    if (pathname !== '/chat') {
-      router.push('/chat');
+    if (pathname !== target) {
+      router.push(target);
     }
   };
 
-  const handleNewChat = () => {
+  const goToChat = () => {
     resetChat();
-    closeAllDrawers();
-    onMobileClose?.();
-    if (pathname !== '/chat') {
-      router.push('/chat');
-    }
+    setActiveHistoryId(null);
+    navigateTo('/chat');
   };
 
   const handleSearchClick = () => {
@@ -86,222 +175,389 @@ export function Sidebar({
     toggleLibraryDrawer();
   };
 
-  const handleTriageClick = () => {
-    closeAllDrawers();
-    onMobileClose?.();
-    router.push('/triage');
+  const handleSelectSession = (item: HistoryItem) => {
+    setActiveHistoryId(item.id);
+    setMessages(buildHistorySessionMessages(item));
+    navigateTo('/chat');
   };
 
-  const handleConflictsClick = () => {
-    closeAllDrawers();
-    onMobileClose?.();
-    router.push('/conflicts');
-  };
+  const isOverlayOpen = isLibraryDrawerOpen || isHistoryDrawerOpen;
+  const isNewChatActive = pathname === '/chat' && !isOverlayOpen && activeHistoryId === null;
 
-  const navRowBase =
-    'group w-full h-9 px-3 rounded-lg flex items-center justify-between text-sm border-l-2 transition-[color,background-color,border-color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none cursor-pointer text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]';
+  const primaryNavItems: NavItemConfig[] = [
+    {
+      id: 'new-chat',
+      label: 'New chat',
+      icon: SquarePen,
+      onClick: goToChat,
+      isActive: isNewChatActive,
+      ariaCurrent: isNewChatActive ? 'page' : undefined,
+    },
+    {
+      id: 'search',
+      label: 'Search',
+      icon: Search,
+      onClick: handleSearchClick,
+      isActive: false,
+      railOnly: true,
+    },
+    {
+      id: 'library',
+      label: 'Library',
+      icon: Library,
+      onClick: handleLibraryClick,
+      isActive: isLibraryDrawerOpen,
+      ariaPressed: isLibraryDrawerOpen,
+    },
+    {
+      id: 'history',
+      label: 'Chat history',
+      icon: History,
+      onClick: handleHistoryClick,
+      isActive: isHistoryDrawerOpen,
+      ariaPressed: isHistoryDrawerOpen,
+      railOnly: true,
+    },
+    {
+      id: 'triage',
+      label: 'Dead reports triage',
+      icon: AlertCircle,
+      onClick: () => navigateTo('/triage'),
+      isActive: pathname === '/triage' && !isOverlayOpen,
+      ariaCurrent: pathname === '/triage' ? 'page' : undefined,
+      badgeCount: failedScrapesCount,
+      badgeTone: 'muted',
+    },
+    {
+      id: 'conflicts',
+      label: 'Conflicts',
+      icon: GitMerge,
+      onClick: () => navigateTo('/conflicts'),
+      isActive: pathname === '/conflicts' && !isOverlayOpen,
+      ariaCurrent: pathname === '/conflicts' ? 'page' : undefined,
+      badgeCount: conflictsCount,
+      badgeTone: 'negative',
+    },
+  ];
 
-  const getNavRowClasses = (isActive: boolean) =>
+  const iconButton = cn(
+    'w-9 h-9 rounded-full flex items-center justify-center shrink-0 cursor-pointer text-[var(--gx-text-muted)] hover:text-[var(--gx-text)] hover:bg-[var(--gx-pill)] transition-[color,background-color] duration-150 motion-reduce:transition-none',
+    focusRing,
+  );
+
+  const navRow = (isActive: boolean) =>
     cn(
-      navRowBase,
+      'group w-full h-9 px-3 rounded-xl flex items-center justify-between text-[14px] cursor-pointer text-left transition-[color,background-color] duration-150 motion-reduce:transition-none',
+      focusRing,
       isActive
-        ? 'bg-[var(--bg-raised)] text-[var(--text-primary)] font-medium border-[var(--accent)]'
-        : 'border-transparent text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]',
+        ? 'bg-[var(--gx-active-row)] text-[var(--gx-text)]'
+        : 'text-[var(--gx-text-nav)] hover:bg-[var(--gx-active-row)]/70',
     );
 
-  const getIconClasses = (isActive: boolean) =>
-    cn(
-      'w-4 h-4 shrink-0 transition-[color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none',
-      isActive
-        ? 'text-[var(--text-primary)]'
-        : 'text-[var(--text-muted)] group-hover:text-[var(--text-secondary)]',
-    );
+  const navIcon = 'w-[18px] h-[18px] shrink-0 text-[var(--gx-text-muted)]';
 
-  const renderSidebarBody = (isMobile: boolean) => (
+  const renderRail = () => (
     <>
-      {/* Top Brand Row */}
-      <div className="h-14 px-4 flex items-center justify-between border-b border-[var(--border-hairline)] shrink-0">
+      <div className="h-14 pt-4 flex justify-center shrink-0">
         <button
           type="button"
-          onClick={handleLogoClick}
-          className="flex items-center gap-2 rounded-md px-1 py-1 -ml-1 text-[var(--text-primary)] hover:opacity-85 transition-[opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+          onClick={goToChat}
+          aria-label="WikiMe Home - Reset chat"
+          title="WikiMe"
+          className={cn('rounded-md text-[var(--gx-text)] cursor-pointer', focusRing)}
+        >
+          <WikiMeMark size={22} />
+        </button>
+      </div>
+
+      <nav
+        aria-label="Primary"
+        className="flex-1 min-h-0 flex flex-col items-center gap-4 pt-6 overflow-y-auto"
+      >
+        {primaryNavItems.map((item) => {
+          const Icon = item.icon;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={item.onClick}
+              aria-label={item.label}
+              title={item.label}
+              aria-current={item.ariaCurrent}
+              aria-pressed={item.ariaPressed}
+              className={cn(
+                iconButton,
+                item.isActive && 'bg-[var(--gx-pill)] text-[var(--gx-text)] hover:brightness-125',
+              )}
+            >
+              <Icon className="w-[18px] h-[18px]" strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          onClick={toggleSidebar}
+          aria-label="Expand sidebar"
+          title="Expand sidebar"
+          aria-expanded={false}
+          className={iconButton}
+        >
+          <PanelLeftOpen className="w-[18px] h-[18px]" strokeWidth={1.5} aria-hidden="true" />
+        </button>
+      </nav>
+
+      <div className="pb-4 flex flex-col items-center gap-3 shrink-0">
+        <button
+          type="button"
+          onClick={() => setIsSettingsOpen(true)}
+          aria-label="Settings"
+          title="Settings"
+          className={iconButton}
+        >
+          <Settings className="w-[18px] h-[18px]" strokeWidth={1.5} aria-hidden="true" />
+        </button>
+        <UserAvatar circle />
+      </div>
+    </>
+  );
+
+  const renderFull = (isMobile: boolean) => (
+    <>
+      <div className="h-14 px-3 pl-4 flex items-center justify-between shrink-0">
+        <button
+          type="button"
+          onClick={goToChat}
+          className={cn(
+            'flex items-center gap-3 rounded-md px-1 py-1 -ml-1 text-[var(--gx-text)] cursor-pointer',
+            focusRing,
+          )}
           aria-label="WikiMe Home - Reset chat"
           title="Return to WikiMe chat"
         >
-          <WikiMeMark size={20} className="text-[var(--text-primary)]" />
-          <span className="text-base font-medium text-[var(--text-primary)]">WikiMe</span>
+          <WikiMeMark size={22} />
+          <span className="text-[18px] font-medium">WikiMe</span>
         </button>
 
-        {isMobile && (
+        <div className="flex items-center">
           <button
             type="button"
-            onClick={() => onMobileClose?.()}
-            aria-label="Close navigation menu"
-            className="p-2 -mr-2 rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-[color,background-color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] cursor-pointer"
+            onClick={handleSearchClick}
+            aria-label="Search"
+            title="Search"
+            className={iconButton}
           >
-            <X className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+            <Search className="w-[18px] h-[18px]" strokeWidth={1.5} aria-hidden="true" />
           </button>
-        )}
+          {isMobile ? (
+            <button
+              ref={mobileCloseBtnRef}
+              type="button"
+              onClick={() => onMobileClose?.()}
+              aria-label="Close navigation menu"
+              className={iconButton}
+            >
+              <X className="w-[18px] h-[18px]" strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={toggleSidebar}
+              aria-label="Collapse sidebar"
+              title="Collapse sidebar"
+              aria-expanded={true}
+              className={iconButton}
+            >
+              <PanelLeftClose className="w-[18px] h-[18px]" strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Navigation Body */}
-      <div className="flex-1 overflow-y-auto px-3 py-4 flex flex-col">
-        {/* Primary New Chat Action */}
+      <nav aria-label="Primary" className="flex-1 min-h-0 overflow-y-auto px-3 pt-3 pb-4">
+        <div className="flex flex-col gap-0.5">
+          {primaryNavItems
+            .filter((item) => !item.railOnly)
+            .map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={item.onClick}
+                  className={navRow(item.isActive)}
+                  aria-label={item.label}
+                  aria-current={item.ariaCurrent}
+                  aria-pressed={item.ariaPressed}
+                >
+                  <span className="flex items-center gap-3 min-w-0">
+                    <Icon className={navIcon} strokeWidth={1.5} aria-hidden="true" />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {item.badgeCount !== undefined && item.badgeCount > 0 && (
+                    <span
+                      className={cn(
+                        'text-xs tabular-nums shrink-0',
+                        item.badgeTone === 'negative'
+                          ? 'text-[var(--semantic-negative-text)]'
+                          : 'text-[var(--gx-text-meta)]',
+                      )}
+                    >
+                      {item.badgeCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+        </div>
+
+        <p className="mt-5 mb-1 px-3 text-xs font-medium text-[var(--gx-text-meta)]">Workspace</p>
+        <div className="flex flex-col gap-0.5">
+          <button
+            type="button"
+            disabled
+            className={cn(navRow(false), 'opacity-50 cursor-not-allowed')}
+            aria-label="New workspace (coming soon)"
+            title="Coming soon"
+          >
+            <span className="flex items-center gap-3 min-w-0">
+              <Plus className={navIcon} strokeWidth={1.5} aria-hidden="true" />
+              <span className="truncate">New workspace</span>
+            </span>
+          </button>
+          <div className="h-9 px-3 flex items-center gap-3 text-[14px] text-[var(--gx-text-nav)]">
+            <Folder className={navIcon} strokeWidth={1.5} aria-hidden="true" />
+            <span className="truncate">{workspaceName}</span>
+          </div>
+        </div>
+
+        <div className="mt-5 mb-1 pl-3 pr-1 flex items-center justify-between">
+          <p className="text-xs font-medium text-[var(--gx-text-meta)]">All</p>
+          <button
+            type="button"
+            onClick={() => {
+              setIsFilterOpen((open) => !open);
+              if (isFilterOpen) setFilterText('');
+            }}
+            aria-label="Filter conversations"
+            aria-pressed={isFilterOpen}
+            title="Filter conversations"
+            className={cn(
+              'w-7 h-7 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--gx-pill)] transition-[color,background-color] duration-150 motion-reduce:transition-none',
+              focusRing,
+              isFilterOpen
+                ? 'text-[var(--gx-text)] bg-[var(--gx-pill)]'
+                : 'text-[var(--gx-text-muted)] hover:text-[var(--gx-text)]',
+            )}
+          >
+            <Filter className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+          </button>
+        </div>
+        {isFilterOpen && (
+          <div className="relative mb-1 mx-1">
+            <input
+              type="text"
+              value={filterText}
+              onChange={(e) => setFilterText(e.target.value)}
+              placeholder="Filter by title"
+              aria-label="Filter conversations by title"
+              autoFocus
+              className="w-full h-8 pl-3 pr-8 rounded-lg bg-[var(--gx-active-row)] text-[13px] text-[var(--gx-text)] placeholder:text-[var(--gx-text-meta)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
+            />
+            {filterText.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setFilterText('')}
+                aria-label="Clear filter"
+                className={cn(
+                  'absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded-full flex items-center justify-center text-[var(--gx-text-muted)] hover:text-[var(--gx-text)] cursor-pointer',
+                  focusRing,
+                )}
+              >
+                <X className="w-3 h-3" strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        )}
+        <ul className="flex flex-col gap-0.5">
+          {filteredHistory.map((item) => {
+            const isSelected = activeHistoryId === item.id && pathname === '/chat';
+            return (
+              <li key={item.id}>
+                <button
+                  type="button"
+                  onClick={() => handleSelectSession(item)}
+                  className={cn(navRow(isSelected), 'font-normal')}
+                  title={item.title}
+                >
+                  <span className="truncate">{item.title}</span>
+                </button>
+              </li>
+            );
+          })}
+          {filteredHistory.length === 0 && (
+            <li className="px-3 py-2 text-[13px] text-[var(--gx-text-meta)]">No matches</li>
+          )}
+        </ul>
+      </nav>
+
+      <div className="px-3 py-3 flex items-center gap-3 shrink-0">
+        <UserAvatar circle />
+        <div className="min-w-0 flex-1">
+          <p className="text-[14px] text-[var(--gx-text)] truncate leading-5">{primaryLabel}</p>
+          <p className="text-xs text-[var(--gx-text-meta)] truncate leading-4">{workspaceName}</p>
+        </div>
         <button
           type="button"
-          onClick={handleNewChat}
-          className="w-full h-9 px-3 rounded-lg bg-[var(--bg-raised)] border border-[var(--border-hairline)] hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] flex items-center gap-2 text-sm font-medium text-[var(--text-primary)] transition-[color,background-color,border-color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+          onClick={() => setIsSettingsOpen(true)}
+          aria-label="Settings"
+          title="Settings"
+          className={iconButton}
         >
-          <SquarePen
-            className="w-4 h-4 shrink-0 text-[var(--text-secondary)]"
-            strokeWidth={1.5}
-            aria-hidden="true"
-          />
-          <span>New chat</span>
+          <Settings className="w-[18px] h-[18px]" strokeWidth={1.5} aria-hidden="true" />
         </button>
-
-        {/* Workspace Section */}
-        <nav aria-label={isMobile ? 'Mobile primary navigation' : 'Primary navigation'}>
-          <p className="mt-6 mb-2 px-3 text-xs font-medium text-[var(--text-muted)]">Workspace</p>
-          <div className="flex flex-col gap-1">
-            <button
-              type="button"
-              onClick={handleSearchClick}
-              className={getNavRowClasses(false)}
-              aria-label="Search"
-            >
-              <span className="flex items-center gap-2 min-w-0">
-                <Search className={getIconClasses(false)} strokeWidth={1.5} aria-hidden="true" />
-                <span className="truncate">Search</span>
-              </span>
-              <kbd className="px-2 py-1 rounded bg-[var(--bg-card)] border border-[var(--border-hairline)] font-mono text-xs leading-none text-[var(--text-muted)] shrink-0">
-                ⌘K
-              </kbd>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleHistoryClick}
-              className={getNavRowClasses(isHistoryDrawerOpen)}
-              aria-label="Chat history"
-            >
-              <span className="flex items-center gap-2 min-w-0">
-                <MessageSquare
-                  className={getIconClasses(isHistoryDrawerOpen)}
-                  strokeWidth={1.5}
-                  aria-hidden="true"
-                />
-                <span className="truncate">Chat history</span>
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={handleLibraryClick}
-              className={getNavRowClasses(isLibraryDrawerOpen)}
-              aria-label="Library"
-            >
-              <span className="flex items-center gap-2 min-w-0">
-                <Library
-                  className={getIconClasses(isLibraryDrawerOpen)}
-                  strokeWidth={1.5}
-                  aria-hidden="true"
-                />
-                <span className="truncate">Library</span>
-              </span>
-            </button>
-          </div>
-
-          {/* Maintenance Section */}
-          <p className="mt-6 mb-2 px-3 text-xs font-medium text-[var(--text-muted)]">Maintenance</p>
-          <div className="flex flex-col gap-1">
-            <button
-              type="button"
-              onClick={handleTriageClick}
-              className={getNavRowClasses(pathname === '/triage')}
-              aria-label="Dead reports triage"
-            >
-              <span className="flex items-center gap-2 min-w-0">
-                <AlertCircle
-                  className={getIconClasses(pathname === '/triage')}
-                  strokeWidth={1.5}
-                  aria-hidden="true"
-                />
-                <span className="truncate">Dead reports triage</span>
-              </span>
-              {failedScrapesCount > 0 && (
-                <span className="font-mono text-xs tabular-nums text-[var(--text-muted)] shrink-0">
-                  {failedScrapesCount}
-                </span>
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleConflictsClick}
-              className={getNavRowClasses(pathname === '/conflicts')}
-              aria-label="Conflicts"
-            >
-              <span className="flex items-center gap-2 min-w-0">
-                <GitMerge
-                  className={getIconClasses(pathname === '/conflicts')}
-                  strokeWidth={1.5}
-                  aria-hidden="true"
-                />
-                <span className="truncate">Conflicts</span>
-              </span>
-              {conflictsCount > 0 && (
-                <span className="font-mono text-xs tabular-nums text-[var(--semantic-negative-text)] shrink-0">
-                  {conflictsCount}
-                </span>
-              )}
-            </button>
-          </div>
-        </nav>
-      </div>
-
-      {/* Footer with UserAvatar */}
-      <div className="px-3 py-3 border-t border-[var(--border-hairline)] flex items-center gap-3 shrink-0">
-        <UserAvatar />
-        <div className="min-w-0 flex-1">
-          <p className="text-xs font-medium text-[var(--text-primary)] truncate">{primaryLabel}</p>
-          <p className="text-xs text-[var(--text-muted)] truncate">{workspaceName}</p>
-        </div>
       </div>
     </>
   );
 
   return (
     <>
-      {/* Desktop Archival 240px Sidebar (md+ viewports) */}
+      {/* Desktop rail <-> sidebar (md+). Width animates and pushes the canvas. */}
       <aside
         aria-label="Navigation sidebar"
-        className="hidden md:flex w-60 shrink-0 h-full bg-[var(--bg-rail)] border-r border-[var(--border-hairline)] flex-col select-none z-30"
+        data-state={isSidebarExpanded ? 'expanded' : 'collapsed'}
+        style={{ width: isSidebarExpanded ? 'var(--gx-sidebar-w)' : 'var(--gx-rail-w)' }}
+        className={cn(
+          'hidden md:flex shrink-0 h-full flex-col select-none z-30 overflow-hidden transition-[width,background-color] duration-[220ms] ease-[var(--ease-out)] motion-reduce:transition-none',
+          isSidebarExpanded
+            ? 'bg-[var(--gx-sidebar)] border-r border-[var(--gx-border)]/60'
+            : 'bg-[var(--gx-canvas)] border-r border-transparent',
+        )}
       >
-        {renderSidebarBody(false)}
+        {isSidebarExpanded ? renderFull(false) : renderRail()}
       </aside>
 
       {/* Mobile Collapsible Drawer (< md viewports) */}
       {isMobileOpen && (
         <div className="md:hidden fixed inset-0 z-50 flex">
-          {/* Backdrop */}
           <div
-            className="fixed inset-0 bg-[var(--bg-page)]/80 backdrop-blur-[2px] animate-in fade-in duration-150 motion-reduce:animate-none"
+            className="fixed inset-0 bg-[var(--gx-canvas)]/80 backdrop-blur-[2px]"
             onClick={() => onMobileClose?.()}
             aria-hidden="true"
           />
-
-          {/* Drawer Panel */}
           <aside
+            ref={mobileDrawerRef}
+            id="mobile-nav-drawer"
             role="dialog"
             aria-modal="true"
             aria-label="Mobile navigation drawer"
-            className="relative z-10 w-60 max-w-[84vw] h-full bg-[var(--bg-rail)] border-r border-[var(--border-hairline)] flex flex-col select-none animate-in slide-in-from-left duration-150 motion-reduce:animate-none"
+            className="relative z-10 w-[272px] max-w-[84vw] h-full bg-[var(--gx-sidebar)] border-r border-[var(--gx-border)]/60 flex flex-col select-none"
           >
-            {renderSidebarBody(true)}
+            {renderFull(true)}
           </aside>
         </div>
       )}
+
+      <ConnectedAccountsModal open={isSettingsOpen} onOpenChange={setIsSettingsOpen} />
     </>
   );
 }

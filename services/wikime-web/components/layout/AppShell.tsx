@@ -1,13 +1,13 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Menu } from 'lucide-react';
 import { Toaster } from 'sonner';
-import { WikiMeMark } from '@/components/brand/WikiMeMark';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { TopActions } from '@/components/layout/TopActions';
 import { HistoryDrawer, SearchModal, LibraryDrawer } from '@/components/panels';
 import { QuickCaptureBar } from '@/components/capture/QuickCaptureBar';
+import { useUIStore } from '@/stores/uiStore';
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -15,42 +15,50 @@ interface AppShellProps {
 
 export function AppShell({ children }: AppShellProps) {
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
+  const mobileMenuTriggerRef = useRef<HTMLButtonElement>(null);
+
+  // Restore the persisted sidebar state after mount (store uses skipHydration to avoid SSR mismatch)
+  useEffect(() => {
+    void useUIStore.persist.rehydrate();
+  }, []);
+
+  const handleMobileClose = () => {
+    setIsMobileNavOpen(false);
+    requestAnimationFrame(() => {
+      mobileMenuTriggerRef.current?.focus();
+    });
+  };
 
   return (
-    <div className="flex h-[100dvh] w-screen overflow-hidden bg-[var(--bg-page)] text-[var(--text-primary)]">
-      {/* Responsive Sidebar: 240px archival sidebar on md+ desktop, collapsible drawer on mobile */}
-      <Sidebar isMobileOpen={isMobileNavOpen} onMobileClose={() => setIsMobileNavOpen(false)} />
+    <div className="flex h-[100dvh] w-screen overflow-hidden bg-[var(--gx-canvas)] text-[var(--gx-text)]">
+      {/* Collapsible rail <-> sidebar on md+, drawer on mobile. Pushes the canvas rather than overlaying it. */}
+      <Sidebar isMobileOpen={isMobileNavOpen} onMobileClose={handleMobileClose} />
 
-      {/* Main content container */}
-      <main className="relative flex flex-1 min-w-0 flex-col h-[100dvh] overflow-hidden bg-[var(--bg-page)]">
-        {/* Top Bar: mobile rail header (< md) and seamless utility bar on md+ desktop */}
-        <header className="flex items-center justify-between h-14 px-4 md:px-6 border-b border-[var(--border-hairline)] md:border-transparent bg-[var(--bg-rail)] md:bg-[var(--bg-page)] shrink-0 z-20">
-          <div className="flex items-center gap-2 md:hidden">
+      {/* Main canvas */}
+      <main className="relative flex flex-1 min-w-0 flex-col h-[100dvh] overflow-hidden bg-[var(--gx-canvas)]">
+        {/* Non-overlapping transparent utility bar */}
+        <header className="relative z-20 flex h-14 shrink-0 items-center justify-between px-4 md:px-5 pointer-events-none">
+          <div className="md:hidden pointer-events-auto">
             <button
+              ref={mobileMenuTriggerRef}
               type="button"
               onClick={() => setIsMobileNavOpen(true)}
               aria-label="Open navigation menu"
               aria-expanded={isMobileNavOpen}
-              className="p-2 -ml-2 rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-[color,background-color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] cursor-pointer"
+              aria-controls="mobile-nav-drawer"
+              className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--gx-text-muted)] hover:text-[var(--gx-text)] hover:bg-[var(--gx-pill)] transition-[color,background-color] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] cursor-pointer"
             >
-              <Menu className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+              <Menu className="w-[18px] h-[18px]" strokeWidth={1.5} aria-hidden="true" />
             </button>
-
-            <div className="flex items-center gap-2 select-none">
-              <WikiMeMark size={20} className="text-[var(--text-primary)]" />
-              <span className="hidden min-[380px]:inline text-sm font-medium text-[var(--text-primary)]">
-                WikiMe
-              </span>
-            </div>
           </div>
-
           <div className="hidden md:block" aria-hidden="true" />
-
-          <TopActions />
+          <div className="pointer-events-auto">
+            <TopActions />
+          </div>
         </header>
 
         {/* Dynamic page content */}
-        <div className="flex-1 w-full min-h-0 relative overflow-y-auto">{children}</div>
+        <div className="relative flex-1 w-full min-h-0 overflow-y-auto">{children}</div>
       </main>
 
       {/* Global Interactive Drawers & Modals */}

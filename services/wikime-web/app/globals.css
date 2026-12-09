@@ -46,6 +46,27 @@
   --semantic-negative-soft: rgba(229, 72, 77, 0.12);
   --semantic-negative-border: rgba(229, 72, 77, 0.28);
 
+  /* Dashboard shell (Gemini-style): layered matte charcoals, one navy glow, one cobalt action */
+  --gx-canvas: #0b0c0e;
+  --gx-sidebar: #17181a;
+  --gx-composer: #1e1f22;
+  --gx-pill: #26282d;
+  --gx-active-row: #121315;
+  --gx-border: #2e3036;
+  --gx-pill-border: #42454e;
+  --gx-text: #e8eaed;
+  --gx-hero: #eef0f3;
+  --gx-hero-sub: #9ea4b2;
+  --gx-text-nav: #d8dadf;
+  --gx-text-muted: #9aa0a6;
+  --gx-text-meta: #8e9196;
+  --gx-mode-pill: #282a2f;
+  --gx-mode-muted: #b4b9c6;
+  --gx-submit: #3258d6;
+  --gx-submit-hover: #3b62f6;
+  --gx-rail-w: 64px;
+  --gx-sidebar-w: 272px;
+
   /* Layout & Motion */
   --sidebar-width: 240px;
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
@@ -81,4 +102,14 @@ body {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+/* Ambient navy glow behind the hero and composer; re-centers with the canvas */
+.gx-glow {
+  background: radial-gradient(
+    ellipse 46% 42% at 50% 46%,
+    #162152 0%,
+    #0f1530 48%,
+    rgba(11, 12, 14, 0) 100%
+  );
 }

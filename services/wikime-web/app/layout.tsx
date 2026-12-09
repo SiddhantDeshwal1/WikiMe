@@ -6,7 +6,7 @@ import { QueryProvider } from '@/providers/QueryProvider';
 
 const ibmPlexSans = IBM_Plex_Sans({
   subsets: ['latin'],
-  weight: ['400', '500', '600'],
+  weight: ['300', '400', '500', '600'],
   variable: '--font-ibm-plex-sans',
   display: 'swap',
 });
