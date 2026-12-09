@@ -29,7 +29,8 @@
         name: wikime-auto-deploy.timer
         scope: user
         daemon_reload: true
-        state: restarted
+        state: "{{ 'restarted' if (wikime_auto_deploy_enabled | bool) else 'stopped' }}"
+        enabled: "{{ wikime_auto_deploy_enabled | bool }}"
 
     - name: Update CA trust
       ansible.builtin.command:
@@ -50,7 +51,7 @@
           {{ ansible_distribution_major_version | default('unknown') }}.
           This playbook requires Oracle Linux 9.
 
-    - name: Validate required vault secrets are configured
+    - name: Validate required vault secrets are configured when OCI Vault is disabled
       ansible.builtin.assert:
         that:
           - vault_postgres_password is defined
@@ -67,8 +68,22 @@
           - "'CHANGE_ME_' not in vault_owner_password_hash"
         fail_msg: >-
           Missing or placeholder vault_* variables. Copy group_vars/all/vault.example.yml
-          to group_vars/all/vault.yml, populate secrets, and encrypt with ansible-vault.
+          to group_vars/all/vault.yml, populate secrets, and encrypt with ansible-vault,
+          or enable wikime_oci_vault_enabled.
+      when: not (wikime_oci_vault_enabled | bool)
       no_log: true
+
+    - name: Validate OCI Vault settings when OCI Vault is enabled
+      ansible.builtin.assert:
+        that:
+          - wikime_oci_vault_ocid is defined
+          - wikime_oci_vault_ocid | trim | length > 0
+          - wikime_oci_region is defined
+          - wikime_oci_region | trim | length > 0
+          - ((wikime_owner_email | default('') | trim) | length > 0) or ((vault_owner_email | default('') | trim) | length > 0)
+        fail_msg: >-
+          wikime_oci_vault_enabled is true, but wikime_oci_vault_ocid, wikime_oci_region,
+          or owner email is missing.
 
     - name: Validate Resend vault secret when Resend email delivery is enabled
       ansible.builtin.assert:
@@ -79,38 +94,30 @@
         fail_msg: >-
           wikime_resend_enabled is true, but vault_resend_api_key is missing or uses a
           CHANGE_ME_ placeholder in group_vars/all/vault.yml.
-      when: wikime_resend_enabled | bool
+      when:
+        - wikime_resend_enabled | bool
+        - not (wikime_oci_vault_enabled | bool)
       no_log: true
 
     - name: Validate Google OAuth vault secrets when Google OAuth is enabled
       ansible.builtin.assert:
         that:
-          - vault_google_client_id is defined
-          - vault_google_client_id | trim | length > 0
-          - "'CHANGE_ME_' not in vault_google_client_id"
-          - vault_google_client_secret is defined
-          - vault_google_client_secret | trim | length > 0
-          - "'CHANGE_ME_' not in vault_google_client_secret"
+          - ((wikime_google_client_id | default('') | trim) | length > 0) or (vault_google_client_id is defined and (vault_google_client_id | trim | length > 0) and ('CHANGE_ME_' not in vault_google_client_id))
+          - (wikime_oci_vault_enabled | bool) or (vault_google_client_secret is defined and (vault_google_client_secret | trim | length > 0) and ('CHANGE_ME_' not in vault_google_client_secret))
         fail_msg: >-
-          wikime_google_oauth_enabled is true, but vault_google_client_id or
-          vault_google_client_secret is missing or uses a CHANGE_ME_ placeholder
-          in group_vars/all/vault.yml.
+          wikime_google_oauth_enabled is true, but Google OAuth client ID or secret
+          is missing or uses a CHANGE_ME_ placeholder.
       when: wikime_google_oauth_enabled | bool
       no_log: true
 
     - name: Validate GitHub OAuth vault secrets when GitHub OAuth is enabled
       ansible.builtin.assert:
         that:
-          - vault_github_client_id is defined
-          - vault_github_client_id | trim | length > 0
-          - "'CHANGE_ME_' not in vault_github_client_id"
-          - vault_github_client_secret is defined
-          - vault_github_client_secret | trim | length > 0
-          - "'CHANGE_ME_' not in vault_github_client_secret"
+          - ((wikime_github_client_id | default('') | trim) | length > 0) or (vault_github_client_id is defined and (vault_github_client_id | trim | length > 0) and ('CHANGE_ME_' not in vault_github_client_id))
+          - (wikime_oci_vault_enabled | bool) or (vault_github_client_secret is defined and (vault_github_client_secret | trim | length > 0) and ('CHANGE_ME_' not in vault_github_client_secret))
         fail_msg: >-
-          wikime_github_oauth_enabled is true, but vault_github_client_id or
-          vault_github_client_secret is missing or uses a CHANGE_ME_ placeholder
-          in group_vars/all/vault.yml.
+          wikime_github_oauth_enabled is true, but GitHub OAuth client ID or secret
+          is missing or uses a CHANGE_ME_ placeholder.
       when: wikime_github_oauth_enabled | bool
       no_log: true
 
@@ -457,6 +464,21 @@
       environment:
         XDG_RUNTIME_DIR: "/run/user/{{ wikime_deploy_user_info.uid }}"
       block:
+        - name: Check whether auto-deploy timer already exists
+          ansible.builtin.stat:
+            path: "/home/{{ wikime_deploy_user }}/.config/systemd/user/wikime-auto-deploy.timer"
+          register: wikime_existing_timer
+
+        - name: Stop auto-deploy before cutover changes
+          ansible.builtin.systemd:
+            name: wikime-auto-deploy.timer
+            scope: user
+            state: stopped
+            enabled: false
+          when:
+            - not (wikime_auto_deploy_enabled | bool)
+            - wikime_existing_timer.stat.exists
+
         - name: Ensure Quadlet and systemd user configuration directories exist
           ansible.builtin.file:
             path: "/home/{{ wikime_deploy_user }}/{{ item }}"
@@ -536,6 +558,22 @@
             mode: "0600"
           no_log: true
 
+        - name: Write OCI Vault configuration file
+          ansible.builtin.template:
+            src: templates/oci-vault.env.j2
+            dest: "{{ wikime_base_dir }}/env/oci-vault.env"
+            owner: "{{ wikime_deploy_user }}"
+            group: "{{ wikime_deploy_group }}"
+            mode: "0640"
+
+        - name: Copy OCI secret mapping configuration
+          ansible.builtin.copy:
+            src: "{{ playbook_dir }}/../../config/oci-secrets.json"
+            dest: "{{ wikime_base_dir }}/config/oci-secrets.json"
+            owner: "{{ wikime_deploy_user }}"
+            group: "{{ wikime_deploy_group }}"
+            mode: "0640"
+
         - name: Write OpenBao AppRole deployment configuration file
           ansible.builtin.template:
             src: templates/openbao.env.j2
@@ -591,6 +629,7 @@
             mode: "0750"
           loop:
             - deploy.sh
+            - fetch-oci-secrets.py
             - healthcheck.sh
             - pull-deploy.sh
 
@@ -621,7 +660,7 @@
             name: "{{ wikime_postgres_container }}.service"
             scope: user
             enabled: true
-            state: started
+            state: "{{ 'restarted' if (wikime_postgres_restart_requested | bool) else 'started' }}"
 
         - name: Check if podman-restart user service unit exists
           ansible.builtin.stat:
@@ -640,8 +679,8 @@
           ansible.builtin.systemd:
             name: wikime-auto-deploy.timer
             scope: user
-            enabled: true
-            state: started
+            enabled: "{{ wikime_auto_deploy_enabled | bool }}"
+            state: "{{ 'started' if (wikime_auto_deploy_enabled | bool) else 'stopped' }}"
 
         - name: Write WikiMe bootstrap version marker
           ansible.builtin.copy:

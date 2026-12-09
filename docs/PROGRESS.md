@@ -1814,5 +1814,13 @@ A secure, collaborative enterprise second brain where organizations can create t
   - [x] Replace `/` redirect with honest public home landing page (keeping `/` visible to signed-in users via updated `AuthGuard`), redesign `/login`, `/signup`, OTP, and `/auth/callback`, and gate Google/GitHub options via `/api/v1/auth/capabilities`
   - [x] Deploy `wikime-outbox-worker` in Compose and Podman/`deploy.sh`, add OpenBao AppRole deployment-time secret injection + internal host/CA routing in Ansible/scripts, and update docs & verification suites
 
+- [x] **V1_017: OCI Vault Instance Principal Deployment-Time Secret Injection**
+  - [x] Define non-sensitive env-to-OCI-secret mapping (`infra/config/oci-secrets.json`) and host-side `fetch-oci-secrets.py` using existing `python39-oci-sdk` and Instance Principal auth with timeouts, bounded retries, Base64 decoding, and fail-fast validation
+  - [x] Integrate OCI Vault secret fetching into `infra/scripts/deploy.sh` before container stop/recreate using ephemeral `tmpfs` (`$XDG_RUNTIME_DIR`) scoped env files per container (`backend`, `worker`, `migrate`, non-secret `web`), preserving `prod.env` rollback
+  - [x] Update Ansible (`main.yml`, `bootstrap.yml`, `prod.env.j2`, `oci-vault.env.j2`, `wikime-postgres.container.j2`) and `infra/README.md` to support secret-free `prod.env` when `wikime_oci_vault_enabled` is true
+  - [x] Add automated unit/integration tests for `fetch-oci-secrets.py` and `deploy.sh` OCI Vault flows and verify local infra checks; production cutover remains a separate host operation
+  - [x] Reconcile OCI secret versions during the two-minute host poll, pin a validated secret snapshot per deployment, and rotate the existing PostgreSQL role password with automatic rollback while preserving its data volume
+  - [x] Gate GHCR publication on infra checks, reject mixed image revisions, and add an Ansible timer control for a verified production cutover
+
 
 

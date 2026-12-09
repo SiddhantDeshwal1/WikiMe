@@ -8,14 +8,16 @@ Production runs on a single Oracle Linux 9 VPS using **rootless Podman** (`wikim
 - `wikime-web` bound strictly to `127.0.0.1:3001` (all other routes proxied by Caddy)
 - `wikime-db-migrate` run as one-shot `migrate` and `seed-owner` jobs during deployment
 - `podman-restart.service` enabled under `wikime-deploy` to restart `unless-stopped` containers on reboot
-- `wikime-auto-deploy.timer` polling GHCR every 2 minutes via `wikime-auto-deploy.service` -> `/opt/wikime/bin/pull-deploy.sh` -> `/opt/wikime/bin/deploy.sh`
+- `wikime-auto-deploy.timer` polling GHCR and OCI Vault every 2 minutes via `wikime-auto-deploy.service` -> `/opt/wikime/bin/pull-deploy.sh` -> `/opt/wikime/bin/deploy.sh`
 
 Host directory layout under `/opt/wikime`:
 
 - `/opt/wikime/bootstrap.version` (`BOOTSTRAP_VERSION=1`)
-- `/opt/wikime/env/prod.env` (mode `0600`, rendered by Ansible)
+- `/opt/wikime/env/prod.env` (mode `0600`, rendered by Ansible; secret-free when `wikime_oci_vault_enabled: "true"`)
+- `/opt/wikime/env/oci-vault.env` (mode `0640`, rendered by Ansible; non-secret OCI Vault OCID/region config)
+- `/opt/wikime/config/oci-secrets.json` (mode `0640`, non-secret env-var-to-OCI-secret-name mapping)
 - `/opt/wikime/env/openbao.env` (mode `0600`, rendered by Ansible when `wikime_openbao_enabled: "true"`)
-- `/opt/wikime/bin/pull-deploy.sh`, `/opt/wikime/bin/deploy.sh`, and `/opt/wikime/bin/healthcheck.sh`
+- `/opt/wikime/bin/pull-deploy.sh`, `/opt/wikime/bin/deploy.sh`, `/opt/wikime/bin/fetch-oci-secrets.py`, and `/opt/wikime/bin/healthcheck.sh`
 - `/opt/wikime/releases/` (`deploy.lock`, `current.env`, `previous.env`)
 - `/opt/wikime/logs/` (`failed-*.log`, `candidate-failed-*.log`)
 
@@ -95,7 +97,25 @@ In `infra/ansible/group_vars/all/main.yml`, `wikime_resend_enabled`, `wikime_goo
      - Local development Authorization callback URL: `http://localhost:3001/api/v1/auth/oauth/github/callback`
    - Store the production app credentials in `vault_github_client_id` and `vault_github_client_secret` inside `group_vars/all/vault.yml`, then set `wikime_github_oauth_enabled: "true"` in `group_vars/all/main.yml`.
 
-4. **OpenBao AppRole Deployment-Time Secret Injection (Optional)**:
+4. **OCI Vault Instance Principal Secret Injection (Recommended)**:
+   - Uses host-installed `python39-oci-sdk` with OCI Instance Principal authentication (`InstancePrincipalsSecurityTokenSigner`) and `SecretsClient.get_secret_bundle_by_name` against `alpha-vault-01` (`ap-mumbai-1`). No OCI CLI or in-container OCI SDK is needed.
+   - Non-sensitive mapping lives in `infra/config/oci-secrets.json` (`/opt/wikime/config/oci-secrets.json`), and non-secret config lives in `/opt/wikime/env/oci-vault.env` and `/opt/wikime/env/prod.env`.
+   - Map `POSTGRES_PASSWORD`, `JWT_SECRET`, `OWNER_PASSWORD_HASH`, and `RESEND_API_KEY` to the four `alpha-home-01-wikime-*` secrets. `alpha-global-nvidia-api-key` and `global-nvidia-api-key` are unrelated to WikiMe. Google and GitHub OAuth remain disabled until their own OCI secrets exist.
+   - The host's OCI Instance Principal retrieves and validates the enabled secrets; app containers never use OCI credentials or call Vault. Scoped `0600` env files exist only in RAM-backed `$XDG_RUNTIME_DIR` or `/dev/shm` during deployment. The backend gets its database URL, JWT key, and enabled API keys; the worker gets its database URL, JWT key, and Resend key; migration gets the database URL and owner hash; the web env is secret-free. The PostgreSQL Quadlet fetches only its database password via `--target postgres`. If RAM storage or Vault is unavailable, deployment fails before changing running containers.
+   - The two-minute timer compares image digests and OCI secret version numbers with the last successful release. A changed image or secret version causes a health-gated deployment. Updating a Vault value does not generate a new key; it applies the new CURRENT version at the next successful poll. An existing owner's login hash is not overwritten by `seed-owner`.
+   - To verify vault access safely without writing files or printing values:
+     ```bash
+     python3 /opt/wikime/bin/fetch-oci-secrets.py \
+       --base-env /opt/wikime/env/prod.env \
+       --map /opt/wikime/config/oci-secrets.json \
+       --vault-env /opt/wikime/env/oci-vault.env \
+       --check-only
+     ```
+   - Preserve `wikime_postgres_data`. The new OCI PostgreSQL password differs from the existing database role password, so the first cutover requires a verified backup and a coordinated role password change; changing `POSTGRES_PASSWORD` alone does not update an initialized database. Later database password version changes use a locked role update, candidate checks, and restoration of the previous password and containers on failure. The previous OCI version must remain readable for rollback.
+   - For first cutover, run Ansible with `-e wikime_auto_deploy_enabled=false` to stop the timer before staging changes. Preserve the legacy `prod.env` as a mode-0600 file in the deploy user's RAM-backed runtime directory **before** Ansible renders its secret-free replacement; supply its path through `LEGACY_ENV_FILE` to the first controlled deploy. Run `--check-only` against the rendered host configuration, then perform the controlled deployment with current immutable image digests. Verify database, HTTP, worker, and email health before rerunning Ansible with the timer enabled. Do not remove the PostgreSQL volume.
+   - `wikime_postgres_restart_requested` defaults to false so staging a changed Quadlet does not restart the database before validation. Set it true only for an intentional controlled restart, then return it to false. To revert to Ansible-rendered `prod.env` after a database password change, first ensure its password matches the live database role; setting `OCI_VAULT_ENABLED=false` alone is not a complete rollback.
+
+5. **OpenBao AppRole Deployment-Time Secret Injection (Legacy / Optional)**:
    - By default `wikime_openbao_enabled: "false"` preserves the existing Ansible Vault `/opt/wikime/env/prod.env` flow with zero changes.
    - To fetch runtime overrides (such as `RESEND_API_KEY`, `JWT_SECRET`, or OAuth client secrets) from an internal OpenBao instance at deployment time:
      - Configure `wikime_openbao_enabled: "true"`, `wikime_openbao_addr` (default `https://bao.alpha.internal:8200`), `wikime_openbao_ip` (`10.0.0.143`), `wikime_openbao_hosts_aliases` (`bao.alpha.internal alpha-infra-private`), `wikime_openbao_secret_path` (default `apps/data/wikimi/prod/backend`), `wikime_openbao_ca_cert_dest` (`/etc/pki/ca-trust/source/anchors/alpha-ca.crt`), and optionally `wikime_openbao_ca_cert_src` in `group_vars/all/main.yml`.
@@ -103,7 +123,7 @@ In `infra/ansible/group_vars/all/main.yml`, `wikime_resend_enabled`, `wikime_goo
      - Running `bootstrap.yml` idempotently manages the `/etc/hosts` internal mapping, installs the private CA certificate and runs `update-ca-trust extract` when `wikime_openbao_ca_cert_src` is set, and renders `/opt/wikime/env/openbao.env` (`0600`).
      - During each run of `/opt/wikime/bin/deploy.sh`, `resolve_runtime_env_file()` authenticates via `POST ${OPENBAO_ADDR}/v1/auth/approle/login`, reads `GET ${OPENBAO_ADDR}/v1/${OPENBAO_SECRET_PATH}` using `X-Vault-Token`, merges non-empty `.data.data` keys over `prod.env` into a temporary `0600` file for `podman run --env-file`, and deletes the temporary file on exit/cleanup without logging tokens or secret values.
 
-5. **Apply Updated Environment (`/opt/wikime/env/prod.env`)**:
+6. **Apply Updated Environment (`/opt/wikime/env/prod.env`)**:
    - Re-run `ansible-playbook -i inventory/hosts.yml playbooks/bootstrap.yml --ask-vault-pass` to render `/opt/wikime/env/prod.env` (and `/opt/wikime/env/openbao.env` when enabled). Note `prod.env` renders `RESEND_FROM_EMAIL` and `RESEND_WELCOME_FROM_EMAIL` unquoted so Podman `--env-file` does not inject literal quote characters.
    - Recreate or redeploy `wikime-backend`, `wikime-outbox-worker`, and `wikime-web` (via `/opt/wikime/bin/deploy.sh` or the next release) so running containers pick up the updated environment values.
 

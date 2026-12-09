@@ -8,13 +8,21 @@ ContainerName={{ wikime_postgres_container }}
 Image={{ wikime_postgres_image }}
 Network={{ wikime_podman_network }}
 Volume={{ wikime_postgres_volume }}:/var/lib/postgresql/data
+{% if wikime_oci_vault_enabled | bool %}
+EnvironmentFile=%t/wikime-pg/postgres.env
+{% else %}
 EnvironmentFile={{ wikime_base_dir }}/env/prod.env
+{% endif %}
 HealthCmd=pg_isready -U {{ wikime_postgres_user }} -d {{ wikime_postgres_db }}
 HealthInterval=10s
 HealthTimeout=5s
 HealthRetries=5
 
 [Service]
+{% if wikime_oci_vault_enabled | bool %}
+ExecStartPre=/usr/bin/python3 {{ wikime_base_dir }}/bin/fetch-oci-secrets.py --base-env {{ wikime_base_dir }}/env/prod.env --map {{ wikime_oci_secret_map_file }} --vault-env {{ wikime_base_dir }}/env/oci-vault.env --target postgres --write-dir %t/wikime-pg
+ExecStartPost=-/bin/rm -rf %t/wikime-pg
+{% endif %}
 Restart=always
 RestartSec=5
 MemoryMax={{ wikime_postgres_memory_limit | upper }}

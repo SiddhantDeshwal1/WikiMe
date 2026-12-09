@@ -1,15 +1,15 @@
 # Current Sprint
 
 - **Author/Assignee:** @siddhantdeshwal1
-- **Task:** V1_016 - WikiMe Public Home Page, OLED Theme, Auth Hardening, Email Outbox Worker & OpenBao Deployment Injection
-- **Started:** 2026-12-05 09:35:22
-- **Finished:** 2026-12-05 10:00:08
+- **Task:** V1_017 - OCI Vault Instance Principal Deployment-Time Secret Injection
+- **Started:** 2026-12-06 18:39:30
+- **Finished:** 2026-12-09 15:32:52
 
 ## Checkpoints
-- [x] Register `V1_016` in `docs/PROGRESS.md`, update `SPRINT.md`, and author `plan_v1_016_home_auth_email.md`
-- [x] Phase 1: Add forward-only DB migration `0003_outbox_worker_lease_and_delivery.sql`, sync `schema.sql`, and expand migration tests
-- [x] Phase 2: Implement backend OTP persistence/resend hardening, separate OTP/welcome senders, `GET /api/v1/auth/capabilities`, and dedicated `wikime-outbox-worker`
-- [x] Phase 3: Apply unified OLED `#000000` + electric blue/green token system across dashboard shell, chat, composer, overlays, triage, and conflicts
-- [x] Phase 4: Build public `/` landing page, update `AuthGuard`, redesign auth screens, and wire `/api/v1/auth/capabilities` gating
-- [x] Phase 5: Add `wikime-outbox-worker` and OpenBao AppRole deployment-time secret injection + internal host/CA routing to Compose, `deploy.sh`, and Ansible
-- [x] Phase 6: Update documentation contracts, expand unit/integration/E2E tests, verify all test suites and builds, commit by feature, and push to `origin main`
+- [x] Register `V1_017` in `docs/PROGRESS.md`, update `SPRINT.md`, and author `plan_v1_017_oci_vault_secrets.md`
+- [x] Phase 1: Create `infra/config/oci-secrets.json` and `infra/scripts/fetch-oci-secrets.py` (Python 3.9 + `oci` SDK Instance Principal, retries/timeouts, strict Base64 decode, scoped env generation, `--check-only` mode)
+- [x] Phase 2: Integrate OCI Vault fetch into `infra/scripts/deploy.sh` (ephemeral `$XDG_RUNTIME_DIR` scoped env files, pre-stop validation, safe cleanup, `prod.env` rollback continuity)
+- [x] Phase 3: Update Ansible (`group_vars/all/main.yml`, `bootstrap.yml`, `templates/prod.env.j2`, `templates/oci-vault.env.j2`, `templates/wikime-postgres.container.j2`) and `infra/README.md`
+- [x] Phase 4: Add automated tests (`infra/scripts/test_fetch_oci_secrets.py`, `infra/scripts/test_deploy_oci_vault.sh`), run all infra tests, Ansible syntax checks, and read-only host OCI Vault readiness verification (no production cutover)
+- [x] Phase 5: Reconcile pinned OCI versions on the server, rotate PostgreSQL credentials with rollback, and cover secret-only deployments in tests
+- [x] Phase 6: Gate image publication on infra checks, reject mixed image revisions, and add timer control for cutover
