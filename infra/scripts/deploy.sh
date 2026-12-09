@@ -334,7 +334,7 @@ resolve_oci_vault_env_files() {
     chmod 700 "$OCI_OLD_TMP_DIR"
     if ! python3 "$OCI_FETCH_SCRIPT" --base-env "$ENV_FILE" --map "$OCI_SECRET_MAP_FILE" \
       ${vault_env_args[@]+"${vault_env_args[@]}"} \
-      --pin-versions "$CURRENT_SECRETS_FILE" --write-dir "$OCI_OLD_TMP_DIR" >/dev/null; then
+      --pin-versions "$CURRENT_SECRETS_FILE" --allow-unpinned-new --write-dir "$OCI_OLD_TMP_DIR" >/dev/null; then
       err "Previous OCI secret versions are unavailable; refusing deployment."
       return 2
     fi

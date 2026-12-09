@@ -464,6 +464,90 @@ class FetchOciSecretsTests(unittest.TestCase):
             MAP_PATH, self.root / "live-missing-out"
         )
 
+    def test_allow_unpinned_new_permits_newly_enabled_conditional_secret_only(self) -> None:
+        old_pins = self.root / "old-pins.json"
+        old_pins.write_text(
+            json.dumps(
+                {
+                    "POSTGRES_PASSWORD": {
+                        "secret_name": "alpha-home-01-wikime-postgres-password",
+                        "version_number": 1,
+                    },
+                    "JWT_SECRET": {
+                        "secret_name": "alpha-home-01-wikime-jwt-secret",
+                        "version_number": 1,
+                    },
+                    "OWNER_PASSWORD_HASH": {
+                        "secret_name": "alpha-home-01-wikime-owner-password-hash",
+                        "version_number": 1,
+                    },
+                    "RESEND_API_KEY": {
+                        "secret_name": "alpha-home-01-wikime-resend-api-key",
+                        "version_number": 1,
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        google_env = self._write_google_oauth_base_env()
+        map_file = self._write_google_oauth_map()
+        secrets = dict(self.valid_secrets)
+        secrets["alpha-home-01-wikime-google-client-secret"] = _b64(
+            "GOCSPX-synthetic-unit-test-secret-01"
+        )
+        fake_oci, _ = _make_fake_oci(secrets)
+
+        # Strict --pin-versions fails without --allow-unpinned-new
+        with mock.patch.dict(sys.modules, {"oci": fake_oci}), redirect_stderr(io.StringIO()):
+            rc_strict = fetcher.main(
+                [
+                    "--base-env", str(google_env),
+                    "--map", str(map_file),
+                    "--vault-env", str(self.vault_env),
+                    "--pin-versions", str(old_pins),
+                    "--write-dir", str(self.root / "strict-out"),
+                ]
+            )
+        self.assertEqual(rc_strict, 1)
+
+        # With --allow-unpinned-new, conditional GOOGLE_CLIENT_SECRET resolves cleanly
+        with mock.patch.dict(sys.modules, {"oci": fake_oci}), redirect_stdout(io.StringIO()):
+            rc_allow = fetcher.main(
+                [
+                    "--base-env", str(google_env),
+                    "--map", str(map_file),
+                    "--vault-env", str(self.vault_env),
+                    "--pin-versions", str(old_pins),
+                    "--allow-unpinned-new",
+                    "--write-dir", str(self.root / "allow-out"),
+                ]
+            )
+        self.assertEqual(rc_allow, 0)
+        self.assertEqual(
+            fetcher.parse_env_file(self.root / "allow-out" / "backend.env").get(
+                "GOOGLE_CLIENT_SECRET"
+            ),
+            "GOCSPX-synthetic-unit-test-secret-01",
+        )
+
+        # Always-required keys still fail closed even with --allow-unpinned-new
+        missing_pg_pins = self.root / "missing-pg-pins.json"
+        pins_dict = json.loads(old_pins.read_text(encoding="utf-8"))
+        pins_dict.pop("POSTGRES_PASSWORD")
+        missing_pg_pins.write_text(json.dumps(pins_dict), encoding="utf-8")
+        with mock.patch.dict(sys.modules, {"oci": fake_oci}), redirect_stderr(io.StringIO()):
+            rc_missing_always = fetcher.main(
+                [
+                    "--base-env", str(google_env),
+                    "--map", str(map_file),
+                    "--vault-env", str(self.vault_env),
+                    "--pin-versions", str(missing_pg_pins),
+                    "--allow-unpinned-new",
+                    "--write-dir", str(self.root / "missing-pg-out"),
+                ]
+            )
+        self.assertEqual(rc_missing_always, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

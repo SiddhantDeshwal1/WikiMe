@@ -379,6 +379,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="Write a non-secret JSON record of fetched OCI versions")
     parser.add_argument("--pin-versions", type=Path,
                         help="Fetch exactly the versions in this JSON record")
+    parser.add_argument("--allow-unpinned-new", action="store_true",
+                        help="Allow newly enabled conditional secrets missing from --pin-versions")
     parser.add_argument("--timeout", type=float, default=10.0, help="OCI SDK HTTP read timeout (seconds)")
     parser.add_argument("--max-attempts", type=int, default=3, help="Bounded OCI API retry attempts")
     args = parser.parse_args(argv)
@@ -448,8 +450,9 @@ def main(argv: list[str] | None = None) -> int:
             errors.append(f"Mapping entry for {env_key} is missing secret_name")
             continue
 
+        required_rule = str(spec.get("required", "optional")).strip()
         try:
-            is_required = evaluate_required(str(spec.get("required", "optional")), base_env)
+            is_required = evaluate_required(required_rule, base_env)
         except Exception as exc:  # noqa: BLE001
             errors.append(str(exc))
             continue
@@ -462,10 +465,17 @@ def main(argv: list[str] | None = None) -> int:
         pinned_number = None
         if pinned_versions is not None:
             entry = pinned_versions.get(env_key)
-            if not entry or entry["secret_name"] != secret_name:
+            if entry is not None:
+                if entry["secret_name"] != secret_name:
+                    errors.append(f"Missing or mismatched pinned version for {env_key}.")
+                    continue
+                pinned_number = entry["version_number"]
+            elif not (
+                args.allow_unpinned_new
+                and (required_rule.startswith("when:") or required_rule.startswith("when_nonempty:"))
+            ):
                 errors.append(f"Missing or mismatched pinned version for {env_key}.")
                 continue
-            pinned_number = entry["version_number"]
 
         try:
             result = fetch_secret_by_name(
