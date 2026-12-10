@@ -13,7 +13,7 @@ EnvironmentFile=%t/wikime-qdrant/qdrant.env
 {% else %}
 EnvironmentFile={{ wikime_base_dir }}/env/prod.env
 {% endif %}
-HealthCmd=curl -fsS http://127.0.0.1:6333/readyz || exit 1
+HealthCmd=bash -ec 'exec 3<>/dev/tcp/127.0.0.1/6333 && printf "GET /readyz HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n" >&3 && grep -qE "^HTTP/1\.[01] 200" <&3'
 HealthInterval=15s
 HealthTimeout=5s
 HealthRetries=5

@@ -845,7 +845,7 @@ wait_for_qdrant_container() {
       return 0
     fi
     if [[ "$status" == "none" ]]; then
-      if podman exec "$QDRANT_CONTAINER" curl -fsS http://127.0.0.1:6333/readyz >/dev/null 2>&1; then
+      if podman exec "$QDRANT_CONTAINER" bash -ec 'exec 3<>/dev/tcp/127.0.0.1/6333 && printf "GET /readyz HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n" >&3 && grep -qE "^HTTP/1\.[01] 200" <&3' >/dev/null 2>&1; then
         log "Qdrant container '$QDRANT_CONTAINER' is ready."
         return 0
       fi
