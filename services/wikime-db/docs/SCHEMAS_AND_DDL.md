@@ -1,6 +1,6 @@
 # WikiMe Database Schemas & DDL Specification
 
-This document provides the authoritative PostgreSQL DDL scripts, Qdrant vector collection definitions, and Redis RediSearch schema specifications for the WikiMe data layer.
+This document provides the authoritative PostgreSQL DDL scripts (`0001`–`0004`) and Qdrant vector collection definitions (`wikime_memories_v1_2048`) for the WikiMe data layer. *(Redis RediSearch semantic query caching is deferred for later evaluation and not provisioned in v1.)*
 
 ---
 
@@ -298,74 +298,234 @@ CREATE INDEX idx_workspace_members_workspace ON workspace_members(workspace_id);
 
 ---
 
-### 1.6 Items Table (Memories Relational Registry)
+### 1.6 Items Table & Knowledge Ingestion / Recall Tables (`0004_knowledge_ingestion_and_recall.sql`)
 
-Relational representation of captured content items, linking directly to vector storage via `id` (`item_id`).
+`0004_knowledge_ingestion_and_recall.sql` extends `items` (and `audit_logs`) cleanly via `ADD COLUMN IF NOT EXISTS` and adds the versioned knowledge, bounded upload/draft, FTS chunk, PostgreSQL job queue, conflict, conversation, and idempotency tables:
 
 ```sql
-CREATE TYPE item_status AS ENUM ('INDEXED', 'SCRAPE_FAILED', 'PENDING_CONFLICT_RESOLUTION');
-CREATE TYPE content_type AS ENUM ('url', 'manual_note', 'video', 'article', 'tweet');
+-- 1.6a items (extended via ADD COLUMN IF NOT EXISTS)
+ALTER TABLE items
+    ADD COLUMN IF NOT EXISTS org_id UUID NULL REFERENCES organizations(id) ON DELETE CASCADE,
+    ADD COLUMN IF NOT EXISTS source_kind TEXT NOT NULL DEFAULT 'upload',
+    ADD COLUMN IF NOT EXISTS lifecycle_status TEXT NOT NULL DEFAULT 'DRAFT'
+        CHECK (lifecycle_status IN (
+            'DRAFT', 'AWAITING_REVIEW', 'INDEXING', 'INDEXED',
+            'DISCARDED', 'SUPERSEDED', 'DELETED', 'FAILED'
+        )),
+    ADD COLUMN IF NOT EXISTS current_version_id UUID NULL,
+    ADD COLUMN IF NOT EXISTS normalized_content_hash TEXT NULL,
+    ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ NULL;
 
-CREATE TABLE items (
+-- 1.6b item_versions (immutable versioned memory snapshots)
+CREATE TABLE IF NOT EXISTS item_versions (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    item_id UUID NOT NULL REFERENCES items(id) ON DELETE CASCADE,
     workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
-    canonical_url TEXT NOT NULL,
-    source_url TEXT NULL,
-    content_type content_type NOT NULL DEFAULT 'url',
-    status item_status NOT NULL DEFAULT 'INDEXED',
-    title VARCHAR(500) NOT NULL,
+    version_number INTEGER NOT NULL,
+    title TEXT NOT NULL,
     summary TEXT NOT NULL,
-    raw_context TEXT NULL,
-    metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    topics JSONB NOT NULL DEFAULT '[]'::jsonb,
+    entities JSONB NOT NULL DEFAULT '[]'::jsonb,
+    claims JSONB NOT NULL DEFAULT '[]'::jsonb,
+    extracted_text TEXT NOT NULL,
+    normalized_content_hash TEXT NOT NULL,
+    model_metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    status TEXT NOT NULL,
+    created_from_version_id UUID NULL REFERENCES item_versions(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    approved_at TIMESTAMPTZ NULL,
+    indexed_at TIMESTAMPTZ NULL,
+    CONSTRAINT uq_item_version_number UNIQUE (item_id, version_number)
+);
+
+-- 1.6c ingest_drafts (review-before-index state machine)
+CREATE TABLE IF NOT EXISTS ingest_drafts (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    item_id UUID NULL REFERENCES items(id) ON DELETE SET NULL,
+    item_version_id UUID NULL REFERENCES item_versions(id) ON DELETE SET NULL,
+    status TEXT NOT NULL DEFAULT 'QUEUED'
+        CHECK (status IN (
+            'QUEUED', 'EXTRACTING', 'ANALYZING', 'AWAITING_REVIEW',
+            'INDEXING', 'INDEXED', 'DISCARDED', 'FAILED'
+        )),
+    review_revision INTEGER NOT NULL DEFAULT 1,
+    raw_text_input TEXT NULL,
+    proposed_title TEXT NULL,
+    proposed_summary TEXT NULL,
+    proposed_topics JSONB NOT NULL DEFAULT '[]'::jsonb,
+    proposed_entities JSONB NOT NULL DEFAULT '[]'::jsonb,
+    proposed_claims JSONB NOT NULL DEFAULT '[]'::jsonb,
+    warnings JSONB NOT NULL DEFAULT '[]'::jsonb,
+    analyzed_at TIMESTAMPTZ NULL,
+    failure_stage TEXT NULL,
+    failure_code TEXT NULL,
+    failure_message TEXT NULL,
+    retryable BOOLEAN NOT NULL DEFAULT FALSE,
+    expires_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '7 days'),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE TRIGGER set_timestamp_items
-BEFORE UPDATE ON items
-FOR EACH ROW
-EXECUTE FUNCTION trigger_set_timestamp();
+-- 1.6d upload_sources (validated files stored in private wikime_uploads_data)
+CREATE TABLE IF NOT EXISTS upload_sources (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    ingest_id UUID NOT NULL REFERENCES ingest_drafts(id) ON DELETE CASCADE,
+    item_id UUID NULL REFERENCES items(id) ON DELETE SET NULL,
+    item_version_id UUID NULL REFERENCES item_versions(id) ON DELETE SET NULL,
+    workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    source_kind TEXT NOT NULL CHECK (source_kind IN ('pasted_text', 'file')),
+    original_filename TEXT NULL,
+    declared_mime TEXT NULL,
+    detected_mime TEXT NULL,
+    byte_size BIGINT NOT NULL DEFAULT 0,
+    sha256_hash TEXT NOT NULL,
+    storage_key TEXT NULL,
+    page_count INTEGER NULL,
+    char_count INTEGER NOT NULL DEFAULT 0,
+    extraction_status TEXT NOT NULL DEFAULT 'PENDING',
+    extraction_error_code TEXT NULL,
+    extraction_error_message TEXT NULL,
+    extraction_metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    expires_at TIMESTAMPTZ NULL,
+    deleted_at TIMESTAMPTZ NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 
-CREATE INDEX idx_items_workspace_status ON items(workspace_id, status);
-CREATE INDEX idx_items_canonical_url ON items(workspace_id, canonical_url);
-CREATE INDEX idx_items_user_id ON items(user_id);
+-- 1.6e memory_chunks (400-token/50-overlap chunks + weighted simple+english FTS)
+CREATE TABLE IF NOT EXISTS memory_chunks (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    item_id UUID NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    item_version_id UUID NOT NULL REFERENCES item_versions(id) ON DELETE CASCADE,
+    workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+    upload_source_id UUID NULL REFERENCES upload_sources(id) ON DELETE SET NULL,
+    source_filename TEXT NULL,
+    chunk_index INTEGER NOT NULL,
+    page_number INTEGER NULL,
+    section_heading TEXT NULL,
+    paragraph_start INTEGER NULL,
+    paragraph_end INTEGER NULL,
+    char_start INTEGER NOT NULL,
+    char_end INTEGER NOT NULL,
+    token_count INTEGER NOT NULL,
+    chunk_text TEXT NOT NULL,
+    tsv TSVECTOR GENERATED ALWAYS AS (
+        setweight(to_tsvector('simple', COALESCE(section_heading, '') || ' ' || COALESCE(source_filename, '')), 'A')
+        || setweight(to_tsvector('simple', chunk_text), 'B')
+        || setweight(to_tsvector('english', chunk_text), 'C')
+    ) STORED,
+    qdrant_point_id UUID NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_memory_chunk_version_idx UNIQUE (item_version_id, chunk_index)
+);
+
+CREATE INDEX IF NOT EXISTS idx_memory_chunks_tsv ON memory_chunks USING GIN (tsv);
+CREATE INDEX IF NOT EXISTS idx_memory_chunks_tenant_version ON memory_chunks (workspace_id, user_id, item_version_id);
+
+-- 1.6f knowledge_jobs (PostgreSQL FOR UPDATE SKIP LOCKED job queue)
+CREATE TABLE IF NOT EXISTS knowledge_jobs (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    ingest_id UUID NULL REFERENCES ingest_drafts(id) ON DELETE CASCADE,
+    workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    job_type TEXT NOT NULL CHECK (job_type IN ('PROCESS_UPLOAD', 'PUBLISH_MEMORY', 'REBUILD_VECTORS', 'CLEANUP_EXPIRED_DRAFTS')),
+    status TEXT NOT NULL DEFAULT 'queued' CHECK (status IN ('queued', 'running', 'completed', 'failed', 'dead_letter', 'cancelled')),
+    target_revision INTEGER NULL,
+    attempt_count INTEGER NOT NULL DEFAULT 0,
+    max_attempts INTEGER NOT NULL DEFAULT 3,
+    claim_owner TEXT NULL,
+    claimed_at TIMESTAMPTZ NULL,
+    lease_expires_at TIMESTAMPTZ NULL,
+    heartbeat_at TIMESTAMPTZ NULL,
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_stage TEXT NULL,
+    last_error_code TEXT NULL,
+    last_error_message TEXT NULL,
+    retryable BOOLEAN NOT NULL DEFAULT TRUE,
+    payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_knowledge_jobs_due ON knowledge_jobs (status, next_attempt_at, lease_expires_at)
+WHERE status IN ('queued', 'running', 'failed');
 ```
 
 ---
 
-### 1.7 Conflicts Table (Pre-Commit Conflict & Overlap Records)
+### 1.7 Conflicts, Conversations & Idempotency Tables (`0004_knowledge_ingestion_and_recall.sql`)
 
-Tracks staged items flagged for high semantic overlap or factual contradiction before vector commit.
+Tracks overlap warnings (`0.80..0.90`), mandatory conflicts (`>=0.90` / exact hash duplicate) across `upload_review` and `publish_recheck`, durable grounded chat conversations, and replay-safe API idempotency keys:
 
 ```sql
-CREATE TYPE conflict_type AS ENUM ('EXACT_OVERLAP', 'PARTIAL_OVERLAP', 'FACTUAL_CONTRADICTION');
-CREATE TYPE conflict_status AS ENUM ('PENDING', 'RESOLVED', 'DISCARDED');
-CREATE TYPE resolution_action AS ENUM ('OVERWRITE_OLD', 'STORE_DUPLICATE', 'SYNTHESIZE_MERGE', 'DISCARD_NEW');
-
-CREATE TABLE conflicts (
+CREATE TABLE IF NOT EXISTS conflicts (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    ingest_id UUID NOT NULL REFERENCES ingest_drafts(id) ON DELETE CASCADE,
     workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    staged_item_id UUID NOT NULL REFERENCES items(id) ON DELETE CASCADE,
-    conflicting_item_id UUID NOT NULL REFERENCES items(id) ON DELETE CASCADE,
-    conflict_type conflict_type NOT NULL,
-    similarity_score NUMERIC(5, 4) NOT NULL,
-    prompt TEXT NOT NULL,
-    resolution_status conflict_status NOT NULL DEFAULT 'PENDING',
-    resolved_action resolution_action NULL,
+    existing_item_id UUID NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+    existing_version_id UUID NOT NULL REFERENCES item_versions(id) ON DELETE CASCADE,
+    review_revision INTEGER NOT NULL,
+    conflict_scope TEXT NOT NULL CHECK (conflict_scope IN ('upload_review', 'publish_recheck')),
+    match_kind TEXT NOT NULL,
+    similarity_score DOUBLE PRECISION NOT NULL,
+    requires_resolution BOOLEAN NOT NULL DEFAULT FALSE,
+    claim_comparison JSONB NOT NULL DEFAULT '{}'::jsonb,
+    resolution_status TEXT NOT NULL DEFAULT 'PENDING'
+        CHECK (resolution_status IN ('PENDING', 'RESOLVED', 'SUPERSEDED_BY_EDIT', 'DISCARDED')),
+    resolution_action TEXT NULL
+        CHECK (resolution_action IN ('KEEP_BOTH', 'REPLACE_EXISTING', 'MERGE', 'DISCARD_NEW')),
+    merged_draft_version_id UUID NULL,
     resolved_at TIMESTAMPTZ NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
-CREATE TRIGGER set_timestamp_conflicts
-BEFORE UPDATE ON conflicts
-FOR EACH ROW
-EXECUTE FUNCTION trigger_set_timestamp();
+CREATE INDEX IF NOT EXISTS idx_conflicts_ingest_pending ON conflicts (ingest_id, resolution_status);
 
-CREATE INDEX idx_conflicts_workspace_pending ON conflicts(workspace_id, resolution_status);
-CREATE INDEX idx_conflicts_user_id ON conflicts(user_id);
+CREATE TABLE IF NOT EXISTS conversations (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title TEXT NOT NULL DEFAULT 'New Chat',
+    last_message_at TIMESTAMPTZ NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    deleted_at TIMESTAMPTZ NULL
+);
+
+CREATE TABLE IF NOT EXISTS conversation_messages (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    conversation_id UUID NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+    workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+    content TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'completed',
+    citations JSONB NOT NULL DEFAULT '[]'::jsonb,
+    retrieval_metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    client_request_id TEXT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    completed_at TIMESTAMPTZ NULL
+);
+
+CREATE TABLE IF NOT EXISTS api_idempotency_keys (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    scope TEXT NOT NULL,
+    idempotency_key TEXT NOT NULL,
+    request_hash TEXT NOT NULL,
+    response_status INTEGER NOT NULL,
+    response_body JSONB NOT NULL DEFAULT '{}'::jsonb,
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_api_idempotency UNIQUE (user_id, workspace_id, scope, idempotency_key)
+);
 ```
 
 ---
@@ -422,15 +582,17 @@ $$\text{current\_hash} = \text{SHA256}(\text{prev\_hash} \,||\, \text{timestamp}
 
 ---
 
-## 2. Qdrant Vector Collection Specifications
+## 2. Qdrant Vector Collection Specifications (`wikime_memories_v1_2048`)
 
-### 2.1 Collection Configuration (`wikime_memories`)
+### 2.1 Collection Configuration (`wikime_memories_v1_2048`)
+
+Vectors are generated using **`nvidia/nemotron-3.5-embed-1b`** (`2048` dimensions, Cosine distance). Point IDs are deterministic **UUIDv5** values derived from `(item_id, item_version_id, vector_role, chunk_index)` so retries never duplicate points.
 
 ```json
 {
-  "name": "wikime_memories",
+  "name": "wikime_memories_v1_2048",
   "vectors": {
-    "size": 1536,
+    "size": 2048,
     "distance": "Cosine",
     "on_disk": true
   },
@@ -448,186 +610,69 @@ $$\text{current\_hash} = \text{SHA256}(\text{prev\_hash} \,||\, \text{timestamp}
 
 ### 2.2 Payload Index Fields
 
-Payload indexes are required on all fields used in filter clauses to ensure sub-millisecond pre-filtering:
+Payload indexes are required on all fields used in pre-filtered search and cleanup clauses:
 
 | Field Name | Type | Index Purpose |
 | :--- | :--- | :--- |
-| `item_id` | `keyword` | Linking child vectors to the Parent entity and grouping deduplicated search results. |
-| `org_id` | `keyword` | Strict multi-tenant organization boundary. |
-| `workspace_id` | `keyword` | Team workspace isolation boundary. |
-| `user_id` | `keyword` | Ownership check and personal collection queries. |
-| `canonical_url` | `keyword` | Upstream URL idempotency lookup. |
-| `vector_role` | `keyword` | Distinguishing `summary`, `chunk`, and `hyde` vectors. |
-| `status` | `keyword` | Filtering indexed memories vs. failed scrapings (`SCRAPE_FAILED`) or pending conflicts (`PENDING_CONFLICT_RESOLUTION`). |
-| `access_level` | `keyword` | Enforcing `PUBLIC`, `RESTRICTED`, and `PRIVATE` ACLs. |
+| `org_id` | `keyword` | Multi-tenant organization boundary. |
+| `workspace_id` | `keyword` | Team/personal workspace isolation boundary. |
+| `user_id` | `keyword` | Ownership boundary. |
+| `item_id` | `keyword` | Linking vectors to canonical PostgreSQL `items` row and deleting items. |
+| `item_version_id` | `keyword` | Enforcing active version matching and cleaning up superseded version vectors. |
+| `chunk_id` | `keyword` | Mapping chunk hits back to PostgreSQL `memory_chunks` rows. |
+| `vector_role` | `keyword` | Distinguishing `summary` and `chunk` vectors. |
+| `status` | `keyword` | Filtering confirmed `INDEXED` vectors only. |
 
 ---
 
 ### 2.3 Vector Payload Schemas
 
-#### A. Parent Summary Vector (`vector_role: "summary"`)
-Holds the authoritative, comprehensive document payload.
+#### A. Summary Vector (`vector_role: "summary"`)
+Embeds the approved title and summary (`input_type: "passage"`) for overlap detection, pre-publish rechecks, and summary recall.
 
 ```json
 {
   "id": "550e8400-e29b-41d4-a716-446655440000",
-  "vector": [0.0124, -0.0452, 0.0891, "...(1536 float values)..."],
+  "vector": [0.0124, -0.0452, 0.0891, "...(2048 float values)..."],
   "payload": {
     "item_id": "88fbc12a-3341-449e-b52a-9238e818b2a1",
+    "item_version_id": "11fbc12a-3341-449e-b52a-9238e818b2a2",
     "org_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
     "workspace_id": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
     "user_id": "98a7f6c2-4091-4e78-9f12-9843a0e1b2c3",
     "vector_role": "summary",
-    "access_level": "PUBLIC",
-    "allowed_roles": ["OWNER", "ADMIN", "EDITOR", "VIEWER"],
-    "source_url": "https://www.instagram.com/reel/C8xYz12345/?igsh=NzBmMjdhZWRiYQ==",
-    "canonical_url": "https://www.instagram.com/reel/C8xYz12345/",
-    "content_type": "video",
     "status": "INDEXED",
-    "title": "Configuring Shadcn UI with Tailwind CSS",
-    "summary": "Step-by-step guidance on initializing Shadcn UI in a Next.js project...",
-    "key_entities": ["Shadcn UI", "Tailwind CSS", "Next.js"],
-    "primary_topic": "Frontend Development",
-    "raw_context": "Full raw transcript or cleaned markdown text goes here...",
-    "hyde_questions": [
-      "How do I set up Shadcn UI in a React project?",
-      "What is the best component library to use with Tailwind CSS?"
-    ],
-    "created_at": "2026-10-11T13:30:15Z"
+    "title": "PostgreSQL Advisory Locks in Knowledge Publication",
+    "indexed_at": "2026-12-10T07:30:15Z"
   }
 }
 ```
 
-#### B. Chunk Child Vector (`vector_role: "chunk"`)
-Embeds overlapping 300–500 token chunks for high-granularity technical recall.
+#### B. Chunk Vector (`vector_role: "chunk"`)
+Embeds 400-token chunks (50-token overlap) of the confirmed document/note. Authoritative chunk text and source provenance are fetched and verified from PostgreSQL `memory_chunks` + `items`.
 
 ```json
 {
   "id": "550e8400-e29b-41d4-a716-446655440001",
-  "vector": [0.0512, 0.0118, -0.0763, "...(1536 float values)..."],
+  "vector": [0.0512, 0.0118, -0.0763, "...(2048 float values)..."],
   "payload": {
     "item_id": "88fbc12a-3341-449e-b52a-9238e818b2a1",
+    "item_version_id": "11fbc12a-3341-449e-b52a-9238e818b2a2",
+    "chunk_id": "3311bfa0-c081-4322-8391-441200981b2a",
     "org_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
     "workspace_id": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
     "user_id": "98a7f6c2-4091-4e78-9f12-9843a0e1b2c3",
     "vector_role": "chunk",
-    "access_level": "PUBLIC",
-    "allowed_roles": ["OWNER", "ADMIN", "EDITOR", "VIEWER"],
     "chunk_index": 3,
-    "chunk_text": "To configure Tailwind with Shadcn components, add the path to the components directory inside your tailwind.config.js content array...",
-    "canonical_url": "https://www.instagram.com/reel/C8xYz12345/",
     "status": "INDEXED"
   }
 }
 ```
 
-#### C. HyDE Child Vector (`vector_role: "hyde"`)
-Embeds synthesized hypothetical questions to bridge conversational queries with stored knowledge.
-
-```json
-{
-  "id": "550e8400-e29b-41d4-a716-446655440002",
-  "vector": [-0.0219, 0.0815, 0.0411, "...(1536 float values)..."],
-  "payload": {
-    "item_id": "88fbc12a-3341-449e-b52a-9238e818b2a1",
-    "org_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-    "workspace_id": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
-    "user_id": "98a7f6c2-4091-4e78-9f12-9843a0e1b2c3",
-    "vector_role": "hyde",
-    "access_level": "PUBLIC",
-    "allowed_roles": ["OWNER", "ADMIN", "EDITOR", "VIEWER"],
-    "question": "How do I set up Shadcn UI in a React project?",
-    "canonical_url": "https://www.instagram.com/reel/C8xYz12345/",
-    "status": "INDEXED"
-  }
-}
-```
-
-#### D. Dead Report Failure Record (`status: "SCRAPE_FAILED"`)
-Stores dead-letter failure items awaiting manual user transcript resolution. Uses a zero/dummy vector.
-
-```json
-{
-  "id": "771a33b9-b8ef-4172-8822-6b9948574102",
-  "vector": [0.0, 0.0, "...(1536 zero elements)..."],
-  "payload": {
-    "item_id": "9921bfa0-7142-491a-8e2b-44901238e818",
-    "org_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-    "workspace_id": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
-    "user_id": "98a7f6c2-4091-4e78-9f12-9843a0e1b2c3",
-    "source_url": "https://www.instagram.com/reel/PRIVATE_OR_DELETED/?igsh=xyz",
-    "canonical_url": "https://www.instagram.com/reel/PRIVATE_OR_DELETED/",
-    "content_type": "video",
-    "status": "SCRAPE_FAILED",
-    "error_code": "RESOURCE_PRIVATE",
-    "created_at": "2026-10-11T13:31:00Z"
-  }
-}
-```
-
-#### E. Staged Conflict Record (`status: "PENDING_CONFLICT_RESOLUTION"`)
-Stores uncommitted inputs that exhibit high semantic overlap or direct factual contradiction with existing memories.
-
-```json
-{
-  "id": "3391bfa0-c081-4322-8391-441200981b2a",
-  "vector": [0.0315, -0.0124, 0.0892, "...(1536 float values)..."],
-  "payload": {
-    "item_id": "44120098-1b2a-4322-8391-3391bfa0c081",
-    "org_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
-    "workspace_id": "f47ac10b-58cc-4372-a567-0e02b2c3d479",
-    "user_id": "98a7f6c2-4091-4e78-9f12-9843a0e1b2c3",
-    "source_url": null,
-    "canonical_url": "note://manual/44120098",
-    "content_type": "manual_note",
-    "status": "PENDING_CONFLICT_RESOLUTION",
-    "conflict_details": {
-      "conflict_type": "FACTUAL_CONTRADICTION",
-      "conflicting_item_id": "88fbc12a-3341-449e-b52a-9238e818b2a1",
-      "similarity_score": 0.86,
-      "prompt": "Factual conflict detected between new note and saved memory. Which record should be preserved?"
-    },
-    "created_at": "2026-10-11T13:32:00Z"
-  }
-}
-```
+*(Note: Unconfirmed drafts remain in PostgreSQL `ingest_drafts` / `conflicts` and are never written to Qdrant until user confirmation. Synthetic HyDE vectors are deferred for later evaluation.)*
 
 ---
 
-## 3. Redis RediSearch Semantic Cache Specification
+## 3. Deferred Cache Schema (Redis RediSearch — Not Used in v1)
 
-### 3.1 Index Creation Command (`idx:semantic_cache`)
-
-```redis
-FT.CREATE idx:semantic_cache ON HASH
-  PREFIX 1 "ebrain:cache:"
-  SCHEMA
-    query_text TEXT WEIGHT 1.0
-    query_vector VECTOR HNSW 6
-      TYPE FLOAT32
-      DIM 1536
-      DISTANCE_METRIC COSINE
-      M 16
-      EF_CONSTRUCTION 100
-    user_id TAG
-    workspace_id TAG
-    created_at NUMERIC SORTABLE
-```
-
-### 3.2 Cache Key Hash Schema
-
-- **Key**: `ebrain:cache:{user_id}:entry:{cache_id}`
-- **Fields**:
-  - `query_text`: The sanitized query string.
-  - `query_vector`: Binary float32 representation (1536 * 4 = 6144 bytes).
-  - `response_payload`: JSON string containing synthesized answer, cited source links, and token metrics.
-  - `user_id`: Owning user identifier.
-  - `workspace_id`: Active workspace identifier.
-  - `created_at`: Unix timestamp integer.
-  - `ttl`: Time to live (default: 86400 seconds / 24 hours).
-
-### 3.3 Dependency Invalidation Key
-
-- **Key**: `ebrain:cache:dep:{user_id}:{item_id}`
-- **Type**: `Set` of cache keys (`ebrain:cache:{user_id}:entry:{cache_id}`).
-- **Purpose**: Enables $O(1)$ batch eviction of all cached answers referencing an `item_id` upon item modification, deletion, or conflict overwrite.
+Redis Stack (`idx:semantic_cache` and `ebrain:cache:dep:*`) is **deferred for later evaluation** and is not deployed or required in v1. All v1 ingestion jobs (`knowledge_jobs`), chat conversations (`conversations`, `conversation_messages`), and refresh sessions (`refresh_sessions`) live in PostgreSQL.

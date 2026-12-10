@@ -14,7 +14,7 @@ WikiMe isolates public internet ingress from internal application and database t
 
 ### Route Tables
 
-- **Public Route Table (`alpha-subnet-public-01`)**: Routes `0.0.0.0/0` to `alpha-igw-01` for bidirectional public traffic to the Caddy edge and outbound GHCR/OCI API requests.
+- **Public Route Table (`alpha-subnet-public-01`)**: Routes `0.0.0.0/0` to `alpha-igw-01` for bidirectional public traffic to the Caddy edge and outbound GHCR/OCI/NVIDIA API requests.
 - **Private Route Table (`alpha-subnet-private-01`)**: Routes `0.0.0.0/0` to `alpha-nat-01` so private instances can pull packages/images or reach regional services without exposing public IPs.
 
 ### Security Lists & Network Security Groups (NSGs)
@@ -45,6 +45,7 @@ System **Caddy** (configured via `infra/ansible/playbooks/templates/Caddyfile.j2
 
 - **Site**: `wikime.dev` (`{{ wikime_domain }}`) with `encode zstd gzip`, JSON access logs at `/var/log/caddy/wikime-access.log` (rotated via `/etc/logrotate.d/caddy`), and drop-in support via `import /etc/caddy/conf.d/*.caddy`.
 - **Security Headers**: `Strict-Transport-Security` (`max-age=31536000; includeSubDomains; preload`), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy: camera=(), microphone=(), geolocation=()`, and `-Server`.
+- **Upload & SSE Streaming**: Permits multipart uploads up to the `25 MiB` total request envelope (plus multipart overhead) and flushes `text/event-stream` responses on `/api/v1/chat` without response buffering.
 - **SELinux**: `bootstrap.yml` enables `httpd_can_network_connect` (`setsebool -P httpd_can_network_connect 1`) so Caddy can proxy to local loopback ports on Oracle Linux 9.
 
 ### Upstream Routing Table
@@ -52,7 +53,7 @@ System **Caddy** (configured via `infra/ansible/playbooks/templates/Caddyfile.j2
 | Incoming Path | Upstream Loopback Target | Container Target | Purpose |
 | :--- | :--- | :--- | :--- |
 | `/healthz` | `127.0.0.1:8100` | `wikime-backend:8000` | FastAPI & PostgreSQL health probe |
-| `/api/v1/*` | `127.0.0.1:8100` | `wikime-backend:8000` | REST API, auth cookies/OAuth callbacks, SSE streams |
+| `/api/v1/*` | `127.0.0.1:8100` | `wikime-backend:8000` | REST API, multipart uploads, auth cookies/OAuth callbacks, SSE streams |
 | All other paths (`handle`) | `127.0.0.1:3001` | `wikime-web:3000` | Next.js SSR and web assets |
 
 ## 4. Internal `wikime-net` Container Bridge Isolation
@@ -66,12 +67,17 @@ Internet
 Caddy (Host System Service)
   ├── /healthz, /api/v1/* ──▶ 127.0.0.1:8100 ──▶ wikime-backend:8000 ──┐
   └── /*                  ──▶ 127.0.0.1:3001 ──▶ wikime-web:3000     ──┼──▶ wikime-net (Podman bridge)
-                                                                       │      ├── wikime-postgres:5432 (unpublished)
+                                                                       │      ├── wikime-ai:8080 (unpublished, X-Internal-Service-Token)
+                                                                       │      ├── wikime-knowledge-worker (unpublished, mounts wikime_uploads_data)
                                                                        │      ├── wikime-outbox-worker (unpublished)
+                                                                       │      ├── wikime-postgres:5432 (unpublished)
+                                                                       │      ├── wikime-qdrant:6333 (unpublished, QDRANT_API_KEY)
                                                                        │      └── wikime-db-migrate (one-shot, unpublished)
 ```
 
-- **Database Isolation**: `wikime-postgres` attaches exclusively to `wikime-net` and publishes **no host ports** (`-p` is omitted in `wikime-postgres.container.j2`). It is unreachable from the public internet and from host loopback.
+- **Datastore & Internal AI Isolation**: `wikime-postgres`, `wikime-qdrant`, and `wikime-ai` attach exclusively to `wikime-net` and publish **no host ports** (`-p` is omitted). They are unreachable from the public internet and from host loopback.
+- **Internal Service Token (`AI_INTERNAL_TOKEN`)**: All `/internal/v1/*` calls from `wikime-backend` and `wikime-knowledge-worker` to `wikime-ai:8080` require the `X-Internal-Service-Token` header.
+- **Private Upload Volume (`wikime_uploads_data`)**: Mounted strictly inside `wikime-backend` and `wikime-knowledge-worker` (never served directly by Caddy or `wikime-web`). Authenticated source downloads stream through `wikime-backend` with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`.
 - **Loopback-Only Service Bindings**: `wikime-backend` (`127.0.0.1:8100:8000`) and `wikime-web` (`127.0.0.1:3001:3000`) bind strictly to `127.0.0.1` so external traffic must traverse Caddy.
 - **Candidate Health-Gate Ports**: During deployments, `infra/scripts/deploy.sh` launches temporary candidate containers on `127.0.0.1:18100` (backend) and `127.0.0.1:13001` (web) for loopback health probes before replacing the active pair.
-- **Local Development Contrast**: `docker-compose.yml` uses a local `wikime-network` bridge and exposes datastore ports (`5432`, `6379`, `8001`, `6333`, `6334`, `8080`) on the developer machine; production never publishes datastore ports.
+- **Local Development Contrast**: `docker-compose.yml` uses a local `wikime-network` bridge and exposes local ports (`5432`, `6333`, `8080`, `8000`, `3000`) on the developer machine; production never publishes datastore or internal AI ports.

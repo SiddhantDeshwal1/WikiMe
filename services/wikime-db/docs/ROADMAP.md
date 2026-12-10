@@ -1,64 +1,44 @@
 # WikiMe Database Layer Roadmap & Implementation Checklists
 
-This roadmap defines the implementation phases, actionable task checklists, and verification criteria for `wikime-db`. The tasks are extracted directly from `PHASE_01` (Database Layer Foundation & Vector Schemas) and `PHASE_10` (PostgreSQL Schemas & Multi-Tenant RBAC) of the master roadmap, with cross-references to `PHASE_04` (Conflict Resolution) and `PHASE_09` (Semantic Query Cache).
+This roadmap defines the implementation phases, actionable task checklists, and verification criteria for `wikime-db` (`wikime_db` package + forward-only migrations `0001`–`0004`), aligned with `V1_026`–`V1_032`.
 
 ---
 
-## 1. Phase 01: Database Layer & Parent-Child Vector Store Foundation (`PHASE_01`)
+## 1. Completed Auth & Foundation Migrations (`0001`–`0003`)
+
+- [x] `0001_initial_auth_schema.sql` — Organizations, workspaces, users, `user_credentials`, `refresh_sessions`, `workspace_members`, `items`, and tamper-evident `audit_logs`.
+- [x] `0002_signup_oauth_and_outbox.sql` — `signup_challenges`, `oauth_identities`, `oauth_states`, `auth_exchange_codes`, `email_outbox`.
+- [x] `0003_outbox_worker_lease_and_delivery.sql` — `email_outbox` worker lease columns and `idx_email_outbox_worker_due`.
+
+---
+
+## 2. Phase 2 (`V1_026`): Shared `wikime_db` Package & Knowledge Migration (`0004`)
 
 ### Overview & Scope
-Establishes the core data repository interfaces, vector store adapters, multi-tenant isolation filters (`user_id`), the Parent-Child (Small-to-Big) multi-vector storage schema, and fast metadata lookup indexes for URL idempotency and dead-letter failure logging.
+Establishes the installable `wikime_db` package (`pyproject.toml`), forward-only migration `0004_knowledge_ingestion_and_recall.sql`, the 2,048-dim Cosine Qdrant collection (`wikime_memories_v1_2048` for `nvidia/nemotron-3.5-embed-1b`), weighted `simple`+`english` PostgreSQL FTS on `memory_chunks`, lease-based PostgreSQL `knowledge_jobs`, and `pg_advisory_xact_lock` workspace serialization.
 
 ### Implementation Checklist
-- [ ] **Step 1.1 [STEP_01_01]**: Define the abstract `VectorStore` repository interface (`upsert`, `search`, `delete`, `query_by_metadata`).
-- [ ] **Step 1.2 [STEP_01_02]**: Implement the `QdrantAdapter` supporting cosine distance metric, 1536-dimensional embeddings (`text-embedding-3-small`), and HNSW indexing (`m=16, ef_construct=100`).
-- [ ] **Step 1.3 [STEP_01_03]**: Implement the Parent-Child vector storage schema:
-  - Summary Vector (`vector_role: "summary"`) carrying the authoritative document payload (`title`, `summary`, `key_entities`, `primary_topic`, `raw_context`, `hyde_questions`).
-  - Chunk Child Vectors (`vector_role: "chunk"`) carrying `chunk_index`, `chunk_text`, and linking metadata.
-  - HyDE Child Vectors (`vector_role: "hyde"`) carrying `question` and linking metadata.
-- [ ] **Step 1.4 [STEP_01_04]**: Implement strict multi-tenant metadata filtering ensuring all queries enforce `user_id` and document status (`INDEXED` vs `SCRAPE_FAILED`).
-- [ ] **Step 1.5 [STEP_01_05]**: Build rapid metadata lookup indexes on `canonical_url` + `user_id` for instantaneous upstream idempotency checks.
-- [ ] **Step 1.6 [STEP_01_06]**: Write automated test suites validating multi-vector upsert, parent payload retrieval by `item_id`, idempotency queries, and hard-delete purges.
-
-### Definition of Done
-A standalone, fully tested database package capable of persisting child vectors linked by `item_id`, querying parent payloads without relational database round-trips, enforcing strict tenant isolation, and validating URL indexing state in sub-50ms.
+- [ ] **Migration `0004_knowledge_ingestion_and_recall.sql` & `schemas/schema.sql`**:
+  - Extend `items` (`workspace_id`, `source_kind`, `lifecycle_status`, `current_version_id`, `normalized_content_hash`, `deleted_at`) and `audit_logs` cleanly via `ADD COLUMN IF NOT EXISTS`.
+  - Create `item_versions`, `ingest_drafts`, `upload_sources`, `memory_chunks` (generated weighted `simple` + `english` `TSVECTOR` + GIN index), `knowledge_jobs` (`FOR UPDATE SKIP LOCKED` + lease + heartbeat), `conflicts`, `conversations`, `conversation_messages`, and `api_idempotency_keys`.
+- [ ] **Installable `wikime_db` Package (`pyproject.toml`)**:
+  - Define narrow `Protocol` interfaces (`VectorIndex`, `JobStore`) following Dependency Inversion & Interface Segregation.
+  - Implement PostgreSQL Repository Pattern DAOs (`items`, `item_versions`, `ingest_drafts`, `upload_sources`, `memory_chunks`, `knowledge_jobs`, `conflicts`, `conversations`, `conversation_messages`, `api_idempotency_keys`).
+  - Implement `QdrantStore` supporting `wikime_memories_v1_2048` (`size=2048`, Cosine distance), startup dimension guard, deterministic UUIDv5 point IDs (`summary` + `chunk`), and strict `workspace_id`/`user_id`/`status=INDEXED` payload filters.
+  - Implement `pg_advisory_xact_lock(hashtextextended(workspace_id || ':' || user_id, 0))` helper for serialized workspace/user publication.
+- [ ] **One-Shot Migrator & Qdrant Init (`wikime-db-migrate`)**:
+  - Apply `0001`–`0004` idempotently, provision `wikime_memories_v1_2048` and payload indexes when Qdrant is configured, preserve existing users/seeded owner, and exit `0`.
+- [ ] **Verification**:
+  - Verify migration idempotency, existing user preservation, weighted `simple`+`english` FTS queries, `FOR UPDATE SKIP LOCKED` job claiming/lease recovery, deterministic UUIDv5 Qdrant upserts, and cross-tenant isolation.
 
 ---
 
-## 2. Phase 10: Multi-Tenant RBAC & PostgreSQL Schemas (`PHASE_10`)
+## 3. Deferred for Later Evaluation
 
-### Overview & Scope
-Scales WikiMe into an enterprise collaborative second brain. Introduces 4-tier tenancy (Organization $\rightarrow$ Workspace $\rightarrow$ Collection $\rightarrow$ Memory), granular role-based access control (`OWNER`, `ADMIN`, `EDITOR`, `VIEWER`), engine-level vector ACL filtering, and an immutable cryptographic audit logging engine.
-
-### Implementation Checklist
-- [ ] **Step 10.1 [STEP_10_01]**: Implement PostgreSQL Relational Schema for `organizations`, `workspaces`, `users`, `workspace_members`, `items`, and `audit_logs` using Alembic migrations.
-- [ ] **Step 10.2 [STEP_10_02]**: Extend Vector Database schemas (Qdrant) with mandatory ACL attributes (`org_id`, `workspace_id`, `collection_id`, `owner_id`, `access_level`, `allowed_roles`).
-- [ ] **Step 10.3 [STEP_10_03]**: Implement filter builder utilities (`build_tenant_acl_filter`) dynamically injecting unforgeable ACL filters into all vector similarity search queries based on verified JWT token claims.
-- [ ] **Step 10.4 [STEP_10_04]**: Enforce RBAC permission matrix at the repository layer: restrict `VIEWER` to read-only retrieval, require `EDITOR`/`OWNER` for ingestion and mutations, and restrict workspace administration to `ADMIN`/`OWNER`.
-- [ ] **Step 10.5 [STEP_10_05]**: Implement Immutable Cryptographic Audit Logging Engine:
-  - Asynchronous event consumer recording security and data events.
-  - Computes tamper-evident SHA-256 hash-chained records linking each entry to `prev_hash`.
-  - Database trigger enforcing strict immutability (blocking `UPDATE` and `DELETE` on `audit_logs`).
-- [ ] **Step 10.6 [STEP_10_06]**: Execute multi-tenant penetration tests verifying zero cross-organization or cross-workspace vector bleed across all retrieval flows.
-
-### Definition of Done
-A hardened enterprise database layer where organizations can create collaborative workspaces with granular RBAC permissions, vector queries are cryptographically restricted to authorized members, and all activities are preserved in a tamper-evident audit ledger.
-
----
-
-## 3. Cross-Phase Database Sub-Tasks
-
-### 3.1 Pre-Commit Conflict Resolution Support (`PHASE_04` / `V1_002`)
-- [ ] Define relational `conflicts` table schema for tracking staged items and resolution actions (`OVERWRITE_OLD`, `STORE_DUPLICATE`, `SYNTHESIZE_MERGE`, `DISCARD_NEW`).
-- [ ] Support vector status flag `status: "PENDING_CONFLICT_RESOLUTION"` and conflict payload schema (`conflict_type`, `conflicting_item_id`, `similarity_score`, `prompt`).
-- [ ] Implement conflict triage repository methods:
-  - `get_pending_conflicts(workspace_id, user_id)`
-  - `resolve_conflict(conflict_id, action, resolution_payload)`
-
-### 3.2 Semantic Query Cache & Invalidation (`PHASE_09` / `V1_004`)
-- [ ] Initialize Redis RediSearch Semantic Query Cache index (`idx:semantic_cache`) with HNSW index on 1536-dimensional query vectors.
-- [ ] Implement cosine distance probe ($D \le 0.05$ threshold) returning cached responses in <15ms.
-- [ ] Implement $O(1)$ Reverse Dependency Invalidation Engine (`ebrain:cache:dep:{user_id}:{item_id}`) linking memory items to cached query entries for instant invalidation upon memory mutation or deletion.
+The following items from earlier drafts are **deferred** and out of scope for v1:
+- Redis RediSearch semantic query cache (`idx:semantic_cache`) and `ebrain:cache:dep:*` invalidation.
+- Synthetic HyDE (`vector_role: "hyde"`) vectors.
+- Automated URL scraping (`canonical_url` URL-idempotency scraping stubs / `SCRAPE_FAILED`).
 
 ---
 
@@ -66,8 +46,8 @@ A hardened enterprise database layer where organizations can create collaborativ
 
 | Verification Suite | Target Component | Success Criteria |
 | :--- | :--- | :--- |
-| **Unit Tests** | `wikime_db.vector.filters` | Generates expected Qdrant `must` and `should` filter trees across all role permutations. |
-| **Integration Tests** | `wikime_db.vector.ParentChildStore` | Persists 1 summary + $N$ chunks + 3 HyDE vectors; verifies deduplicated search retrieves parent payload. |
-| **Idempotency Benchmark** | `wikime_db.vector.idempotency` | Queries `canonical_url` + `user_id` in < 25ms under 50 concurrent requests. |
-| **Audit Ledger Verification** | `wikime_db.postgres.audit_logs` | SHA-256 chain validates from genesis to row $N$; triggers throw exceptions on `UPDATE`/`DELETE`. |
-| **Security Bleed Audit** | Multi-tenant search execution | Queries from User B in Workspace 2 return zero vector hits belonging to Workspace 1. |
+| **Migration Idempotency** | `0001`–`0004` + `schema_migrations` | Repeated runs succeed with zero errors and preserve seeded users/workspaces. |
+| **FTS Integration Tests** | `memory_chunks.tsv` | Weighted `simple` + `english` search ranks exact identifiers and stemmed keywords accurately within tenant scope. |
+| **Job Lease & Locking** | `knowledge_jobs` + advisory lock | `FOR UPDATE SKIP LOCKED` avoids double-claims; stale leases reclaim; advisory lock serializes same-tenant writes. |
+| **QdrantStore Guard & UUIDv5** | `wikime_db.vector.QdrantStore` | Rejects non-2,048 vector dimensions; repeated upserts produce identical deterministic UUIDv5 point IDs. |
+| **Audit Ledger & Tenant Bleed** | `audit_logs` + tenant queries | SHA-256 chain validates; triggers block `UPDATE`/`DELETE`; queries from User B return zero items from Workspace A. |

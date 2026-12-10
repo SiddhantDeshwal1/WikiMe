@@ -4,11 +4,14 @@
 
 Production runs on a single Oracle Linux 9 VPS using **rootless Podman** (`wikime-deploy` user with systemd lingering) behind **Caddy** (`wikime.dev` TLS reverse proxy):
 
-- `wikime-postgres` (`postgres:16-alpine`, managed via Podman Quadlet `wikime-postgres.service`) on internal bridge network `wikime-net`
-- `wikime-backend` bound strictly to `127.0.0.1:8100` (`/healthz` and `/api/v1/*` proxied by Caddy)
+- `wikime-postgres` (`postgres:16-alpine`, managed via Podman Quadlet `wikime-postgres.service`) on internal bridge network `wikime-net` with persistent volume `wikime_postgres_data`
+- `wikime-qdrant` (`qdrant/qdrant`, managed via Podman Quadlet `wikime-qdrant.service`) on `wikime-net` with persistent volume `wikime_qdrant_data` and `QDRANT_API_KEY` authentication (2,048-dim `wikime_memories_v1_2048`)
+- `wikime-backend` bound strictly to `127.0.0.1:8100` (`/healthz` and `/api/v1/*` proxied by Caddy) and mounting private volume `wikime_uploads_data`
 - `wikime-outbox-worker` (`python -m app.auth.worker`) running on `wikime-net` for lease-based asynchronous email outbox delivery & reconciliation
+- `wikime-knowledge-worker` (`python -m app.knowledge.worker`) running on `wikime-net` and mounting `wikime_uploads_data` for PostgreSQL `knowledge_jobs` extraction, AI analysis, Qdrant indexing, and 7-day draft cleanup
+- `wikime-ai` running on `wikime-net` (`:8080`, unpublished on host, `X-Internal-Service-Token`) for direct NVIDIA NIM HTTP adapters, structuring, conflict comparison, and hybrid RAG SSE streaming
 - `wikime-web` bound strictly to `127.0.0.1:3001` (all other routes proxied by Caddy)
-- `wikime-db-migrate` run as one-shot `migrate` and `seed-owner` jobs during deployment
+- `wikime-db-migrate` run as one-shot `migrate` and `seed-owner` jobs during deployment (PostgreSQL DDL + Qdrant collection initialization)
 - `podman-restart.service` enabled under `wikime-deploy` to restart `unless-stopped` containers on reboot
 - `wikime-auto-deploy.timer` polling GHCR and OCI Vault every 2 minutes via `wikime-auto-deploy.service` -> `/opt/wikime/bin/pull-deploy.sh` -> `/opt/wikime/bin/deploy.sh`
 
@@ -39,7 +42,7 @@ ansible-vault encrypt group_vars/all/vault.yml
 ansible-playbook -i inventory/hosts.yml playbooks/bootstrap.yml --ask-vault-pass
 ```
 
-The playbook configures firewalld (`80/tcp`, `443/tcp`, `443/udp`, `22/tcp`), SSH hardening, Caddy (`infra/ansible/playbooks/templates/Caddyfile.j2`), the `wikime-deploy` rootless Podman user with systemd lingering, `wikime-net`, Quadlet `wikime-postgres.service`, `podman-restart.service`, `wikime-auto-deploy.service` + `wikime-auto-deploy.timer`, `/opt/wikime/env/prod.env` (`0600`), `/opt/wikime/bin/*`, `/opt/wikime/bootstrap.version`, and optional GHCR credentials / deploy SSH key if provided.
+The playbook configures firewalld (`80/tcp`, `443/tcp`, `443/udp`, `22/tcp`), SSH hardening, Caddy (`infra/ansible/playbooks/templates/Caddyfile.j2`, including unbuffered `/api/v1/chat` SSE and `>= 25 MiB` upload limits), the `wikime-deploy` rootless Podman user with systemd lingering, `wikime-net`, persistent volumes (`wikime_postgres_data`, `wikime_qdrant_data`, `wikime_uploads_data`), Quadlets `wikime-postgres.service` and `wikime-qdrant.service`, `podman-restart.service`, `wikime-auto-deploy.service` + `wikime-auto-deploy.timer`, `/opt/wikime/env/prod.env` (`0600`), `/opt/wikime/bin/*`, `/opt/wikime/bootstrap.version`, and optional GHCR credentials / deploy SSH key if provided.
 
 ---
 
@@ -64,7 +67,7 @@ Variables in `infra/ansible/group_vars/all/vault.yml` (see `vault.example.yml`):
 | `vault_openbao_role_id` | Required when `wikime_openbao_enabled: "true"` | OpenBao AppRole `role_id` for deployment-time KV v2 secret injection |
 | `vault_openbao_secret_id` | Required when `wikime_openbao_enabled: "true"` | OpenBao AppRole `secret_id` for deployment-time KV v2 secret injection |
 
-Public GHCR packages (`wikime-web`, `wikime-backend`, `wikime-db-migrate`) can be pulled anonymously without `vault_ghcr_username` or `vault_ghcr_read_token`. Leave the optional variables unset/empty unless using private GHCR packages or granting direct SSH access to `wikime-deploy`.
+Public GHCR packages (`wikime-web`, `wikime-backend`, `wikime-ai`, `wikime-db-migrate`) can be pulled anonymously without `vault_ghcr_username` or `vault_ghcr_read_token`. Leave the optional variables unset/empty unless using private GHCR packages or granting direct SSH access to `wikime-deploy`.
 
 Generate `vault_owner_password_hash` locally using Python `argon2-cffi` without exposing the password in shell history:
 
@@ -103,8 +106,8 @@ In `infra/ansible/group_vars/all/main.yml`, Resend, Google OIDC (`alpha-home-01-
    - See [Secrets & Vault Architecture](../docs/authentication/vault.md), [Auth & Secret Runbooks](../docs/authentication/runbooks/), and [Auth & Vault Scripts](../scripts/authentication/) for full key governance and rotation procedures.
    - Uses host-installed `python39-oci-sdk` with OCI Instance Principal authentication (`InstancePrincipalsSecurityTokenSigner`) and `SecretsClient.get_secret_bundle_by_name` against `alpha-vault-01` (`ap-mumbai-1`). No OCI CLI or in-container OCI SDK is needed.
    - Non-sensitive mapping lives in `infra/config/oci-secrets.json` (`/opt/wikime/config/oci-secrets.json`) under an **active-keys-only** rule (only actively consumed WikiMe secrets are mapped and fetched per enabled feature flags), and non-secret config lives in `/opt/wikime/env/oci-vault.env` and `/opt/wikime/env/prod.env`.
-   - Active production secrets on `alpha-home-01` map `POSTGRES_PASSWORD`, `JWT_SECRET`, `OWNER_PASSWORD_HASH`, `RESEND_API_KEY`, and `GOOGLE_CLIENT_SECRET` (`alpha-home-01-wikime-google-client-secret`, `backend` only) to the five `alpha-home-01-wikime-*` OCI secrets. `alpha-global-nvidia-api-key` is unrelated to WikiMe, and legacy `global-nvidia-api-key` is non-compliant with the `alpha-*` secret naming standard; neither is mapped in `oci-secrets.json`. `GITHUB_CLIENT_SECRET` remains disabled and unmapped while `GITHUB_OAUTH_ENABLED=false`.
-   - The host's OCI Instance Principal retrieves and validates only the active enabled secrets; app containers never use OCI credentials or call Vault. Scoped `0600` env files exist only in RAM-backed `$XDG_RUNTIME_DIR` or `/dev/shm` during deployment. `backend` receives `POSTGRES_URL`, `POSTGRES_PASSWORD`, `JWT_SECRET`, and enabled `RESEND_API_KEY` / OAuth secrets; `worker` receives `POSTGRES_URL`, `POSTGRES_PASSWORD`, `JWT_SECRET`, and `RESEND_API_KEY`; `migrate` receives `POSTGRES_URL`, `POSTGRES_PASSWORD`, and `OWNER_PASSWORD_HASH`; `web` receives only non-secret `web_allowed_keys`. The PostgreSQL Quadlet fetches only `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` via `--target postgres`. If RAM storage or Vault is unavailable, deployment fails before changing running containers.
+   - Active production secrets on `alpha-home-01` map `POSTGRES_PASSWORD`, `JWT_SECRET`, `OWNER_PASSWORD_HASH`, `RESEND_API_KEY`, `GOOGLE_CLIENT_SECRET` (`alpha-home-01-wikime-google-client-secret`, `backend` only), and—when `KNOWLEDGE_RAG_ENABLED=true`—`NVIDIA_API_KEY` (`alpha-home-01-wikime-nvidia-api-key`, `ai` only), `AI_INTERNAL_TOKEN` (`alpha-home-01-wikime-ai-internal-token`, `backend`, `knowledge-worker`, `ai`), and `QDRANT_API_KEY` (`alpha-home-01-wikime-qdrant-api-key`, `migrate`, `knowledge-worker`, `ai`, `qdrant`) to the `alpha-home-01-wikime-*` OCI secrets. `alpha-global-nvidia-api-key` is unrelated to WikiMe (WikiMe uses host-scoped `alpha-home-01-wikime-nvidia-api-key`), and legacy `global-nvidia-api-key` is non-compliant with the `alpha-*` secret naming standard; neither is mapped in `oci-secrets.json`. `GITHUB_CLIENT_SECRET` remains disabled and unmapped while `GITHUB_OAUTH_ENABLED=false`.
+   - The host's OCI Instance Principal retrieves and validates only the active enabled secrets; app containers never use OCI credentials or call Vault. Scoped `0600` env files exist only in RAM-backed `$XDG_RUNTIME_DIR` or `/dev/shm` during deployment. `backend` receives `POSTGRES_URL`, `POSTGRES_PASSWORD`, `JWT_SECRET`, enabled `RESEND_API_KEY` / OAuth secrets, and `AI_INTERNAL_TOKEN`; `worker` (`wikime-outbox-worker`) receives `POSTGRES_URL`, `POSTGRES_PASSWORD`, `JWT_SECRET`, and `RESEND_API_KEY`; `knowledge-worker` (`wikime-knowledge-worker`) receives `POSTGRES_URL`, `POSTGRES_PASSWORD`, `AI_INTERNAL_TOKEN`, and `QDRANT_API_KEY`; `ai` (`wikime-ai`) receives `POSTGRES_URL`, `POSTGRES_PASSWORD`, `NVIDIA_API_KEY`, `AI_INTERNAL_TOKEN`, and `QDRANT_API_KEY`; `migrate` receives `POSTGRES_URL`, `POSTGRES_PASSWORD`, `OWNER_PASSWORD_HASH`, and `QDRANT_API_KEY`; `web` receives only non-secret `web_allowed_keys`. The PostgreSQL and Qdrant Quadlets fetch only their scoped secrets via `--target postgres` and `--target qdrant`. If RAM storage or Vault is unavailable, deployment fails before changing running containers.
    - The two-minute timer compares image digests and OCI secret version numbers with the last successful release. A changed image or secret version causes a health-gated deployment. Updating a Vault value does not generate a new key; it applies the new CURRENT version at the next successful poll. An existing owner's login hash is not overwritten by `seed-owner`.
    - To verify vault access safely without writing files or printing values:
      ```bash
@@ -138,13 +141,13 @@ In `infra/ansible/group_vars/all/main.yml`, Resend, Google OIDC (`alpha-home-01-
 
 `.github/workflows/ci-deploy.yml` uses **Option 1 native parallel dual-arch builds** with **zero QEMU emulation** and **zero GitHub SSH secrets**:
 
-1. **Quality Gates** (on pull requests and `main` pushes): `web-quality-and-tests`, `backend-tests`, `db-migration-tests`, `infra-lint` (`ansible-lint`, `ansible-playbook --syntax-check`, `shellcheck`), plus PR `container-smoke`.
+1. **Quality Gates** (on pull requests and `main` pushes): `web-quality-and-tests` (including `pnpm format:check`), `backend-tests`, `ai-tests`, `db-migration-tests`, `infra-lint` (`ansible-lint`, `ansible-playbook --syntax-check`, `shellcheck`), plus PR `container-smoke`.
 2. **Native Parallel Builds (`push` to `main`)**:
    - `linux/amd64` builds natively on `ubuntu-latest`
    - `linux/arm64` builds natively on `ubuntu-24.04-arm`
-   - Architecture-specific images are pushed by digest to GHCR without QEMU overhead.
+   - Architecture-specific images (`wikime-web`, `wikime-backend`, `wikime-ai`, `wikime-db-migrate`, using `context: .` for Python services) are pushed by digest to GHCR without QEMU overhead.
 3. **Multi-Arch Manifests & Provenance Attestations**:
-   - `docker buildx imagetools create` merges the `amd64` and `arm64` digests into multi-arch OCI manifests for `wikime-web`, `wikime-backend`, and `wikime-db-migrate` tagged with `:production`, `:sha-<sha>`, and `:latest`.
+   - `docker buildx imagetools create` merges the `amd64` and `arm64` digests into multi-arch OCI manifests for `wikime-web`, `wikime-backend`, `wikime-ai`, and `wikime-db-migrate` tagged with `:production`, `:sha-<sha>`, and `:latest`.
    - `actions/attest-build-provenance` signs and pushes build provenance attestations for each published multi-arch manifest using the automatic `GITHUB_TOKEN` (`packages: write`, `attestations: write`, `id-token: write`).
 4. **No Inbound VPS SSH from CI**: GitHub Actions does not store `VPS_HOST`, `DEPLOY_SSH_KEY`, or any SSH secrets; the VPS pulls `:production` manifests autonomously.
 
@@ -155,18 +158,18 @@ In `infra/ansible/group_vars/all/main.yml`, Resend, Google OIDC (`alpha-home-01-
 On the VPS, `wikime-auto-deploy.timer` (systemd user unit under `wikime-deploy`) fires every **2 minutes** and triggers `wikime-auto-deploy.service`:
 
 1. `wikime-auto-deploy.service` executes `/opt/wikime/bin/pull-deploy.sh`.
-2. `pull-deploy.sh` resolves the remote GHCR `:production` manifest digests for `wikime-web`, `wikime-backend`, and `wikime-db-migrate` (anonymously for public GHCR packages, or using the optional Vault-provisioned `podman login` credentials if private) and compares them against `/opt/wikime/releases/current.env`.
-3. If all three `:production` digests match the active release, `pull-deploy.sh` exits cleanly with no downtime.
+2. `pull-deploy.sh` resolves the remote GHCR `:production` manifest digests for `wikime-web`, `wikime-backend`, `wikime-ai`, and `wikime-db-migrate` (anonymously for public GHCR packages, or using the optional Vault-provisioned `podman login` credentials if private) and compares them against `/opt/wikime/releases/current.env`.
+3. If all four `:production` digests match the active release, `pull-deploy.sh` exits cleanly with no downtime.
 4. When a new `:production` digest is detected, `pull-deploy.sh` invokes `/opt/wikime/bin/deploy.sh` with the immutable `@sha256:` digests:
 
    1. Acquires exclusive `flock` on `/opt/wikime/releases/deploy.lock`.
-   2. Runs preflight checks (`bootstrap.version == 1`, >=2 GB free on `/opt/wikime`, `podman`, `caddy`, `prod.env` mode `0600`, OpenBao runtime secret merge if `OPENBAO_ENABLED=true`, `wikime-postgres` running/healthy).
+   2. Runs preflight checks (`bootstrap.version == 1`, >=2 GB free on `/opt/wikime`, `podman`, `caddy`, `prod.env` mode `0600`, OpenBao runtime secret merge if `OPENBAO_ENABLED=true`, `wikime-postgres` running/healthy, and `wikime-qdrant` running/healthy when `KNOWLEDGE_RAG_ENABLED=true`).
    3. Saves active digests into `/opt/wikime/releases/previous.env`.
-   4. Pulls all three images by `@sha256:` digest.
-   5. Executes `migrate` and idempotent `seed-owner` via `wikime-db-migrate`.
-   6. Launches candidate containers on `127.0.0.1:18100` and `127.0.0.1:13001`.
-   7. Probes candidate `/api/healthz`, backend `/healthz` (`"database":"ok"`), and synthetic `POST /api/v1/auth/login` using `healthcheck-probe@wikime.dev` (expects HTTP `401` JSON without risking `OWNER_EMAIL` lockout).
-   8. Cleans up candidates and recreates `wikime-backend` (`127.0.0.1:8100`), `wikime-web` (`127.0.0.1:3001`), and `wikime-outbox-worker` (`python -m app.auth.worker`).
+   4. Pulls all four images by `@sha256:` digest.
+   5. Executes `migrate` (PostgreSQL DDL + Qdrant `wikime_memories_v1_2048` setup) and idempotent `seed-owner` via `wikime-db-migrate`.
+   6. Launches candidate containers on `127.0.0.1:18100`, `127.0.0.1:13001`, and internal `wikime-ai` candidate check.
+   7. Probes candidate `/api/healthz`, backend `/healthz` (`"database":"ok"`), `wikime-ai` `/healthz`, and synthetic `POST /api/v1/auth/login` using `healthcheck-probe@wikime.dev` (expects HTTP `401` JSON without risking `OWNER_EMAIL` lockout).
+   8. Cleans up candidates and recreates `wikime-backend` (`127.0.0.1:8100`, mounting `wikime_uploads_data`), `wikime-web` (`127.0.0.1:3001`), `wikime-outbox-worker` (`python -m app.auth.worker`), `wikime-knowledge-worker` (`python -m app.knowledge.worker`, mounting `wikime_uploads_data`), and `wikime-ai` (internal `wikime-net:8080`).
    9. Verifies loopback health, worker process healthcheck, and live HTTPS endpoints (`/` -> `200`, `/login` -> `200`, `/api/v1/auth/capabilities` -> `200` JSON, `/api/v1/auth/me` -> `401`, `/api/v1/auth/refresh` -> `401`).
    10. Writes `/opt/wikime/releases/current.env`, prunes dangling images, and removes any temporary runtime env file.
 
@@ -181,10 +184,10 @@ Inspect auto-deploy timer, service logs, PostgreSQL Quadlet, and `podman-restart
 ```bash
 systemctl --user status wikime-auto-deploy.timer
 journalctl --user -u wikime-auto-deploy -n 100
-systemctl --user status wikime-postgres.service podman-restart.service
+systemctl --user status wikime-postgres.service wikime-qdrant.service podman-restart.service
 ```
 
-Inspect release metadata, failure logs, running containers, and outbox worker logs/health as `wikime-deploy`:
+Inspect release metadata, failure logs, running containers, and worker/AI logs/health as `wikime-deploy`:
 
 ```bash
 cat /opt/wikime/releases/current.env
@@ -192,6 +195,8 @@ cat /opt/wikime/releases/previous.env
 ls -lt /opt/wikime/logs/
 podman ps -a
 podman logs --tail 100 wikime-outbox-worker
+podman logs --tail 100 wikime-knowledge-worker
+podman logs --tail 100 wikime-ai
 podman healthcheck run wikime-outbox-worker
 ```
 

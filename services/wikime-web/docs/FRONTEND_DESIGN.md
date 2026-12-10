@@ -14,12 +14,12 @@
 The web client operates strictly as an ergonomic, responsive user layer. It delegates all compute-intensive operations (scraping, transcriptions, LLM inference, embedding generation, vector indexing) to backend services through the central WikiMe API Gateway.
 
 ### Core Functional Capabilities:
-1. **Sub-Second Knowledge Capture (`QuickCaptureBar`)**: Global omnibar (`Cmd/Ctrl + K`) providing `< 200ms` optimistic feedback (toast notifications) while asynchronously submitting content.
-2. **Conversational Recall with Real-Time Streaming (`ChatStreamView`)**: Token-by-token Server-Sent Events (SSE) streaming with autoscroll, expandable source provenance/citation cards, and human-in-the-loop (HITL) action confirmation modals.
+1. **Bounded Upload & Review-Before-Index (`Upload` Mode, `/upload`, `QuickCaptureBar`, `IngestReviewCard`)**: Multi-file upload (`.txt`, `.md`, `.pdf`, `.docx`; up to 5 files, 10 MiB/file, 25 MiB total) and pasted text returning `202 Accepted` (`"Upload received—processing."`), tracking `QUEUED -> EXTRACTING -> ANALYZING -> AWAITING_REVIEW -> INDEXING -> INDEXED` (`"Saved and searchable"`), and retaining draft input on upload failure.
+2. **Grounded Conversational Recall (`ChatStreamView` & `useChatStream`)**: Server-Sent Events (SSE) streaming (`status`, `token`, `citation`, `no_answer`, `error`, `done`) with `requestAnimationFrame` token batching, Stop generation (`AbortController`), no duplicate auto-retries, expandable verified citations, and strict negative grounding (`"Nothing found in your saved knowledge."`).
 3. **Rich Typography & Mathematical Formula Rendering**: High-fidelity CommonMark/GFM markdown rendering, LaTeX mathematical expressions (inline and display matrices via KaTeX), and syntax-highlighted code fences with dual-theme support and 1-click copy.
-4. **Interactive Side-by-Side Conflict Reconciliation (`ConflictResolutionDrawer`)**: Visual diffing of contradictory or overlapping memories with 4 distinct resolution actions (`OVERWRITE_OLD`, `STORE_DUPLICATE`, `SYNTHESIZE_MERGE`, `DISCARD_NEW`).
-5. **Dead-Letter Scrape Recovery (`TriageDashboard`)**: Diagnostic dashboard for failed web scrapes (`status: "SCRAPE_FAILED"`) offering manual text/transcript fallback input to bypass paywalls and anti-bot defenses without violating zero-bypass policies.
-6. **Client Authentication & Multi-Tenant Session Management (`BrowserAuthStore`)**: In-memory JWT storage, HttpOnly refresh cookies, `session_id` conversational continuity across page reloads, and multi-tenant workspace routing (`X-Workspace-Id`, `X-Org-Id`).
+4. **Overlap Warnings & Conflict Reconciliation (`IngestReviewCard`, `ConflictResolutionDrawer`, `/conflicts`)**: Surfaces non-blocking similarity warnings (`0.80..0.90`) and mandatory conflict comparisons (`>=0.90` or exact normalized hash duplicate) with 4 resolution actions (`KEEP_BOTH`, `REPLACE_EXISTING`, `MERGE`, `DISCARD_NEW`). *(v1 limitation: semantic contradictions below `0.90` embedding similarity may be missed.)*
+5. **Live Library, Search, History & Failed Extraction Triage (`/triage`)**: All drawers and pages read exclusively from authenticated APIs (`/api/v1/memories`, `/api/v1/search`, `/api/v1/conversations`, `/api/v1/conflicts`, `/api/v1/dead-reports`) with zero production mock fixtures and honest empty states.
+6. **Client Authentication & Multi-Tenant Session Management (`BrowserAuthStore`)**: In-memory JWT storage, HttpOnly refresh cookies, workspace routing (`X-Workspace-Id`, `X-Org-Id`), and complete TanStack Query/chat cache clearing on logout or workspace change.
 
 ---
 
@@ -43,7 +43,7 @@ The web client operates strictly as an ergonomic, responsive user layer. It dele
 | **Syntax Highlighting**| **Shiki (`rehype-shiki`)** | Latest | High-fidelity TextMate grammar highlighting with dual light/dark themes rendered at compile/stream time. |
 | **Toast Notifications**| **Sonner** | Latest | High-performance toast manager executing in `< 2ms`, ensuring sub-200ms optimistic capture response. |
 | **Package Manager** | **pnpm** | 12.x / Latest | Fast, disk-efficient content-addressable storage, strict dependency tree preventing phantom imports. |
-| **Deployment** | **Docker (Standalone)** | Node 22 Alpine | Next.js `output: 'standalone'` bundle deployed on a VPS behind an Nginx reverse proxy. |
+| **Deployment** | **Rootless Podman (Standalone)** | Node 22 Alpine | Next.js `output: 'standalone'` bundle deployed on `alpha-home-01` behind Caddy TLS reverse proxy |
 
 ---
 
@@ -62,39 +62,38 @@ graph TD
         Triage["TriageDashboard"]
     end
 
-    subgraph VPS ["VPS Container Host"]
-        ReverseProxy["Nginx / Caddy Proxy (proxy_buffering off)"]
-        WebDocker["wikime-web Container (Port 3000)<br/>Node 22 Standalone"]
-        GatewayDocker["FastAPI Gateway Container (Port 8000)<br/>/api/v1/*"]
+    subgraph VPS ["alpha-home-01 Container Host"]
+        ReverseProxy["Caddy TLS Reverse Proxy"]
+        WebDocker["wikime-web Container (127.0.0.1:3001 -> :3000)<br/>Node 22 Standalone"]
+        GatewayDocker["wikime-backend Container (127.0.0.1:8100 -> :8000)<br/>/api/v1/*"]
     end
 
-    subgraph InternalMesh ["Internal Backend Microservices (Private Mesh)"]
-        Synthesizer["AI Synthesizer (LLM / Embeddings)"]
-        Workers["Ingestion Workers (Playwright / yt-dlp)"]
-        VectorDB[("Qdrant / PostgreSQL")]
+    subgraph InternalMesh ["Internal Backend & AI Services (wikime-net)"]
+        AIService["wikime-ai (:8080, Internal HTTP)<br/>Nemotron 3.5 Direct Adapter"]
+        KnowledgeWorker["wikime-knowledge-worker<br/>PG SKIP LOCKED + Subprocess Extractors"]
+        DataStores[("wikime-postgres & wikime-qdrant (2,048-dim)")]
     end
 
     BrowserUI -->|"HTTPS (Port 443)"| ReverseProxy
     ReverseProxy -->|"Proxy /"| WebDocker
     ReverseProxy -->|"Proxy /api/v1/*"| GatewayDocker
 
-    Omnibar -->|"POST /api/v1/ingest (REST)"| GatewayDocker
+    Omnibar -->|"POST /api/v1/ingest (202 Accepted)"| GatewayDocker
     ChatSSE -->|"POST /api/v1/chat (SSE Stream)"| GatewayDocker
-    ChatSSE -->|"POST /api/v1/actions/:id/confirm (REST)"| GatewayDocker
     Conflicts -->|"GET & POST /api/v1/conflicts (REST)"| GatewayDocker
-    Triage -->|"GET & POST /api/v1/dead-reports (REST)"| GatewayDocker
+    Triage -->|"GET /api/v1/dead-reports (REST)"| GatewayDocker
     AuthStore -->|"POST /api/v1/auth/login & refresh (REST)"| GatewayDocker
 
-    GatewayDocker -.->|"Internal gRPC / Streams"| Synthesizer
-    GatewayDocker -.->|"Queue Ingest Jobs"| Workers
-    Synthesizer -.->|"Vector Search"| VectorDB
-    Workers -.->|"Store Structured Entities"| VectorDB
+    GatewayDocker -.->|"Internal HTTP / SSE (X-Internal-Service-Token)"| AIService
+    GatewayDocker -.->|"knowledge_jobs + wikime_uploads_data"| KnowledgeWorker
+    AIService -.->|"Hybrid Recall (Qdrant + PG FTS)"| DataStores
+    KnowledgeWorker -.->|"Extract & Publish"| DataStores
 ```
 
 ### 3.2 Protocol Boundary Rules:
-* **Browser ⇄ API Gateway (`/api/v1/*`)**: Exclusively **HTTP/1.1 or HTTP/2 REST** (JSON) and **Server-Sent Events (SSE)**.
-* **Internal Services (FastAPI ⇄ Microservices)**: **gRPC** and **Redis Pub/Sub** operate strictly within the internal VPS network. **gRPC is never exposed to the client browser.**
-* **Reverse Proxy SSE Buffering**: Nginx must be configured with `proxy_buffering off;` and `proxy_set_header X-Accel-Buffering "no";` to prevent proxy chunk buffering during real-time token streaming.
+* **Browser ⇄ API Gateway (`/api/v1/*`)**: Exclusively **HTTP/1.1 or HTTP/2 REST** (JSON / `multipart/form-data` uploads) and **Server-Sent Events (SSE)**.
+* **Internal Services (`wikime-backend` / `wikime-knowledge-worker` ⇄ `wikime-ai`)**: Internal HTTP/SSE authenticated via `X-Internal-Service-Token` (`AI_INTERNAL_TOKEN`) inside `wikime-net`. **Never exposed to the client browser.**
+* **Reverse Proxy SSE & Upload Config**: Caddy streams `/api/v1/chat` SSE responses without buffering and accepts multipart uploads up to the `25 MiB` total payload limit.
 
 ---
 
@@ -201,94 +200,39 @@ wikime-web/
 
 ## 5. Component Deep-Dives & Behavioral Sequences
 
-### 5.1 Sub-Second Quick Capture Omnibar (`QuickCaptureBar`)
-
-#### Architectural Objective:
-Provide a distraction-free, instantaneous ingestion interface accessible from anywhere via `Cmd/Ctrl + K`.
+### 5.1 Bounded Upload, Draft Retention & Review (`Upload` Mode, `/upload`, `QuickCaptureBar`, `IngestReviewCard`)
 
 #### Interaction & Execution Sequence:
-1. User enters text or pastes a URL and presses `Enter`.
-2. **Synchronous Step 1 (< 2ms)**: Sonner toast triggers immediately: *"Saved! Will be searchable shortly."*
-3. **Synchronous Step 2 (< 1ms)**: Input composer resets to empty and closes.
-4. **Asynchronous Background Step 3**:
-   - String is inspected: If starting with `http://` or `https://`, payload is typed as `SharePayloadDTO` (`content_type: "url"`). Otherwise, typed as `ManualNoteDTO` (`content_type: "manual_note"`).
-   - Sent via `POST /api/v1/ingest`.
-   - `202 Accepted`: Background job queued; no further user intervention needed.
-   - `200 OK (already_indexed)`: Toast updates gracefully: *"Content already indexed in brain."*
-   - Network failure: Toast shows retry action without interrupting browsing.
+1. User enters text, triggers `/upload` (with strict leading-command boundary check; unknown `/cmd` shows help), switches to **Upload** mode, or opens `QuickCaptureBar` (`Cmd/Ctrl + Shift + K`) and attaches up to 5 files (`.txt`, `.md`, `.pdf`, `.docx`; `<= 10 MiB`/file, `<= 25 MiB` total).
+2. Submits `POST /api/v1/ingest` (`multipart/form-data` or `{ text }`).
+3. **`202 Accepted`**: Shows `"Upload received—processing."`, clears composer draft, and renders persistent `IngestReviewCard` polling `GET /api/v1/ingest/{ingest_id}` every 2s (visibility-aware) through `QUEUED -> EXTRACTING -> ANALYZING -> AWAITING_REVIEW`.
+4. **`4xx` / `5xx` Error**: Draft text and attached files are **retained** so the user can fix or retry without losing input.
+5. In `AWAITING_REVIEW`, user can edit `title`/`summary` (`PATCH /api/v1/ingest/{ingest_id}`), inspect non-blocking similarity warnings (`0.80..0.90`), resolve any mandatory conflicts (`>=0.90` or exact normalized hash duplicate), and confirm (`POST /confirm` -> `INDEXING -> INDEXED`, `"Saved and searchable"`).
 
 ```mermaid
 flowchart TD
-    A["User triggers Cmd+K or focuses Omnibar"] --> B["User enters link or note"]
-    B --> C{"Classifier: URL vs Text?"}
-    C -->|"Starts with http:// or https://"| D["Construct SharePayloadDTO"]
-    C -->|"Plain text or markdown"| E["Construct ManualNoteDTO"]
-    D --> F["1. Trigger Sonner Toast (< 2ms): 'Saved! Will be searchable shortly.'"]
-    E --> F
-    F --> G["2. Synchronously clear input field & blur (< 1ms)"]
-    G --> H["3. Background dispatch: POST /api/v1/ingest"]
-    H --> I{"Gateway Response"}
-    I -->|"202 Accepted (queued)"| J["Silent Background Ingestion"]
-    I -->|"200 OK (already_indexed)"| K["Update Toast: 'Content already indexed in brain'"]
-    I -->|"4xx / 5xx Network Error"| L["Render Non-Intrusive Retry Toast"]
+    A["User triggers /upload, Upload Mode, or QuickCaptureBar"] --> B["Attach .txt/.md/.pdf/.docx (<=5 files, <=10 MiB/file, <=25 MiB total) and/or text"]
+    B --> C["POST /api/v1/ingest"]
+    C --> D{"Gateway Response"}
+    D -->|"202 Accepted (QUEUED)"| E["Toast: 'Upload received—processing.' + IngestReviewCard (2s poll)"]
+    D -->|"4xx / 5xx Error"| F["Retain draft text & files + show error"]
+    E --> G{"Draft Status"}
+    G -->|"AWAITING_REVIEW"| H["Edit title/summary, review warnings (0.80..0.90) & conflicts (>=0.90), Confirm"]
+    H --> I["INDEXING -> INDEXED ('Saved and searchable')"]
+    G -->|"FAILED"| J["Show failure stage + Retry / Discard"]
 ```
 
 ---
 
-### 5.2 Real-Time Conversational Chat View (`ChatStreamView`)
+### 5.2 Real-Time Conversational Chat View (`ChatStreamView` & `useChatStream`)
 
-#### Architectural Objective:
-Deliver low-latency conversational recall with streaming tokens, interactive provenance citation cards, and human-in-the-loop action confirmations.
-
-#### Event Stream Channels:
-* `event: token`: Emits textual token increments. Appended directly to `chatStore.streamBuffer`.
-* `event: citation`: Emits source provenance metadata (`item_id`, `title`, `url`, `similarity`, `snippet`). Mounted to the citation tray at the bottom of the assistant message.
-* `event: confirm_action`: Emits sensitive tool call invocations (e.g., `delete_memory`). The UI suspends stream completion and mounts `ActionConfirmModal`. The user confirms or cancels, dispatching `POST /api/v1/actions/:id/confirm`.
-* `event: error`: Emits backend execution errors without tearing down existing conversational turns.
-* `event: done`: Closes the event stream, flushes `streamBuffer` into the permanent messages array, and clears stream state.
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor User
-    participant View as ChatStreamView
-    participant Hook as useChat (SSE Hook)
-    participant Client as @microsoft/fetch-event-source
-    participant GW as FastAPI Gateway (/api/v1/chat)
-
-    User->>View: Enters query ("What architectural patterns did I save?")
-    View->>Hook: triggerChat(query)
-    Hook->>Hook: Optimistically append user message to chatStore
-    Hook->>Client: Open POST /api/v1/chat with ChatQueryDTO
-    Note over Client: Injects Authorization: Bearer <JWT><br/>Injects X-Workspace-Id & X-Org-Id
-
-    GW-->>Client: HTTP 200 OK (Transfer-Encoding: chunked, text/event-stream)
-
-    loop Event Processing
-        alt event: token
-            GW-->>Client: event: token (data: {"token": "Based"})
-            Client->>Hook: onmessage -> appendTokenChunk("Based")
-            Hook->>View: Update virtual DOM & pin scroll to bottom
-        else event: citation
-            GW-->>Client: event: citation (data: {title, url, similarity, snippet})
-            Client->>Hook: onmessage -> addCitation(data)
-            Hook->>View: Mount collapsible citation card
-        else event: confirm_action
-            GW-->>Client: event: confirm_action (data: {action_id, message, tool_name})
-            Client->>Hook: onmessage -> setConfirmModal(data)
-            Hook->>View: Present ActionConfirmModal
-            User->>View: Clicks "Confirm Deletion"
-            View->>GW: POST /api/v1/actions/:id/confirm
-        else event: error
-            GW-->>Client: event: error (data: {message})
-            Client->>Hook: onmessage -> displayInlineError()
-        end
-    end
-
-    GW-->>Client: event: done (data: {"status": "complete"})
-    Client->>Hook: onclose -> commitTurn()
-    Hook->>View: Finalize assistant message in chatStore
-```
+#### Event Stream Channels (`POST /api/v1/chat`):
+* `event: status`: Emits pipeline progress (`"Retrieving saved knowledge..."`, `"Reranking passages..."`, `"Generating answer..."`).
+* `event: token`: Emits incremental answer tokens, batched via `requestAnimationFrame` (`rAF`) into `chatStore.streamBuffer`.
+* `event: citation`: Emits verified source provenance (`item_id`, `title`, `source_filename`, `source_id`, `chunk_index`, `excerpt`, `score`).
+* `event: no_answer`: Emits strict negative-grounding message (`"Nothing found in your saved knowledge."`) when unsupported.
+* `event: error`: Emits real provider/backend error without silent duplicate auto-retries.
+* `event: done`: Closes the stream and persists finalized turn (`conversation_id`, `message_id`). Supports immediate **Stop generation** via `AbortController`.
 
 ---
 
@@ -304,32 +248,26 @@ Raw streaming chunks $\rightarrow$ `react-markdown` $\rightarrow$ `remark-gfm` (
 
 ---
 
-### 5.4 Conflict Resolution Drawer (`ConflictResolutionDrawer`)
+### 5.4 Conflict Resolution Drawer (`ConflictResolutionDrawer` & `/conflicts`)
 
 #### Architectural Objective:
-Resolve knowledge contradictions or high partial overlaps flagged by the backend (`status: "PENDING_CONFLICT_RESOLUTION"`).
+Resolve mandatory knowledge overlaps (`similarity_score >= 0.90` or deterministic identical normalized hash duplicate) staged during `AWAITING_REVIEW` or pre-publish recheck. *(v1 limitation: semantic contradictions below `0.90` embedding similarity may be missed.)*
 
 #### Comparison Interface:
-* **Left Pane (Existing Memory)**: Title, source URL, indexed timestamp, and stored entity summary/body.
-* **Right Pane (Incoming Claim)**: Incoming title, source URL, submission timestamp, semantic similarity score (e.g., `0.89`), and conflict category badge (`EXACT_OVERLAP`, `HIGH_PARTIAL_OVERLAP`, `FACTUAL_CONTRADICTION`).
+* **Left Pane (Existing Memory)**: Title, summary, indexed timestamp, and conflicting/overlapping claims.
+* **Right Pane (Incoming Draft)**: Incoming title, summary, similarity score, match kind (`EXACT_HASH_DUPLICATE` or `>= 0.90` similarity), and claim comparison.
 * **Resolution Actions Bar**:
-  1. `OVERWRITE_OLD`: Purges the older record; stores the incoming memory.
-  2. `STORE_DUPLICATE`: Retains both records independently in vector storage.
-  3. `SYNTHESIZE_MERGE`: Commands backend AI Synthesizer to merge records into a consolidated entity.
-  4. `DISCARD_NEW`: Rejects the incoming claim, preserving the existing record.
-* Dispatches to `POST /api/v1/conflicts/:id/resolve`, optimistically removing the resolved item from the drawer.
+  1. `KEEP_BOTH`: Publishes incoming memory alongside the existing memory.
+  2. `REPLACE_EXISTING`: Supersedes/replaces the existing memory with the incoming version.
+  3. `MERGE`: Invokes `wikime-ai` to synthesize a merged draft and returns it to `AWAITING_REVIEW` before indexing.
+  4. `DISCARD_NEW`: Discards the incoming draft and preserves the existing memory.
+* Dispatches to `POST /api/v1/conflicts/:id/resolve` (or inline via `POST /api/v1/ingest/:id/confirm`).
 
 ---
 
-### 5.5 Dead Reports Triage Dashboard (`TriageDashboard`)
+### 5.5 Failed Extractions Triage (`/triage`)
 
-#### Architectural Objective:
-Diagnostic interface for failed web scrapes (`GET /api/v1/dead-reports`, `status: "SCRAPE_FAILED"`). In adherence with WikiMe rules, automated CAPTCHA bypassing is prohibited.
-
-#### Features:
-* Lists failed URLs with diagnostic metadata: HTTP status code (`403 Forbidden`, `429 Too Many Requests`), failure timestamp, and scraper retry counts.
-* **Manual Paste Drawer**: Expandable panel allowing users to paste raw text or video transcripts directly from their browser.
-* **Submission**: Dispatches to `POST /api/v1/dead-reports/:id/resolve`, routing content directly to AI Structuring & Vectorization (Flow A), bypassing the scraping stage entirely.
+Queries `GET /api/v1/dead-reports` (which returns failed ingest extractions if any exist, or an honest empty state `[]`), displaying failure stage/code and allowing users to retry (`POST /api/v1/ingest/:id/retry`) or discard (`POST /api/v1/ingest/:id/discard`).
 
 ---
 
@@ -405,97 +343,7 @@ sequenceDiagram
 
 ## 7. Data Transfer Objects (DTO) Specifications
 
-```typescript
-// --- INGESTION DTOS ---
-export interface SharePayloadDTO {
-  user_id: string;
-  source_url: string;
-  raw_text: null;
-  content_type: "url";
-  client_timestamp: string; // ISO-8601
-}
-
-export interface ManualNoteDTO {
-  user_id: string;
-  source_url: null;
-  raw_text: string;
-  content_type: "manual_note";
-  client_timestamp: string; // ISO-8601
-}
-
-// --- CHAT & SSE DTOS ---
-export interface ChatQueryDTO {
-  user_id: string;
-  session_id: string;
-  query: string;
-  client_timestamp: string;
-}
-
-export interface CitationItemDTO {
-  item_id: string;
-  title: string;
-  url: string | null;
-  similarity: number;
-  snippet: string;
-}
-
-export interface ActionConfirmEventDTO {
-  action_id: string;
-  tool_name: string;
-  message: string;
-  target_item_id?: string;
-}
-
-// --- CONFLICT RESOLUTION DTOS ---
-export type ConflictResolutionAction =
-  | "OVERWRITE_OLD"
-  | "STORE_DUPLICATE"
-  | "SYNTHESIZE_MERGE"
-  | "DISCARD_NEW";
-
-export type ConflictType = "EXACT_OVERLAP" | "HIGH_PARTIAL_OVERLAP" | "FACTUAL_CONTRADICTION";
-
-export interface ConflictItemDTO {
-  conflict_id: string;
-  conflict_type: ConflictType;
-  similarity_score: number;
-  reason: string;
-  detected_at: string;
-  existing_record: {
-    item_id: string;
-    title: string;
-    summary: string;
-    content: string;
-    source_url?: string;
-    indexed_at: string;
-  };
-  incoming_record: {
-    item_id: string;
-    title: string;
-    summary: string;
-    content: string;
-    source_url?: string;
-    submitted_at: string;
-  };
-}
-
-// --- DEAD REPORTS DTOS ---
-export interface DeadReportDTO {
-  id: string;
-  user_id: string;
-  source_url: string;
-  error_code: string;
-  error_message: string;
-  retry_count: number;
-  failed_at: string;
-  status: "SCRAPE_FAILED";
-}
-
-export interface ResolveDeadReportPayloadDTO {
-  raw_text: string;
-  title?: string;
-}
-```
+Canonical client DTOs (`IngestQueuedResponseDTO`, `IngestDraftDTO`, `ConflictRecordDTO`, `MemorySummaryDTO`, `MemoryDetailDTO`, `SearchResultDTO`, `ChatRequestDTO`, `CitationItemDTO`, and auth DTOs) are defined in [`API_CONTRACTS.md`](API_CONTRACTS.md#L21-L215).
 
 ---
 
@@ -621,10 +469,10 @@ The signed-in dashboard shell (sidebar, `/chat`, composer, floating controls) us
 | `--gx-rail-w` / `--gx-sidebar-w` | `64px` / `272px` | Collapsed / expanded sidebar widths |
 
 - **Hero glow:** `.gx-glow` radial navy gradient (`#162152` -> `#0F1530` -> canvas) rendered behind the `/chat` empty state only.
-- **Sidebar:** `Sidebar` is one `<aside data-state="expanded|collapsed">` whose width animates and pushes the canvas. `uiStore.isSidebarExpanded` is persisted (`wikime-ui` in localStorage, rehydrated in `AppShell` after mount). Collapsed shows the icon rail; expanded adds the Workspace group, the filterable `All` history list (mock data in `lib/mockHistory.ts`), and the footer identity row. Below `md` it is a drawer.
-- **Composer:** `ChatComposer` is a single CSS-grid form (`data-state="compact|expanded"`). Compact is a 60px pill; it becomes a 26px-radius card (min 210px) on newline, text wrap, or attachment, and stays a card until the draft is cleared. The `⤢` toggle raises it to 340px. Image attachments are local previews only; they are not sent.
-- **Modes:** `ModeSwitcher` toggles `uiStore.composerMode` (`chat` streams a reply; `capture` calls `useQuickCapture` -> `POST /api/v1/ingest`). `ThinkMenu` (Fast / Think) is bound to `isThinkModeActive`.
-- **Top-right control:** a single dashed circle toggles `isIncognitoMode` (temporary chat). Quick capture remains available via the composer `+` menu, Capture mode, and `Cmd/Ctrl+Shift+K`.
+- **Sidebar:** `Sidebar` is one `<aside data-state="expanded|collapsed">` whose width animates and pushes the canvas. `uiStore.isSidebarExpanded` is persisted (`wikime-ui` in localStorage, rehydrated in `AppShell` after mount). Collapsed shows the icon rail; expanded adds the Workspace group, the live filterable conversation list from `GET /api/v1/conversations` (zero production mock fixtures), and the footer identity row. Below `md` it is a drawer.
+- **Composer:** `ChatComposer` is a single CSS-grid form (`data-state="compact|expanded"`). Compact is a 60px pill; it becomes a 26px-radius card (min 210px) on newline, text wrap, or attachment, and stays a card until the draft is cleared. The `⤢` toggle raises it to 340px. Bounded document attachments (`.txt`, `.md`, `.pdf`, `.docx`) are dispatched via `POST /api/v1/ingest` when in Upload mode or via the `/upload` command.
+- **Modes:** `ModeSwitcher` toggles `uiStore.composerMode` (`chat` streams a grounded reply via `useChatStream`; `upload` submits text/files to `POST /api/v1/ingest`). `ThinkMenu` (Fast / Think) is bound to `isThinkModeActive`.
+- **Top-right control:** a single dashed circle toggles `isIncognitoMode` (temporary chat). Quick capture / upload remains available via `/upload`, Upload mode, and `Cmd/Ctrl+Shift+K`.
 
 ---
 
@@ -696,75 +544,18 @@ networks:
     external: true
 ```
 
-### 9.3 Nginx Reverse Proxy VPS Configuration
+### 9.3 Caddy Reverse Proxy Configuration
 
-```nginx
-# Host Configuration: /etc/nginx/sites-available/wikime
-server {
-    listen 80;
-    server_name brain.wikime.internal;
-    return 301 https://$host$request_uri;
-}
-
-server {
-    listen 443 ssl http2;
-    server_name brain.wikime.internal;
-
-    ssl_certificate /etc/letsencrypt/live/brain.wikime.internal/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/brain.wikime.internal/privkey.pem;
-
-    # Client Web Application Container
-    location / {
-        proxy_pass http://localhost:3000;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection 'upgrade';
-        proxy_set_header Host $host;
-        proxy_cache_bypass $http_upgrade;
-    }
-
-    # API Gateway Ingress with SSE Stream Support
-    location /api/v1/ {
-        proxy_pass http://localhost:8000/api/v1/;
-        proxy_http_version 1.1;
-        proxy_set_header Connection '';
-        proxy_buffering off;
-        proxy_cache off;
-        proxy_read_timeout 600s;
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-        proxy_set_header X-Accel-Buffering "no";
-    }
-}
-```
+Production uses host-level **Caddy** (`infra/ansible/playbooks/templates/Caddyfile.j2`) on `alpha-home-01` terminating TLS for `wikime.dev` and proxying `/api/v1/*` and `/healthz` to `127.0.0.1:8100` (`wikime-backend`) and `/` to `127.0.0.1:3001` (`wikime-web`) with unbuffered SSE streaming and multipart upload limits supporting `25 MiB` total payloads.
 
 ---
 
-## 10. Phased Implementation Roadmap & Verification Plan
-
-```
-- [ ] V1_002: Project Scaffold & Design System Architecture (STEP_07_01)
-      - Initialize Next.js 15 App Router project with pnpm & TypeScript strict mode
-      - Configure Tailwind CSS v4 @theme design tokens (OKLCH dark-first)
-      - Setup Shadcn/UI primitives (Button, Input, Textarea, Dialog, Sheet, Tooltip, Sonner)
-      - Implement AppShell layout (collapsible Sidebar, Header, ThemeToggle)
-      - Add multi-stage Dockerfile and docker-compose.yml with standalone output
-- [ ] V1_003: QuickCaptureBar & Sub-Second Capture UX (STEP_07_02)
-- [ ] V1_004: Rich Typography, LaTeX Math & Code Syntax Engine (STEP_07_03)
-- [ ] V1_005: Conversational Chat View & Real-Time SSE Streaming (STEP_07_04)
-- [ ] V1_006: Dead Reports Triage Dashboard (STEP_07_05)
-- [ ] V1_007: Conflict Resolution Drawer (STEP_07_06)
-- [ ] V1_008: Client Authentication & Session Persistence (STEP_07_07)
-```
-
-### Verification Criteria Checklist:
-1. **Compilation & Packaging**: `pnpm install && pnpm build` finishes with exit code `0` and zero TypeScript/lint errors.
-2. **Container Launch**: Docker container boots under `node server.js` on port `3000` responding with `HTTP 200`.
-3. **Capture Latency**: Sonner toast fires in $< 200\text{ms}$ upon Enter key submission in `QuickCaptureBar`.
-4. **SSE Consumption**: Event stream parses token, citation, and confirmation channels without connection drops.
-5. **Session Isolation**: JWT is never visible in `localStorage`; `session_id` persists across browser reloads via `sessionStorage`.
+## 10. Verification Criteria Checklist:
+1. **Compilation & Packaging**: `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm build`, and `pnpm test:e2e` pass with exit code `0`.
+2. **Container Launch**: Rootless Podman container boots under `node server.js` on port `3000` responding with `HTTP 200`.
+3. **Bounded Upload & Review**: `POST /api/v1/ingest` returns `202 Accepted` (`"Upload received—processing."`), `IngestReviewCard` polls visibility-aware until `AWAITING_REVIEW` / `INDEXED` (`"Saved and searchable"`), and drafts are retained on `4xx`/`5xx`.
+4. **SSE Consumption & Grounding**: `useChatStream` parses `status`, `token`, `citation`, `no_answer`, `error`, and `done` without duplicate auto-retries, supports Stop generation, and clears caches on logout or workspace change.
+5. **Session Isolation**: Access JWT is never stored in `localStorage`; zero production mock fixture imports (`mockAiStream`, `mockHistory`, `MOCK_*`, `INITIAL_MOCK_*`).
 
 ## Shared interaction motion (V1_024)
 

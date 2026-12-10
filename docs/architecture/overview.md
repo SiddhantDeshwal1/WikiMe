@@ -1,34 +1,38 @@
 # WikiMe Platform Architecture Overview
 
-WikiMe is a decoupled, multi-service personal knowledge platform organized as a single monorepo under `services/`. Production currently runs a lean core on a single Oracle Linux 9 host behind Caddy, while additional datastore and AI services are defined in the monorepo for local development and staged rollout.
+WikiMe is a decoupled, multi-service personal knowledge platform organized as a single monorepo under `services/`. Production runs on a single Oracle Linux 9 host (`alpha-home-01`) behind Caddy using rootless Podman.
 
 ## 1. Monorepo Services
 
 | Service | Path | Role | Container Port | Persistent State |
 | :--- | :--- | :--- | :--- | :--- |
-| `wikime-web` | `services/wikime-web` | Next.js (React) + Tailwind CSS presentation edge with SSR and SSE streaming; never connects directly to databases or LLM providers | `:3000` | Stateless |
-| `wikime-backend` | `services/wikime-backend` | FastAPI (Python async ASGI) API gateway, JWT auth, RBAC, session management, and `app.auth.worker` email outbox module | `:8000` | Stateless |
-| `wikime-ai` | `services/wikime-ai` | RAG reasoning, LiteLLM proxy routing, safety guardrails (Presidio, Prompt Guard, Llama Guard 3), and conflict evaluation | `:8080` | Stateless |
-| `wikime-db` | `services/wikime-db` | Shared Python DAL imported by backend/AI services plus one-shot migration and owner-seeding runner (`wikime-db-migrate`) | — | Stateless (exits `0`) |
+| `wikime-web` | `services/wikime-web` | Next.js (App Router, React 19) + Tailwind CSS presentation edge with SSE streaming (`useChatStream`), unified `/upload` & Upload composer, and `IngestReviewCard`; never connects directly to databases or AI providers | `:3000` | Stateless |
+| `wikime-backend` | `services/wikime-backend` | FastAPI (Python async ASGI) API gateway, JWT/OAuth/OTP auth, RBAC, streaming multipart upload ingress, draft/conflict/memory/conversation APIs, `app.auth.worker`, and `app.knowledge.worker` | `:8000` | `wikime_uploads_data` (raw upload files) |
+| `wikime-ai` | `services/wikime-ai` | Internal HTTP service (`/internal/v1/*`, `X-Internal-Service-Token`) providing direct NVIDIA NIM HTTP adapters (`nvidia/nemotron-3.5-super-vl-120b-a12b`, `nvidia/nemotron-3.5-embed-1b` 2,048-dim, `nvidia/nemotron-3.5-rerank-1b`), structuring, overlap claim comparison, and hybrid RAG SSE streaming | `:8080` | Stateless |
+| `wikime-db` | `services/wikime-db` | Installable shared Python DAL (`wikime_db` package imported by `wikime-backend`, `wikime-knowledge-worker`, and `wikime-ai`) plus one-shot migration, Qdrant collection init, and owner-seeding runner (`wikime-db-migrate`) | — | Stateless (exits `0`) |
 
-## 2. Active Production Footprint
+## 2. Production Footprint (`alpha-home-01`)
 
-Production runs on a single Oracle Linux 9 VPS (`alpha-home-01`) using **rootless Podman** under the `wikime-deploy` user with systemd lingering, fronted by system **Caddy** for TLS termination on `wikime.dev`:
+Production runs on `alpha-home-01` using **rootless Podman** under the `wikime-deploy` user with systemd lingering, fronted by system **Caddy** for TLS termination on `wikime.dev`:
 
-- **`caddy`** (host systemd service): Terminates TLS for `wikime.dev`, applies security headers, and proxies `/healthz` and `/api/v1/*` to `127.0.0.1:8100` and all other routes to `127.0.0.1:3001`.
+- **`caddy`** (host systemd service): Terminates TLS for `wikime.dev`, applies security headers, enforces upload size limits (`>= 25 MiB` multipart), streams `/api/v1/chat` SSE unbuffered, and proxies `/healthz` and `/api/v1/*` to `127.0.0.1:8100` and all other routes to `127.0.0.1:3001`.
 - **`wikime-web`**: Stateless Next.js SSR container attached to internal bridge `wikime-net` and published strictly on `127.0.0.1:3001` (`:3000` in container).
-- **`wikime-backend`**: Stateless FastAPI API gateway attached to `wikime-net` and published strictly on `127.0.0.1:8100` (`:8000` in container).
+- **`wikime-backend`**: Stateless FastAPI API gateway attached to `wikime-net`, mounting `wikime_uploads_data`, and published strictly on `127.0.0.1:8100` (`:8000` in container).
 - **`wikime-outbox-worker`**: Runs `python -m app.auth.worker` from the backend image on `wikime-net` for lease-based asynchronous email outbox delivery and reconciliation via Resend. No host port is published.
+- **`wikime-knowledge-worker`**: Runs `python -m app.knowledge.worker` from the backend image on `wikime-net`, mounting `wikime_uploads_data`, claiming PostgreSQL `knowledge_jobs` via `FOR UPDATE SKIP LOCKED` for isolated file extraction (`.txt`, `.md`, `.pdf`, `.docx`), AI analysis, conflict recheck, Qdrant indexing, and 7-day draft cleanup. No host port is published.
+- **`wikime-ai`**: Internal AI reasoning, embedding, rerank, and hybrid RAG microservice attached to `wikime-net` (`:8080`, unpublished on host), authenticated via `X-Internal-Service-Token` (`AI_INTERNAL_TOKEN`) and calling NVIDIA NIM APIs over HTTPS via a pooled `httpx.AsyncClient` adapter.
 - **`wikime-postgres`**: `docker.io/library/postgres:16-alpine` managed as a rootless Podman Quadlet (`wikime-postgres.service`) on `wikime-net` with named volume `wikime_postgres_data` and a `512m` memory cap (`MemoryMax=512M`). No host port is published.
-- **`wikime-db-migrate`**: Executed as one-shot `migrate` and idempotent `seed-owner` jobs on `wikime-net` during each deployment.
+- **`wikime-qdrant`**: `qdrant/qdrant` managed as a rootless Podman Quadlet (`wikime-qdrant.service`) on `wikime-net` with named volume `wikime_qdrant_data` and `QDRANT_API_KEY` authentication, hosting the 2,048-dim Cosine HNSW collection `wikime_memories_v1_2048`. No host port is published.
+- **`wikime-db-migrate`**: Executed as one-shot `migrate` (PostgreSQL DDL + Qdrant `wikime_memories_v1_2048` setup) and idempotent `seed-owner` jobs on `wikime-net` during each deployment.
 
-## 3. Future / Staged Services
+## 3. Deferred for Later Evaluation
 
-Defined in `docker-compose.yml` and the target 7-container architecture, these components are active in local development and planned for future production enablement:
+The following components from earlier design drafts are **deferred for later evaluation** and are **not** required or deployed in v1:
 
-- **`redis`** (`redis/redis-stack:latest`, `:6379` / UI `:8001`, volume `redis_data` / `wikime_redis_data`): Job queues (`media-ingestion-queue`, `dlq-failed-ingestion`), sliding-window session memory, RediSearch semantic query cache (`idx:semantic_cache`), and reversible PII token storage.
-- **`qdrant`** (`qdrant/qdrant:latest`, `:6333` HTTP / `:6334` gRPC, volume `qdrant_data` / `wikime_qdrant_data`): Derived Parent-Child HNSW vector store (`summary`, `chunk`, `hyde` embeddings) with multi-tenant ACL filtering.
-- **`wikime-ai`** (`services/wikime-ai`, `:8080`): Dedicated RAG synthesis, complexity routing, conflict detection, and guardrail enforcement service.
+- **Redis Stack (`idx:semantic_cache`, Redis job lists, sliding-window chat cache)**: Replaced in v1 by PostgreSQL `knowledge_jobs` (`FOR UPDATE SKIP LOCKED`), PostgreSQL `conversations`/`conversation_messages`, and PostgreSQL `refresh_sessions`.
+- **LiteLLM Proxy & Inter-Service gRPC**: Replaced by direct internal HTTP/SSE between `wikime-backend`/`wikime-knowledge-worker` and `wikime-ai`, and a direct pooled `httpx.AsyncClient` NVIDIA HTTP adapter inside `wikime-ai`.
+- **HyDE (Hypothetical Document Embeddings) & TypeSafe AI Jev**: Deferred; v1 uses hybrid recall (Qdrant 2,048-dim `nvidia/nemotron-3.5-embed-1b` + PostgreSQL weighted `simple`+`english` FTS) fused with Reciprocal Rank Fusion (RRF) and reranked by `nvidia/nemotron-3.5-rerank-1b`.
+- **Automated URL Scraping (`wikime-extractor`, Playwright, `yt-dlp`)**: Deferred; v1 focuses on bounded Text, Markdown, PDF, and DOCX ingestion with review-before-index.
 
 ## 4. Alpha OCI Architecture Tree
 

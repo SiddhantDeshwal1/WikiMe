@@ -1,32 +1,37 @@
 # WikiMe Database Layer Architecture
 
-This document defines the architectural principles, data access patterns, storage models, and engine-level security mechanisms implemented by `wikime-db`.
+This document defines the architectural principles, data access patterns, storage models, concurrency controls, and engine-level security mechanisms implemented by `wikime-db` (`wikime_db` package).
 
 ---
 
 ## 1. Architectural Boundaries & System Role
 
-`wikime-db` is an internal, high-throughput data access library designed to provide unified access to PostgreSQL (relational metadata & audit ledger), Qdrant (HNSW vector store), and Redis (queues & semantic cache).
+`wikime-db` is an installable shared Python library (`wikime_db` via `pyproject.toml`) plus a one-shot migration runner (`wikime-db-migrate`) providing unified access to **PostgreSQL 16** (canonical state, weighted FTS, job queue, and audit ledger) and **Qdrant** (2,048-dim Cosine HNSW vector index `wikime_memories_v1_2048`).
 
-```
+```text
 +---------------------------------------------------------------------------------------------------+
 |                                     IN-PROCESS ARCHITECTURE                                       |
 +---------------------------------------------------------------------------------------------------+
-|  [wikime-backend] (FastAPI Gateway)           [wikime-ai] (RAG & Reasoning Engine)               |
-|         |                                             |                                           |
-|         | imports                                     | imports                                   |
-|         v                                             v                                           |
+|  [wikime-backend] (FastAPI)    [wikime-knowledge-worker] (PG Jobs)    [wikime-ai] (RAG Engine)    |
+|         |                                  |                                   |                  |
+|         +----------------------------------+-----------------------------------+                  |
+|                                            | imports                                              |
+|                                            v                                                      |
 |  +---------------------------------------------------------------------------------------------+  |
-|  |                                  wikime-db (Shared Library)                                 |  |
-|  |  ├── postgres/ (asyncpg pool, DDL models, SHA-256 chained audit repository)                 |  |
-|  |  ├── vector/   (Qdrant gRPC adapter, Parent-Child store, Tenant ACL filter builders)       |  |
-|  |  └── redis/    (Redis connection pool, RediSearch idx:semantic_cache, reverse dependency)   |  |
+|  |                                 wikime_db (Shared Library)                                  |  |
+|  |  ├── protocols: VectorIndex, JobStore (Dependency Inversion / ISP)                          |  |
+|  |  ├── postgres/: asyncpg pool, Repository DAOs, FTS search, FOR UPDATE SKIP LOCKED jobs,     |  |
+|  |  │              pg_advisory_xact_lock workspace serializer, SHA-256 chained audit logs      |  |
+|  |  └── vector/:   QdrantStore HTTP adapter (2,048-dim schema guard, UUIDv5 point IDs,         |  |
+|  |                 tenant/version payload filters)                                             |  |
 |  +---------------------------------------------------------------------------------------------+  |
-|         | (asyncpg TCP)              | (gRPC / HTTP/2)             | (RESP3 TCP)                  |
-|         v                            v                             v                              |
-|  [PostgreSQL 16]              [Qdrant v1.12]               [Redis Stack 7.4]                      |
-|  - Relational Metadata        - Parent-Child Vector Store  - RediSearch Semantic Cache            |
-|  - Cryptographic Audit Ledger - Pre-Filter HNSW Search     - Message Queues & Vault               |
+|                 | (asyncpg TCP :5432)                         | (HTTP :6333 + QDRANT_API_KEY)     |
+|                 v                                             v                                   |
+|  [PostgreSQL 16]                                       [Qdrant]                                   |
+|  - Canonical Relational State & Auth                   - 2,048-dim Cosine HNSW Vector Store       |
+|  - Weighted simple+english FTS (memory_chunks)         - Collection: wikime_memories_v1_2048      |
+|  - Durable Job Queue (knowledge_jobs)                  - Strict Pre-Filtered Tenant/Version ACLs  |
+|  - Cryptographic Audit Ledger (audit_logs)                                                        |
 +---------------------------------------------------------------------------------------------------+
 ```
 
@@ -34,209 +39,101 @@ This document defines the architectural principles, data access patterns, storag
 
 1. **No Standalone HTTP / REST API Server (`Shared Library + One-Shot Migration Runner`)**:
    - `wikime-db` does **NOT** run an independent Uvicorn, Gunicorn, or HTTP CRUD microservice.
-   - Running an HTTP CRUD microservice would inject a **20–40ms latency penalty** into every conversational turn and write path. Upstream services (`wikime-backend` and `wikime-ai`) import `wikime-db` directly as a Python module.
-   - In containerized deployments, the `wikime-db` container acts solely as a **one-shot initialization & migration runner** (`wikime-db-migrate`) that executes idempotent DDL/Alembic migrations, creates Qdrant collections/indexes, provisions RediSearch indexes, and exits cleanly (`exit 0`) without serving runtime traffic.
+   - `wikime-backend`, `wikime-knowledge-worker`, and `wikime-ai` import `wikime_db` directly as an installed Python package.
+   - In containerized deployments, `wikime-db-migrate` runs strictly as a one-shot initialization & migration runner (`migrate` and `seed-owner`) that executes forward-only SQL migrations (`0001`–`0004`), provisions Qdrant collection `wikime_memories_v1_2048` and payload indexes, and exits cleanly (`exit 0`).
 2. **Zero LLM Inference or Tool Execution**:
-   - `wikime-db` never makes calls to OpenAI, LiteLLM, Groq, Anthropic, or local SLMs.
-   - Vector embeddings and summary generation are computed upstream by `wikime-ai` and passed into `wikime-db` as raw vector arrays (`list[float]`) and structured payloads.
+   - `wikime_db` never makes calls to NVIDIA NIM or any external LLM provider.
+   - Vector embeddings (2,048 floats from `nvidia/nemotron-3.5-embed-1b`) and structured summaries are computed upstream by `wikime-ai` and passed into `wikime_db` repositories/`QdrantStore`.
 3. **No Gateway Routing or Business Protocol Logic**:
-   - Authentication token validation (JWT decoding) and API route dispatching belong strictly to `wikime-backend`. `wikime-db` receives already-authenticated context claims (`org_id`, `workspace_id`, `user_id`, `roles`).
+   - Authentication token validation (JWT decoding) and API route dispatching belong strictly to `wikime-backend`. `wikime_db` receives already-authenticated context claims (`org_id`, `workspace_id`, `user_id`, `roles`).
+4. **Deferred Stores**:
+   - Redis (`idx:semantic_cache`, Redis job lists, sliding chat cache) and HyDE vectors are **deferred for later evaluation** and are not required in v1.
 
 ---
 
-## 2. Parent-Child (Small-to-Big) Multi-Vector Storage Schema
+## 2. 2,048-Dim Summary + Chunk Vector Storage & Hybrid FTS Model
 
-### 2.1 The Vector Dilution Problem
+### 2.1 Embedding & Chunking Design
 
-Traditional RAG systems generate a single embedding vector for an entire document or transcript. In practice, embedding a 4,000-word article into a single 1536-dimensional vector flattens granular details, causing severe **vector dilution** where specific technical nuances and facts cannot trigger cosine matches during semantic search.
-
-Conversely, chunking a document into tiny fragments (e.g., 200 tokens) creates high semantic specificity for vector matching, but retrieving only that tiny fragment robs the synthesizing LLM of the surrounding conversational context, structure, and intent.
-
-### 2.2 The Parent-Child Resolution
-
-WikiMe resolves this trade-off using the **Parent-Child (Small-to-Big) Retrieval Model**:
-
-```
-                                  [Document Ingestion]
-                                           |
-                                           v
-                        +-------------------------------------+
-                        |          AI Structurer              |
-                        +-------------------------------------+
-                                           |
-            +------------------------------+------------------------------+
-            | (1x Summary Vector)          | (Nx Chunk Vectors)           | (3-5x HyDE Vectors)
-            v                              v                              v
-+-----------------------+      +-----------------------+      +-----------------------+
-|  vector_role: summary |      |  vector_role: chunk   |      |  vector_role: hyde    |
-|  Payload: FULL PARENT |      |  Payload: lightweight |      |  Payload: lightweight |
-|  JSON (title, summary,|      |  (chunk_index, text,  |      |  (question,           |
-|  entities, context)   |      |  item_id)             |      |  item_id)             |
-+-----------------------+      +-----------------------+      +-----------------------+
-            |                              |                              |
-            +------------------------------+------------------------------+
-                                           |
-                                           v
-                       Stored in Qdrant with identical:
-                       item_id, canonical_url, user_id, org_id, workspace_id
-```
-
-### 2.3 Vector Roles & Representation
+WikiMe v1 embeds documents and chunks using **`nvidia/nemotron-3.5-embed-1b`** (`2048` dimensions, Cosine distance) stored in Qdrant collection **`wikime_memories_v1_2048`**:
 
 1. **Summary Vector (`vector_role: "summary"`)**:
-   - Embeds the comprehensive semantic summary of the item.
-   - Carries the complete, authoritative **Parent JSON payload**: `title`, `summary`, `key_entities`, `primary_topic`, `raw_context` (markdown or full transcript), `hyde_questions`, and `metadata`.
-2. **Chunk Child Vectors (`vector_role: "chunk"`)**:
-   - Embeds overlapping 300–500 token windows of the raw text/transcript.
-   - Carries minimal metadata: `item_id`, `chunk_index`, `chunk_text`, `canonical_url`, and `status`.
-   - Optimized for precise technical, keyword, and factual cosine matching.
-3. **HyDE Child Vectors (`vector_role: "hyde"`)**:
-   - Embeds 3–5 hypothetical questions synthesized during ingestion (Hypothetical Document Embeddings).
-   - Carries: `item_id`, `question`, `canonical_url`, and `status`.
-   - Aligns conversational user queries with indexed knowledge.
+   - Embeds the approved memory title + summary (`input_type: "passage"`).
+   - Used for upload overlap detection (`<0.80`, `0.80..0.90`, `>=0.90`), pre-publish recheck, and summary-level semantic recall.
+2. **Chunk Vectors (`vector_role: "chunk"`)**:
+   - Embeds deterministic 400-token chunks with 50-token overlap (`memory_chunks`) computed during analysis/indexing.
+   - Deterministic Qdrant point IDs generated via **UUIDv5** (`uuid5(NAMESPACE, f"{item_id}:{item_version_id}:{vector_role}:{chunk_index}")`) guarantee retry-safe idempotent upserts.
+   - Carries lightweight tenant/version payload metadata (`org_id`, `workspace_id`, `user_id`, `item_id`, `item_version_id`, `chunk_id`, `chunk_index`, `vector_role`, `status: "INDEXED"`). Full passage text and authoritative ownership/active-version state live in PostgreSQL (`memory_chunks` + `items`).
+3. **Weighted PostgreSQL Full-Text Search (`memory_chunks.tsv`)**:
+   - Stored generated `TSVECTOR` combining `'simple'` (weight `A`/`B` for exact identifiers, code symbols, filenames, and proper nouns) and `'english'` (stemmed recall for natural-language phrasing).
+   - Paired with Qdrant dense search (`limit=20` each) and fused via **Reciprocal Rank Fusion (RRF)** before NVIDIA reranking (`nvidia/nemotron-3.5-rerank-1b`).
 
-### 2.4 Deduplication & Retrieval Mechanics
+*(Note: Synthetic HyDE vectors are deferred for later evaluation and are not generated in v1.)*
 
-During similarity search, queries execute against all child vectors within the tenant's namespace:
+### 2.2 Authoritative PostgreSQL Verification & Crash-Safe Sync
 
-1. **Similarity Probe**: Qdrant returns top-$K$ candidate vectors (matches may span chunks, HyDE questions, or summaries).
-2. **Grouping & Deduplication by `item_id`**: Hits are grouped by their common `item_id`. Multiple chunk hits from the same document collapse into a single candidate with the highest similarity score.
-3. **Parent Payload Resolution**:
-   - Because the Parent summary vector shares the exact same `item_id`, the system retrieves the full Parent JSON payload either directly from the summary match or via a primary-key payload lookup in Qdrant.
-   - **Zero Relational Latency**: Upstream LLMs receive the full contextual document without performing a secondary relational SQL query.
+- **PostgreSQL as Single Source of Truth**: Qdrant is a **derived vector index**. During recall, candidate chunk IDs from Qdrant and PG FTS are verified against PostgreSQL (`items.lifecycle_status = 'INDEXED'`, `items.deleted_at IS NULL`, `item_versions.id = items.current_version_id`, matching `workspace_id` and `user_id`) so deleted, superseded, or unconfirmed memories can never leak into answers.
+- **Startup Schema Guard**: `QdrantStore` verifies that `wikime_memories_v1_2048` exists with `size == 2048` and `distance == Cosine`, failing fast on any dimension mismatch.
 
 ---
 
-## 3. Multi-Tenant Isolation & Engine-Level ACL Filtering
-
-WikiMe supports collaborative enterprise organizations through a 4-tier hierarchical tenancy model:
-
-$$\text{Organization} \longrightarrow \text{Workspace} \longrightarrow \text{Collection} \longrightarrow \text{Memory Item (Parent-Child)}$$
+## 3. Multi-Tenant Isolation, Keyed Causal Ordering & Lease Recovery
 
 ### 3.1 Hard Pre-Filtering in Qdrant HNSW
 
-To guarantee zero cross-tenant vector leakage and prevent unauthorized memory exposure, all vector operations enforce strict metadata filtering directly inside the Qdrant HNSW search index.
-
-Qdrant executes filters **before** exploring graph links, ensuring that vectors belonging to other tenants are never traversed or scored.
-
-### 3.2 Query Filter Construction
-
-Every similarity search query built by `wikime-db` combines hard `must` boundaries with contextual `should` access controls:
+All vector queries enforce strict payload filters directly inside Qdrant HNSW before scoring:
 
 ```json
 {
   "filter": {
     "must": [
-      { "key": "org_id", "match": { "value": "org_a1b2c3d4" } },
-      { "key": "workspace_id", "match": { "value": "ws_f47ac10b" } },
+      { "key": "workspace_id", "match": { "value": "f47ac10b-58cc-4372-a567-0e02b2c3d479" } },
+      { "key": "user_id", "match": { "value": "98a7f6c2-4091-4e78-9f12-9843a0e1b2c3" } },
       { "key": "status", "match": { "value": "INDEXED" } }
-    ],
-    "should": [
-      { "key": "access_level", "match": { "value": "PUBLIC" } },
-      { "key": "owner_id", "match": { "value": "usr_98a7f6c2" } },
-      { "key": "allowed_users", "match": { "value": "usr_98a7f6c2" } }
     ]
   }
 }
 ```
 
-- **`must` clause (Hard Boundaries)**: Ensures strict isolation to the caller's organization, active workspace, and verified indexed status (`status = "INDEXED"`). Records flagged as `SCRAPE_FAILED` or `PENDING_CONFLICT_RESOLUTION` are excluded from standard recall.
-- **`should` clause (RBAC & Privacy)**: Permits recall if the item is public to the workspace, owned by the querying user, or explicitly granted via `allowed_users`.
+### 3.2 Keyed Causal Ordering (`pg_advisory_xact_lock`)
+
+To prevent concurrent confirmation/publication races within the same tenant while never blocking other users or workspaces:
+- Both `POST /api/v1/ingest/{ingest_id}/confirm` and the `PUBLISH_MEMORY` job in `wikime-knowledge-worker` acquire:
+  ```sql
+  SELECT pg_advisory_xact_lock(hashtextextended($1 || ':' || $2, 0));
+  ```
+  keyed on `(workspace_id, user_id)`.
+- Under this lock, the system verifies `review_revision` concurrency, checks newly indexed memories since `analyzed_at`, swaps `items.current_version_id` atomically, and cleans up superseded Qdrant vectors.
+
+### 3.3 Durable PostgreSQL Job Queue (`knowledge_jobs`)
+
+- `wikime-knowledge-worker` claims queued jobs atomically via `FOR UPDATE SKIP LOCKED` with explicit `claim_owner`, `claimed_at`, `lease_expires_at`, and periodic `heartbeat_at`.
+- Expired leases from crashed workers are automatically reclaimed up to `max_attempts`, and exhausted jobs transition to `dead_letter`.
+- Supported `job_type` values: `PROCESS_UPLOAD`, `PUBLISH_MEMORY`, `REBUILD_VECTORS`, `CLEANUP_EXPIRED_DRAFTS`.
 
 ---
 
-## 4. Redis RediSearch Semantic Query Cache (`idx:semantic_cache`)
+## 4. Connection Pooling & Resource Lifecycle Design
 
-### 4.1 Index Architecture & Cosine Distance
-
-To eliminate redundant LLM token costs and achieve sub-15ms response times for repeated questions, `wikime-db` manages an in-memory vector index hosted on Redis Stack using RediSearch:
-
-- **Index Name**: `idx:semantic_cache`
-- **Key Prefix**: `ebrain:cache:{user_id}:entry:{cache_id}`
-- **Vector Metric**: Cosine Distance ($D = 1 - \cos(\theta)$), 1536 dimensions (`FLOAT32`).
-- **Hit Decision Threshold**: $D \le 0.05$ ($\text{Cosine Similarity} \ge 0.95$).
-
-When a query embedding matches an existing entry with $D \le 0.05$, the pre-computed synthesized answer, verified sources, and citations are returned immediately in **< 15ms** at **$0 token cost**.
-
-### 4.2 $O(1)$ Reverse Dependency Invalidation Graph
-
-A critical challenge in semantic caching is stale data. If a user deletes or modifies a saved memory, any cached query that relied on that memory must be invalidated immediately.
-
-`wikime-db` implements an $O(1)$ reverse dependency tracking graph:
-
-```
-[Memory Item: item_88fbc12a]
-           |
-           v
-Redis Set Key: "ebrain:cache:dep:usr_98a7f6c2:item_88fbc12a"
-           |
-           +---> "ebrain:cache:usr_98a7f6c2:entry:c_01"
-           +---> "ebrain:cache:usr_98a7f6c2:entry:c_02"
-```
-
-1. **Cache Insertion**: Whenever a conversational synthesis response is cached, each `item_id` in the verified source list is recorded in Redis:
-   ```redis
-   SADD ebrain:cache:dep:{user_id}:{item_id} "ebrain:cache:{user_id}:entry:{cache_id}"
-   ```
-2. **Memory Mutation / Deletion (Flow C & Flow E)**: When a memory is deleted or overwritten:
-   ```python
-   async def invalidate_memory_dependencies(user_id: str, item_id: str):
-       dep_key = f"ebrain:cache:dep:{user_id}:{item_id}"
-       dependent_cache_keys = await redis.smembers(dep_key)
-       if dependent_cache_keys:
-           await redis.delete(*dependent_cache_keys)
-       await redis.delete(dep_key)
-   ```
-   This purges all stale answers in **< 2ms**, maintaining strict cache coherence.
-
----
-
-## 5. Connection Pooling & Resource Lifecycle Design
-
-### 5.1 PostgreSQL Connection Pooling (`asyncpg`)
+### 4.1 PostgreSQL Connection Pooling (`asyncpg`)
 
 - **Driver**: `asyncpg` utilizing PostgreSQL's native binary protocol.
-- **Pool Sizing**:
-  - `min_size`: 5 connections (pre-warmed for immediate query readiness).
-  - `max_size`: 20 connections per process instance.
-- **Statement Caching**: Automatic statement preparation caching (`statement_cache_size=100`) to minimize query plan re-evaluations.
-- **Health Checks & Keep-Alives**: `command_timeout=10.0` seconds, with connection validation queries (`SELECT 1`) executed periodically to prune zombie sockets.
+- **Pool Sizing**: `min_size=5`, `max_size=20` per process instance, `command_timeout=10.0`s, `statement_cache_size=100`.
 
-### 5.2 Qdrant gRPC Multiplexing
+### 4.2 Qdrant HTTP Client (`QdrantStore`)
 
-- **Transport**: Binary gRPC over HTTP/2.
-- **Channel Multiplexing**: A single persistent gRPC channel handles concurrent vector searches and batch upserts via asynchronous HTTP/2 streams.
-- **Keep-Alive Configuration**:
-  - `grpc.keepalive_time_ms = 30000` (30s)
-  - `grpc.keepalive_timeout_ms = 10000` (10s)
-  - `grpc.http2.max_pings_without_data = 0`
-
-### 5.3 Redis Connection Pooling (`redis.asyncio`)
-
-- **Protocol**: RESP3 over TCP.
-- **Pool Management**: `redis.asyncio.ConnectionPool` managing up to 50 active socket connections.
-- **Socket Options**: `socket_keepalive=True`, `socket_connect_timeout=2.0`, `socket_timeout=5.0`.
-- **Automatic Reconnection**: Exponential backoff retry logic for transient network disconnects.
+- **Transport**: Qdrant HTTP REST API (`:6333`, authenticated with `QDRANT_API_KEY` header `api-key` in production) with pooled async HTTP connections, deterministic UUIDv5 point IDs, and bounded retries on transient connection errors.
 
 ---
 
-## 6. Polyglot Persistence, Crash Safety & Deployment Strategy
+## 5. Polyglot Persistence, Crash Safety & Deployment Strategy
 
-### 6.1 Single Source of Truth & Derived Stores
-- **PostgreSQL 16 (System of Record)**: Owns canonical transactional state—`organizations`, `workspaces`, `users`, `workspace_members`, `items`, `conflicts`, and `audit_logs`.
-- **Qdrant (Derived Vector Index)**: Stores Parent-Child embeddings (`summary`, `chunk`, `hyde`). If Qdrant data is ever dropped or corrupted, vectors can be deterministically re-indexed from PostgreSQL/raw content.
-- **Redis Stack (Ephemeral State, Queues & Cache)**: Stores ingestion queues, sliding chat windows, revoked JWT JTIs, reversible PII vault tokens, and RediSearch semantic cache entries.
-- **No Distributed 2PC**: State transitions commit in PostgreSQL first alongside an async queue/outbox event, then propagate asynchronously to Qdrant and Redis cache invalidation (`ebrain:cache:dep:*`).
+### 5.1 Single Source of Truth & Derived Stores
+- **PostgreSQL 16 (System of Record)**: Owns `organizations`, `workspaces`, `users`, `workspace_members`, `items`, `item_versions`, `ingest_drafts`, `upload_sources`, `memory_chunks`, `knowledge_jobs`, `conflicts`, `conversations`, `conversation_messages`, `api_idempotency_keys`, and `audit_logs`.
+- **Qdrant (Derived Vector Index)**: Stores 2,048-dim `summary` and `chunk` embeddings in `wikime_memories_v1_2048`. If Qdrant data is dropped or corrupted, vectors can be deterministically rebuilt from PostgreSQL via `REBUILD_VECTORS`.
+- **Private Upload Volume (`wikime_uploads_data`)**: Stores raw validated upload binaries for `PROCESS_UPLOAD` extraction and authenticated `/api/v1/memories/{item_id}/sources/{source_id}` downloads, cleaned up on discard/expiration (`CLEANUP_EXPIRED_DRAFTS` after 7 days) or memory deletion.
 
-### 6.2 Container Isolation & Crash / OOM Resilience
-- **One Isolated Container per Engine**: `postgres`, `redis`, and `qdrant` run in separate containers with dedicated named volumes (`postgres_data`, `redis_data`, `qdrant_data`), memory caps (`mem_limit`), and log rotation (`max-size`) so an application RAM/disk spike in `wikime-ai` or `wikime-backend` cannot trigger an OOM kill against the database engines.
-- **Crash Persistence**:
-  - **PostgreSQL**: WAL (`fsync`) guarantees committed transactions survive host reboots.
-  - **Qdrant**: Segment WAL replays uncommitted flushes on container restart.
-  - **Redis**: Must run with AOF persistence (`--appendonly yes`, `appendfsync everysec`) so queued ingestion jobs and PII vault tokens survive unexpected restarts.
-- **Off-Host Disaster Recovery**: Single-VPS volumes do not protect against host disk loss or accidental `DELETE`/`DROP` statements. Production deployments require automated daily snapshots (`pg_dump`, Qdrant snapshot API, Redis RDB) pushed to off-VPS object storage (e.g., Oracle Object Storage / S3) and, at higher SLAs, migration of PostgreSQL to a managed multi-AZ cluster.
-
-### 6.3 Decoupled CI/CD & Safe Local Development
-- **Infra vs. App Compose Split**: Stateful engines (`postgres`, `redis`, `qdrant`) are managed in `docker-compose.infra.yml` on an external `wikime-net` network with localhost-only bindings (`127.0.0.1`), while stateless app containers (`wikime-web`, `wikime-backend`, `wikime-ai`, `wikime-db-migrate`) deploy via `docker-compose.app.yml`. Code pushes rebuild/restart app containers without ever touching or recreating DB containers/volumes.
-- **Forward-Only Expand-and-Contract Migrations**: Schema updates add nullable columns or new tables first before removing deprecated fields, preventing downtime during rolling deploys.
-- **Local Testing Rule**: Never clone raw production databases onto developer laptops. Spin up local containers via root `docker-compose.yml`, apply migrations, and load deterministic dev seed fixtures (or anonymized staging snapshots when reproducing production bugs).
+### 5.2 Container Isolation & Safe Rollouts
+- `wikime-postgres` (`wikime-postgres.service`, `wikime_postgres_data`) and `wikime-qdrant` (`wikime-qdrant.service`, `wikime_qdrant_data`) run as independent rootless Podman Quadlets on `wikime-net` with no published host ports.
+- Migrations (`0001`–`0004`) are strictly forward-only (`ADD COLUMN IF NOT EXISTS`, additive tables/indexes) so application rollbacks require zero down-migrations.
+- **Local Testing Rule**: Never clone raw production databases onto developer laptops; use `docker compose up -d` and deterministic test fixtures.
