@@ -29,3 +29,8 @@ vault_github_client_secret: ""
 # Optional OpenBao AppRole credentials (required when wikime_openbao_enabled is "true")
 vault_openbao_role_id: ""
 vault_openbao_secret_id: ""
+
+# AI & Qdrant secrets (only required in vault.yml when wikime_oci_vault_enabled is "false")
+vault_nvidia_api_key: ""
+vault_ai_internal_token: ""
+vault_qdrant_api_key: ""

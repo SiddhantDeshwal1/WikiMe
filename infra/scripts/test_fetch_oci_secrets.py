@@ -548,6 +548,169 @@ class FetchOciSecretsTests(unittest.TestCase):
             )
         self.assertEqual(rc_missing_always, 1)
 
+    def _write_ai_qdrant_base_env(self) -> Path:
+        ai_env = self.root / "prod-ai.env"
+        ai_env.write_text(
+            self.base_env.read_text(encoding="utf-8")
+            + "\n".join(
+                [
+                    "AI_ENABLED=true",
+                    "QDRANT_ENABLED=true",
+                    "KNOWLEDGE_RAG_ENABLED=false",
+                    "AI_HOST_PORT=8080",
+                    "AI_SERVICE_URL=http://wikime-ai:8080",
+                    "QDRANT_URL=http://wikime-qdrant:6333",
+                    "QDRANT_COLLECTION_NAME=wikime_memories_v1_2048",
+                    "EMBEDDING_DIMENSION=2048",
+                    "UPLOADS_DIR=/var/lib/wikime/uploads",
+                    "NVIDIA_BASE_URL=https://integrate.api.nvidia.com/v1",
+                    "STRUCTURE_MODEL=nvidia/llama-3.3-nemotron-super-49b-v1.5",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        return ai_env
+
+    def test_ai_and_qdrant_secrets_scoped_least_privilege(self) -> None:
+        ai_base_env = self._write_ai_qdrant_base_env()
+        secrets = dict(self.valid_secrets)
+        secrets.update(
+            {
+                "alpha-home-01-wikime-nvidia-api-key": _b64("nvapi-test-secret-key-0001"),
+                "alpha-home-01-wikime-ai-internal-token": _b64("internal-ai-token-xyz-999"),
+                "alpha-home-01-wikime-qdrant-api-key": _b64("qdrant-api-key-abc-777"),
+            }
+        )
+        fake_oci, _ = _make_fake_oci(secrets)
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+
+        with mock.patch.dict(sys.modules, {"oci": fake_oci}):
+            with redirect_stdout(stdout_buf), redirect_stderr(stderr_buf):
+                rc = fetcher.main(
+                    [
+                        "--base-env", str(ai_base_env),
+                        "--map", str(MAP_PATH),
+                        "--vault-env", str(self.vault_env),
+                        "--write-dir", str(self.out_dir),
+                    ]
+                )
+
+        self.assertEqual(rc, 0, stderr_buf.getvalue())
+        combined_log = stdout_buf.getvalue() + stderr_buf.getvalue()
+        for sensitive in ("nvapi-test-secret-key-0001", "internal-ai-token-xyz-999", "qdrant-api-key-abc-777"):
+            self.assertNotIn(sensitive, combined_log)
+
+        expected_dsn = "postgresql://wikime:p%40ss%2Fw%3Aord%2B123@wikime-postgres:5432/wikime"
+        backend_env = fetcher.parse_env_file(self.out_dir / "backend.env")
+        worker_env = fetcher.parse_env_file(self.out_dir / "worker.env")
+        migrate_env = fetcher.parse_env_file(self.out_dir / "migrate.env")
+        web_env = fetcher.parse_env_file(self.out_dir / "web.env")
+        ai_env = fetcher.parse_env_file(self.out_dir / "ai.env")
+        kw_env = fetcher.parse_env_file(self.out_dir / "knowledge_worker.env")
+        qdrant_env = fetcher.parse_env_file(self.out_dir / "qdrant.env")
+
+        # ai.env gets POSTGRES_URL, NVIDIA_API_KEY, AI_INTERNAL_TOKEN, QDRANT_API_KEY, but no auth/db password
+        self.assertEqual(ai_env["POSTGRES_URL"], expected_dsn)
+        self.assertEqual(ai_env["NVIDIA_API_KEY"], "nvapi-test-secret-key-0001")
+        self.assertEqual(ai_env["AI_INTERNAL_TOKEN"], "internal-ai-token-xyz-999")
+        self.assertEqual(ai_env["QDRANT_API_KEY"], "qdrant-api-key-abc-777")
+        for forbidden in ("POSTGRES_PASSWORD", "JWT_SECRET", "OWNER_PASSWORD_HASH", "RESEND_API_KEY"):
+            self.assertNotIn(forbidden, ai_env)
+
+        # knowledge_worker.env gets POSTGRES_URL, NVIDIA_API_KEY, QDRANT_API_KEY, but NOT AI_INTERNAL_TOKEN
+        self.assertEqual(kw_env["POSTGRES_URL"], expected_dsn)
+        self.assertEqual(kw_env["NVIDIA_API_KEY"], "nvapi-test-secret-key-0001")
+        self.assertEqual(kw_env["QDRANT_API_KEY"], "qdrant-api-key-abc-777")
+        for forbidden in ("AI_INTERNAL_TOKEN", "POSTGRES_PASSWORD", "JWT_SECRET", "OWNER_PASSWORD_HASH", "RESEND_API_KEY"):
+            self.assertNotIn(forbidden, kw_env)
+
+        # qdrant.env gets QDRANT__SERVICE__API_KEY / QDRANT_API_KEY and nothing else
+        self.assertEqual(qdrant_env["QDRANT__SERVICE__API_KEY"], "qdrant-api-key-abc-777")
+        self.assertEqual(qdrant_env["QDRANT_API_KEY"], "qdrant-api-key-abc-777")
+        for forbidden in ("POSTGRES_URL", "POSTGRES_PASSWORD", "JWT_SECRET", "NVIDIA_API_KEY", "AI_INTERNAL_TOKEN"):
+            self.assertNotIn(forbidden, qdrant_env)
+
+        # backend.env gets AI_INTERNAL_TOKEN, NOT NVIDIA_API_KEY or QDRANT_API_KEY
+        self.assertEqual(backend_env["AI_INTERNAL_TOKEN"], "internal-ai-token-xyz-999")
+        self.assertNotIn("NVIDIA_API_KEY", backend_env)
+        self.assertNotIn("QDRANT_API_KEY", backend_env)
+
+        # migrate.env gets QDRANT_API_KEY & QDRANT_URL for ensure-qdrant
+        self.assertEqual(migrate_env["QDRANT_API_KEY"], "qdrant-api-key-abc-777")
+        self.assertEqual(migrate_env["QDRANT_URL"], "http://wikime-qdrant:6333")
+
+        # email outbox worker.env stays OAuth-free and AI-free
+        for forbidden in (
+            "NVIDIA_API_KEY",
+            "AI_INTERNAL_TOKEN",
+            "QDRANT_API_KEY",
+            "AI_SERVICE_URL",
+            "QDRANT_URL",
+            "NVIDIA_BASE_URL",
+            "STRUCTURE_MODEL",
+            "GOOGLE_OAUTH_ENABLED",
+        ):
+            self.assertNotIn(forbidden, worker_env)
+
+        # web.env receives ZERO secrets
+        for forbidden in (
+            "NVIDIA_API_KEY",
+            "AI_INTERNAL_TOKEN",
+            "QDRANT_API_KEY",
+            "POSTGRES_URL",
+            "JWT_SECRET",
+        ):
+            self.assertNotIn(forbidden, web_env)
+
+    def test_qdrant_and_ai_targets_fetch_only_required_secrets(self) -> None:
+        ai_base_env = self._write_ai_qdrant_base_env()
+        only_qdrant = {"alpha-home-01-wikime-qdrant-api-key": _b64("qdrant-only-key")}
+        fake_oci, calls = _make_fake_oci(only_qdrant)
+        with mock.patch.dict(sys.modules, {"oci": fake_oci}), redirect_stdout(io.StringIO()):
+            rc = fetcher.main(
+                [
+                    "--base-env", str(ai_base_env),
+                    "--map", str(MAP_PATH),
+                    "--vault-env", str(self.vault_env),
+                    "--write-dir", str(self.out_dir),
+                    "--target", "qdrant",
+                ]
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(calls["gets"]), 1)
+        self.assertEqual(sorted(p.name for p in self.out_dir.iterdir()), ["qdrant.env"])
+        q_env = fetcher.parse_env_file(self.out_dir / "qdrant.env")
+        self.assertEqual(q_env["QDRANT__SERVICE__API_KEY"], "qdrant-only-key")
+
+        # --target ai fetches AI secrets + POSTGRES_PASSWORD (for derived POSTGRES_URL) only
+        ai_out = self.root / "ai-target-out"
+        ai_secrets = {
+            "alpha-home-01-wikime-postgres-password": self.valid_secrets["alpha-home-01-wikime-postgres-password"],
+            "alpha-home-01-wikime-nvidia-api-key": _b64("nvapi-target-key"),
+            "alpha-home-01-wikime-ai-internal-token": _b64("ai-token-target"),
+            "alpha-home-01-wikime-qdrant-api-key": _b64("qdrant-target-key"),
+        }
+        fake_oci_ai, calls_ai = _make_fake_oci(ai_secrets)
+        with mock.patch.dict(sys.modules, {"oci": fake_oci_ai}), redirect_stdout(io.StringIO()):
+            rc_ai = fetcher.main(
+                [
+                    "--base-env", str(ai_base_env),
+                    "--map", str(MAP_PATH),
+                    "--vault-env", str(self.vault_env),
+                    "--write-dir", str(ai_out),
+                    "--target", "ai",
+                ]
+            )
+        self.assertEqual(rc_ai, 0)
+        self.assertEqual(len(calls_ai["gets"]), 4)
+        self.assertEqual(sorted(p.name for p in ai_out.iterdir()), ["ai.env"])
+        parsed_ai = fetcher.parse_env_file(ai_out / "ai.env")
+        self.assertIn("POSTGRES_URL", parsed_ai)
+        self.assertNotIn("POSTGRES_PASSWORD", parsed_ai)
+        self.assertEqual(parsed_ai["NVIDIA_API_KEY"], "nvapi-target-key")
+
 
 if __name__ == "__main__":
     unittest.main()

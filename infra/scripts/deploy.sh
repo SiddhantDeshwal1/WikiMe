@@ -24,6 +24,8 @@ BACKEND_ENV_FILE="$ENV_FILE"
 WORKER_ENV_FILE="$ENV_FILE"
 MIGRATE_ENV_FILE="$ENV_FILE"
 WEB_ENV_FILE="$ENV_FILE"
+AI_ENV_FILE="$ENV_FILE"
+KNOWLEDGE_WORKER_ENV_FILE="$ENV_FILE"
 RUNTIME_ENV_FILE=""
 OPENBAO_TMP_DIR=""
 OCI_TMP_DIR=""
@@ -34,6 +36,8 @@ LEGACY_ENV_FILE="${LEGACY_ENV_FILE:-}"
 PREV_BACKEND_ENV_FILE=""
 PREV_WORKER_ENV_FILE=""
 PREV_WEB_ENV_FILE=""
+PREV_AI_ENV_FILE=""
+PREV_KNOWLEDGE_WORKER_ENV_FILE=""
 DB_PASSWORD_ROTATED=0
 OLD_DB_PASSWORD=""
 BOOTSTRAP_VERSION_FILE="${DEPLOY_ROOT}/bootstrap.version"
@@ -44,16 +48,24 @@ PREVIOUS_ENV_FILE="${RELEASES_DIR}/previous.env"
 
 PODMAN_NETWORK="${PODMAN_NETWORK:-wikime-net}"
 POSTGRES_CONTAINER="${POSTGRES_CONTAINER:-wikime-postgres}"
+QDRANT_CONTAINER="${QDRANT_CONTAINER:-wikime-qdrant}"
 BACKEND_CONTAINER="${BACKEND_CONTAINER:-wikime-backend}"
 WEB_CONTAINER="${WEB_CONTAINER:-wikime-web}"
 WORKER_CONTAINER="${WORKER_CONTAINER:-wikime-outbox-worker}"
+AI_CONTAINER="${AI_CONTAINER:-wikime-ai}"
+KNOWLEDGE_WORKER_CONTAINER="${KNOWLEDGE_WORKER_CONTAINER:-wikime-knowledge-worker}"
 BACKEND_CAND_CONTAINER="${BACKEND_CAND_CONTAINER:-wikime-backend-cand}"
 WEB_CAND_CONTAINER="${WEB_CAND_CONTAINER:-wikime-web-cand}"
+AI_CAND_CONTAINER="${AI_CAND_CONTAINER:-wikime-ai-cand}"
 
 CANDIDATE_BACKEND_PORT="${CANDIDATE_BACKEND_PORT:-18100}"
 CANDIDATE_WEB_PORT="${CANDIDATE_WEB_PORT:-13001}"
+CANDIDATE_AI_PORT="${CANDIDATE_AI_PORT:-18080}"
 BACKEND_HOST_PORT="${BACKEND_HOST_PORT:-}"
 WEB_HOST_PORT="${WEB_HOST_PORT:-}"
+AI_HOST_PORT="${AI_HOST_PORT:-}"
+UPLOADS_VOLUME="${UPLOADS_VOLUME:-wikime_uploads_data}"
+UPLOADS_MOUNT_PATH="${UPLOADS_MOUNT_PATH:-/var/lib/wikime/uploads}"
 DOMAIN="${DOMAIN:-}"
 
 MIN_FREE_KB="${MIN_FREE_KB:-2097152}"
@@ -62,9 +74,11 @@ EXPECTED_BOOTSTRAP_VERSION="1"
 WEB_IMAGE="${WEB_IMAGE:-}"
 BACKEND_IMAGE="${BACKEND_IMAGE:-}"
 MIGRATE_IMAGE="${MIGRATE_IMAGE:-}"
+AI_IMAGE="${AI_IMAGE:-}"
 
 PREV_WEB_IMAGE=""
 PREV_BACKEND_IMAGE=""
+PREV_AI_IMAGE=""
 CLEANUP_CANDIDATES=0
 ROLLBACK_ARMED=0
 
@@ -87,11 +101,11 @@ err() {
 usage() {
   cat <<'EOF'
 Usage:
-  deploy.sh --web-image <ref@sha256:...> --backend-image <ref@sha256:...> --migrate-image <ref@sha256:...>
-  deploy.sh <web-image@sha256:...> <backend-image@sha256:...> <migrate-image@sha256:...>
+  deploy.sh --web-image <ref@sha256:...> --backend-image <ref@sha256:...> --migrate-image <ref@sha256:...> --ai-image <ref@sha256:...>
+  deploy.sh <web-image@sha256:...> <backend-image@sha256:...> <migrate-image@sha256:...> <ai-image@sha256:...>
 
-Environment variables WEB_IMAGE, BACKEND_IMAGE, and MIGRATE_IMAGE are also supported.
-All three image references must be immutable @sha256:<64-hex> digests.
+Environment variables WEB_IMAGE, BACKEND_IMAGE, MIGRATE_IMAGE, and AI_IMAGE are also supported.
+All image references must be immutable @sha256:<64-hex> digests.
 EOF
 }
 
@@ -127,6 +141,11 @@ parse_args() {
         MIGRATE_IMAGE="$2"
         shift 2
         ;;
+      --ai-image)
+        [[ "$#" -ge 2 ]] || { err "--ai-image requires an argument"; return 1; }
+        AI_IMAGE="$2"
+        shift 2
+        ;;
       -h|--help)
         usage
         exit 0
@@ -149,19 +168,26 @@ parse_args() {
   done
 
   if [[ "${#positional[@]}" -gt 0 ]]; then
-    if [[ "${#positional[@]}" -ne 3 ]]; then
-      err "Expected either 0 or 3 positional arguments (<web> <backend> <migrate>), got ${#positional[@]}"
+    if [[ "${#positional[@]}" -eq 4 ]]; then
+      WEB_IMAGE="${WEB_IMAGE:-${positional[0]}}"
+      BACKEND_IMAGE="${BACKEND_IMAGE:-${positional[1]}}"
+      MIGRATE_IMAGE="${MIGRATE_IMAGE:-${positional[2]}}"
+      AI_IMAGE="${AI_IMAGE:-${positional[3]}}"
+    elif [[ "${#positional[@]}" -eq 3 ]] && [[ -n "$AI_IMAGE" ]]; then
+      WEB_IMAGE="${WEB_IMAGE:-${positional[0]}}"
+      BACKEND_IMAGE="${BACKEND_IMAGE:-${positional[1]}}"
+      MIGRATE_IMAGE="${MIGRATE_IMAGE:-${positional[2]}}"
+    else
+      err "Expected 0, 3 (with AI_IMAGE env), or 4 positional arguments (<web> <backend> <migrate> <ai>), got ${#positional[@]}"
       usage >&2
       return 1
     fi
-    WEB_IMAGE="${WEB_IMAGE:-${positional[0]}}"
-    BACKEND_IMAGE="${BACKEND_IMAGE:-${positional[1]}}"
-    MIGRATE_IMAGE="${MIGRATE_IMAGE:-${positional[2]}}"
   fi
 
   validate_digest_ref "WEB_IMAGE" "$WEB_IMAGE"
   validate_digest_ref "BACKEND_IMAGE" "$BACKEND_IMAGE"
   validate_digest_ref "MIGRATE_IMAGE" "$MIGRATE_IMAGE"
+  validate_digest_ref "AI_IMAGE" "$AI_IMAGE"
 }
 
 read_env_key() {
@@ -326,6 +352,8 @@ resolve_oci_vault_env_files() {
   WORKER_ENV_FILE="${OCI_TMP_DIR}/worker.env"
   MIGRATE_ENV_FILE="${OCI_TMP_DIR}/migrate.env"
   WEB_ENV_FILE="${OCI_TMP_DIR}/web.env"
+  AI_ENV_FILE="${OCI_TMP_DIR}/ai.env"
+  KNOWLEDGE_WORKER_ENV_FILE="${OCI_TMP_DIR}/knowledge_worker.env"
   EFFECTIVE_ENV_FILE="$BACKEND_ENV_FILE"
 
   # Keep the previous credential set in RAM for a complete app and DB rollback.
@@ -341,6 +369,8 @@ resolve_oci_vault_env_files() {
     PREV_BACKEND_ENV_FILE="${OCI_OLD_TMP_DIR}/backend.env"
     PREV_WORKER_ENV_FILE="${OCI_OLD_TMP_DIR}/worker.env"
     PREV_WEB_ENV_FILE="${OCI_OLD_TMP_DIR}/web.env"
+    PREV_AI_ENV_FILE="${OCI_OLD_TMP_DIR}/ai.env"
+    PREV_KNOWLEDGE_WORKER_ENV_FILE="${OCI_OLD_TMP_DIR}/knowledge_worker.env"
   elif [[ ! -f "$CURRENT_SECRETS_FILE" && -n "$LEGACY_ENV_FILE" ]]; then
     if [[ ! -f "$LEGACY_ENV_FILE" ]] || [[ "$(stat -c '%a' "$LEGACY_ENV_FILE")" != "600" ]]; then
       err "Legacy rollback env must exist with mode 0600."
@@ -349,13 +379,15 @@ resolve_oci_vault_env_files() {
     PREV_BACKEND_ENV_FILE="$LEGACY_ENV_FILE"
     PREV_WORKER_ENV_FILE="$LEGACY_ENV_FILE"
     PREV_WEB_ENV_FILE="$LEGACY_ENV_FILE"
+    PREV_AI_ENV_FILE="$LEGACY_ENV_FILE"
+    PREV_KNOWLEDGE_WORKER_ENV_FILE="$LEGACY_ENV_FILE"
   elif [[ ! -f "$CURRENT_SECRETS_FILE" ]] && podman container exists "$BACKEND_CONTAINER" >/dev/null 2>&1; then
     err "First OCI cutover requires LEGACY_ENV_FILE for safe rollback."
     return 2
   fi
 
   local f
-  for f in "$BACKEND_ENV_FILE" "$WORKER_ENV_FILE" "$MIGRATE_ENV_FILE" "$WEB_ENV_FILE"; do
+  for f in "$BACKEND_ENV_FILE" "$WORKER_ENV_FILE" "$MIGRATE_ENV_FILE" "$WEB_ENV_FILE" "$AI_ENV_FILE" "$KNOWLEDGE_WORKER_ENV_FILE"; do
     if [[ ! -f "$f" ]]; then
       err "Expected scoped runtime env file missing: '$f'."
       return 2
@@ -371,6 +403,8 @@ resolve_runtime_env_file() {
   WORKER_ENV_FILE="$ENV_FILE"
   MIGRATE_ENV_FILE="$ENV_FILE"
   WEB_ENV_FILE="$ENV_FILE"
+  AI_ENV_FILE="$ENV_FILE"
+  KNOWLEDGE_WORKER_ENV_FILE="$ENV_FILE"
 
   local oci_rc=0
   resolve_oci_vault_env_files || oci_rc=$?
@@ -570,6 +604,8 @@ PY
   WORKER_ENV_FILE="$RUNTIME_ENV_FILE"
   MIGRATE_ENV_FILE="$RUNTIME_ENV_FILE"
   WEB_ENV_FILE="$RUNTIME_ENV_FILE"
+  AI_ENV_FILE="$RUNTIME_ENV_FILE"
+  KNOWLEDGE_WORKER_ENV_FILE="$RUNTIME_ENV_FILE"
   log "Injected ${merged_count} non-empty secret key(s) from OpenBao into temporary runtime env."
 }
 
@@ -579,14 +615,28 @@ start_active_pair() {
   local backend_env="${3:-$BACKEND_ENV_FILE}"
   local web_env="${4:-$WEB_ENV_FILE}"
   local worker_env="${5:-$WORKER_ENV_FILE}"
+  local ai_img="${6:-$AI_IMAGE}"
+  local ai_env="${7:-$AI_ENV_FILE}"
+  local knowledge_worker_env="${8:-$KNOWLEDGE_WORKER_ENV_FILE}"
 
-  podman rm -f "$BACKEND_CONTAINER" "$WEB_CONTAINER" "$WORKER_CONTAINER" >/dev/null 2>&1 || true
+  podman rm -f "$BACKEND_CONTAINER" "$WEB_CONTAINER" "$WORKER_CONTAINER" "$AI_CONTAINER" "$KNOWLEDGE_WORKER_CONTAINER" >/dev/null 2>&1 || true
+
+  if [[ -n "$ai_img" ]]; then
+    podman_detached run -d \
+      --name "$AI_CONTAINER" \
+      --restart=unless-stopped \
+      --network "$PODMAN_NETWORK" \
+      --env-file "$ai_env" \
+      -p "127.0.0.1:${AI_HOST_PORT}:8080" \
+      "$ai_img" >/dev/null
+  fi
 
   podman_detached run -d \
     --name "$BACKEND_CONTAINER" \
     --restart=unless-stopped \
     --network "$PODMAN_NETWORK" \
     --env-file "$backend_env" \
+    -v "${UPLOADS_VOLUME}:${UPLOADS_MOUNT_PATH}" \
     -p "127.0.0.1:${BACKEND_HOST_PORT}:8000" \
     "$backend_img" >/dev/null
 
@@ -609,10 +659,25 @@ start_active_pair() {
     --health-retries=3 \
     --health-start-period=10s \
     "$backend_img" python -m app.auth.worker >/dev/null
+
+  if [[ -n "$ai_img" ]]; then
+    podman_detached run -d \
+      --name "$KNOWLEDGE_WORKER_CONTAINER" \
+      --restart=unless-stopped \
+      --network "$PODMAN_NETWORK" \
+      --env-file "$knowledge_worker_env" \
+      -v "${UPLOADS_VOLUME}:${UPLOADS_MOUNT_PATH}" \
+      --health-cmd='["python","-c","import os,sys;sys.exit(0 if any(b\"app.worker\" in open(f\"/proc/{d}/cmdline\",\"rb\").read() for d in os.listdir(\"/proc\") if d.isdigit() and os.path.exists(f\"/proc/{d}/cmdline\")) else 1)"]' \
+      --health-interval=15s \
+      --health-timeout=5s \
+      --health-retries=3 \
+      --health-start-period=10s \
+      "$ai_img" python -m app.worker >/dev/null
+  fi
 }
 
 cleanup_candidates() {
-  podman rm -f "$BACKEND_CAND_CONTAINER" "$WEB_CAND_CONTAINER" >/dev/null 2>&1 || true
+  podman rm -f "$BACKEND_CAND_CONTAINER" "$WEB_CAND_CONTAINER" "$AI_CAND_CONTAINER" >/dev/null 2>&1 || true
 }
 
 set_database_role_password() {
@@ -669,7 +734,7 @@ on_exit() {
 
     if [[ "$CLEANUP_CANDIDATES" -eq 1 ]]; then
       capture_container_logs "${LOGS_DIR}/candidate-failed-${ts}.log" \
-        "$BACKEND_CAND_CONTAINER" "$WEB_CAND_CONTAINER"
+        "$BACKEND_CAND_CONTAINER" "$WEB_CAND_CONTAINER" "$AI_CAND_CONTAINER"
       cleanup_candidates
     fi
 
@@ -683,17 +748,21 @@ on_exit() {
     if [[ "$ROLLBACK_ARMED" -eq 1 ]]; then
       err "Activation or live verification failed (exit=${exit_code}); initiating automatic rollback."
       capture_container_logs "${LOGS_DIR}/failed-${ts}.log" \
-        "$BACKEND_CONTAINER" "$WEB_CONTAINER" "$WORKER_CONTAINER"
+        "$BACKEND_CONTAINER" "$WEB_CONTAINER" "$WORKER_CONTAINER" "$AI_CONTAINER" "$KNOWLEDGE_WORKER_CONTAINER"
 
       if [[ -n "$PREV_WEB_IMAGE" ]] && [[ -n "$PREV_BACKEND_IMAGE" ]]; then
-        log "Restoring previous containers: backend=$PREV_BACKEND_IMAGE web=$PREV_WEB_IMAGE"
+        log "Restoring previous containers: backend=$PREV_BACKEND_IMAGE web=$PREV_WEB_IMAGE ai=${PREV_AI_IMAGE:-none}"
         if start_active_pair "$PREV_BACKEND_IMAGE" "$PREV_WEB_IMAGE" \
           "${PREV_BACKEND_ENV_FILE:-$BACKEND_ENV_FILE}" \
           "${PREV_WEB_ENV_FILE:-$WEB_ENV_FILE}" \
           "${PREV_WORKER_ENV_FILE:-$WORKER_ENV_FILE}" \
+          "$PREV_AI_IMAGE" \
+          "${PREV_AI_ENV_FILE:-$AI_ENV_FILE}" \
+          "${PREV_KNOWLEDGE_WORKER_ENV_FILE:-$KNOWLEDGE_WORKER_ENV_FILE}" \
           && hc_probe_backend_health "http://127.0.0.1:${BACKEND_HOST_PORT}" 60 \
           && hc_probe_web_health "http://127.0.0.1:${WEB_HOST_PORT}" 60 \
-          && hc_probe_worker_health "$WORKER_CONTAINER" 30; then
+          && hc_probe_worker_health "$WORKER_CONTAINER" 30 \
+          && { [[ -z "$PREV_AI_IMAGE" ]] || { hc_probe_ai_health "http://127.0.0.1:${AI_HOST_PORT}" 60 && hc_probe_knowledge_worker_health "$KNOWLEDGE_WORKER_CONTAINER" 30; }; }; then
           log "Automatic rollback succeeded and previous services are healthy."
         else
           err "CRITICAL: Automatic rollback failed or rolled-back containers failed health checks!"
@@ -743,6 +812,49 @@ wait_for_postgres_container() {
   done
 
   err "PostgreSQL container '$POSTGRES_CONTAINER' did not become healthy in time (status=$status)."
+  return 1
+}
+
+wait_for_qdrant_container() {
+  local qdrant_enabled
+  qdrant_enabled="$(read_env_key "$EFFECTIVE_ENV_FILE" "QDRANT_ENABLED")"
+  qdrant_enabled="${qdrant_enabled,,}"
+  if [[ "$qdrant_enabled" == "false" ]]; then
+    return 0
+  fi
+
+  local attempt=1
+  local max_attempts=30
+  local running status
+
+  if ! podman container exists "$QDRANT_CONTAINER" >/dev/null 2>&1; then
+    err "Container '$QDRANT_CONTAINER' does not exist. Rerun the manual Ansible bootstrap."
+    return 1
+  fi
+
+  running="$(podman inspect -f '{{.State.Running}}' "$QDRANT_CONTAINER" 2>/dev/null || echo "false")"
+  if [[ "$running" != "true" ]]; then
+    log "Starting stopped container '$QDRANT_CONTAINER'..."
+    podman_detached start "$QDRANT_CONTAINER" >/dev/null
+  fi
+
+  while (( attempt <= max_attempts )); do
+    status="$(podman inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$QDRANT_CONTAINER" 2>/dev/null || echo "none")"
+    if [[ "$status" == "healthy" ]]; then
+      log "Qdrant container '$QDRANT_CONTAINER' is healthy."
+      return 0
+    fi
+    if [[ "$status" == "none" ]]; then
+      if podman exec "$QDRANT_CONTAINER" curl -fsS http://127.0.0.1:6333/readyz >/dev/null 2>&1; then
+        log "Qdrant container '$QDRANT_CONTAINER' is ready."
+        return 0
+      fi
+    fi
+    sleep 2
+    attempt=$((attempt + 1))
+  done
+
+  err "Qdrant container '$QDRANT_CONTAINER' did not become healthy in time (status=$status)."
   return 1
 }
 
@@ -839,12 +951,19 @@ main() {
   fi
   WEB_HOST_PORT="${WEB_HOST_PORT:-3001}"
 
+  if [[ -z "${AI_HOST_PORT:-}" ]]; then
+    AI_HOST_PORT="$(read_env_key "$EFFECTIVE_ENV_FILE" "AI_HOST_PORT")"
+  fi
+  AI_HOST_PORT="${AI_HOST_PORT:-8080}"
+
   mkdir -p "$LOGS_DIR"
   wait_for_postgres_container
+  wait_for_qdrant_container
 
   # Previous image digests are captured before changing database credentials.
   PREV_WEB_IMAGE="$(resolve_active_digest "$WEB_CONTAINER" "WEB_IMAGE")"
   PREV_BACKEND_IMAGE="$(resolve_active_digest "$BACKEND_CONTAINER" "BACKEND_IMAGE")"
+  PREV_AI_IMAGE="$(resolve_active_digest "$AI_CONTAINER" "AI_IMAGE")"
   rotate_database_password_if_needed
 
   # ---------------------------------------------------------------------------
@@ -854,20 +973,22 @@ main() {
   write_release_env "$PREVIOUS_ENV_FILE" \
     "WEB_IMAGE=${PREV_WEB_IMAGE}" \
     "BACKEND_IMAGE=${PREV_BACKEND_IMAGE}" \
+    "AI_IMAGE=${PREV_AI_IMAGE}" \
     "SAVED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 
   # ---------------------------------------------------------------------------
-  # Step 4: Pull all 3 candidate images by immutable digest
+  # Step 4: Pull all 4 candidate images by immutable digest
   # ---------------------------------------------------------------------------
   log "Step 4/10: Pulling candidate images by immutable digest..."
   podman pull "$WEB_IMAGE"
   podman pull "$BACKEND_IMAGE"
   podman pull "$MIGRATE_IMAGE"
+  podman pull "$AI_IMAGE"
 
   # ---------------------------------------------------------------------------
-  # Step 5: Run forward-only migration and idempotent owner seed
+  # Step 5: Run forward-only migration, owner seed, and Qdrant schema check
   # ---------------------------------------------------------------------------
-  log "Step 5/10: Running database migrations and idempotent owner seed..."
+  log "Step 5/10: Running database migrations, owner seed, and Qdrant schema setup..."
   podman run --rm \
     --network "$PODMAN_NETWORK" \
     --env-file "$MIGRATE_ENV_FILE" \
@@ -885,17 +1006,35 @@ main() {
     log "Skipping seed-owner: OWNER_EMAIL or OWNER_PASSWORD_HASH not set."
   fi
 
+  local qdrant_enabled
+  qdrant_enabled="$(read_env_key "$EFFECTIVE_ENV_FILE" "QDRANT_ENABLED")"
+  qdrant_enabled="${qdrant_enabled,,}"
+  if [[ "${qdrant_enabled:-true}" != "false" ]]; then
+    podman run --rm \
+      --network "$PODMAN_NETWORK" \
+      --env-file "$MIGRATE_ENV_FILE" \
+      "$MIGRATE_IMAGE" ensure-qdrant
+  fi
+
   # ---------------------------------------------------------------------------
   # Step 6: Start temporary candidate containers
   # ---------------------------------------------------------------------------
-  log "Step 6/10: Starting temporary candidate containers (ports ${CANDIDATE_BACKEND_PORT}, ${CANDIDATE_WEB_PORT})..."
+  log "Step 6/10: Starting temporary candidate containers (ports ${CANDIDATE_BACKEND_PORT}, ${CANDIDATE_WEB_PORT}, ${CANDIDATE_AI_PORT})..."
   cleanup_candidates
   CLEANUP_CANDIDATES=1
+
+  podman_detached run -d \
+    --name "$AI_CAND_CONTAINER" \
+    --network "$PODMAN_NETWORK" \
+    --env-file "$AI_ENV_FILE" \
+    -p "127.0.0.1:${CANDIDATE_AI_PORT}:8080" \
+    "$AI_IMAGE" >/dev/null
 
   podman_detached run -d \
     --name "$BACKEND_CAND_CONTAINER" \
     --network "$PODMAN_NETWORK" \
     --env-file "$BACKEND_ENV_FILE" \
+    -v "${UPLOADS_VOLUME}:${UPLOADS_MOUNT_PATH}" \
     -p "127.0.0.1:${CANDIDATE_BACKEND_PORT}:8000" \
     "$BACKEND_IMAGE" >/dev/null
 
@@ -910,6 +1049,7 @@ main() {
   # Step 7: Verify candidate health and synthetic auth probe
   # ---------------------------------------------------------------------------
   log "Step 7/10: Verifying candidate health & synthetic auth probe..."
+  hc_probe_ai_health "http://127.0.0.1:${CANDIDATE_AI_PORT}" 60
   hc_probe_web_health "http://127.0.0.1:${CANDIDATE_WEB_PORT}" 60
   hc_probe_backend_health "http://127.0.0.1:${CANDIDATE_BACKEND_PORT}" 60
   hc_probe_auth_login "http://127.0.0.1:${CANDIDATE_BACKEND_PORT}" 30
@@ -922,15 +1062,19 @@ main() {
   CLEANUP_CANDIDATES=0
   ROLLBACK_ARMED=1
 
-  start_active_pair "$BACKEND_IMAGE" "$WEB_IMAGE"
+  start_active_pair "$BACKEND_IMAGE" "$WEB_IMAGE" \
+    "$BACKEND_ENV_FILE" "$WEB_ENV_FILE" "$WORKER_ENV_FILE" \
+    "$AI_IMAGE" "$AI_ENV_FILE" "$KNOWLEDGE_WORKER_ENV_FILE"
 
   # ---------------------------------------------------------------------------
   # Step 9: Verify live public endpoints through Caddy + local loopback
   # ---------------------------------------------------------------------------
   log "Step 9/10: Verifying live public endpoints (https://${DOMAIN}) and loopback health..."
+  hc_probe_ai_health "http://127.0.0.1:${AI_HOST_PORT}" 60
   hc_probe_backend_health "http://127.0.0.1:${BACKEND_HOST_PORT}" 60
   hc_probe_web_health "http://127.0.0.1:${WEB_HOST_PORT}" 60
   hc_probe_worker_health "$WORKER_CONTAINER" 30
+  hc_probe_knowledge_worker_health "$KNOWLEDGE_WORKER_CONTAINER" 30
   hc_probe_public_page "https://${DOMAIN}/" 30
   hc_probe_public_page "https://${DOMAIN}/login" 30
   hc_probe_auth_capabilities "https://${DOMAIN}/api/v1/auth/capabilities" 30
@@ -946,6 +1090,7 @@ main() {
     "WEB_IMAGE=${WEB_IMAGE}" \
     "BACKEND_IMAGE=${BACKEND_IMAGE}" \
     "MIGRATE_IMAGE=${MIGRATE_IMAGE}" \
+    "AI_IMAGE=${AI_IMAGE}" \
     "OCI_VAULT_ENABLED=$([[ -n "$OCI_VERSION_FILE" ]] && printf true || printf false)" \
     "DEPLOYED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 

@@ -155,6 +155,13 @@ hc_probe_backend_health() {
   hc_wait_for_http "GET" "${base_url%/}/healthz" "200" "$timeout_s" 2 "" "database" "ok"
 }
 
+# Probe FastAPI AI service /healthz and require {"service": "wikime-ai"}
+hc_probe_ai_health() {
+  local base_url="$1"
+  local timeout_s="${2:-60}"
+  hc_wait_for_http "GET" "${base_url%/}/healthz" "200" "$timeout_s" 2 "" "service" "wikime-ai"
+}
+
 # Synthetic login probe using a dedicated non-existent email so OWNER_EMAIL is never locked out.
 # Expects HTTP 401 with JSON {"detail": ...}, proving FastAPI + Argon2id/auth + PostgreSQL lookup work.
 hc_probe_auth_login() {
@@ -187,10 +194,12 @@ hc_probe_auth_capabilities() {
   hc_wait_for_http "GET" "$url" "200" "$timeout_s" 2 "" "oauth" ""
 }
 
-# Probe Podman outbox worker container running state and process health
-hc_probe_worker_health() {
+# Shared helper to probe a Podman Python module worker container running state and process health
+_hc_probe_process_worker_health() {
   local container_name="$1"
-  local timeout_s="${2:-30}"
+  local module_name="$2"
+  local label="$3"
+  local timeout_s="${4:-30}"
   local podman_bin="${PODMAN_BIN:-podman}"
   local start_ts now_ts elapsed running has_hc
   local consecutive_passes=0
@@ -206,14 +215,14 @@ hc_probe_worker_health() {
         else
           consecutive_passes=0
         fi
-      elif "$podman_bin" exec "$container_name" python -c 'import os,sys;sys.exit(0 if any(b"app.auth.worker" in open(f"/proc/{d}/cmdline","rb").read() for d in os.listdir("/proc") if d.isdigit() and os.path.exists(f"/proc/{d}/cmdline")) else 1)' >/dev/null 2>&1; then
+      elif "$podman_bin" exec "$container_name" python -c "import os,sys;needle=b'${module_name}';sys.exit(0 if any(needle in open(f'/proc/{d}/cmdline','rb').read() for d in os.listdir('/proc') if d.isdigit() and os.path.exists(f'/proc/{d}/cmdline')) else 1)" >/dev/null 2>&1; then
         consecutive_passes=$((consecutive_passes + 1))
       else
         consecutive_passes=0
       fi
 
       if (( consecutive_passes >= 2 )); then
-        hc_log "PASS worker container '$container_name' is running and healthy"
+        hc_log "PASS ${label} container '$container_name' is running and healthy"
         return 0
       fi
     else
@@ -223,12 +232,26 @@ hc_probe_worker_health() {
     now_ts="$(date +%s)"
     elapsed=$((now_ts - start_ts))
     if (( elapsed >= timeout_s )); then
-      hc_err "FAIL worker container '$container_name' health check after ${elapsed}s (running=${running})"
+      hc_err "FAIL ${label} container '$container_name' health check after ${elapsed}s (running=${running})"
       return 1
     fi
 
     sleep 2
   done
+}
+
+# Probe Podman outbox worker container running state and process health
+hc_probe_worker_health() {
+  local container_name="$1"
+  local timeout_s="${2:-30}"
+  _hc_probe_process_worker_health "$container_name" "app.auth.worker" "worker" "$timeout_s"
+}
+
+# Probe Podman knowledge worker container running state and process health
+hc_probe_knowledge_worker_health() {
+  local container_name="$1"
+  local timeout_s="${2:-30}"
+  _hc_probe_process_worker_health "$container_name" "app.worker" "knowledge worker" "$timeout_s"
 }
 
 if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
@@ -237,10 +260,12 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
 Usage:
   healthcheck.sh web <base_url> [timeout_s]
   healthcheck.sh backend <base_url> [timeout_s]
+  healthcheck.sh ai <base_url> [timeout_s]
   healthcheck.sh auth-login <base_url> [timeout_s]
   healthcheck.sh page <url> [timeout_s]
   healthcheck.sh capabilities <url> [timeout_s]
   healthcheck.sh worker <container_name> [timeout_s]
+  healthcheck.sh knowledge-worker <container_name> [timeout_s]
   healthcheck.sh unauth <GET|POST> <url> [timeout_s]
 EOF
     exit 2
@@ -251,10 +276,12 @@ EOF
   case "$cmd" in
     web) hc_probe_web_health "$@" ;;
     backend) hc_probe_backend_health "$@" ;;
+    ai) hc_probe_ai_health "$@" ;;
     auth-login) hc_probe_auth_login "$@" ;;
     page) hc_probe_public_page "$@" ;;
     capabilities) hc_probe_auth_capabilities "$@" ;;
     worker) hc_probe_worker_health "$@" ;;
+    knowledge-worker) hc_probe_knowledge_worker_health "$@" ;;
     unauth) hc_probe_auth_unauthenticated "$@" ;;
     *)
       hc_err "Unknown subcommand: $cmd"

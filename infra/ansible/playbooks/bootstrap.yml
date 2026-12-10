@@ -137,6 +137,37 @@
       when: wikime_openbao_enabled | bool
       no_log: true
 
+    - name: Validate AI vault secrets when AI is enabled and OCI Vault is disabled
+      ansible.builtin.assert:
+        that:
+          - vault_nvidia_api_key is defined
+          - vault_nvidia_api_key | trim | length > 0
+          - "'CHANGE_ME_' not in vault_nvidia_api_key"
+          - vault_ai_internal_token is defined
+          - vault_ai_internal_token | trim | length > 0
+          - "'CHANGE_ME_' not in vault_ai_internal_token"
+        fail_msg: >-
+          wikime_ai_enabled is true and OCI Vault is disabled, but vault_nvidia_api_key
+          or vault_ai_internal_token is missing or uses a CHANGE_ME_ placeholder.
+      when:
+        - wikime_ai_enabled | bool
+        - not (wikime_oci_vault_enabled | bool)
+      no_log: true
+
+    - name: Validate Qdrant vault secret when Qdrant is enabled and OCI Vault is disabled
+      ansible.builtin.assert:
+        that:
+          - vault_qdrant_api_key is defined
+          - vault_qdrant_api_key | trim | length > 0
+          - "'CHANGE_ME_' not in vault_qdrant_api_key"
+        fail_msg: >-
+          wikime_qdrant_enabled is true and OCI Vault is disabled, but
+          vault_qdrant_api_key is missing or uses a CHANGE_ME_ placeholder.
+      when:
+        - wikime_qdrant_enabled | bool
+        - not (wikime_oci_vault_enabled | bool)
+      no_log: true
+
     # -----------------------------------------------------------------------
     # 2. Podman & Rootless Host Prerequisites
     # -----------------------------------------------------------------------
@@ -519,6 +550,45 @@
           when: wikime_pg_vol_exists.rc != 0
           changed_when: true
 
+        - name: Check if Qdrant Podman volume exists
+          ansible.builtin.command:
+            cmd: "podman volume exists {{ wikime_qdrant_volume }}"
+          register: wikime_qdrant_vol_exists
+          changed_when: false
+          failed_when: false
+
+        - name: Create Qdrant Podman volume
+          ansible.builtin.command:
+            cmd: "podman volume create {{ wikime_qdrant_volume }}"
+          when: wikime_qdrant_vol_exists.rc != 0
+          changed_when: true
+
+        - name: Check if uploads Podman volume exists
+          ansible.builtin.command:
+            cmd: "podman volume exists {{ wikime_uploads_volume }}"
+          register: wikime_uploads_vol_exists
+          changed_when: false
+          failed_when: false
+
+        - name: Create uploads Podman volume
+          ansible.builtin.command:
+            cmd: "podman volume create {{ wikime_uploads_volume }}"
+          when: wikime_uploads_vol_exists.rc != 0
+          changed_when: true
+
+        - name: Inspect uploads Podman volume mountpoint
+          ansible.builtin.command:
+            cmd: "podman volume inspect -f {% raw %}{{.Mountpoint}}{% endraw %} {{ wikime_uploads_volume }}"
+          register: wikime_uploads_mountpoint
+          changed_when: false
+
+        - name: Ensure uploads Podman volume ownership and permissions (UID 1001, 0770)
+          ansible.builtin.command:
+            cmd: >-
+              podman unshare sh -c 'chown 1001:1001 "$1" && chmod 0770 "$1"' _
+              {{ wikime_uploads_mountpoint.stdout | trim | quote }}
+          changed_when: false
+
         - name: Check if Quadlet PostgreSQL systemd user unit is enabled
           ansible.builtin.command:  # noqa: command-instead-of-module
             cmd: "systemctl --user is-enabled {{ wikime_postgres_container }}.service"
@@ -592,6 +662,15 @@
             group: "{{ wikime_deploy_group }}"
             mode: "0640"
 
+        - name: Deploy Qdrant Quadlet unit
+          ansible.builtin.template:
+            src: templates/wikime-qdrant.container.j2
+            dest: "/home/{{ wikime_deploy_user }}/.config/containers/systemd/wikime-qdrant.container"
+            owner: "{{ wikime_deploy_user }}"
+            group: "{{ wikime_deploy_group }}"
+            mode: "0640"
+          when: wikime_qdrant_enabled | bool
+
         - name: Check existing GHCR login for deploy user
           ansible.builtin.command:
             cmd: "podman login --get-login {{ wikime_ghcr_registry }}"
@@ -661,6 +740,14 @@
             scope: user
             enabled: true
             state: "{{ 'restarted' if (wikime_postgres_restart_requested | bool) else 'started' }}"
+
+        - name: Ensure Quadlet Qdrant service is enabled and running
+          ansible.builtin.systemd:
+            name: "{{ wikime_qdrant_container }}.service"
+            scope: user
+            enabled: true
+            state: started
+          when: wikime_qdrant_enabled | bool
 
         - name: Check if podman-restart user service unit exists
           ansible.builtin.stat:

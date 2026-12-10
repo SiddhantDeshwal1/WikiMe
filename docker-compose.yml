@@ -12,6 +12,8 @@ volumes:
     name: wikime_redis_data
   qdrant_data:
     name: wikime_qdrant_data
+  uploads_data:
+    name: wikime_uploads_data
 
 services:
   # =========================================================================
@@ -55,9 +57,11 @@ services:
       retries: 5
 
   qdrant:
-    image: qdrant/qdrant:latest
+    image: qdrant/qdrant:v1.12.6
     container_name: wikime-qdrant
     restart: unless-stopped
+    environment:
+      - QDRANT__SERVICE__API_KEY=${QDRANT_API_KEY:-}
     ports:
       - "${QDRANT_REST_PORT:-6333}:6333"
       - "${QDRANT_GRPC_PORT:-6334}:6334"
@@ -76,8 +80,8 @@ services:
   # =========================================================================
   wikime-db:
     build:
-      context: ./services/wikime-db
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: services/wikime-db/Dockerfile
     container_name: wikime-db
     restart: "no"
     entrypoint: ["sh", "-c"]
@@ -88,11 +92,16 @@ services:
           python -u main.py seed-owner
         else
           echo "Skipping seed-owner: OWNER_EMAIL or OWNER_PASSWORD_HASH not set"
-        fi
+        fi &&
+        python -u main.py ensure-qdrant
     environment:
       - POSTGRES_URL=postgresql://${POSTGRES_USER:-wikime_dev}:${POSTGRES_PASSWORD:-wikime_dev_secret}@postgres:5432/${POSTGRES_DB:-wikime}
       - OWNER_EMAIL=${OWNER_EMAIL:-}
       - OWNER_PASSWORD_HASH=${OWNER_PASSWORD_HASH:-}
+      - QDRANT_URL=http://qdrant:6333
+      - QDRANT_API_KEY=${QDRANT_API_KEY:-}
+      - QDRANT_COLLECTION_NAME=${QDRANT_COLLECTION_NAME:-wikime_memories_v1_2048}
+      - EMBEDDING_DIMENSION=${EMBEDDING_DIMENSION:-2048}
     volumes:
       - ./services/wikime-db:/app
     networks:
@@ -100,14 +109,16 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      qdrant:
+        condition: service_healthy
 
   # =========================================================================
   # 3. Synchronous API Gateway & Broker (wikime-backend)
   # =========================================================================
   wikime-backend:
     build:
-      context: ./services/wikime-backend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: services/wikime-backend/Dockerfile
     container_name: wikime-backend
     restart: unless-stopped
     ports:
@@ -119,6 +130,9 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - QDRANT_URL=http://qdrant:6333
       - AI_SERVICE_URL=http://wikime-ai:8080
+      - AI_INTERNAL_TOKEN=${AI_INTERNAL_TOKEN:-wikime_local_dev_ai_internal_token}
+      - KNOWLEDGE_RAG_ENABLED=${KNOWLEDGE_RAG_ENABLED:-true}
+      - UPLOADS_DIR=${UPLOADS_DIR:-/var/lib/wikime/uploads}
       - JWT_SECRET=${JWT_SECRET:-wikime_local_dev_jwt_secret_key_0123456789abcdef}
       - COOKIE_SECURE=${COOKIE_SECURE:-false}
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-http://localhost:3001,http://127.0.0.1:3001}
@@ -141,6 +155,7 @@ services:
       - GITHUB_REDIRECT_URI=${GITHUB_REDIRECT_URI:-http://localhost:3001/api/v1/auth/oauth/github/callback}
     volumes:
       - ./services/wikime-backend:/app
+      - uploads_data:/var/lib/wikime/uploads
     networks:
       - wikime-network
     depends_on:
@@ -158,8 +173,8 @@ services:
   # =========================================================================
   wikime-outbox-worker:
     build:
-      context: ./services/wikime-backend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: services/wikime-backend/Dockerfile
     container_name: wikime-outbox-worker
     restart: unless-stopped
     command: ["python", "-m", "app.auth.worker"]
@@ -197,26 +212,87 @@ services:
   # =========================================================================
   wikime-ai:
     build:
-      context: ./services/wikime-ai
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: services/wikime-ai/Dockerfile
     container_name: wikime-ai
     restart: unless-stopped
     ports:
       - "${AI_PORT:-8080}:8080"
     environment:
       - PORT=8080
+      - POSTGRES_URL=postgresql://${POSTGRES_USER:-wikime_dev}:${POSTGRES_PASSWORD:-wikime_dev_secret}@postgres:5432/${POSTGRES_DB:-wikime}
       - REDIS_URL=redis://redis:6379/0
       - QDRANT_URL=http://qdrant:6333
-      - LITELLM_MODEL=gpt-4o-mini
+      - QDRANT_API_KEY=${QDRANT_API_KEY:-}
+      - QDRANT_COLLECTION_NAME=${QDRANT_COLLECTION_NAME:-wikime_memories_v1_2048}
+      - EMBEDDING_DIMENSION=${EMBEDDING_DIMENSION:-2048}
+      - AI_INTERNAL_TOKEN=${AI_INTERNAL_TOKEN:-wikime_local_dev_ai_internal_token}
+      - KNOWLEDGE_RAG_ENABLED=${KNOWLEDGE_RAG_ENABLED:-true}
+      - NVIDIA_API_KEY=${NVIDIA_API_KEY:-}
+      - NVIDIA_BASE_URL=${NVIDIA_BASE_URL:-https://integrate.api.nvidia.com/v1}
+      - STRUCTURE_MODEL=${STRUCTURE_MODEL:-nvidia/llama-3.3-nemotron-super-49b-v1.5}
+      - CONFLICT_MODEL=${CONFLICT_MODEL:-nvidia/llama-3.3-nemotron-super-49b-v1.5}
+      - ANSWER_MODEL=${ANSWER_MODEL:-nvidia/llama-3.3-nemotron-super-49b-v1.5}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-nvidia/llama-3.2-nv-embedqa-1b-v2}
+      - RERANK_MODEL=${RERANK_MODEL:-nvidia/llama-3.2-nv-rerankqa-1b-v2}
     volumes:
       - ./services/wikime-ai:/app
     networks:
       - wikime-network
     depends_on:
+      postgres:
+        condition: service_healthy
       redis:
         condition: service_healthy
       qdrant:
         condition: service_healthy
+      wikime-db:
+        condition: service_completed_successfully
+
+  # =========================================================================
+  # 4b. Asynchronous Knowledge Ingestion & Indexing Worker (wikime-knowledge-worker)
+  # =========================================================================
+  wikime-knowledge-worker:
+    build:
+      context: .
+      dockerfile: services/wikime-ai/Dockerfile
+    container_name: wikime-knowledge-worker
+    restart: unless-stopped
+    command: ["python", "-m", "app.worker"]
+    environment:
+      - POSTGRES_URL=postgresql://${POSTGRES_USER:-wikime_dev}:${POSTGRES_PASSWORD:-wikime_dev_secret}@postgres:5432/${POSTGRES_DB:-wikime}
+      - REDIS_URL=redis://redis:6379/0
+      - QDRANT_URL=http://qdrant:6333
+      - QDRANT_API_KEY=${QDRANT_API_KEY:-}
+      - QDRANT_COLLECTION_NAME=${QDRANT_COLLECTION_NAME:-wikime_memories_v1_2048}
+      - EMBEDDING_DIMENSION=${EMBEDDING_DIMENSION:-2048}
+      - KNOWLEDGE_RAG_ENABLED=${KNOWLEDGE_RAG_ENABLED:-true}
+      - UPLOADS_DIR=${UPLOADS_DIR:-/var/lib/wikime/uploads}
+      - NVIDIA_API_KEY=${NVIDIA_API_KEY:-}
+      - NVIDIA_BASE_URL=${NVIDIA_BASE_URL:-https://integrate.api.nvidia.com/v1}
+      - STRUCTURE_MODEL=${STRUCTURE_MODEL:-nvidia/llama-3.3-nemotron-super-49b-v1.5}
+      - CONFLICT_MODEL=${CONFLICT_MODEL:-nvidia/llama-3.3-nemotron-super-49b-v1.5}
+      - ANSWER_MODEL=${ANSWER_MODEL:-nvidia/llama-3.3-nemotron-super-49b-v1.5}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-nvidia/llama-3.2-nv-embedqa-1b-v2}
+      - RERANK_MODEL=${RERANK_MODEL:-nvidia/llama-3.2-nv-rerankqa-1b-v2}
+    volumes:
+      - ./services/wikime-ai:/app
+      - uploads_data:/var/lib/wikime/uploads
+    networks:
+      - wikime-network
+    depends_on:
+      postgres:
+        condition: service_healthy
+      qdrant:
+        condition: service_healthy
+      wikime-db:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import os, sys; sys.exit(0 if any(b'app.worker' in open(f'/proc/{d}/cmdline', 'rb').read() for d in os.listdir('/proc') if d.isdigit() and os.path.exists(f'/proc/{d}/cmdline')) else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
 
   # =========================================================================
   # 5. Client Web Presentation (wikime-web)

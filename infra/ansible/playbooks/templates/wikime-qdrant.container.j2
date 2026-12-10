@@ -1,0 +1,31 @@
+# Managed by Ansible - WikiMe Qdrant Vector Store Quadlet unit
+[Unit]
+Description=WikiMe Qdrant Vector Store
+After=network-online.target
+
+[Container]
+ContainerName={{ wikime_qdrant_container }}
+Image={{ wikime_qdrant_image }}
+Network={{ wikime_podman_network }}
+Volume={{ wikime_qdrant_volume }}:/qdrant/storage
+{% if wikime_oci_vault_enabled | bool %}
+EnvironmentFile=%t/wikime-qdrant/qdrant.env
+{% else %}
+EnvironmentFile={{ wikime_base_dir }}/env/prod.env
+{% endif %}
+HealthCmd=curl -fsS http://127.0.0.1:6333/readyz || exit 1
+HealthInterval=15s
+HealthTimeout=5s
+HealthRetries=5
+
+[Service]
+{% if wikime_oci_vault_enabled | bool %}
+ExecStartPre=/usr/bin/python3 {{ wikime_base_dir }}/bin/fetch-oci-secrets.py --base-env {{ wikime_base_dir }}/env/prod.env --map {{ wikime_oci_secret_map_file }} --vault-env {{ wikime_base_dir }}/env/oci-vault.env --target qdrant --write-dir %t/wikime-qdrant
+ExecStartPost=-/bin/rm -rf %t/wikime-qdrant
+{% endif %}
+Restart=always
+RestartSec=5
+MemoryMax={{ wikime_qdrant_memory_limit | upper }}
+
+[Install]
+WantedBy=default.target

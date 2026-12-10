@@ -20,7 +20,9 @@ VERSION_SUFFIX_RE = re.compile(r"-v[0-9]+$")
 IDENT_RE = re.compile(r"^[a-z][a-z0-9]*$")
 TWO_DIGIT_RE = re.compile(r"^[0-9]{2}$")
 ENV_KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
-VALID_TARGETS = frozenset({"migrate", "backend", "worker", "postgres", "web"})
+VALID_TARGETS = frozenset(
+    {"migrate", "backend", "worker", "postgres", "web", "ai", "knowledge_worker", "qdrant"}
+)
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_MAP_PATH = REPO_ROOT / "infra" / "config" / "oci-secrets.json"

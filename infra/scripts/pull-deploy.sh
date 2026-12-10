@@ -24,6 +24,8 @@ IMAGE_TAG="${IMAGE_TAG:-}"
 WEB_CONTAINER="${WEB_CONTAINER:-wikime-web}"
 BACKEND_CONTAINER="${BACKEND_CONTAINER:-wikime-backend}"
 WORKER_CONTAINER="${WORKER_CONTAINER:-wikime-outbox-worker}"
+AI_CONTAINER="${AI_CONTAINER:-wikime-ai}"
+KNOWLEDGE_WORKER_CONTAINER="${KNOWLEDGE_WORKER_CONTAINER:-wikime-knowledge-worker}"
 PODMAN_BIN="${PODMAN_BIN:-podman}"
 PULL_VERSIONS_DIR=""
 
@@ -93,10 +95,10 @@ container_is_running() {
 
 main() {
   local lock_dir
-  local web_repo backend_repo migrate_repo
-  local web_tag_ref backend_tag_ref migrate_tag_ref
-  local new_web_image new_backend_image new_migrate_image
-  local cur_web_image cur_backend_image cur_migrate_image
+  local web_repo backend_repo migrate_repo ai_repo
+  local web_tag_ref backend_tag_ref migrate_tag_ref ai_tag_ref
+  local new_web_image new_backend_image new_migrate_image new_ai_image
+  local cur_web_image cur_backend_image cur_migrate_image cur_ai_image
   local vault_enabled="" versions_dir="" versions_file="" source_revision="" revision=""
 
   # ---------------------------------------------------------------------------
@@ -162,22 +164,25 @@ main() {
   web_repo="ghcr.io/${GHCR_OWNER}/wikime-web"
   backend_repo="ghcr.io/${GHCR_OWNER}/wikime-backend"
   migrate_repo="ghcr.io/${GHCR_OWNER}/wikime-db-migrate"
+  ai_repo="ghcr.io/${GHCR_OWNER}/wikime-ai"
 
   web_tag_ref="${web_repo}:${IMAGE_TAG}"
   backend_tag_ref="${backend_repo}:${IMAGE_TAG}"
   migrate_tag_ref="${migrate_repo}:${IMAGE_TAG}"
+  ai_tag_ref="${ai_repo}:${IMAGE_TAG}"
 
   # ---------------------------------------------------------------------------
   # Step 3: Pull :production images from GHCR
   # ---------------------------------------------------------------------------
-  log "Pulling images (${web_tag_ref}, ${backend_tag_ref}, ${migrate_tag_ref})..."
+  log "Pulling images (${web_tag_ref}, ${backend_tag_ref}, ${migrate_tag_ref}, ${ai_tag_ref})..."
   "$PODMAN_BIN" pull --quiet "$web_tag_ref" >/dev/null
   "$PODMAN_BIN" pull --quiet "$backend_tag_ref" >/dev/null
   "$PODMAN_BIN" pull --quiet "$migrate_tag_ref" >/dev/null
+  "$PODMAN_BIN" pull --quiet "$ai_tag_ref" >/dev/null
 
-  # Production tags are published one by one. Wait until all three images
+  # Production tags are published one by one. Wait until all four images
   # carry the same source revision before deploying a release.
-  for tag_ref in "$web_tag_ref" "$backend_tag_ref" "$migrate_tag_ref"; do
+  for tag_ref in "$web_tag_ref" "$backend_tag_ref" "$migrate_tag_ref" "$ai_tag_ref"; do
     revision="$("$PODMAN_BIN" image inspect --format '{{index .Labels "org.opencontainers.image.revision"}}' "$tag_ref" 2>/dev/null || true)"
     if [[ ! "$revision" =~ ^[a-fA-F0-9]{40}$ ]]; then
       err "Image '$tag_ref' has no valid source revision label."
@@ -196,6 +201,7 @@ main() {
   new_web_image="$(resolve_image_digest "$web_repo" "$web_tag_ref")"
   new_backend_image="$(resolve_image_digest "$backend_repo" "$backend_tag_ref")"
   new_migrate_image="$(resolve_image_digest "$migrate_repo" "$migrate_tag_ref")"
+  new_ai_image="$(resolve_image_digest "$ai_repo" "$ai_tag_ref")"
 
   # ---------------------------------------------------------------------------
   # Step 5: Compare against current.env and verify active containers are running
@@ -203,15 +209,19 @@ main() {
   cur_web_image="$(read_env_key "$CURRENT_ENV_FILE" "WEB_IMAGE")"
   cur_backend_image="$(read_env_key "$CURRENT_ENV_FILE" "BACKEND_IMAGE")"
   cur_migrate_image="$(read_env_key "$CURRENT_ENV_FILE" "MIGRATE_IMAGE")"
+  cur_ai_image="$(read_env_key "$CURRENT_ENV_FILE" "AI_IMAGE")"
 
   if [[ "$new_web_image" == "$cur_web_image" ]] \
     && [[ "$new_backend_image" == "$cur_backend_image" ]] \
     && [[ "$new_migrate_image" == "$cur_migrate_image" ]] \
+    && [[ "$new_ai_image" == "$cur_ai_image" ]] \
     && [[ "$(read_env_key "$CURRENT_ENV_FILE" "OCI_VAULT_ENABLED")" == "$vault_enabled" ]] \
     && { [[ -z "$versions_file" ]] || { [[ -f "$CURRENT_SECRETS_FILE" ]] && cmp -s "$versions_file" "$CURRENT_SECRETS_FILE"; }; }; then
     if container_is_running "$WEB_CONTAINER" \
       && container_is_running "$BACKEND_CONTAINER" \
-      && container_is_running "$WORKER_CONTAINER"; then
+      && container_is_running "$WORKER_CONTAINER" \
+      && container_is_running "$AI_CONTAINER" \
+      && container_is_running "$KNOWLEDGE_WORKER_CONTAINER"; then
       log "No image digest changes detected; skipping deploy."
       exit 0
     fi
@@ -229,12 +239,20 @@ main() {
   fi
 
   log "Handing off to '$DEPLOY_SCRIPT'..."
-  unset WEB_IMAGE BACKEND_IMAGE MIGRATE_IMAGE
+  unset WEB_IMAGE BACKEND_IMAGE MIGRATE_IMAGE AI_IMAGE
   exec 8>&-
   if [[ -n "$versions_file" ]]; then
-    OCI_PIN_VERSIONS_FILE="$versions_file" "$DEPLOY_SCRIPT" "$new_web_image" "$new_backend_image" "$new_migrate_image"
+    OCI_PIN_VERSIONS_FILE="$versions_file" "$DEPLOY_SCRIPT" \
+      --web-image "$new_web_image" \
+      --backend-image "$new_backend_image" \
+      --migrate-image "$new_migrate_image" \
+      --ai-image "$new_ai_image"
   else
-    "$DEPLOY_SCRIPT" "$new_web_image" "$new_backend_image" "$new_migrate_image"
+    "$DEPLOY_SCRIPT" \
+      --web-image "$new_web_image" \
+      --backend-image "$new_backend_image" \
+      --migrate-image "$new_migrate_image" \
+      --ai-image "$new_ai_image"
   fi
 }
 

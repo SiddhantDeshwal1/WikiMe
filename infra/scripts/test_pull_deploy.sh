@@ -54,11 +54,15 @@ write_digests() {
   local web_digest="$2"
   local backend_digest="$3"
   local migrate_digest="$4"
+  local ai_digest="${5:-}"
   cat > "$map_file" <<EOF
 ghcr.io/testowner/wikime-web:main=${web_digest}
 ghcr.io/testowner/wikime-backend:main=${backend_digest}
 ghcr.io/testowner/wikime-db-migrate:main=${migrate_digest}
 EOF
+  if [[ -n "$ai_digest" ]]; then
+    printf 'ghcr.io/testowner/wikime-ai:main=%s\n' "$ai_digest" >> "$map_file"
+  fi
 }
 
 deploy_call_count() {
@@ -158,7 +162,7 @@ case "$cmd" in
     done
 
     for target in "${targets[@]}"; do
-      if [[ "$format_str" == *"State.Running"* || "$format_str" == *"State.Status"* || "$target" == "wikime-web" || "$target" == "wikime-backend" ]]; then
+      if [[ "$format_str" == *"State.Running"* || "$format_str" == *"State.Status"* || "$target" == "wikime-web" || "$target" == "wikime-backend" || "$target" == "wikime-outbox-worker" || "$target" == "wikime-ai" || "$target" == "wikime-knowledge-worker" ]]; then
         running="false"
         if [[ -f "$CONTAINERS_FILE" ]]; then
           running="$(tr -d '[:space:]' < "$CONTAINERS_FILE")"
@@ -176,6 +180,8 @@ case "$cmd" in
         if [[ "$format_str" == *"org.opencontainers.image.revision"* ]]; then
           if [[ "${MOCK_MIXED_REVISION:-false}" == "true" && "$target" == *"wikime-db-migrate"* ]]; then
             printf '%s\n' 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+          elif [[ "${MOCK_MIXED_AI_REVISION:-false}" == "true" && "$target" == *"wikime-ai"* ]]; then
+            printf '%s\n' 'cccccccccccccccccccccccccccccccccccccccc'
           else
             printf '%s\n' "${MOCK_SOURCE_REVISION:-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}"
           fi
@@ -217,7 +223,7 @@ case "$cmd" in
       running="$(tr -d '[:space:]' < "$CONTAINERS_FILE")"
     fi
     if [[ "$running" == "true" ]]; then
-      printf 'wikime-web\nwikime-backend\n'
+      printf 'wikime-web\nwikime-backend\nwikime-outbox-worker\nwikime-ai\nwikime-knowledge-worker\n'
     fi
     ;;
 
@@ -238,6 +244,7 @@ CURRENT_ENV="${CURRENT_ENV_FILE:?}"
 web_img="${WEB_IMAGE:-}"
 backend_img="${BACKEND_IMAGE:-}"
 migrate_img="${MIGRATE_IMAGE:-}"
+ai_img="${AI_IMAGE:-}"
 positional=()
 raw_args="$*"
 
@@ -255,6 +262,10 @@ while [[ "$#" -gt 0 ]]; do
       migrate_img="${2:-}"
       shift 2
       ;;
+    --ai-image)
+      ai_img="${2:-}"
+      shift 2
+      ;;
     *)
       positional+=("$1")
       shift
@@ -262,7 +273,12 @@ while [[ "$#" -gt 0 ]]; do
   esac
 done
 
-if [[ "${#positional[@]}" -eq 3 ]]; then
+if [[ "${#positional[@]}" -eq 4 ]]; then
+  web_img="${web_img:-${positional[0]}}"
+  backend_img="${backend_img:-${positional[1]}}"
+  migrate_img="${migrate_img:-${positional[2]}}"
+  ai_img="${ai_img:-${positional[3]}}"
+elif [[ "${#positional[@]}" -eq 3 ]] && [[ -n "$ai_img" ]]; then
   web_img="${web_img:-${positional[0]}}"
   backend_img="${backend_img:-${positional[1]}}"
   migrate_img="${migrate_img:-${positional[2]}}"
@@ -272,7 +288,7 @@ elif [[ "${#positional[@]}" -ne 0 ]]; then
 fi
 
 digest_re='^[^[:space:]]+@sha256:[a-fA-F0-9]{64}$'
-for pair in "WEB_IMAGE:${web_img}" "BACKEND_IMAGE:${backend_img}" "MIGRATE_IMAGE:${migrate_img}"; do
+for pair in "WEB_IMAGE:${web_img}" "BACKEND_IMAGE:${backend_img}" "MIGRATE_IMAGE:${migrate_img}" "AI_IMAGE:${ai_img}"; do
   key="${pair%%:*}"
   val="${pair#*:}"
   if [[ ! "$val" =~ $digest_re ]]; then
@@ -281,11 +297,12 @@ for pair in "WEB_IMAGE:${web_img}" "BACKEND_IMAGE:${backend_img}" "MIGRATE_IMAGE
   fi
 done
 
-printf 'WEB_IMAGE=%s BACKEND_IMAGE=%s MIGRATE_IMAGE=%s\n' "$web_img" "$backend_img" "$migrate_img" >> "$DEPLOY_LOG"
+printf 'WEB_IMAGE=%s BACKEND_IMAGE=%s MIGRATE_IMAGE=%s AI_IMAGE=%s\n' "$web_img" "$backend_img" "$migrate_img" "$ai_img" >> "$DEPLOY_LOG"
 {
   printf 'WEB_IMAGE=%s\n' "$web_img"
   printf 'BACKEND_IMAGE=%s\n' "$backend_img"
   printf 'MIGRATE_IMAGE=%s\n' "$migrate_img"
+  printf 'AI_IMAGE=%s\n' "$ai_img"
   printf 'RAW_ARGS=%s\n' "$raw_args"
 } > "$LAST_DEPLOY"
 
@@ -294,6 +311,7 @@ mkdir -p "$(dirname "$CURRENT_ENV")"
   printf 'WEB_IMAGE=%s\n' "$web_img"
   printf 'BACKEND_IMAGE=%s\n' "$backend_img"
   printf 'MIGRATE_IMAGE=%s\n' "$migrate_img"
+  printf 'AI_IMAGE=%s\n' "$ai_img"
   printf 'OCI_VAULT_ENABLED=%s\n' "${MOCK_VAULT_ENABLED:-false}"
   printf 'DEPLOYED_AT=2026-12-01T00:00:00Z\n'
 } > "$CURRENT_ENV"
@@ -357,14 +375,16 @@ main() {
   local web_v1="ghcr.io/testowner/wikime-web@sha256:1111111111111111111111111111111111111111111111111111111111111111"
   local backend_v1="ghcr.io/testowner/wikime-backend@sha256:2222222222222222222222222222222222222222222222222222222222222222"
   local migrate_v1="ghcr.io/testowner/wikime-db-migrate@sha256:3333333333333333333333333333333333333333333333333333333333333333"
+  local ai_v1="ghcr.io/testowner/wikime-ai@sha256:5555555555555555555555555555555555555555555555555555555555555555"
   local web_v2="ghcr.io/testowner/wikime-web@sha256:4444444444444444444444444444444444444444444444444444444444444444"
+  local ai_v2="ghcr.io/testowner/wikime-ai@sha256:6666666666666666666666666666666666666666666666666666666666666666"
 
   # ---------------------------------------------------------------------------
   # Scenario 1: First deploy (no current.env)
   # ---------------------------------------------------------------------------
   rm -f "$current_env_file"
   printf 'false\n' > "$containers_file"
-  write_digests "$digest_map" "$web_v1" "$backend_v1" "$migrate_v1"
+  write_digests "$digest_map" "$web_v1" "$backend_v1" "$migrate_v1" "$ai_v1"
 
   "$PULL_DEPLOY_SCRIPT"
 
@@ -372,10 +392,14 @@ main() {
   assert_eq "Scenario 1 WEB_IMAGE" "$web_v1" "$(read_kv "$last_deploy_env" "WEB_IMAGE")"
   assert_eq "Scenario 1 BACKEND_IMAGE" "$backend_v1" "$(read_kv "$last_deploy_env" "BACKEND_IMAGE")"
   assert_eq "Scenario 1 MIGRATE_IMAGE" "$migrate_v1" "$(read_kv "$last_deploy_env" "MIGRATE_IMAGE")"
+  assert_eq "Scenario 1 AI_IMAGE" "$ai_v1" "$(read_kv "$last_deploy_env" "AI_IMAGE")"
   if ! grep -q "pull .*wikime-web:main" "$podman_calls_log"; then
     fail "Scenario 1: expected podman pull for wikime-web:main"
   fi
-  pass "Scenario 1 (first deploy without current.env invokes deploy.sh with 3 immutable digests)"
+  if ! grep -q "pull .*wikime-ai:main" "$podman_calls_log"; then
+    fail "Scenario 1: expected podman pull for wikime-ai:main"
+  fi
+  pass "Scenario 1 (first deploy without current.env invokes deploy.sh with 4 immutable digests)"
 
   # ---------------------------------------------------------------------------
   # Scenario 2: No-op poll (current.env matches digests & containers running)
@@ -389,9 +413,9 @@ main() {
   pass "Scenario 2 (no-op poll with matching digests and running containers skips deploy.sh)"
 
   # ---------------------------------------------------------------------------
-  # Scenario 3: Updated digest poll (wikime-web digest changes)
+  # Scenario 3: Updated digest poll (wikime-web and wikime-ai digest changes)
   # ---------------------------------------------------------------------------
-  write_digests "$digest_map" "$web_v2" "$backend_v1" "$migrate_v1"
+  write_digests "$digest_map" "$web_v2" "$backend_v1" "$migrate_v1" "$ai_v2"
   printf 'true\n' > "$containers_file"
 
   "$PULL_DEPLOY_SCRIPT"
@@ -400,7 +424,8 @@ main() {
   assert_eq "Scenario 3 WEB_IMAGE updated" "$web_v2" "$(read_kv "$last_deploy_env" "WEB_IMAGE")"
   assert_eq "Scenario 3 BACKEND_IMAGE" "$backend_v1" "$(read_kv "$last_deploy_env" "BACKEND_IMAGE")"
   assert_eq "Scenario 3 MIGRATE_IMAGE" "$migrate_v1" "$(read_kv "$last_deploy_env" "MIGRATE_IMAGE")"
-  pass "Scenario 3 (updated wikime-web digest invokes deploy.sh with updated 3 digests)"
+  assert_eq "Scenario 3 AI_IMAGE updated" "$ai_v2" "$(read_kv "$last_deploy_env" "AI_IMAGE")"
+  pass "Scenario 3 (updated wikime-web & wikime-ai digests invoke deploy.sh with updated 4 digests)"
 
   # Scenario 4: A Vault version change deploys unchanged image digests.
   printf 'OCI_VAULT_ENABLED=true\n' > "${deploy_root}/env/oci-vault.env"
@@ -419,7 +444,11 @@ main() {
   export MOCK_MIXED_REVISION=true MOCK_SECRET_VERSION=3
   "$PULL_DEPLOY_SCRIPT"
   assert_eq "Scenario 5 mixed commits skipped" "3" "$(deploy_call_count "$deploy_calls_log")"
-  pass "Scenario 5 (mixed production image commits are skipped)"
+  unset MOCK_MIXED_REVISION
+  export MOCK_MIXED_AI_REVISION=true
+  "$PULL_DEPLOY_SCRIPT"
+  assert_eq "Scenario 5b mixed AI commit skipped" "3" "$(deploy_call_count "$deploy_calls_log")"
+  pass "Scenario 5 (mixed production image commits across all 4 images are skipped)"
 }
 
 main "$@"

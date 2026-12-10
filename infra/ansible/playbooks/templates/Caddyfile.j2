@@ -24,7 +24,12 @@
 	}
 
 	handle /api/v1/* {
-		reverse_proxy 127.0.0.1:{{ wikime_backend_port }}
+		request_body {
+			max_size 30MB
+		}
+		reverse_proxy 127.0.0.1:{{ wikime_backend_port }} {
+			flush_interval -1
+		}
 	}
 
 	handle {

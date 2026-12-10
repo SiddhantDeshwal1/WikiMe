@@ -41,6 +41,9 @@ class OciNamingTests(unittest.TestCase):
             "alpha-db-01-elasticsearch-password",
             "alpha-home-01-wikime-google-client-secret",
             "alpha-home-01-wikime-github-client-secret",
+            "alpha-home-01-wikime-nvidia-api-key",
+            "alpha-home-01-wikime-ai-internal-token",
+            "alpha-home-01-wikime-qdrant-api-key",
         ]
         for name in valid_names:
             with self.subTest(name=name):

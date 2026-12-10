@@ -5,6 +5,7 @@ wikime_domain: "wikime.dev"
 # Host port bindings (avoid 3000/8000 conflicts with existing host services)
 wikime_web_port: 3001
 wikime_backend_port: 8100
+wikime_ai_port: 8080
 
 # Admin & deploy user configuration
 wikime_admin_user: "{{ ansible_user | default('opc') }}"
@@ -27,6 +28,29 @@ wikime_postgres_volume: "wikime_postgres_data"
 wikime_postgres_memory_limit: "512m"
 wikime_postgres_db: "wikime"
 wikime_postgres_user: "wikime"
+
+# Qdrant vector store & shared uploads storage
+wikime_qdrant_enabled: "true"
+wikime_qdrant_container: "wikime-qdrant"
+wikime_qdrant_image: "docker.io/qdrant/qdrant:v1.12.6"
+wikime_qdrant_volume: "wikime_qdrant_data"
+wikime_qdrant_memory_limit: "768m"
+wikime_qdrant_url: "http://{{ wikime_qdrant_container }}:6333"
+wikime_qdrant_collection_name: "wikime_memories_v1_2048"
+wikime_embedding_dimension: 2048
+wikime_uploads_volume: "wikime_uploads_data"
+wikime_uploads_dir: "/var/lib/wikime/uploads"
+
+# AI & Knowledge RAG pipeline configuration (feature-flagged rollout)
+wikime_ai_enabled: "true"
+wikime_knowledge_rag_enabled: "false"
+wikime_ai_service_url: "http://wikime-ai:8080"
+wikime_nvidia_base_url: "https://integrate.api.nvidia.com/v1"
+wikime_structure_model: "nvidia/llama-3.3-nemotron-super-49b-v1.5"
+wikime_conflict_model: "nvidia/llama-3.3-nemotron-super-49b-v1.5"
+wikime_answer_model: "nvidia/llama-3.3-nemotron-super-49b-v1.5"
+wikime_embedding_model: "nvidia/llama-3.2-nv-embedqa-1b-v2"
+wikime_rerank_model: "nvidia/llama-3.2-nv-rerankqa-1b-v2"
 
 # Runtime application settings written to /opt/wikime/env/prod.env
 wikime_cookie_secure: "true"

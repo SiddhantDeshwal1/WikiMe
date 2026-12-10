@@ -325,14 +325,20 @@ def build_target_envs(
         "DEFAULT_WORKSPACE_NAME",
         "MAX_RETRIES",
         "RETRY_DELAY_SECONDS",
+        "QDRANT_URL",
+        "QDRANT_COLLECTION_NAME",
+        "EMBEDDING_DIMENSION",
+        "QDRANT_ENABLED",
     }
     migrate_env = {k: v for k, v in non_secret_base.items() if k in migrate_allowed}
 
     postgres_allowed = {"POSTGRES_DB", "POSTGRES_USER"}
     postgres_env = {k: v for k, v in non_secret_base.items() if k in postgres_allowed}
 
-    # The email outbox worker never serves OAuth flows; omit OAuth client flags so
-    # worker runtime validation stays least-privilege without OAuth client secrets.
+    qdrant_env: dict[str, str] = {}
+
+    # The email outbox worker never serves OAuth flows or AI/RAG pipelines; omit
+    # OAuth and AI/Qdrant settings so worker.env stays strictly least-privilege.
     worker_excluded = {
         "GOOGLE_OAUTH_ENABLED",
         "GOOGLE_CLIENT_ID",
@@ -340,8 +346,44 @@ def build_target_envs(
         "GITHUB_OAUTH_ENABLED",
         "GITHUB_CLIENT_ID",
         "GITHUB_REDIRECT_URI",
+        "AI_ENABLED",
+        "QDRANT_ENABLED",
+        "KNOWLEDGE_RAG_ENABLED",
+        "AI_HOST_PORT",
+        "AI_SERVICE_URL",
+        "QDRANT_URL",
+        "QDRANT_COLLECTION_NAME",
+        "EMBEDDING_DIMENSION",
+        "UPLOADS_DIR",
+        "NVIDIA_BASE_URL",
+        "STRUCTURE_MODEL",
+        "CONFLICT_MODEL",
+        "ANSWER_MODEL",
+        "EMBEDDING_MODEL",
+        "RERANK_MODEL",
     }
     worker_env = {k: v for k, v in non_secret_base.items() if k not in worker_excluded}
+
+    # AI & knowledge worker never serve OAuth, Resend email, or auth outbox flows.
+    ai_excluded = {
+        "GOOGLE_OAUTH_ENABLED",
+        "GOOGLE_CLIENT_ID",
+        "GOOGLE_REDIRECT_URI",
+        "GITHUB_OAUTH_ENABLED",
+        "GITHUB_CLIENT_ID",
+        "GITHUB_REDIRECT_URI",
+        "RESEND_ENABLED",
+        "RESEND_FROM_EMAIL",
+        "RESEND_WELCOME_FROM_EMAIL",
+        "OUTBOX_WORKER_POLL_SECONDS",
+        "OUTBOX_WORKER_BATCH_SIZE",
+        "OUTBOX_WORKER_LEASE_SECONDS",
+        "OUTBOX_MAX_ATTEMPTS",
+        "OWNER_EMAIL",
+        "COOKIE_SECURE",
+        "CORS_ALLOWED_ORIGINS",
+    }
+    ai_base = {k: v for k, v in non_secret_base.items() if k not in ai_excluded}
 
     target_envs: dict[str, dict[str, str]] = {
         "backend": dict(non_secret_base),
@@ -349,12 +391,17 @@ def build_target_envs(
         "migrate": migrate_env,
         "web": web_env,
         "postgres": postgres_env,
+        "ai": dict(ai_base),
+        "knowledge_worker": dict(ai_base),
+        "qdrant": qdrant_env,
     }
 
     for env_key, val in fetched_secrets.items():
         for target in secret_specs.get(env_key, {}).get("targets", []):
             if target in target_envs:
                 target_envs[target][env_key] = val
+                if target == "qdrant" and env_key == "QDRANT_API_KEY":
+                    target_envs[target]["QDRANT__SERVICE__API_KEY"] = val
 
     for env_key, (val, targets) in derived_values.items():
         for target in targets:
@@ -373,7 +420,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--vault-env", type=Path, default=None, help="Optional oci-vault.env path")
     parser.add_argument("--write-dir", type=Path, default=None, help="Directory for scoped 0600 env files")
     parser.add_argument("--check-only", action="store_true", help="Verify vault secrets without writing files")
-    parser.add_argument("--target", choices=("backend", "worker", "migrate", "web", "postgres"),
+    parser.add_argument("--target", choices=("backend", "worker", "migrate", "web", "postgres", "ai", "knowledge_worker", "qdrant"),
                         help="Fetch only secrets needed by this container target")
     parser.add_argument("--versions-file", type=Path,
                         help="Write a non-secret JSON record of fetched OCI versions")
@@ -442,8 +489,22 @@ def main(argv: list[str] | None = None) -> int:
     fetched_versions: dict[str, dict[str, Any]] = {}
     errors: list[str] = []
 
+    needed_for_derived: set[str] = set()
+    if args.target:
+        for d_spec in (mapping.get("derived") or {}).values():
+            if (
+                isinstance(d_spec, dict)
+                and d_spec.get("type") == "postgres_url"
+                and args.target in (d_spec.get("targets") or [])
+            ):
+                needed_for_derived.add("POSTGRES_PASSWORD")
+
     for env_key, spec in (mapping.get("secrets") or {}).items():
-        if args.target and args.target not in (spec.get("targets") or []):
+        if (
+            args.target
+            and args.target not in (spec.get("targets") or [])
+            and env_key not in needed_for_derived
+        ):
             continue
         secret_name = str(spec.get("secret_name") or "").strip()
         if not secret_name:
@@ -506,7 +567,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     try:
-        derived_values = ({} if args.target in ("postgres", "web") else
+        derived_values = ({} if args.target in ("postgres", "web", "qdrant") else
                           build_derived_values(mapping, base_env, fetched_secrets))
         target_envs = build_target_envs(mapping, base_env, fetched_secrets, derived_values)
         if args.target:

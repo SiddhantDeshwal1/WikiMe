@@ -48,7 +48,7 @@ jobs:
           ansible-playbook -i infra/ansible/inventory/hosts.example.yml infra/ansible/playbooks/bootstrap.yml --syntax-check
 
   prepare-source:
-    name: Format Source & Scan Secrets
+    name: Format Check & Scan Secrets
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -73,14 +73,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Format web source
-        run: pnpm format
-
-      - name: Save formatting changes for image builds
-        working-directory: .
-        run: git diff --binary -- services/wikime-web > /tmp/wikime-format.patch
+      - name: Verify web source formatting
+        run: pnpm format:check
 
       - name: Scan for exposed secrets
+        working-directory: .
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
@@ -90,13 +87,179 @@ jobs:
           exit-code: '1'
           format: table
 
-      - name: Upload formatted source patch
-        uses: actions/upload-artifact@v4
+  web-check:
+    name: Web Lint, Typecheck, Unit & E2E Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: services/wikime-web
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
         with:
-          name: formatted-source
-          path: /tmp/wikime-format.patch
-          if-no-files-found: error
-          retention-days: 1
+          version: 9
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: services/wikime-web/pnpm-lock.yaml
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Check formatting
+        run: pnpm format:check
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Run unit tests
+        run: pnpm test
+
+      - name: Build Next.js app
+        run: pnpm build
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+
+      - name: Run Playwright E2E tests
+        env:
+          CI: 'true'
+        run: pnpm test:e2e
+
+  db-tests:
+    name: Database Migrations & Repository Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: wikime_test
+          POSTGRES_USER: wikime_test
+          POSTGRES_PASSWORD: wikime_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U wikime_test -d wikime_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Install database test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r services/wikime-db/requirements-dev.txt
+          if [ -f services/wikime-db/pyproject.toml ]; then
+            pip install -e services/wikime-db
+          fi
+      - name: Run wikime-db tests
+        env:
+          CI: 'true'
+          POSTGRES_URL: postgresql://wikime_test:wikime_test_password@127.0.0.1:5432/wikime_test
+        run: pytest services/wikime-db/tests
+
+  backend-tests:
+    name: Backend API & Worker Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: wikime_test
+          POSTGRES_USER: wikime_test
+          POSTGRES_PASSWORD: wikime_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U wikime_test -d wikime_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Install backend test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r services/wikime-backend/requirements-dev.txt
+          if [ -f services/wikime-db/pyproject.toml ]; then
+            pip install -e services/wikime-db
+          fi
+      - name: Run wikime-backend tests
+        env:
+          CI: 'true'
+          POSTGRES_URL: postgresql://wikime_test:wikime_test_password@127.0.0.1:5432/wikime_test
+        run: pytest services/wikime-backend/tests
+
+  ai-tests:
+    name: AI & RAG Pipeline Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: wikime_test
+          POSTGRES_USER: wikime_test
+          POSTGRES_PASSWORD: wikime_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U wikime_test -d wikime_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      qdrant:
+        image: qdrant/qdrant:v1.12.6
+        ports:
+          - 6333:6333
+        options: >-
+          --health-cmd="curl -fsS http://127.0.0.1:6333/readyz || exit 1"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+      - name: Install AI test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f services/wikime-ai/requirements-dev.txt ]; then
+            pip install -r services/wikime-ai/requirements-dev.txt
+          else
+            pip install -r services/wikime-ai/requirements.txt pytest pytest-asyncio httpx
+          fi
+          if [ -f services/wikime-db/pyproject.toml ]; then
+            pip install -e services/wikime-db
+          fi
+      - name: Run wikime-ai tests
+        env:
+          CI: 'true'
+          POSTGRES_URL: postgresql://wikime_test:wikime_test_password@127.0.0.1:5432/wikime_test
+          QDRANT_URL: http://127.0.0.1:6333
+        run: pytest services/wikime-ai/tests
 
   build-images:
     name: Build Native Images (${{ matrix.service.name }} / ${{ matrix.target.arch }})
@@ -104,14 +267,19 @@ jobs:
     needs:
       - prepare-source
       - infra-check
+      - web-check
+      - db-tests
+      - backend-tests
+      - ai-tests
     timeout-minutes: 15
     strategy:
       fail-fast: true
       matrix:
         service:
           - { name: wikime-web, context: services/wikime-web, dockerfile: services/wikime-web/Dockerfile }
-          - { name: wikime-backend, context: services/wikime-backend, dockerfile: services/wikime-backend/Dockerfile }
-          - { name: wikime-db-migrate, context: services/wikime-db, dockerfile: services/wikime-db/Dockerfile }
+          - { name: wikime-backend, context: ., dockerfile: services/wikime-backend/Dockerfile }
+          - { name: wikime-ai, context: ., dockerfile: services/wikime-ai/Dockerfile }
+          - { name: wikime-db-migrate, context: ., dockerfile: services/wikime-db/Dockerfile }
         target:
           - { arch: amd64, runner: ubuntu-latest }
           - { arch: arm64, runner: ubuntu-24.04-arm }
@@ -119,18 +287,6 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
-      - name: Download formatted source patch
-        uses: actions/download-artifact@v4
-        with:
-          name: formatted-source
-          path: /tmp
-
-      - name: Apply formatted source
-        run: |
-          if [ -s /tmp/wikime-format.patch ]; then
-            git apply /tmp/wikime-format.patch
-          fi
 
       - name: Normalize GHCR owner name
         id: repo
@@ -249,6 +405,7 @@ jobs:
 
           merge_service "wikime-web" "web_digest"
           merge_service "wikime-backend" "backend_digest"
+          merge_service "wikime-ai" "ai_digest"
           merge_service "wikime-db-migrate" "db_migrate_digest"
 
       - name: Attest wikime-web provenance
@@ -263,6 +420,13 @@ jobs:
         with:
           subject-name: ghcr.io/${{ steps.repo.outputs.owner }}/wikime-backend
           subject-digest: ${{ steps.merge.outputs.backend_digest }}
+          push-to-registry: true
+
+      - name: Attest wikime-ai provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ghcr.io/${{ steps.repo.outputs.owner }}/wikime-ai
+          subject-digest: ${{ steps.merge.outputs.ai_digest }}
           push-to-registry: true
 
       - name: Attest wikime-db-migrate provenance

@@ -126,6 +126,9 @@ done
 if [[ "$url" == *"/api/healthz"* ]]; then
   printf '{"status":"ok"}' > "$out_file"
   printf '200'
+elif [[ "$url" == *":18080/healthz"* || "$url" == *":8080/healthz"* ]]; then
+  printf '{"status":"healthy","service":"wikime-ai"}' > "$out_file"
+  printf '200'
 elif [[ "$url" == *"/healthz"* ]]; then
   printf '{"status":"ok","database":"ok"}' > "$out_file"
   printf '200'
@@ -162,16 +165,19 @@ if "--versions-file" in sys.argv:
     version_path.write_text(json.dumps({"POSTGRES_PASSWORD": {"secret_name": "alpha-home-01-wikime-postgres-password", "version_number": 1 if old else int(os.environ.get("MOCK_SECRET_VERSION", "1"))}}), encoding="utf-8")
 files = {
     "postgres.env": f"POSTGRES_PASSWORD={db_password}\nPOSTGRES_USER=wikime\nPOSTGRES_DB=wikime\n",
-    "backend.env": "DOMAIN=wikime.dev\nWEB_HOST_PORT=13001\nBACKEND_HOST_PORT=18100\nJWT_SECRET=super_secret_jwt_value_0123456789abcdef\nPOSTGRES_URL=postgresql://wikime:dbpass@wikime-postgres:5432/wikime\n",
+    "backend.env": "DOMAIN=wikime.dev\nWEB_HOST_PORT=13001\nBACKEND_HOST_PORT=18100\nAI_HOST_PORT=18080\nJWT_SECRET=super_secret_jwt_value_0123456789abcdef\nAI_INTERNAL_TOKEN=internal_ai_tok_123\nPOSTGRES_URL=postgresql://wikime:dbpass@wikime-postgres:5432/wikime\n",
     "worker.env": "DOMAIN=wikime.dev\nJWT_SECRET=super_secret_jwt_value_0123456789abcdef\nPOSTGRES_URL=postgresql://wikime:dbpass@wikime-postgres:5432/wikime\n",
-    "migrate.env": "POSTGRES_URL=postgresql://wikime:dbpass@wikime-postgres:5432/wikime\nOWNER_EMAIL=owner@wikime.dev\nOWNER_PASSWORD_HASH=$argon2id$v=19$m=65536,t=3,p=4$salt$hash\n",
+    "migrate.env": "POSTGRES_URL=postgresql://wikime:dbpass@wikime-postgres:5432/wikime\nQDRANT_URL=http://wikime-qdrant:6333\nQDRANT_API_KEY=qdrant_key_123\nOWNER_EMAIL=owner@wikime.dev\nOWNER_PASSWORD_HASH=$argon2id$v=19$m=65536,t=3,p=4$salt$hash\n",
     "web.env": "DOMAIN=wikime.dev\nWEB_HOST_PORT=13001\nPUBLIC_WEB_URL=https://wikime.dev\n",
+    "ai.env": "DOMAIN=wikime.dev\nAI_HOST_PORT=18080\nQDRANT_URL=http://wikime-qdrant:6333\nNVIDIA_API_KEY=nvapi_test_secret_123\nAI_INTERNAL_TOKEN=internal_ai_tok_123\nQDRANT_API_KEY=qdrant_key_123\nPOSTGRES_URL=postgresql://wikime:dbpass@wikime-postgres:5432/wikime\n",
+    "knowledge_worker.env": "DOMAIN=wikime.dev\nQDRANT_URL=http://wikime-qdrant:6333\nNVIDIA_API_KEY=nvapi_test_secret_123\nQDRANT_API_KEY=qdrant_key_123\nPOSTGRES_URL=postgresql://wikime:dbpass@wikime-postgres:5432/wikime\n",
+    "qdrant.env": "QDRANT__SERVICE__API_KEY=qdrant_key_123\nQDRANT_API_KEY=qdrant_key_123\n",
 }
 for name, content in files.items():
     p = write_dir / name
     p.write_text(content, encoding="utf-8")
     os.chmod(p, 0o600)
-print("Fetched 3 secret(s) from OCI Vault and wrote 4 scoped env file(s).")
+print("Fetched 6 secret(s) from OCI Vault and wrote 8 scoped env file(s).")
 EOF
 
   chmod +x "${bin_dir}/podman" "${bin_dir}/systemctl" "${bin_dir}/df" "${bin_dir}/curl" "${bin_dir}/mock-fetch-oci.py"
@@ -193,6 +199,7 @@ main() {
 DOMAIN=wikime.dev
 WEB_HOST_PORT=13001
 BACKEND_HOST_PORT=18100
+AI_HOST_PORT=18080
 PUBLIC_WEB_URL=https://wikime.dev
 EOF
   chmod 600 "${deploy_root}/env/prod.env"
@@ -218,11 +225,12 @@ EOF
   local web_img="ghcr.io/test/wikime-web@sha256:1111111111111111111111111111111111111111111111111111111111111111"
   local backend_img="ghcr.io/test/wikime-backend@sha256:2222222222222222222222222222222222222222222222222222222222222222"
   local migrate_img="ghcr.io/test/wikime-db-migrate@sha256:3333333333333333333333333333333333333333333333333333333333333333"
+  local ai_img="ghcr.io/test/wikime-ai@sha256:4444444444444444444444444444444444444444444444444444444444444444"
 
   # Scenario 1: OCI Vault fetch fails -> abort BEFORE pull/rm/stop, no temp files left
   export MOCK_FETCH_MODE="fail"
   local fail_out
-  if fail_out="$("$DEPLOY_SCRIPT" "$web_img" "$backend_img" "$migrate_img" 2>&1)"; then
+  if fail_out="$("$DEPLOY_SCRIPT" "$web_img" "$backend_img" "$migrate_img" "$ai_img" 2>&1)"; then
     fail "Scenario 1: expected deploy.sh to fail when OCI Vault fetch fails"
   fi
   if [[ -f "${state_dir}/podman_calls.log" ]] && grep -qE '^(pull|rm|run)' "${state_dir}/podman_calls.log"; then
@@ -237,28 +245,55 @@ EOF
   rm -f "${state_dir}/podman_calls.log"
   export MOCK_FETCH_MODE="ok"
   local ok_out
-  ok_out="$("$DEPLOY_SCRIPT" "$web_img" "$backend_img" "$migrate_img" 2>&1)"
-  if printf '%s' "$ok_out" | grep -q "super_secret_jwt_value"; then
+  ok_out="$("$DEPLOY_SCRIPT" "$web_img" "$backend_img" "$migrate_img" "$ai_img" 2>&1)"
+  if printf '%s' "$ok_out" | grep -qE "super_secret_jwt_value|nvapi_test_secret_123|internal_ai_tok_123|qdrant_key_123"; then
     fail "Scenario 2: secret value leaked into deploy.sh stdout/stderr"
   fi
-  if grep -q "JWT_SECRET" "${state_dir}/seen_wikime-web.env"; then
-    fail "Scenario 2: wikime-web received JWT_SECRET"
+  if grep -qE "JWT_SECRET|NVIDIA_API_KEY|AI_INTERNAL_TOKEN|QDRANT_API_KEY" "${state_dir}/seen_wikime-web.env"; then
+    fail "Scenario 2: wikime-web received secrets"
   fi
-  if ! grep -q "JWT_SECRET" "${state_dir}/seen_wikime-backend.env"; then
-    fail "Scenario 2: wikime-backend did not receive JWT_SECRET"
+  if ! grep -q "JWT_SECRET" "${state_dir}/seen_wikime-backend.env" || ! grep -q "AI_INTERNAL_TOKEN" "${state_dir}/seen_wikime-backend.env"; then
+    fail "Scenario 2: wikime-backend did not receive JWT_SECRET or AI_INTERNAL_TOKEN"
+  fi
+  if grep -qE "NVIDIA_API_KEY|QDRANT_API_KEY" "${state_dir}/seen_wikime-backend.env"; then
+    fail "Scenario 2: wikime-backend should not receive NVIDIA_API_KEY or QDRANT_API_KEY"
+  fi
+  if ! grep -q "NVIDIA_API_KEY" "${state_dir}/seen_wikime-ai.env" || ! grep -q "AI_INTERNAL_TOKEN" "${state_dir}/seen_wikime-ai.env" || ! grep -q "QDRANT_API_KEY" "${state_dir}/seen_wikime-ai.env"; then
+    fail "Scenario 2: wikime-ai did not receive expected AI/Qdrant secrets"
+  fi
+  if grep -q "JWT_SECRET" "${state_dir}/seen_wikime-ai.env"; then
+    fail "Scenario 2: wikime-ai received JWT_SECRET"
+  fi
+  if ! grep -q "NVIDIA_API_KEY" "${state_dir}/seen_wikime-knowledge-worker.env" || ! grep -q "QDRANT_API_KEY" "${state_dir}/seen_wikime-knowledge-worker.env"; then
+    fail "Scenario 2: wikime-knowledge-worker did not receive NVIDIA_API_KEY or QDRANT_API_KEY"
+  fi
+  if grep -qE "AI_INTERNAL_TOKEN|JWT_SECRET" "${state_dir}/seen_wikime-knowledge-worker.env"; then
+    fail "Scenario 2: wikime-knowledge-worker should not receive AI_INTERNAL_TOKEN or JWT_SECRET"
+  fi
+  if grep -qE "NVIDIA_API_KEY|AI_INTERNAL_TOKEN" "${state_dir}/seen_wikime-outbox-worker.env"; then
+    fail "Scenario 2: wikime-outbox-worker should not receive AI secrets"
   fi
   if ! grep -q "OWNER_PASSWORD_HASH" "${state_dir}/seen_migrate_seed-owner.env"; then
     fail "Scenario 2: migrate seed-owner did not receive OWNER_PASSWORD_HASH"
   fi
+  if ! grep -q "QDRANT_API_KEY" "${state_dir}/seen_migrate_ensure-qdrant.env"; then
+    fail "Scenario 2: migrate ensure-qdrant did not receive QDRANT_API_KEY"
+  fi
+  if ! grep -q -- "-v wikime_uploads_data:/var/lib/wikime/uploads" "${state_dir}/podman_calls.log"; then
+    fail "Scenario 2: uploads volume mount missing in podman calls"
+  fi
+  if ! grep -q "AI_IMAGE=${ai_img}" "${deploy_root}/releases/current.env"; then
+    fail "Scenario 2: current.env missing AI_IMAGE"
+  fi
   if find "$runtime_dir" -mindepth 1 | grep -q .; then
     fail "Scenario 2: temporary runtime files were not cleaned up after deploy"
   fi
-  pass "Scenario 2 (OCI Vault deploy uses scoped tmpfs envs, omits secrets from web, cleans up on exit)"
+  pass "Scenario 2 (OCI Vault deploy uses scoped tmpfs envs, omits secrets from web, mounts uploads, cleans up on exit)"
 
   # Scenario 3: A changed DB password is restored if migration fails.
   export MOCK_DB_PASSWORD="new_db_password" MOCK_SECRET_VERSION=2 MOCK_MIGRATE_FAIL=true
   local rotation_out
-  if rotation_out="$("$DEPLOY_SCRIPT" "$web_img" "$backend_img" "$migrate_img" 2>&1)"; then
+  if rotation_out="$("$DEPLOY_SCRIPT" "$web_img" "$backend_img" "$migrate_img" "$ai_img" 2>&1)"; then
     fail "Scenario 3: expected migration failure"
   fi
   if [[ "$(grep -c '^ALTER ROLE wikime PASSWORD' "${state_dir}/role_sql.log")" != "2" ]]; then
@@ -273,12 +308,12 @@ EOF
   unset MOCK_DB_PASSWORD MOCK_SECRET_VERSION MOCK_MIGRATE_FAIL
   pass "Scenario 3 (failed migration restores previous database password)"
 
-  # Scenario 4: OCI_VAULT_ENABLED=false preserves prod.env fallback
+  # Scenario 4: OCI_VAULT_ENABLED=false preserves prod.env fallback (and 3-arg + AI_IMAGE env compat)
   rm -f "${state_dir}/podman_calls.log" "${state_dir}"/seen_*.env
   sed -i 's/OCI_VAULT_ENABLED=true/OCI_VAULT_ENABLED=false/' "${deploy_root}/env/oci-vault.env"
-  "$DEPLOY_SCRIPT" "$web_img" "$backend_img" "$migrate_img" >/dev/null 2>&1
+  AI_IMAGE="$ai_img" "$DEPLOY_SCRIPT" "$web_img" "$backend_img" "$migrate_img" >/dev/null 2>&1
   if ! grep -q "PUBLIC_WEB_URL=https://wikime.dev" "${state_dir}/seen_wikime-backend.env"; then
-    fail "Scenario 3: prod.env fallback failed"
+    fail "Scenario 4: prod.env fallback failed"
   fi
   pass "Scenario 4 (OCI_VAULT_ENABLED=false preserves prod.env rollback behavior)"
 }
