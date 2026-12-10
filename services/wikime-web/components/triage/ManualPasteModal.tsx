@@ -1,12 +1,13 @@
 'use client';
 
-import { MotionDialog } from '@/components/motion/MotionDialog';
-
 import React, { useState } from 'react';
-import { X, FileText } from 'lucide-react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { AlertCircle, FileText, X } from 'lucide-react';
 import { toast } from 'sonner';
-import { cn } from '@/lib/utils';
+import { MotionDialog } from '@/components/motion/MotionDialog';
+import { resolveDeadReport } from '@/lib/apiClient';
 import type { DeadReportDTO } from '@/lib/dtos';
+import { cn } from '@/lib/utils';
 
 export interface ManualPasteModalProps {
   isOpen: boolean;
@@ -29,63 +30,69 @@ function formatStatusLabel(errorCode: string): { label: string; isNegative: bool
   return { label: errorCode, isNegative: true };
 }
 
-/**
- * ManualPasteModal
- *
- * Specifications:
- * - Dialog for pasting raw article text or video transcript
- * - Multi-line textarea (min-height 200px, OLED canvas background)
- * - "Submit for AI Structuring" button
- * - On submit:
- *   - toast "Pasted content enqueued for AI Structuring (Flow A)"
- *   - removes item optimistically
- *   - closes dialog
- */
 export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPasteModalProps) {
+  const queryClient = useQueryClient();
   const [text, setText] = useState('');
   const [title, setTitle] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
+  const resolveMutation = useMutation({
+    mutationFn: ({
+      reportId,
+      rawText,
+      customTitle,
+    }: {
+      reportId: string;
+      rawText: string;
+      customTitle?: string;
+    }) =>
+      resolveDeadReport(reportId, {
+        raw_text: rawText,
+        title: customTitle,
+      }),
+    onSuccess: (_res, { reportId }) => {
+      let hostname = 'source';
+      if (item?.source_url) {
+        try {
+          hostname = new URL(item.source_url).hostname;
+        } catch {
+          hostname = item.source_url;
+        }
+      }
+      toast.success('Pasted content submitted for indexing', {
+        description: `Recovered ${hostname} via manual text submission.`,
+      });
+      setSubmitError(null);
+      setText('');
+      setTitle('');
+      void queryClient.invalidateQueries({ queryKey: ['dead-reports'] });
+      void queryClient.invalidateQueries({ queryKey: ['memories'] });
+      void queryClient.invalidateQueries({ queryKey: ['search'] });
+      onSuccess(reportId);
+      onClose();
+    },
+    onError: (err) => {
+      const msg = err instanceof Error ? err.message : 'Unable to resolve failed ingestion.';
+      setSubmitError(msg);
+      toast.error(msg);
+    },
+  });
 
   if (!item) return null;
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedText = text.trim();
     if (!trimmedText) {
-      toast.error('Please paste transcript or article text before submitting.');
+      setSubmitError('Please paste transcript or article text before submitting.');
       return;
     }
-
-    setIsSubmitting(true);
-
-    try {
-      // Synchronous optimistic feedback & remove item
-      toast.success('Pasted content enqueued for AI Structuring (Flow A)', {
-        description: `Bypassed scraper for ${new URL(item.source_url).hostname}. Directly routing to Vector Index.`,
-      });
-
-      const itemId = item.id;
-      onSuccess(itemId);
-      setText('');
-      setTitle('');
-      onClose();
-
-      // Dispatch resolution to backend in background
-      await fetch(`/api/v1/dead-reports/${itemId}/resolve`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          raw_text: trimmedText,
-          title: title.trim() || undefined,
-        }),
-      }).catch((err) => {
-        console.warn('Background resolve dead report call fallback:', err);
-      });
-    } catch (err) {
-      console.error('Error submitting manual paste:', err);
-    } finally {
-      setIsSubmitting(false);
-    }
+    setSubmitError(null);
+    resolveMutation.mutate({
+      reportId: item.id,
+      rawText: trimmedText,
+      customTitle: title.trim() || undefined,
+    });
   };
 
   const wordCount = text.trim() ? text.trim().split(/\s+/).length : 0;
@@ -122,7 +129,7 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
               </h2>
             </div>
             <p className="text-xs text-[var(--text-secondary)]">
-              Paste article text or video transcript from your browser to bypass scraper blocks
+              Paste article text or video transcript from your browser to recover this failed source
             </p>
           </div>
           <button
@@ -171,6 +178,16 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
           </p>
         </div>
 
+        {submitError && (
+          <div
+            role="alert"
+            className="mt-4 flex items-start gap-2 rounded-xl border border-[rgba(229,72,77,0.4)] bg-[rgba(229,72,77,0.1)] px-3 py-2 text-xs text-[var(--semantic-negative-text,#ff8a8d)]"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{submitError}</span>
+          </div>
+        )}
+
         {/* Paste Form */}
         <form onSubmit={handleSubmit} className="mt-4 space-y-4">
           <div>
@@ -213,7 +230,7 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
               rows={8}
               value={text}
               onChange={(e) => setText(e.target.value)}
-              placeholder="Paste article body paragraphs, markdown, or YouTube auto-transcript here"
+              placeholder="Paste article body paragraphs, markdown, or transcript here"
               className={cn(
                 'w-full min-h-[200px] px-4 py-3 rounded-lg text-xs leading-5 font-mono',
                 'bg-[var(--bg-raised)] text-[var(--text-primary)] border border-[var(--border-hairline)]',
@@ -227,7 +244,7 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
           {/* Footer Actions */}
           <div className="pt-4 border-t border-[var(--border-hairline)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <span className="text-xs text-[var(--text-muted)]">
-              Enqueues directly for content structuring
+              Submits pasted text for structuring and indexing
             </span>
 
             <div className="flex items-center justify-end gap-2">
@@ -244,7 +261,7 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
               </button>
               <button
                 type="submit"
-                disabled={isSubmitting || !text.trim()}
+                disabled={resolveMutation.isPending || !text.trim()}
                 className={cn(
                   'inline-flex items-center justify-center h-9 px-4 rounded-lg text-xs font-medium cursor-pointer',
                   'bg-[var(--btn-primary-bg)] hover:bg-[var(--btn-primary-hover)] text-[var(--btn-primary-ink)]',
@@ -254,7 +271,7 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
                   'disabled:opacity-40 disabled:cursor-not-allowed',
                 )}
               >
-                Submit for AI Structuring
+                {resolveMutation.isPending ? 'Submitting...' : 'Submit for AI Structuring'}
               </button>
             </div>
           </div>

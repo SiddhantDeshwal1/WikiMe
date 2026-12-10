@@ -1,0 +1,607 @@
+import React from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ChatMessageList } from '@/components/chat/ChatMessageList';
+import { CitationCardsTray } from '@/components/chat/CitationCardsTray';
+import { StreamingMessage } from '@/components/chat/StreamingMessage';
+import { ConflictResolutionDrawer } from '@/components/conflict/ConflictResolutionDrawer';
+import { HistoryDrawer } from '@/components/panels/HistoryDrawer';
+import { LibraryDrawer } from '@/components/panels/LibraryDrawer';
+import { SearchModal } from '@/components/panels/SearchModal';
+import { TriageDashboard } from '@/components/triage/TriageDashboard';
+import { SseFrameParser, useChatStream } from '@/hooks/useChatStream';
+import { registerQueryClient } from '@/lib/apiClient';
+import { useAuthStore } from '@/stores/authStore';
+import { useChatStore } from '@/stores/chatStore';
+import { useIngestStore } from '@/stores/ingestStore';
+import { useUIStore } from '@/stores/uiStore';
+
+const mockPush = vi.fn();
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: vi.fn(), push: mockPush }),
+  usePathname: () => '/chat',
+}));
+
+beforeAll(() => {
+  if (typeof globalThis.ResizeObserver === 'undefined') {
+    globalThis.ResizeObserver = class ResizeObserver {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    };
+  }
+  if (typeof Element.prototype.scrollIntoView !== 'function') {
+    Element.prototype.scrollIntoView = vi.fn();
+  }
+});
+
+function createSseStream(chunks: string[]): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const chunk of chunks) {
+        controller.enqueue(encoder.encode(chunk));
+      }
+      controller.close();
+    },
+  });
+}
+
+function seedAuthenticatedUser() {
+  useAuthStore.getState().setSession({
+    access_token: 'jwt-test-token',
+    token_type: 'bearer',
+    expires_in: 900,
+    user: { id: 'usr_1', email: 'owner@wikime.dev', display_name: 'Owner' },
+    workspace: { id: 'ws_1', org_id: 'org_1', name: 'Personal', role: 'owner' },
+  });
+}
+
+function createWrapper() {
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
+      mutations: { retry: false },
+    },
+  });
+  registerQueryClient(client);
+  return {
+    client,
+    wrapper: ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  };
+}
+
+describe('SseFrameParser', () => {
+  it('parses split SSE chunks, comments, CRLF, and multi-line data cleanly', () => {
+    const parser = new SseFrameParser();
+    const part1 = ': keep-alive\r\nevent: status\r\ndata: {"stage":"search"';
+    const part2 =
+      ',"message":"Searching saved knowledge..."}\r\n\r\nevent: token\ndata: {"token":"Hello"}\n\n';
+    const part3 = 'event: done\ndata: {"conversation_id":"conv_1"}';
+
+    expect(parser.feed(part1)).toEqual([]);
+    expect(parser.feed(part2)).toEqual([
+      {
+        event: 'status',
+        data: '{"stage":"search","message":"Searching saved knowledge..."}',
+      },
+      {
+        event: 'token',
+        data: '{"token":"Hello"}',
+      },
+    ]);
+    expect(parser.feed(part3)).toEqual([]);
+    expect(parser.flush()).toEqual([
+      {
+        event: 'done',
+        data: '{"conversation_id":"conv_1"}',
+      },
+    ]);
+  });
+});
+
+describe('useChatStream & Chat RAG UI', () => {
+  beforeEach(() => {
+    mockPush.mockReset();
+    useChatStore.getState().resetChat();
+    useIngestStore.getState().resetIngests();
+    useUIStore.setState({
+      isIncognitoMode: false,
+      isThinkModeActive: false,
+      isLibraryDrawerOpen: false,
+      isHistoryDrawerOpen: false,
+      isSearchModalOpen: false,
+    });
+    seedAuthenticatedUser();
+  });
+
+  afterEach(() => {
+    registerQueryClient(null);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    useAuthStore.getState().clearAuth();
+  });
+
+  it('streams status, tokens, citations, and done while invalidating conversations', async () => {
+    const { client, wrapper } = createWrapper();
+    const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
+
+    const sseBody = createSseStream([
+      'event: status\ndata: {"stage":"retrieving","message":"Searching saved knowledge..."}\n\n',
+      'event: token\ndata: {"token":"PgBouncer uses "}\n\n',
+      'event: token\ndata: {"token":"transaction pooling."}\n\n',
+      'event: citation\ndata: {"item_id":"mem_1","chunk_id":"chk_1","title":"Pooling Guide","filename":"pooling.pdf","page_number":4,"snippet":"Transaction pooling multiplexes connections.","similarity":0.87,"rerank_score":0.87,"source_download_url":"/api/v1/memories/mem_1/sources/src_1"}\n\n',
+      'event: done\ndata: {"conversation_id":"conv_42","message_id":"msg_99","status":"completed"}\n\n',
+    ]);
+
+    const fetchMock = vi.fn(async () => {
+      return new Response(sseBody, {
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { result } = renderHook(() => useChatStream(), { wrapper });
+
+    await act(async () => {
+      await result.current.sendMessage('How does PgBouncer pool?');
+    });
+
+    await waitFor(() => {
+      expect(useChatStore.getState().isStreaming).toBe(false);
+    });
+
+    const state = useChatStore.getState();
+    expect(state.conversationId).toBe('conv_42');
+    expect(state.messages).toHaveLength(2);
+    expect(state.messages[1].role).toBe('assistant');
+    expect(state.messages[1].content).toBe('PgBouncer uses transaction pooling.');
+    expect(state.messages[1].citations).toHaveLength(1);
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['conversations'] });
+
+    // Render committed list + verify CitationCardsTray numeric score, filename, page badge, no %
+    render(
+      <QueryClientProvider client={client}>
+        <ChatMessageList
+          streamingStatus={result.current.streamingStatus}
+          streamError={result.current.streamError}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText('Pooling Guide')).toBeInTheDocument();
+    expect(screen.getByText('pooling.pdf')).toBeInTheDocument();
+    expect(screen.getByText('p. 4')).toBeInTheDocument();
+    expect(screen.getByText('0.87')).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/%\s*certain/i);
+  });
+
+  it('supports authenticated source download via apiFetch -> Blob -> object URL', async () => {
+    const user = userEvent.setup();
+    const origCreateObjectUrl = URL.createObjectURL;
+    const origRevokeObjectUrl = URL.revokeObjectURL;
+    const createObjectUrlMock = vi.fn(() => 'blob:http://localhost/mock-file');
+    const revokeObjectUrlMock = vi.fn();
+    URL.createObjectURL = createObjectUrlMock;
+    URL.revokeObjectURL = revokeObjectUrlMock;
+    const anchorClickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, 'click')
+      .mockImplementation(() => {});
+
+    try {
+      const fetchMock = vi.fn(async () => {
+        return new Response('pdf-bytes', {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/pdf',
+            'Content-Disposition': 'attachment; filename="pooling.pdf"',
+          },
+        });
+      });
+      vi.stubGlobal('fetch', fetchMock);
+
+      render(
+        <CitationCardsTray
+          citations={[
+            {
+              item_id: 'mem_1',
+              chunk_id: 'chk_1',
+              title: 'Pooling Guide',
+              filename: 'pooling.pdf',
+              page_number: 2,
+              snippet: 'Snippet text',
+              similarity: 0.91,
+              source_download_url: '/api/v1/memories/mem_1/sources/src_1',
+            },
+          ]}
+        />,
+      );
+
+      await user.click(screen.getByRole('button', { name: /Pooling Guide/i }));
+      await user.click(screen.getByRole('button', { name: /Download pooling\.pdf/i }));
+
+      await waitFor(() => {
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(createObjectUrlMock).toHaveBeenCalledTimes(1);
+        expect(anchorClickSpy).toHaveBeenCalledTimes(1);
+      });
+    } finally {
+      URL.createObjectURL = origCreateObjectUrl;
+      URL.revokeObjectURL = origRevokeObjectUrl;
+    }
+  });
+
+  it('renders grounded no_answer fallback without triggering an error state', async () => {
+    const { client, wrapper } = createWrapper();
+    const sseBody = createSseStream([
+      'event: no_answer\ndata: {"message":"Nothing found in your saved knowledge."}\n\n',
+      'event: done\ndata: {"conversation_id":"conv_empty"}\n\n',
+    ]);
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(sseBody, { status: 200 })),
+    );
+
+    const { result } = renderHook(() => useChatStream(), { wrapper });
+
+    await act(async () => {
+      await result.current.sendMessage('What is the secret Mars password?');
+    });
+
+    expect(result.current.streamError).toBeNull();
+    const msgs = useChatStore.getState().messages;
+    expect(msgs).toHaveLength(2);
+    expect(msgs[1].content).toBe('Nothing found in your saved knowledge.');
+
+    render(
+      <QueryClientProvider client={client}>
+        <ChatMessageList streamError={result.current.streamError} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByText('Nothing found in your saved knowledge.')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('surfaces SSE error event as explicit error banner and never shows no_answer', async () => {
+    const { client, wrapper } = createWrapper();
+    const sseBody = createSseStream([
+      'event: error\ndata: {"code":"LLM_UNAVAILABLE","message":"Model inference timed out.","retryable":false}\n\n',
+    ]);
+
+    const fetchMock = vi.fn(async () => new Response(sseBody, { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { result } = renderHook(() => useChatStream(), { wrapper });
+
+    await act(async () => {
+      await result.current.sendMessage('Test query');
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result.current.streamError).toBe('Model inference timed out.');
+
+    render(
+      <QueryClientProvider client={client}>
+        <ChatMessageList streamError={result.current.streamError} />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByRole('alert')).toHaveTextContent('Model inference timed out.');
+    expect(screen.queryByText('Nothing found in your saved knowledge.')).not.toBeInTheDocument();
+  });
+
+  it('surfaces HTTP 500 error without auto-retrying duplicate POST requests', async () => {
+    const { client, wrapper } = createWrapper();
+    const fetchMock = vi.fn(async () => {
+      return new Response(JSON.stringify({ detail: 'Internal vector store error.' }), {
+        status: 500,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { result } = renderHook(() => useChatStream(), { wrapper });
+
+    await act(async () => {
+      await result.current.sendMessage('Will this retry?');
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result.current.streamError).toBe('Internal vector store error.');
+
+    render(
+      <QueryClientProvider client={client}>
+        <ChatMessageList streamError={result.current.streamError} />
+      </QueryClientProvider>,
+    );
+    expect(screen.getByRole('alert')).toHaveTextContent('Internal vector store error.');
+  });
+
+  it('aborts cleanly on stopGeneration() and commits partial tokens without error state', async () => {
+    const { wrapper } = createWrapper();
+    const encoder = new TextEncoder();
+
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode('event: token\ndata: {"token":"Partial answer"}\n\n'));
+          init?.signal?.addEventListener('abort', () => {
+            try {
+              controller.error(new DOMException('Aborted', 'AbortError'));
+            } catch {
+              // Ignore if already closed
+            }
+          });
+        },
+      });
+      return new Response(stream, { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { result } = renderHook(() => useChatStream(), { wrapper });
+
+    let sendPromise: Promise<void>;
+    await act(async () => {
+      sendPromise = result.current.sendMessage('Long query');
+    });
+
+    await waitFor(() => {
+      expect(useChatStore.getState().isStreaming).toBe(true);
+    });
+
+    await act(async () => {
+      result.current.stopGeneration();
+      await sendPromise!;
+    });
+
+    expect(result.current.streamError).toBeNull();
+    expect(useChatStore.getState().isStreaming).toBe(false);
+    const msgs = useChatStore.getState().messages;
+    expect(msgs[msgs.length - 1]?.content).toContain('Partial answer');
+  });
+
+  it('renders streamingStatus in lightweight StreamingMessage without markdown AST re-parse', () => {
+    render(<StreamingMessage content="" streamingStatus="Searching saved knowledge..." />);
+    expect(screen.getByText('Searching saved knowledge...')).toBeInTheDocument();
+  });
+});
+
+describe('Server-backed Panels & Honest Empty States', () => {
+  beforeEach(() => {
+    mockPush.mockReset();
+    useChatStore.getState().resetChat();
+    useIngestStore.getState().resetIngests();
+    useUIStore.setState({
+      isLibraryDrawerOpen: false,
+      isHistoryDrawerOpen: false,
+      isSearchModalOpen: false,
+    });
+    seedAuthenticatedUser();
+  });
+
+  afterEach(() => {
+    registerQueryClient(null);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    useAuthStore.getState().clearAuth();
+  });
+
+  it('LibraryDrawer renders honest empty state and supports detail + delete', async () => {
+    const user = userEvent.setup();
+    const { wrapper } = createWrapper();
+    useUIStore.setState({ isLibraryDrawerOpen: true });
+
+    let memories = [
+      {
+        item_id: 'mem_10',
+        title: 'Vector Index Tuning',
+        summary: 'HNSW parameters for Qdrant.',
+        source_kind: 'file',
+        lifecycle_status: 'INDEXED',
+        topics: ['Qdrant'],
+        entities: ['HNSW'],
+        version_number: 1,
+        chunks_count: 3,
+        created_at: '2026-12-01T00:00:00Z',
+        updated_at: '2026-12-01T00:00:00Z',
+      },
+    ];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.startsWith('/api/v1/memories/mem_10') && init?.method === 'DELETE') {
+          memories = [];
+          return new Response(JSON.stringify({ item_id: 'mem_10', status: 'DELETED' }), {
+            status: 200,
+          });
+        }
+        if (url.startsWith('/api/v1/memories/mem_10')) {
+          return new Response(
+            JSON.stringify({
+              ...memories[0],
+              claims: ['Use ef_construct=128'],
+              extracted_text: 'Full extracted body text',
+              sources: [],
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.startsWith('/api/v1/memories')) {
+          return new Response(JSON.stringify({ items: memories, total: memories.length }), {
+            status: 200,
+          });
+        }
+        return new Response('{}', { status: 404 });
+      }),
+    );
+
+    render(<LibraryDrawer />, { wrapper });
+
+    expect(await screen.findByText('Vector Index Tuning')).toBeInTheDocument();
+    await user.click(screen.getByText('Vector Index Tuning'));
+
+    expect(await screen.findByText('Use ef_construct=128')).toBeInTheDocument();
+    expect(screen.getByText('Full extracted body text')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Delete memory/i }));
+    await user.click(screen.getByRole('button', { name: /Confirm delete/i }));
+
+    expect(await screen.findByText('No saved memories yet.')).toBeInTheDocument();
+  });
+
+  it('HistoryDrawer renders honest empty state and loads selected conversation', async () => {
+    const { wrapper } = createWrapper();
+    useUIStore.setState({ isHistoryDrawerOpen: true });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ items: [] }), { status: 200 })),
+    );
+
+    render(<HistoryDrawer />, { wrapper });
+    expect(await screen.findByText('No conversations yet.')).toBeInTheDocument();
+  });
+
+  it('SearchModal searches live server endpoint and renders numeric scores', async () => {
+    const user = userEvent.setup();
+    const { wrapper } = createWrapper();
+    useUIStore.setState({ isSearchModalOpen: true });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.startsWith('/api/v1/search')) {
+          return new Response(
+            JSON.stringify({
+              results: [
+                {
+                  id: 'mem_1',
+                  category: 'memories',
+                  title: 'Qdrant Tuning Notes',
+                  snippet: 'Quantization settings',
+                  score: 0.91,
+                  item_id: 'mem_1',
+                },
+              ],
+              total: 1,
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response('{}', { status: 404 });
+      }),
+    );
+
+    render(<SearchModal />, { wrapper });
+    await user.type(screen.getByRole('textbox', { name: 'Search' }), 'qdrant');
+
+    expect(await screen.findByText('Qdrant Tuning Notes')).toBeInTheDocument();
+    expect(screen.getByText('0.91')).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/91%/);
+  });
+
+  it('ConflictResolutionDrawer renders live conflicts, numeric similarity, and syncs resolved draft', async () => {
+    const user = userEvent.setup();
+    const { wrapper } = createWrapper();
+
+    let conflicts = [
+      {
+        conflict_id: 'cnf_1',
+        ingest_id: 'ing_1',
+        existing_item_id: 'mem_1',
+        existing_title: 'Cache TTL Policy',
+        existing_summary: 'TTL is 60s',
+        existing_claims: ['Cache TTL is 60 seconds'],
+        incoming_claims: ['Cache TTL is 300 seconds'],
+        claim_pairs: [
+          {
+            existing_claim: 'Cache TTL is 60 seconds',
+            incoming_claim: 'Cache TTL is 300 seconds',
+            relationship: 'CONTRADICTS',
+            explanation: 'TTL values differ.',
+          },
+        ],
+        match_kind: 'CONTRADICTION',
+        similarity_score: 0.89,
+        requires_resolution: true,
+        resolution_status: 'PENDING',
+        reason: 'TTL policy mismatch',
+      },
+    ];
+
+    const updatedDraft = {
+      ingest_id: 'ing_1',
+      status: 'AWAITING_REVIEW',
+      review_revision: 3,
+      title: 'Merged Cache TTL Policy',
+      summary: 'Updated TTL policy',
+      topics: [],
+      entities: [],
+      claims: ['Cache TTL is 300 seconds'],
+      sources: [],
+      extracted_text_preview: 'Merged text',
+      warnings: [],
+      conflicts: [],
+      failure: null,
+      created_at: '2026-12-01T00:00:00Z',
+      updated_at: '2026-12-01T00:01:00Z',
+    };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/api/v1/conflicts/cnf_1/resolve') && init?.method === 'POST') {
+        conflicts = [];
+        return new Response(
+          JSON.stringify({
+            conflict_id: 'cnf_1',
+            status: 'RESOLVED',
+            ingest_id: 'ing_1',
+            draft: updatedDraft,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.startsWith('/api/v1/conflicts')) {
+        return new Response(JSON.stringify({ conflicts }), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<ConflictResolutionDrawer />, { wrapper });
+
+    expect(
+      await screen.findByRole('heading', { level: 2, name: 'Cache TTL Policy' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText('0.89 similarity')).toBeInTheDocument();
+    expect(screen.getByText('TTL values differ.')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Merge' }));
+
+    await waitFor(() => {
+      expect(useIngestStore.getState().drafts.ing_1?.review_revision).toBe(3);
+    });
+    expect(await screen.findByText('No pending knowledge conflicts')).toBeInTheDocument();
+  });
+
+  it('TriageDashboard renders honest empty state when zero failed reports exist', async () => {
+    const { wrapper } = createWrapper();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ items: [] }), { status: 200 })),
+    );
+
+    render(<TriageDashboard />, { wrapper });
+    expect(await screen.findByText('No failed ingestions.')).toBeInTheDocument();
+  });
+});

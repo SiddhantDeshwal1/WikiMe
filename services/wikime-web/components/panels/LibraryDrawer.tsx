@@ -1,90 +1,118 @@
 'use client';
 
+import React, { useCallback, useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  AlertCircle,
+  ArrowLeft,
+  Clock,
+  Download,
+  ExternalLink,
+  FileText,
+  Globe,
+  Loader2,
+  RefreshCw,
+  Search,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { toast } from 'sonner';
 import { MotionDialog } from '@/components/motion/MotionDialog';
-
-import React, { useEffect, useCallback, useState, useMemo } from 'react';
-import { X, Globe, FileText, Code2, Clock, ExternalLink } from 'lucide-react';
+import { downloadAuthenticatedSource } from '@/components/chat/CitationCardsTray';
+import { deleteMemory, getMemory, listMemories } from '@/lib/apiClient';
+import { API_ENDPOINTS } from '@/lib/constants';
+import type { MemorySummaryDTO } from '@/lib/dtos';
+import { useAuthStore } from '@/stores/authStore';
 import { useUIStore } from '@/stores/uiStore';
 import { cn } from '@/lib/utils';
-import { toast } from 'sonner';
 
-export type KnowledgeCategory = 'All' | 'Web Articles' | 'Manual Notes' | 'Code Snippets';
-
-export interface KnowledgeItem {
-  id: string;
-  category: 'Web Articles' | 'Manual Notes' | 'Code Snippets';
-  title: string;
-  domain: string;
-  savedDate: string;
-  tags: string[];
-  snippet: string;
+function formatRelativeOrDate(iso?: string | null): string {
+  if (!iso) return 'Recently';
+  try {
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return iso;
+    return date.toLocaleDateString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    });
+  } catch {
+    return iso;
+  }
 }
 
-export const MOCK_KNOWLEDGE_CARDS: KnowledgeItem[] = [
-  {
-    id: 'k-1',
-    category: 'Web Articles',
-    title: 'Scaling Distributed Tracing with OpenTelemetry and Jaeger',
-    domain: 'engineering.uber.com',
-    savedDate: '3 hours ago',
-    tags: ['Tracing', 'Distributed Systems', 'OTel'],
-    snippet: 'Architecture patterns for sampling high-volume spans across 4000+ microservices.',
-  },
-  {
-    id: 'k-2',
-    category: 'Web Articles',
-    title: 'HNSW Vector Indexes in High-Dimensional Qdrant Clusters',
-    domain: 'qdrant.tech',
-    savedDate: 'Yesterday',
-    tags: ['Vectors', 'Embeddings', 'HNSW'],
-    snippet: 'Tuning distance metrics and quantization for sub-10ms similarity searches.',
-  },
-  {
-    id: 'k-3',
-    category: 'Manual Notes',
-    title: 'Production Checklist for SSE Endpoints behind Nginx',
-    domain: 'notes.internal',
-    savedDate: '2 days ago',
-    tags: ['SSE', 'Nginx', 'FastAPI'],
-    snippet:
-      'Always disable proxy_buffering and set keepalive_timeout to 65s for active SSE streams.',
-  },
-  {
-    id: 'k-4',
-    category: 'Manual Notes',
-    title: 'Authentication Token Invalidation & Refresh Logic',
-    domain: 'notes.internal',
-    savedDate: '4 days ago',
-    tags: ['Auth', 'JWT', 'Security'],
-    snippet: 'Short-lived access tokens in memory combined with HttpOnly secure refresh cookies.',
-  },
-  {
-    id: 'k-5',
-    category: 'Code Snippets',
-    title: 'Resilient SSE EventSource Wrapper with Bearer Auth',
-    domain: 'gist.github.com',
-    savedDate: 'Last week',
-    tags: ['TypeScript', 'SSE', 'React'],
-    snippet: 'fetch-event-source implementation with exponential backoff and error recovery.',
-  },
-  {
-    id: 'k-6',
-    category: 'Code Snippets',
-    title: 'Next.js Standalone Docker Multi-Stage Optimization',
-    domain: 'github.com/wikime',
-    savedDate: '2 weeks ago',
-    tags: ['Docker', 'Next.js', 'DevOps'],
-    snippet: 'Dockerfile copying only .next/standalone and node_modules to achieve < 150MB images.',
-  },
-];
+function getSourceKindIcon(sourceKind: string) {
+  const normalized = sourceKind.toLowerCase();
+  if (normalized === 'url' || normalized === 'web') {
+    return (
+      <Globe
+        className="w-4 h-4 text-[var(--text-muted)] shrink-0"
+        strokeWidth={1.5}
+        aria-hidden="true"
+      />
+    );
+  }
+  return (
+    <FileText
+      className="w-4 h-4 text-[var(--text-muted)] shrink-0"
+      strokeWidth={1.5}
+      aria-hidden="true"
+    />
+  );
+}
+
+function formatSourceKindLabel(sourceKind: string): string {
+  switch (sourceKind.toLowerCase()) {
+    case 'file':
+      return 'Document';
+    case 'pasted_text':
+      return 'Pasted text';
+    case 'manual_note':
+      return 'Note';
+    case 'url':
+      return 'Web source';
+    default:
+      return sourceKind.replace(/_/g, ' ');
+  }
+}
 
 export function LibraryDrawer() {
+  const queryClient = useQueryClient();
   const isLibraryDrawerOpen = useUIStore((state) => state.isLibraryDrawerOpen);
   const setLibraryDrawerOpen = useUIStore((state) => state.setLibraryDrawerOpen);
+  const workspaceId = useAuthStore((state) => state.workspaceId);
 
-  const [activeCategory, setActiveCategory] = useState<KnowledgeCategory>('All');
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
+  const [downloadingSourceId, setDownloadingSourceId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  // Close on Escape
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchInput.trim());
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
+  useEffect(() => {
+    setSelectedItemId(null);
+    setConfirmDeleteId(null);
+  }, [workspaceId]);
+
+  useEffect(() => {
+    const handleOpenMemory = (event: Event) => {
+      const custom = event as CustomEvent<{ itemId?: string }>;
+      if (custom.detail?.itemId) {
+        setSelectedItemId(custom.detail.itemId);
+        setConfirmDeleteId(null);
+        setLibraryDrawerOpen(true);
+      }
+    };
+    window.addEventListener('wikime:open-memory', handleOpenMemory);
+    return () => window.removeEventListener('wikime:open-memory', handleOpenMemory);
+  }, [setLibraryDrawerOpen]);
+
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
       if (e.key === 'Escape' && isLibraryDrawerOpen) {
@@ -99,47 +127,63 @@ export function LibraryDrawer() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleKeyDown]);
 
-  const filteredCards = useMemo(() => {
-    if (activeCategory === 'All') return MOCK_KNOWLEDGE_CARDS;
-    return MOCK_KNOWLEDGE_CARDS.filter((card) => card.category === activeCategory);
-  }, [activeCategory]);
+  const memoriesQuery = useQuery({
+    queryKey: ['memories', debouncedSearch, workspaceId],
+    queryFn: ({ signal }) =>
+      listMemories(
+        {
+          q: debouncedSearch || undefined,
+          limit: 50,
+        },
+        signal,
+      ),
+    enabled: isLibraryDrawerOpen,
+  });
 
-  const handleCardClick = (card: KnowledgeItem) => {
-    toast.info(`Preview: ${card.title}`, {
-      description: `${card.category} • ${card.domain} • Saved ${card.savedDate}`,
-    });
-  };
+  const detailQuery = useQuery({
+    queryKey: ['memory', selectedItemId, workspaceId],
+    queryFn: ({ signal }) => getMemory(selectedItemId!, signal),
+    enabled: isLibraryDrawerOpen && Boolean(selectedItemId),
+  });
 
-  const getCategoryIcon = (category: KnowledgeItem['category']) => {
-    switch (category) {
-      case 'Web Articles':
-        return (
-          <Globe
-            className="w-4 h-4 text-[var(--text-muted)]"
-            strokeWidth={1.5}
-            aria-hidden="true"
-          />
-        );
-      case 'Manual Notes':
-        return (
-          <FileText
-            className="w-4 h-4 text-[var(--text-muted)]"
-            strokeWidth={1.5}
-            aria-hidden="true"
-          />
-        );
-      case 'Code Snippets':
-        return (
-          <Code2
-            className="w-4 h-4 text-[var(--text-muted)]"
-            strokeWidth={1.5}
-            aria-hidden="true"
-          />
-        );
+  const deleteMutation = useMutation({
+    mutationFn: (itemId: string) => deleteMemory(itemId),
+    onSuccess: (_data, itemId) => {
+      toast.success('Memory deleted');
+      if (selectedItemId === itemId) {
+        setSelectedItemId(null);
+      }
+      setConfirmDeleteId(null);
+      void queryClient.invalidateQueries({ queryKey: ['memories'] });
+      void queryClient.invalidateQueries({ queryKey: ['conflicts'] });
+      void queryClient.invalidateQueries({ queryKey: ['search'] });
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : 'Unable to delete memory.');
+    },
+  });
+
+  const items: MemorySummaryDTO[] = memoriesQuery.data?.items ?? [];
+  const totalCount = memoriesQuery.data?.total ?? items.length;
+  const detail = detailQuery.data;
+
+  const handleDownloadSource = async (
+    itemId: string,
+    sourceId: string,
+    downloadUrl?: string | null,
+    filename?: string | null,
+  ) => {
+    if (downloadingSourceId) return;
+    const url = downloadUrl || API_ENDPOINTS.MEMORY_SOURCE(itemId, sourceId);
+    setDownloadingSourceId(sourceId);
+    try {
+      await downloadAuthenticatedSource(url, filename);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to download source file.');
+    } finally {
+      setDownloadingSourceId(null);
     }
   };
-
-  const categories: KnowledgeCategory[] = ['All', 'Web Articles', 'Manual Notes', 'Code Snippets'];
 
   return (
     <MotionDialog
@@ -153,18 +197,33 @@ export function LibraryDrawer() {
         aria-modal="true"
         aria-label="Knowledge Library"
         className={cn(
-          'fixed top-0 left-0 bottom-0 w-[360px] h-dvh max-w-[90vw] z-50 bg-[var(--bg-rail)] border-r border-[var(--border-hairline)] flex flex-col',
+          'fixed top-0 left-0 bottom-0 w-[380px] h-dvh max-w-[92vw] z-50 bg-[var(--bg-rail)] border-r border-[var(--border-hairline)] flex flex-col',
         )}
       >
         {/* Header */}
         <div className="h-14 px-4 border-b border-[var(--border-hairline)] flex items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            {selectedItemId && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedItemId(null);
+                  setConfirmDeleteId(null);
+                }}
+                aria-label="Back to saved memories"
+                className="h-8 w-8 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] shrink-0"
+              >
+                <ArrowLeft className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            )}
             <h2 className="text-base font-medium text-[var(--text-primary)] truncate">
-              Knowledge library
+              {selectedItemId ? 'Memory detail' : 'Knowledge library'}
             </h2>
-            <span className="font-mono text-xs text-[var(--text-muted)] tabular-nums shrink-0">
-              {MOCK_KNOWLEDGE_CARDS.length} items
-            </span>
+            {!selectedItemId && (
+              <span className="font-mono text-xs text-[var(--text-muted)] tabular-nums shrink-0">
+                {totalCount} {totalCount === 1 ? 'item' : 'items'}
+              </span>
+            )}
           </div>
           <button
             type="button"
@@ -176,86 +235,353 @@ export function LibraryDrawer() {
           </button>
         </div>
 
-        {/* Category Filter Tabs */}
-        <div className="flex items-center gap-2 px-4 py-3 border-b border-[var(--border-hairline)] overflow-x-auto shrink-0">
-          {categories.map((cat) => {
-            const isActive = activeCategory === cat;
-            return (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setActiveCategory(cat)}
-                className={cn(
-                  'h-8 px-3 inline-flex items-center rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer shrink-0',
-                  'transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
-                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
-                  isActive
-                    ? 'bg-[var(--bg-raised)] text-[var(--text-primary)] border border-[var(--border-strong)]'
-                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-card)] border border-transparent',
-                )}
-              >
-                {cat}
-              </button>
-            );
-          })}
-        </div>
+        {/* Search input in list view */}
+        {!selectedItemId && (
+          <div className="px-4 py-3 border-b border-[var(--border-hairline)] shrink-0">
+            <div className="relative">
+              <Search
+                className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2"
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Filter saved memories"
+                aria-label="Filter saved memories"
+                className="w-full h-9 pl-9 pr-8 rounded-lg bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-xs text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
+              />
+              {searchInput && (
+                <button
+                  type="button"
+                  onClick={() => setSearchInput('')}
+                  aria-label="Clear filter"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
-        {/* Cards Scroll Area */}
+        {/* Body */}
         <div className="flex-1 overflow-y-auto p-4 space-y-3">
-          {filteredCards.map((card) => (
-            <button
-              key={card.id}
-              type="button"
-              onClick={() => handleCardClick(card)}
-              className="w-full text-left rounded-xl bg-[var(--bg-card)] hover:bg-[var(--bg-raised)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] p-4 transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+          {selectedItemId ? (
+            detailQuery.isLoading ? (
+              <div className="py-12 flex flex-col items-center gap-2 text-xs text-[var(--text-muted)]">
+                <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+                <span>Loading memory details...</span>
+              </div>
+            ) : detailQuery.isError ? (
+              <div
+                role="alert"
+                className="rounded-xl border border-[rgba(229,72,77,0.4)] bg-[rgba(229,72,77,0.1)] p-4 space-y-3 text-xs"
+              >
+                <div className="flex items-start gap-2 text-[var(--semantic-negative-text,#ff8a8d)]">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    {detailQuery.error instanceof Error
+                      ? detailQuery.error.message
+                      : 'Unable to load memory details.'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void detailQuery.refetch()}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Retry</span>
+                </button>
+              </div>
+            ) : detail ? (
+              <div className="space-y-4">
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                    {getSourceKindIcon(detail.source_kind)}
+                    <span>{formatSourceKindLabel(detail.source_kind)}</span>
+                    <span className="font-mono">v{detail.version_number}</span>
+                  </div>
+                  <h3 className="text-base font-medium text-[var(--text-primary)] leading-snug">
+                    {detail.title}
+                  </h3>
+                  <p className="text-xs text-[var(--text-muted)] font-mono">
+                    Updated {formatRelativeOrDate(detail.updated_at)} · {detail.chunks_count} chunks
+                  </p>
+                </div>
+
+                {detail.summary && (
+                  <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3 text-xs leading-relaxed text-[var(--text-secondary)]">
+                    {detail.summary}
+                  </div>
+                )}
+
+                {(detail.topics.length > 0 || detail.entities.length > 0) && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {detail.topics.map((topic) => (
+                      <span
+                        key={`topic-${topic}`}
+                        className="rounded-full bg-[var(--bg-raised)] border border-[var(--border-hairline)] px-2.5 py-0.5 text-[11px] text-[var(--text-secondary)]"
+                      >
+                        {topic}
+                      </span>
+                    ))}
+                    {detail.entities.map((entity) => (
+                      <span
+                        key={`entity-${entity}`}
+                        className="rounded-full bg-[var(--bg-card)] border border-[var(--border-hairline)] px-2.5 py-0.5 text-[11px] font-mono text-[var(--text-muted)]"
+                      >
+                        {entity}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {detail.claims && detail.claims.length > 0 && (
+                  <div className="space-y-1.5">
+                    <h4 className="text-xs font-medium text-[var(--text-secondary)]">
+                      Extracted claims
+                    </h4>
+                    <ul className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3 space-y-1.5 list-disc pl-6 text-xs text-[var(--text-secondary)]">
+                      {detail.claims.map((claim, idx) => (
+                        <li key={idx}>{claim}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {detail.extracted_text && (
+                  <div className="space-y-1.5">
+                    <h4 className="text-xs font-medium text-[var(--text-secondary)]">
+                      Extracted preview
+                    </h4>
+                    <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3 text-xs text-[var(--text-secondary)] whitespace-pre-wrap max-h-48 overflow-y-auto font-mono leading-relaxed select-text">
+                      {detail.extracted_text}
+                    </div>
+                  </div>
+                )}
+
+                {detail.sources && detail.sources.length > 0 && (
+                  <div className="space-y-2">
+                    <h4 className="text-xs font-medium text-[var(--text-secondary)]">Sources</h4>
+                    <ul className="space-y-2">
+                      {detail.sources.map((src) => {
+                        const sourceId = src.source_id || src.id || '';
+                        const canDownload = Boolean(
+                          src.download_url || (src.source_kind === 'file' && sourceId),
+                        );
+                        return (
+                          <li
+                            key={sourceId || src.original_filename || 'src'}
+                            className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3 flex items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="min-w-0">
+                              <p className="font-medium text-[var(--text-primary)] truncate">
+                                {src.original_filename || 'Pasted text'}
+                              </p>
+                              <p className="font-mono text-[11px] text-[var(--text-muted)]">
+                                {[
+                                  src.page_count != null ? `${src.page_count} pages` : null,
+                                  src.char_count != null
+                                    ? `${src.char_count.toLocaleString()} chars`
+                                    : null,
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ') || src.extraction_status}
+                              </p>
+                            </div>
+                            {canDownload && sourceId && (
+                              <button
+                                type="button"
+                                disabled={downloadingSourceId === sourceId}
+                                onClick={() =>
+                                  void handleDownloadSource(
+                                    detail.item_id,
+                                    sourceId,
+                                    src.download_url,
+                                    src.original_filename,
+                                  )
+                                }
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] px-2.5 py-1 text-xs text-[var(--text-primary)] cursor-pointer disabled:opacity-50 shrink-0"
+                              >
+                                {downloadingSourceId === sourceId ? (
+                                  <Loader2
+                                    className="w-3.5 h-3.5 animate-spin"
+                                    aria-hidden="true"
+                                  />
+                                ) : (
+                                  <Download
+                                    className="w-3.5 h-3.5"
+                                    strokeWidth={1.5}
+                                    aria-hidden="true"
+                                  />
+                                )}
+                                <span>Download</span>
+                              </button>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )}
+
+                {detail.canonical_url && (
+                  <a
+                    href={detail.canonical_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-xs text-[var(--accent-ring)] hover:underline underline-offset-4"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
+                    <span className="truncate max-w-[280px]">{detail.canonical_url}</span>
+                  </a>
+                )}
+
+                {/* Delete action */}
+                <div className="pt-3 border-t border-[var(--border-hairline)]">
+                  {confirmDeleteId === detail.item_id ? (
+                    <div className="flex items-center justify-between gap-2 rounded-xl border border-[rgba(229,72,77,0.4)] bg-[rgba(229,72,77,0.08)] p-3 text-xs">
+                      <span className="text-[var(--semantic-negative-text,#ff8a8d)]">
+                        Delete this saved memory?
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteId(null)}
+                          disabled={deleteMutation.isPending}
+                          className="rounded-lg px-2.5 py-1 border border-[var(--border-hairline)] text-[var(--text-secondary)] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={deleteMutation.isPending}
+                          onClick={() => deleteMutation.mutate(detail.item_id)}
+                          className="rounded-lg px-2.5 py-1 bg-[var(--semantic-negative,#E5484D)] text-white font-medium cursor-pointer disabled:opacity-50"
+                        >
+                          {deleteMutation.isPending ? 'Deleting...' : 'Confirm delete'}
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteId(detail.item_id)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--semantic-negative-border,rgba(229,72,77,0.35))] bg-[var(--semantic-negative-soft,rgba(229,72,77,0.08))] px-3 py-1.5 text-xs font-medium text-[var(--semantic-negative-text,#ff8a8d)] cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
+                      <span>Delete memory</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : null
+          ) : memoriesQuery.isLoading ? (
+            <div className="py-12 flex flex-col items-center gap-2 text-xs text-[var(--text-muted)]">
+              <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+              <span>Loading saved memories...</span>
+            </div>
+          ) : memoriesQuery.isError ? (
+            <div
+              role="alert"
+              className="rounded-xl border border-[rgba(229,72,77,0.4)] bg-[rgba(229,72,77,0.1)] p-4 space-y-3 text-xs"
             >
-              {/* Category */}
-              <div className="flex items-center gap-2 text-xs text-[var(--text-secondary)] mb-2">
-                {getCategoryIcon(card.category)}
-                <span className="font-medium">{card.category}</span>
+              <div className="flex items-start gap-2 text-[var(--semantic-negative-text,#ff8a8d)]">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>
+                  {memoriesQuery.error instanceof Error
+                    ? memoriesQuery.error.message
+                    : 'Unable to load saved memories.'}
+                </span>
               </div>
-
-              {/* Title */}
-              <h3 className="text-sm font-medium text-[var(--text-primary)] leading-snug line-clamp-2">
-                {card.title}
-              </h3>
-
-              {/* Snippet */}
-              <p className="text-xs text-[var(--text-secondary)] line-clamp-2 mt-2 leading-relaxed">
-                {card.snippet}
+              <button
+                type="button"
+                onClick={() => void memoriesQuery.refetch()}
+                className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Retry</span>
+              </button>
+            </div>
+          ) : items.length === 0 ? (
+            <div className="py-14 text-center space-y-2 text-xs text-[var(--text-muted)]">
+              <FileText
+                className="w-5 h-5 mx-auto text-[var(--text-muted)]"
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
+              <p className="text-sm font-medium text-[var(--text-secondary)]">
+                {debouncedSearch ? 'No matching memories.' : 'No saved memories yet.'}
               </p>
-
-              {/* Inline Mono Metadata Tags */}
-              <p className="mt-3 text-xs font-mono text-[var(--text-muted)] truncate">
-                {card.tags.join(' · ')}
+              <p>
+                {debouncedSearch
+                  ? 'Try a different keyword or clear the filter.'
+                  : 'Upload a file or paste notes in Upload mode to build your knowledge library.'}
               </p>
+            </div>
+          ) : (
+            items.map((item) => (
+              <button
+                key={item.item_id}
+                type="button"
+                onClick={() => {
+                  setSelectedItemId(item.item_id);
+                  setConfirmDeleteId(null);
+                }}
+                className="w-full text-left rounded-xl bg-[var(--bg-card)] hover:bg-[var(--bg-raised)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] p-4 transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+              >
+                <div className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] mb-2">
+                  <span className="inline-flex items-center gap-1.5">
+                    {getSourceKindIcon(item.source_kind)}
+                    <span className="font-medium">{formatSourceKindLabel(item.source_kind)}</span>
+                  </span>
+                  <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                    v{item.version_number}
+                  </span>
+                </div>
 
-              {/* Footer: Domain + Date */}
-              <div className="flex items-center justify-between gap-2 mt-3 pt-3 border-t border-[var(--border-hairline)] text-xs text-[var(--text-muted)]">
-                <div className="flex items-center gap-2 min-w-0 font-mono group-hover:text-[var(--text-secondary)] transition-[color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none">
-                  <ExternalLink
-                    className="w-4 h-4 shrink-0 text-[var(--text-muted)]"
-                    strokeWidth={1.5}
-                    aria-hidden="true"
-                  />
-                  <span className="truncate">{card.domain}</span>
+                <h3 className="text-sm font-medium text-[var(--text-primary)] leading-snug line-clamp-2">
+                  {item.title}
+                </h3>
+
+                {item.summary && (
+                  <p className="text-xs text-[var(--text-secondary)] line-clamp-2 mt-2 leading-relaxed">
+                    {item.summary}
+                  </p>
+                )}
+
+                {item.topics.length > 0 && (
+                  <p className="mt-3 text-xs font-mono text-[var(--text-muted)] truncate">
+                    {item.topics.join(' · ')}
+                  </p>
+                )}
+
+                <div className="flex items-center justify-between gap-2 mt-3 pt-3 border-t border-[var(--border-hairline)] text-xs text-[var(--text-muted)]">
+                  <span className="font-mono truncate">
+                    {item.chunks_count !== undefined
+                      ? `${item.chunks_count} chunks`
+                      : item.lifecycle_status}
+                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
+                    <Clock
+                      className="w-3.5 h-3.5 text-[var(--text-muted)]"
+                      strokeWidth={1.5}
+                      aria-hidden="true"
+                    />
+                    <span>{formatRelativeOrDate(item.updated_at)}</span>
+                  </div>
                 </div>
-                <div className="flex items-center gap-2 shrink-0 tabular-nums">
-                  <Clock
-                    className="w-4 h-4 text-[var(--text-muted)]"
-                    strokeWidth={1.5}
-                    aria-hidden="true"
-                  />
-                  <span>{card.savedDate}</span>
-                </div>
-              </div>
-            </button>
-          ))}
+              </button>
+            ))
+          )}
         </div>
 
         {/* Footer */}
         <div className="px-4 py-3 border-t border-[var(--border-hairline)] bg-[var(--bg-rail)] text-xs text-[var(--text-muted)] flex items-center justify-between gap-2">
-          <span>Synced across workspaces</span>
+          <span>Workspace memory index</span>
           <span className="font-mono text-[var(--text-muted)]">WikiMe</span>
         </div>
       </aside>

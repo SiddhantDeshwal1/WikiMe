@@ -1,24 +1,49 @@
+import type { QueryClient } from '@tanstack/react-query';
 import { API_ENDPOINTS, getIdentityUnlinkUrl, getOAuthLinkStartUrl } from '@/lib/constants';
 import type {
   AuthCapabilitiesDTO,
   AuthIdentitiesResponseDTO,
   AuthSessionResponseDTO,
+  ConfirmIngestPayloadDTO,
+  ConflictListResponseDTO,
+  ConflictRecordDTO,
+  ConflictResolveRequestDTO,
+  ConflictResolveResponseDTO,
+  ConversationDTO,
+  ConversationDetailDTO,
+  DeadReportDTO,
+  DeleteMemoryResponseDTO,
+  DiscardIngestPayloadDTO,
+  DiscardIngestResponseDTO,
+  IngestDraftDTO,
+  IngestListResponseDTO,
+  IngestSubmitResponseDTO,
   LoginRequestDTO,
+  MemoryDetailDTO,
+  MemoryListResponseDTO,
   OAuthExchangeRequestDTO,
   OAuthLinkStartResponseDTO,
   OAuthProviderType,
+  PatchIngestPayloadDTO,
+  ResolveDeadReportPayloadDTO,
+  SearchResponseDTO,
   SignupChallengeResponseDTO,
   SignupResendRequestDTO,
   SignupStartRequestDTO,
   SignupVerifyRequestDTO,
 } from '@/lib/dtos';
-import { authStore } from '@/stores/authStore';
+import {
+  authStore,
+  clearSessionScopedCaches,
+  registerSessionCacheClearer,
+} from '@/stores/authStore';
 
 export class ApiError extends Error {
   readonly status: number;
   readonly retryAfter?: number;
   readonly code?: string;
   readonly attemptsRemaining?: number;
+  readonly latestDraft?: IngestDraftDTO | null;
 
   constructor(
     status: number,
@@ -26,6 +51,7 @@ export class ApiError extends Error {
     retryAfter?: number,
     code?: string,
     attemptsRemaining?: number,
+    latestDraft?: IngestDraftDTO | null,
   ) {
     super(message);
     this.name = 'ApiError';
@@ -33,6 +59,7 @@ export class ApiError extends Error {
     this.retryAfter = retryAfter;
     this.code = code;
     this.attemptsRemaining = attemptsRemaining;
+    this.latestDraft = latestDraft;
     Object.setPrototypeOf(this, ApiError.prototype);
   }
 }
@@ -40,6 +67,11 @@ export class ApiError extends Error {
 export type ApiFetchInit = RequestInit & {
   skipAuthRefresh?: boolean;
 };
+
+export interface MutationRequestOptions {
+  idempotencyKey?: string;
+  signal?: AbortSignal;
+}
 
 const AUTH_NO_REFRESH_PATHS: readonly string[] = [
   API_ENDPOINTS.AUTH_LOGIN,
@@ -61,6 +93,47 @@ export const DEFAULT_AUTH_CAPABILITIES: AuthCapabilitiesDTO = {
 };
 
 let inFlightRefresh: Promise<AuthSessionResponseDTO | null> | null = null;
+let registeredQueryClient: QueryClient | null = null;
+let unregisterQueryClearer: (() => void) | null = null;
+
+export function registerQueryClient(client: QueryClient | null): void {
+  if (unregisterQueryClearer) {
+    unregisterQueryClearer();
+    unregisterQueryClearer = null;
+  }
+
+  registeredQueryClient = client;
+
+  if (client) {
+    unregisterQueryClearer = registerSessionCacheClearer(() => {
+      client.clear();
+    });
+  }
+}
+
+export function getRegisteredQueryClient(): QueryClient | null {
+  return registeredQueryClient;
+}
+
+export function clearWorkspaceAndSessionCaches(): void {
+  clearSessionScopedCaches();
+  registeredQueryClient?.clear();
+}
+
+export function generateIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `idem_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function withIdempotencyHeaders(baseHeaders?: HeadersInit, idempotencyKey?: string): Headers {
+  const headers = new Headers(baseHeaders);
+  if (!headers.has('Idempotency-Key')) {
+    headers.set('Idempotency-Key', idempotencyKey ?? generateIdempotencyKey());
+  }
+  return headers;
+}
 
 function getPathname(input: string): string {
   try {
@@ -312,12 +385,19 @@ async function parseApiErrorResponse(
         ? body.attempts_remaining
         : undefined;
 
+  const rawLatestDraft = detailObj?.latest_draft ?? body?.latest_draft;
+  const latestDraft =
+    rawLatestDraft && typeof rawLatestDraft === 'object' && !Array.isArray(rawLatestDraft)
+      ? (rawLatestDraft as IngestDraftDTO)
+      : undefined;
+
   return new ApiError(
     response.status,
     message,
     rawRetryAfter ?? headerRetryAfter,
     code,
     attemptsRemaining,
+    latestDraft,
   );
 }
 
@@ -471,8 +551,6 @@ export async function unlinkOAuthProvider(
 
 /**
  * Fetches nonsecret public auth capability flags for login/signup UI gating.
- * Falls back to enabled defaults on local/network errors so dev and mocked test
- * environments remain usable without requiring provider configuration.
  */
 export async function fetchAuthCapabilities(): Promise<AuthCapabilitiesDTO> {
   try {
@@ -509,4 +587,325 @@ export async function fetchAuthCapabilities(): Promise<AuthCapabilitiesDTO> {
   } catch {
     return DEFAULT_AUTH_CAPABILITIES;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Knowledge Ingestion, Memories, Search, Conflicts, Conversations & Triage
+// ---------------------------------------------------------------------------
+
+export async function submitIngest(
+  input: { text?: string; files?: File[] },
+  options?: MutationRequestOptions,
+): Promise<IngestSubmitResponseDTO> {
+  const formData = new FormData();
+  const trimmedText = input.text?.trim() ?? '';
+  if (trimmedText) {
+    formData.append('text', trimmedText);
+  }
+  for (const file of input.files ?? []) {
+    formData.append('files', file);
+  }
+
+  const response = await apiFetch(API_ENDPOINTS.INGEST, {
+    method: 'POST',
+    headers: withIdempotencyHeaders(undefined, options?.idempotencyKey),
+    body: formData,
+    signal: options?.signal,
+  });
+
+  if (!response.ok || response.status !== 202) {
+    throw await parseApiErrorResponse(response, `Upload failed with status ${response.status}.`);
+  }
+
+  return (await response.json()) as IngestSubmitResponseDTO;
+}
+
+export async function listIngests(
+  status: 'active' | 'failed' | 'all' = 'active',
+  signal?: AbortSignal,
+): Promise<IngestDraftDTO[]> {
+  const url = `${API_ENDPOINTS.INGEST}?status=${encodeURIComponent(status)}`;
+  const response = await apiFetch(url, { method: 'GET', signal });
+  if (!response.ok) {
+    throw await parseApiErrorResponse(response, 'Unable to load pending uploads.');
+  }
+  const data = (await response.json()) as IngestListResponseDTO | IngestDraftDTO[];
+  if (Array.isArray(data)) {
+    return data;
+  }
+  return Array.isArray(data?.items) ? data.items : [];
+}
+
+export async function getIngest(ingestId: string, signal?: AbortSignal): Promise<IngestDraftDTO> {
+  const response = await apiFetch(API_ENDPOINTS.INGEST_DETAIL(ingestId), {
+    method: 'GET',
+    signal,
+  });
+  if (!response.ok) {
+    throw await parseApiErrorResponse(response, 'Unable to fetch upload status.');
+  }
+  return (await response.json()) as IngestDraftDTO;
+}
+
+export async function patchIngest(
+  ingestId: string,
+  payload: PatchIngestPayloadDTO,
+  options?: MutationRequestOptions,
+): Promise<IngestDraftDTO> {
+  const response = await apiFetch(API_ENDPOINTS.INGEST_DETAIL(ingestId), {
+    method: 'PATCH',
+    headers: withIdempotencyHeaders(
+      { 'Content-Type': 'application/json' },
+      options?.idempotencyKey,
+    ),
+    body: JSON.stringify(payload),
+    signal: options?.signal,
+  });
+  if (!response.ok) {
+    throw await parseApiErrorResponse(response, 'Unable to update draft metadata.');
+  }
+  return (await response.json()) as IngestDraftDTO;
+}
+
+export async function confirmIngest(
+  ingestId: string,
+  payload: ConfirmIngestPayloadDTO,
+  options?: MutationRequestOptions,
+): Promise<IngestDraftDTO> {
+  const response = await apiFetch(API_ENDPOINTS.INGEST_CONFIRM(ingestId), {
+    method: 'POST',
+    headers: withIdempotencyHeaders(
+      { 'Content-Type': 'application/json' },
+      options?.idempotencyKey,
+    ),
+    body: JSON.stringify(payload),
+    signal: options?.signal,
+  });
+  if (!response.ok) {
+    throw await parseApiErrorResponse(response, 'Unable to confirm and index draft.');
+  }
+  return (await response.json()) as IngestDraftDTO;
+}
+
+export async function discardIngest(
+  ingestId: string,
+  payload?: DiscardIngestPayloadDTO,
+  options?: MutationRequestOptions,
+): Promise<DiscardIngestResponseDTO> {
+  const response = await apiFetch(API_ENDPOINTS.INGEST_DISCARD(ingestId), {
+    method: 'POST',
+    headers: withIdempotencyHeaders(
+      { 'Content-Type': 'application/json' },
+      options?.idempotencyKey,
+    ),
+    body: JSON.stringify(payload ?? {}),
+    signal: options?.signal,
+  });
+  if (!response.ok) {
+    throw await parseApiErrorResponse(response, 'Unable to discard draft.');
+  }
+  return (await response.json()) as DiscardIngestResponseDTO;
+}
+
+export async function retryIngest(
+  ingestId: string,
+  options?: MutationRequestOptions,
+): Promise<IngestDraftDTO> {
+  const response = await apiFetch(API_ENDPOINTS.INGEST_RETRY(ingestId), {
+    method: 'POST',
+    headers: withIdempotencyHeaders(undefined, options?.idempotencyKey),
+    signal: options?.signal,
+  });
+  if (!response.ok) {
+    throw await parseApiErrorResponse(response, 'Unable to retry upload.');
+  }
+  return (await response.json()) as IngestDraftDTO;
+}
+
+export async function listMemories(
+  params?: { q?: string; limit?: number; offset?: number },
+  signal?: AbortSignal,
+): Promise<MemoryListResponseDTO> {
+  const qs = new URLSearchParams();
+  if (params?.q) qs.set('q', params.q);
+  if (typeof params?.limit === 'number') qs.set('limit', String(params.limit));
+  if (typeof params?.offset === 'number') qs.set('offset', String(params.offset));
+  const query = qs.toString();
+  const url = query ? `${API_ENDPOINTS.MEMORIES}?${query}` : API_ENDPOINTS.MEMORIES;
+
+  const response = await apiFetch(url, { method: 'GET', signal });
+  if (!response.ok) {
+    throw await parseApiErrorResponse(response, 'Unable to load saved memories.');
+  }
+  return (await response.json()) as MemoryListResponseDTO;
+}
+
+export async function getMemory(itemId: string, signal?: AbortSignal): Promise<MemoryDetailDTO> {
+  const response = await apiFetch(API_ENDPOINTS.MEMORY_DETAIL(itemId), {
+    method: 'GET',
+    signal,
+  });
+  if (!response.ok) {
+    throw await parseApiErrorResponse(response, 'Unable to load memory details.');
+  }
+  return (await response.json()) as MemoryDetailDTO;
+}
+
+export async function deleteMemory(
+  itemId: string,
+  options?: MutationRequestOptions,
+): Promise<DeleteMemoryResponseDTO> {
+  const response = await apiFetch(API_ENDPOINTS.MEMORY_DETAIL(itemId), {
+    method: 'DELETE',
+    headers: withIdempotencyHeaders(undefined, options?.idempotencyKey),
+    signal: options?.signal,
+  });
+  if (!response.ok) {
+    throw await parseApiErrorResponse(response, 'Unable to delete memory.');
+  }
+  return (await response.json()) as DeleteMemoryResponseDTO;
+}
+
+export async function searchKnowledge(
+  params: { q: string; category?: 'all' | 'memories' | 'chats'; limit?: number },
+  signal?: AbortSignal,
+): Promise<SearchResponseDTO> {
+  const qs = new URLSearchParams();
+  qs.set('q', params.q);
+  if (params.category) qs.set('category', params.category);
+  if (typeof params.limit === 'number') qs.set('limit', String(params.limit));
+
+  const response = await apiFetch(`${API_ENDPOINTS.SEARCH}?${qs.toString()}`, {
+    method: 'GET',
+    signal,
+  });
+  if (!response.ok) {
+    throw await parseApiErrorResponse(response, 'Search failed.');
+  }
+  return (await response.json()) as SearchResponseDTO;
+}
+
+export async function listConflicts(signal?: AbortSignal): Promise<ConflictRecordDTO[]> {
+  const response = await apiFetch(API_ENDPOINTS.CONFLICTS, {
+    method: 'GET',
+    signal,
+  });
+  if (!response.ok) {
+    throw await parseApiErrorResponse(response, 'Unable to load conflicts.');
+  }
+  const data = (await response.json()) as ConflictListResponseDTO | ConflictRecordDTO[];
+  if (Array.isArray(data)) {
+    return data;
+  }
+  return Array.isArray(data?.conflicts) ? data.conflicts : [];
+}
+
+export async function resolveConflict(
+  conflictId: string,
+  payload: ConflictResolveRequestDTO,
+  options?: MutationRequestOptions,
+): Promise<ConflictResolveResponseDTO> {
+  const response = await apiFetch(API_ENDPOINTS.CONFLICT_RESOLVE(conflictId), {
+    method: 'POST',
+    headers: withIdempotencyHeaders(
+      { 'Content-Type': 'application/json' },
+      options?.idempotencyKey,
+    ),
+    body: JSON.stringify(payload),
+    signal: options?.signal,
+  });
+  if (!response.ok) {
+    throw await parseApiErrorResponse(response, 'Unable to resolve conflict.');
+  }
+  return (await response.json()) as ConflictResolveResponseDTO;
+}
+
+export async function listConversations(signal?: AbortSignal): Promise<ConversationDTO[]> {
+  const response = await apiFetch(API_ENDPOINTS.CONVERSATIONS, {
+    method: 'GET',
+    signal,
+  });
+  if (!response.ok) {
+    throw await parseApiErrorResponse(response, 'Unable to load conversations.');
+  }
+  const data = (await response.json()) as
+    { items?: ConversationDTO[]; conversations?: ConversationDTO[] } | ConversationDTO[];
+  if (Array.isArray(data)) {
+    return data;
+  }
+  if (Array.isArray(data?.items)) {
+    return data.items;
+  }
+  return Array.isArray(data?.conversations) ? data.conversations : [];
+}
+
+export async function getConversation(
+  conversationId: string,
+  signal?: AbortSignal,
+): Promise<ConversationDetailDTO> {
+  const response = await apiFetch(API_ENDPOINTS.CONVERSATION_DETAIL(conversationId), {
+    method: 'GET',
+    signal,
+  });
+  if (!response.ok) {
+    throw await parseApiErrorResponse(response, 'Unable to load conversation.');
+  }
+  return (await response.json()) as ConversationDetailDTO;
+}
+
+export async function deleteConversation(
+  conversationId: string,
+  options?: MutationRequestOptions,
+): Promise<{ id?: string; status?: string }> {
+  const response = await apiFetch(API_ENDPOINTS.CONVERSATION_DETAIL(conversationId), {
+    method: 'DELETE',
+    headers: withIdempotencyHeaders(undefined, options?.idempotencyKey),
+    signal: options?.signal,
+  });
+  if (!response.ok) {
+    throw await parseApiErrorResponse(response, 'Unable to delete conversation.');
+  }
+  return (await response.json()) as { id?: string; status?: string };
+}
+
+export async function listDeadReports(signal?: AbortSignal): Promise<DeadReportDTO[]> {
+  const response = await apiFetch(API_ENDPOINTS.DEAD_REPORTS, {
+    method: 'GET',
+    signal,
+  });
+  if (!response.ok) {
+    throw await parseApiErrorResponse(response, 'Unable to load failed ingestions.');
+  }
+  const data = (await response.json()) as
+    { items?: DeadReportDTO[]; reports?: DeadReportDTO[] } | DeadReportDTO[];
+  if (Array.isArray(data)) {
+    return data;
+  }
+  if (Array.isArray(data?.items)) {
+    return data.items;
+  }
+  return Array.isArray(data?.reports) ? data.reports : [];
+}
+
+export async function resolveDeadReport(
+  reportId: string,
+  payload: ResolveDeadReportPayloadDTO,
+  options?: MutationRequestOptions,
+): Promise<unknown> {
+  const response = await apiFetch(
+    `${API_ENDPOINTS.DEAD_REPORTS}/${encodeURIComponent(reportId)}/resolve`,
+    {
+      method: 'POST',
+      headers: withIdempotencyHeaders(
+        { 'Content-Type': 'application/json' },
+        options?.idempotencyKey,
+      ),
+      body: JSON.stringify(payload),
+      signal: options?.signal,
+    },
+  );
+  if (!response.ok) {
+    throw await parseApiErrorResponse(response, 'Unable to resolve failed ingestion.');
+  }
+  return response.json();
 }

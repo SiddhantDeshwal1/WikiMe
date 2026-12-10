@@ -709,7 +709,7 @@ test.describe('Authentication E2E Flows', () => {
       await expect(
         page.getByRole('heading', {
           level: 1,
-          name: /save links, notes, and transcripts in one structured index/i,
+          name: /save documents, notes, and transcripts in one structured index/i,
         }),
       ).toBeVisible();
       await expect(
@@ -721,7 +721,7 @@ test.describe('Authentication E2E Flows', () => {
       await expect(
         page.getByRole('heading', { level: 3, name: 'Recall', exact: true }),
       ).toBeVisible();
-      await expect(page.getByText(/MVP preview · simulated recall/i)).toBeVisible();
+      await expect(page.getByText(/Upload · Review · Hybrid RAG/i)).toBeVisible();
 
       const header = page.getByRole('banner');
       await expect(header.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/login');

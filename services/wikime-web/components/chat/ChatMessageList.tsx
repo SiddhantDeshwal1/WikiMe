@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef } from 'react';
+import { AlertCircle } from 'lucide-react';
 import { ChatMessageDTO, CitationItemDTO } from '@/lib/dtos';
 import { useChatStore } from '@/stores/chatStore';
 import { ChatMessage } from './ChatMessage';
@@ -11,6 +12,8 @@ export interface ChatMessageListProps {
   isStreaming?: boolean;
   streamBuffer?: string;
   citations?: CitationItemDTO[];
+  streamingStatus?: string | null;
+  streamError?: string | null;
   className?: string;
 }
 
@@ -19,6 +22,8 @@ export function ChatMessageList({
   isStreaming,
   streamBuffer,
   citations,
+  streamingStatus = null,
+  streamError = null,
   className = '',
 }: ChatMessageListProps) {
   // Read state from Zustand store as standard fallback
@@ -34,7 +39,7 @@ export function ChatMessageList({
 
   const bottomAnchorRef = useRef<HTMLDivElement>(null);
 
-  // Pin scroll to bottom on message list updates or streaming token chunks
+  // Pin scroll to bottom on message list updates, streaming chunks, or error banners
   useEffect(() => {
     const prefersReducedMotion =
       typeof window !== 'undefined' &&
@@ -42,7 +47,7 @@ export function ChatMessageList({
     bottomAnchorRef.current?.scrollIntoView({
       behavior: prefersReducedMotion ? 'auto' : 'smooth',
     });
-  }, [activeMessages.length, activeIsStreaming, activeStreamBuffer]);
+  }, [activeMessages.length, activeIsStreaming, activeStreamBuffer, streamError]);
 
   return (
     <div className={`w-full px-4 sm:px-6 pt-6 pb-8 ${className}`}>
@@ -52,9 +57,24 @@ export function ChatMessageList({
           <ChatMessage key={msg.id} message={msg} />
         ))}
 
-        {/* In-flight streaming message with 2px archival cursor */}
+        {/* In-flight streaming message */}
         {activeIsStreaming && (
-          <StreamingMessage content={activeStreamBuffer} citations={activeCitations} />
+          <StreamingMessage
+            content={activeStreamBuffer}
+            citations={activeCitations}
+            streamingStatus={streamingStatus}
+          />
+        )}
+
+        {/* Non-retry error banner when SSE/HTTP error occurs */}
+        {streamError && !activeIsStreaming && (
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 rounded-xl border border-[rgba(229,72,77,0.4)] bg-[rgba(229,72,77,0.1)] px-4 py-3 text-sm text-[var(--semantic-negative-text,#ff8a8d)]"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.5} aria-hidden="true" />
+            <span>{streamError}</span>
+          </div>
         )}
 
         {/* Anchor for auto-scroll pinning */}

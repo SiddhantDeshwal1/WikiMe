@@ -4,7 +4,6 @@ import { MotionDialog } from '@/components/motion/MotionDialog';
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Link2, FileText, Plus, X, CornerDownLeft } from 'lucide-react';
-import { toast } from 'sonner';
 import { isValidUrl, cn } from '@/lib/utils';
 import { useQuickCapture } from '@/hooks/useQuickCapture';
 import { useUIStore } from '@/stores/uiStore';
@@ -17,10 +16,10 @@ export interface QuickCaptureBarProps {
 }
 
 /**
- * QuickCaptureBar - Global Sub-Second Capture Omnibar
+ * QuickCaptureBar - Global Upload Omnibar
  *
  * Accessible globally via keyboard shortcut (Cmd/Ctrl + Shift + K)
- * or TopActions quick capture trigger.
+ * or TopActions quick capture trigger. Routes directly through `useIngest`.
  */
 export function QuickCaptureBar({
   isOpen: controlledIsOpen,
@@ -28,6 +27,7 @@ export function QuickCaptureBar({
   className,
 }: QuickCaptureBarProps) {
   const [value, setValue] = useState('');
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const storeIsOpen = useUIStore((s) => s.isQuickCaptureOpen);
@@ -73,12 +73,14 @@ export function QuickCaptureBar({
   // Autofocus input when modal opens
   useEffect(() => {
     if (isOpen) {
+      setSubmitError(null);
       const timer = setTimeout(() => {
         inputRef.current?.focus();
       }, 50);
       return () => clearTimeout(timer);
     } else {
       setValue('');
+      setSubmitError(null);
     }
   }, [isOpen]);
 
@@ -86,24 +88,24 @@ export function QuickCaptureBar({
   const isUrl = trimmed.length > 0 && isValidUrl(trimmed);
   const isNote = trimmed.length > 0 && !isUrl;
 
-  const handleSubmit = (e?: React.FormEvent) => {
+  const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!trimmed) return;
+    if (!trimmed || isPending) return;
 
-    toast.success('Saved to your memory queue');
-
-    const capturedText = trimmed;
-
-    setValue('');
-    setIsOpen(false);
-
-    capture(capturedText);
+    setSubmitError(null);
+    const result = await capture(trimmed);
+    if (result) {
+      setValue('');
+      setIsOpen(false);
+    } else {
+      setSubmitError('Upload failed. Your note was kept so you can retry.');
+    }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      handleSubmit();
+      void handleSubmit();
     }
   };
 
@@ -119,7 +121,12 @@ export function QuickCaptureBar({
           className,
         )}
       >
-        <form onSubmit={handleSubmit} className="flex items-center gap-3">
+        <form
+          onSubmit={(e) => {
+            void handleSubmit(e);
+          }}
+          className="flex items-center gap-3"
+        >
           {/* Context Icon or Auto-detected Type Tag */}
           <div className="flex-shrink-0 flex items-center">
             {isUrl ? (
@@ -162,7 +169,10 @@ export function QuickCaptureBar({
             ref={inputRef}
             type="text"
             value={value}
-            onChange={(e) => setValue(e.target.value)}
+            onChange={(e) => {
+              setValue(e.target.value);
+              if (submitError) setSubmitError(null);
+            }}
             onKeyDown={handleKeyDown}
             placeholder="Paste link or note"
             aria-label="Paste link or note"
@@ -188,9 +198,9 @@ export function QuickCaptureBar({
                   'transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
                   'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:opacity-50',
                 )}
-                title="Save (Enter)"
+                title="Upload (Enter)"
               >
-                <span>Save</span>
+                <span>{isPending ? 'Uploading...' : 'Upload'}</span>
                 <CornerDownLeft
                   className="w-4 h-4 text-current"
                   strokeWidth={1.5}
@@ -210,9 +220,15 @@ export function QuickCaptureBar({
           </div>
         </form>
 
+        {submitError && (
+          <p role="alert" className="mt-2 text-xs text-[var(--semantic-negative-text,#ff8a8d)]">
+            {submitError}
+          </p>
+        )}
+
         {/* Shortcut Footer */}
         <div className="mt-3 pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
-          <span>Paste a URL or write a note</span>
+          <span>Paste a URL or write a note to review & index</span>
           <span className="inline-flex items-center gap-2 font-mono text-xs text-[var(--text-muted)] shrink-0">
             <kbd className="rounded px-2 py-1 leading-none bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-secondary)]">
               Esc

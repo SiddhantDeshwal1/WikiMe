@@ -2,7 +2,7 @@
 
 import React from 'react';
 import Link from 'next/link';
-import { ExternalLink } from 'lucide-react';
+import { CheckCircle2, FileText, GitMerge, Search } from 'lucide-react';
 import { WikiMeMark } from '@/components/brand/WikiMeMark';
 import { useAuthStore } from '@/stores/authStore';
 
@@ -10,50 +10,57 @@ const WORKFLOW_STEPS = [
   {
     step: '01',
     title: 'Capture',
-    status: 'Simulated stream',
+    status: 'Upload mode & /upload',
     description:
-      'Save URLs, manual notes, and raw transcripts from the composer into one workspace timeline',
-    artifact: 'POST /api/v1/ingest · url | manual_note',
+      'Upload .txt, .md, .pdf, and .docx documents or paste notes directly from the composer into your workspace queue.',
+    artifact: 'POST /api/v1/ingest · .txt .md .pdf .docx',
   },
   {
     step: '02',
     title: 'Organize',
-    status: 'Workflow UI live',
+    status: 'Human-in-the-loop review',
     description:
-      'Compare overlapping claims side by side before overwriting older facts, and rescue blocked links in Triage',
-    artifact: 'Triage & Conflicts · Scrape-failed queue',
+      'Edit extracted titles and summaries before indexing, and resolve overlapping or conflicting memories side by side.',
+    artifact: 'KEEP_BOTH · REPLACE_EXISTING · MERGE · DISCARD_NEW',
   },
   {
     step: '03',
     title: 'Recall',
-    status: 'Simulated stream',
+    status: 'Hybrid RAG + citations',
     description:
-      'Ask questions across your saved records and inspect answers paired with traceable source citations',
-    artifact: 'Citations · item_id + match + url',
+      'Stream grounded answers with verifiable source snippets, page numbers, and an honest fallback when nothing matches.',
+    artifact: 'POST /api/v1/chat · "Nothing found in your saved knowledge."',
   },
 ] as const;
 
 const CAPABILITIES = [
   {
+    title: 'Multi-format upload & extraction pipeline',
+    status: 'Live pipeline',
+    isLive: true,
+    summary:
+      'Ingest .txt, .md, .pdf, and .docx files or pasted notes via Upload mode or /upload. Drafts progress visibly from QUEUED through extraction and analysis into AWAITING_REVIEW, with failed jobs recoverable in Triage.',
+  },
+  {
+    title: 'Human-in-the-loop summary & conflict review',
+    status: 'Live review',
+    isLive: true,
+    summary:
+      'Review and edit extracted titles and summaries before confirming to your vector index. High-similarity overlaps and factual contradictions surface explicitly for Keep Both, Replace Existing, Merge, or Discard New.',
+  },
+  {
+    title: 'Hybrid RAG recall & honest fallback',
+    status: 'Live SSE recall',
+    isLive: true,
+    summary:
+      'Authenticated SSE chat streams answers grounded in your workspace knowledge with numeric citation scores, page numbers, and authenticated file downloads. Unanswered queries return "Nothing found in your saved knowledge." instead of guessing.',
+  },
+  {
     title: 'PostgreSQL auth, OTP & OAuth linking',
     status: 'Live foundation',
     isLive: true,
     summary:
-      'Account registration and session persistence run on PostgreSQL with HttpOnly refresh cookies and short-lived access tokens. Includes 6-digit email OTP verification with lockout protection and optional Google account linking.',
-  },
-  {
-    title: 'Dead-scrape triage and conflict resolution',
-    status: 'UI live · Pipeline preview',
-    isLive: true,
-    summary:
-      'Failed scrapes and conflicting claims surface in explicit review queues instead of silently overwriting older notes. Rescue blocked URLs with pasted text or compare overlapping records side by side in the live Triage and Conflict UI.',
-  },
-  {
-    title: 'Source-grounded recall workspace',
-    status: 'MVP preview',
-    isLive: false,
-    summary:
-      'Conversational recall presents answers alongside inline citation provenance cards with record IDs, match scores, and source links. Currently runs on a simulated MVP recall stream ahead of automated scraping and vector retrieval.',
+      'Account registration and session persistence run on PostgreSQL with HttpOnly refresh cookies, in-memory access tokens, email OTP verification, and optional OAuth account linking.',
   },
 ] as const;
 
@@ -134,18 +141,18 @@ export function LandingPage() {
       </header>
 
       <main className="flex-1">
-        {/* Hero + Workspace Preview */}
+        {/* Hero + Knowledge Loop Overview */}
         <section className="mx-auto max-w-6xl px-4 pt-20 pb-16 sm:px-6 sm:pt-24 sm:pb-24">
           <div className="grid grid-cols-1 gap-12 lg:grid-cols-12 lg:items-center lg:gap-12">
             {/* Left Column: Hero Copy */}
             <div className="lg:col-span-5 space-y-6">
               <h1 className="text-4xl font-medium tracking-[-0.025em] leading-[1.06] text-[var(--text-primary,#EDEDED)] lg:text-[48px]">
-                Save links, notes, and transcripts in one structured index
+                Save documents, notes, and transcripts in one structured index
               </h1>
 
               <p className="max-w-xl text-lg leading-[1.5] text-[var(--text-secondary,#A1A1A6)]">
-                Capture URLs and notes, resolve conflicting facts before they overwrite older ones,
-                and recall answers with source citations
+                Upload .txt, .md, .pdf, and .docx files, review extracted summaries and conflicts
+                before indexing, and recall grounded answers with verifiable citations.
               </p>
 
               <div className="flex flex-wrap items-center gap-3 pt-2">
@@ -171,75 +178,89 @@ export function LandingPage() {
               </div>
             </div>
 
-            {/* Right Column: Workspace Preview Window */}
+            {/* Right Column: Knowledge Loop Architecture Preview */}
             <div className="lg:col-span-7">
               <div
-                aria-label="WikiMe workspace recall preview"
+                aria-label="WikiMe workspace knowledge loop"
                 className="rounded-2xl border border-[var(--border-strong,rgba(237,237,237,0.14))] bg-[var(--bg-card,#19191B)] overflow-hidden"
               >
                 {/* Window Top Bar */}
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hairline,rgba(237,237,237,0.08))] bg-[var(--bg-rail,#0F0F10)] px-4 py-3">
                   <div className="flex items-center gap-2">
                     <span
-                      className="h-2 w-2 rounded-full bg-[var(--accent,#4B83F2)] shrink-0"
+                      className="h-2 w-2 rounded-full bg-[var(--semantic-positive,#4CC38A)] shrink-0"
                       aria-hidden="true"
                     />
                     <span className="text-xs font-medium text-[var(--text-primary,#EDEDED)]">
-                      WikiMe · Personal index
+                      WikiMe · Personal knowledge loop
                     </span>
                   </div>
                   <span className="font-mono text-xs text-[var(--text-muted,#85858B)]">
-                    MVP preview · simulated recall
+                    Upload · Review · Hybrid RAG
                   </span>
                 </div>
 
                 {/* Window Body */}
                 <div className="p-6 space-y-4">
-                  {/* Recalled Question */}
-                  <div className="rounded-xl border border-[var(--border-hairline,rgba(237,237,237,0.08))] bg-[var(--bg-raised,#232325)] px-4 py-3">
-                    <p className="text-sm text-[var(--text-primary,#EDEDED)]">
-                      How should PgBouncer handle microservice connections?
-                    </p>
-                  </div>
-
-                  {/* Assistant Synthesis */}
-                  <p className="text-sm leading-relaxed text-[var(--text-primary,#EDEDED)]">
-                    Transaction pooling multiplexes client sessions over a fixed server socket pool,
-                    avoiding per-request connection overhead.
-                  </p>
-
-                  {/* Signature Citation Provenance Card */}
-                  <div className="rounded-xl border border-[var(--border-hairline,rgba(237,237,237,0.08))] border-l-2 border-l-[var(--accent,#4B83F2)] bg-[var(--bg-raised,#232325)] p-4 space-y-2">
-                    <div className="flex items-center justify-between gap-4">
-                      <span className="font-mono text-xs text-[var(--text-muted,#85858B)] tabular-nums">
-                        MEM-0142
-                      </span>
-                      <span className="font-mono text-xs text-[var(--accent-ring,#7CA6F8)] tabular-nums">
-                        94% match
-                      </span>
-                    </div>
-                    <p className="text-sm font-medium text-[var(--text-primary,#EDEDED)]">
-                      PostgreSQL Connection Pooling with PgBouncer
-                    </p>
-                    <div className="flex items-center gap-2 text-[var(--text-muted,#85858B)] min-w-0">
-                      <ExternalLink
-                        className="h-4 w-4 shrink-0"
-                        strokeWidth={1.5}
-                        aria-hidden="true"
-                      />
-                      <span className="font-mono text-xs break-all sm:break-normal">
-                        pgbouncer.github.io/features.html
-                      </span>
+                  <div className="rounded-xl border border-[var(--border-hairline,rgba(237,237,237,0.08))] bg-[var(--bg-raised,#232325)] p-4 flex items-start gap-3">
+                    <FileText
+                      className="h-4 w-4 text-[var(--accent-ring,#7CA6F8)] shrink-0 mt-0.5"
+                      strokeWidth={1.5}
+                      aria-hidden="true"
+                    />
+                    <div className="space-y-1 min-w-0">
+                      <p className="text-sm font-medium text-[var(--text-primary,#EDEDED)]">
+                        Upload mode &amp; /upload
+                      </p>
+                      <p className="text-xs leading-relaxed text-[var(--text-secondary,#A1A1A6)]">
+                        Accepts .txt, .md, .pdf, and .docx documents or pasted notes with live
+                        extraction progress.
+                      </p>
                     </div>
                   </div>
 
-                  {/* Pipeline Status Strip */}
-                  <div className="border-t border-[var(--border-hairline,rgba(237,237,237,0.08))] pt-4 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-[var(--text-muted,#85858B)] tabular-nums">
-                    <span>Capture: URL queued</span>
-                    <span aria-hidden="true">·</span>
-                    <span>Conflict check: 1 overlap reviewed</span>
-                    <span aria-hidden="true">·</span>
-                    <span>Recall: 1 verified source</span>
+                  <div className="rounded-xl border border-[var(--border-hairline,rgba(237,237,237,0.08))] bg-[var(--bg-raised,#232325)] p-4 flex items-start gap-3">
+                    <GitMerge
+                      className="h-4 w-4 text-[var(--accent-ring,#7CA6F8)] shrink-0 mt-0.5"
+                      strokeWidth={1.5}
+                      aria-hidden="true"
+                    />
+                    <div className="space-y-1 min-w-0">
+                      <p className="text-sm font-medium text-[var(--text-primary,#EDEDED)]">
+                        Human-in-the-loop summary &amp; conflict review
+                      </p>
+                      <p className="text-xs leading-relaxed text-[var(--text-secondary,#A1A1A6)]">
+                        Edit extracted title and summary before confirming, and resolve overlapping
+                        claims explicitly.
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-[var(--border-hairline,rgba(237,237,237,0.08))] border-l-2 border-l-[var(--accent,#4B83F2)] bg-[var(--bg-raised,#232325)] p-4 flex items-start gap-3">
+                    <Search
+                      className="h-4 w-4 text-[var(--semantic-positive,#4CC38A)] shrink-0 mt-0.5"
+                      strokeWidth={1.5}
+                      aria-hidden="true"
+                    />
+                    <div className="space-y-1 min-w-0">
+                      <p className="text-sm font-medium text-[var(--text-primary,#EDEDED)]">
+                        Grounded recall with verifiable citations
+                      </p>
+                      <p className="text-xs leading-relaxed text-[var(--text-secondary,#A1A1A6)]">
+                        Answers cite saved filenames, snippets, and page numbers—or return
+                        &ldquo;Nothing found in your saved knowledge.&rdquo; when ungrounded.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Pipeline Guarantee Strip */}
+                  <div className="border-t border-[var(--border-hairline,rgba(237,237,237,0.08))] pt-4 flex flex-wrap items-center gap-2 font-mono text-xs text-[var(--text-muted,#85858B)]">
+                    <CheckCircle2
+                      className="h-3.5 w-3.5 text-[var(--semantic-positive,#4CC38A)] shrink-0"
+                      strokeWidth={1.5}
+                      aria-hidden="true"
+                    />
+                    <span>Workspace-isolated storage · Zero fabricated answers</span>
                   </div>
                 </div>
               </div>
@@ -259,8 +280,8 @@ export function LandingPage() {
                 Capture, organize, and recall without silent data loss
               </h2>
               <p className="text-sm leading-relaxed text-[var(--text-secondary,#A1A1A6)]">
-                Every saved record moves through explicit checkpoints so you know what was indexed,
-                what failed to scrape, and which source a recall answer came from
+                Every saved record moves through explicit review checkpoints so you know what was
+                indexed, what requires conflict resolution, and which source each answer came from.
               </p>
             </div>
 
@@ -307,12 +328,11 @@ export function LandingPage() {
               <div className="lg:col-span-4 space-y-3">
                 <p className="font-mono text-xs text-[var(--text-muted,#85858B)]">Capabilities</p>
                 <h2 className="text-2xl font-medium tracking-[-0.02em] leading-[1.2] text-[var(--text-primary,#EDEDED)] sm:text-[28px]">
-                  Live account foundation, clear preview boundaries
+                  Verified ingestion, review, and grounded RAG
                 </h2>
                 <p className="text-sm leading-relaxed text-[var(--text-secondary,#A1A1A6)]">
-                  WikiMe ships PostgreSQL accounts, email OTP verification, and OAuth linking today.
-                  Ingestion queues and recall run as simulated MVP streams alongside the live Triage
-                  and Conflict UI.
+                  WikiMe combines PostgreSQL workspace isolation, human-reviewed document ingestion,
+                  conflict reconciliation, and hybrid vector + lexical retrieval.
                 </p>
               </div>
 
@@ -353,7 +373,7 @@ export function LandingPage() {
             <div className="rounded-2xl border border-[var(--border-hairline,rgba(237,237,237,0.08))] bg-[var(--bg-card,#19191B)] p-6 sm:p-8 flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
               <div className="space-y-2 max-w-xl">
                 <h2 className="text-xl font-medium tracking-[-0.015em] leading-[1.2] text-[var(--text-primary,#EDEDED)] sm:text-2xl">
-                  Keep your links and notes searchable with citations
+                  Keep your documents and notes searchable with citations
                 </h2>
                 <p className="text-sm text-[var(--text-secondary,#A1A1A6)]">
                   Create a verified workspace with email OTP or sign in to an existing session

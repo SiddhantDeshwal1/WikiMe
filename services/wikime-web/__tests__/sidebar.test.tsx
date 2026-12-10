@@ -1,12 +1,17 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Sidebar } from '@/components/layout/Sidebar';
+import { useAuthStore } from '@/stores/authStore';
+import { useChatStore } from '@/stores/chatStore';
 import { useUIStore } from '@/stores/uiStore';
 
+const mockPush = vi.fn();
+
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ replace: vi.fn(), push: vi.fn() }),
+  useRouter: () => ({ replace: vi.fn(), push: mockPush }),
   usePathname: () => '/chat',
 }));
 
@@ -20,24 +25,156 @@ beforeAll(() => {
   }
 });
 
-beforeEach(() => {
-  useUIStore.setState({ isSidebarExpanded: true, isSearchModalOpen: false });
-});
+function renderWithQuery(ui: React.ReactElement) {
+  const client = new QueryClient({
+    defaultOptions: {
+      queries: {
+        retry: false,
+      },
+    },
+  });
+  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
+
+function seedAuthenticatedUser() {
+  useAuthStore.getState().setSession({
+    access_token: 'test-token',
+    token_type: 'bearer',
+    expires_in: 900,
+    user: { id: 'usr_1', email: 'owner@wikime.dev', display_name: 'Owner' },
+    workspace: { id: 'ws_1', org_id: 'org_1', name: 'Research Lab', role: 'owner' },
+  });
+}
+
+function mockSidebarEndpoints(options?: {
+  conversations?: Array<{ id: string; title: string; timestamp: string }>;
+  conflicts?: Array<{ conflict_id: string; resolution_status: string }>;
+  deadReports?: Array<{ id: string }>;
+}) {
+  const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input.toString();
+    if (url.startsWith('/api/v1/conversations/conv_1')) {
+      return new Response(
+        JSON.stringify({
+          id: 'conv_1',
+          title: 'Architecture Patterns Deep Dive',
+          timestamp: '2026-12-01T10:00:00Z',
+          messages: [
+            {
+              id: 'm1',
+              role: 'user',
+              content: 'Explain CQRS',
+              timestamp: '2026-12-01T10:00:00Z',
+            },
+            {
+              id: 'm2',
+              role: 'assistant',
+              content: 'CQRS separates reads from writes.',
+              timestamp: '2026-12-01T10:00:05Z',
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
+    if (url.startsWith('/api/v1/conversations')) {
+      return new Response(JSON.stringify({ items: options?.conversations ?? [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.startsWith('/api/v1/conflicts')) {
+      return new Response(JSON.stringify({ conflicts: options?.conflicts ?? [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    if (url.startsWith('/api/v1/dead-reports')) {
+      return new Response(JSON.stringify({ items: options?.deadReports ?? [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response(JSON.stringify({ detail: 'Not found' }), { status: 404 });
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
 
 describe('Sidebar', () => {
-  it('shows the full navigation, workspace group and history when expanded', () => {
-    render(<Sidebar />);
+  beforeEach(() => {
+    mockPush.mockReset();
+    useUIStore.setState({ isSidebarExpanded: true, isSearchModalOpen: false });
+    useChatStore.getState().resetChat();
+    seedAuthenticatedUser();
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    useAuthStore.getState().clearAuth();
+  });
+
+  it('shows live conversations, workspace group, and zero counts by default when expanded', async () => {
+    mockSidebarEndpoints({
+      conversations: [
+        {
+          id: 'conv_1',
+          title: 'Architecture Patterns Deep Dive',
+          timestamp: '2026-12-01T10:00:00Z',
+        },
+        {
+          id: 'conv_2',
+          title: 'PostgreSQL vs Qdrant Vector Setup',
+          timestamp: '2026-12-02T10:00:00Z',
+        },
+      ],
+    });
+
+    renderWithQuery(<Sidebar />);
+
     const aside = screen.getByRole('complementary', { name: 'Navigation sidebar' });
     expect(aside).toHaveAttribute('data-state', 'expanded');
     expect(screen.getByText('Workspace')).toBeInTheDocument();
+    expect(screen.getAllByText('Research Lab').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('All')).toBeInTheDocument();
-    expect(screen.getByText('Architecture Patterns Deep Dive')).toBeInTheDocument();
+    expect(await screen.findByText('Architecture Patterns Deep Dive')).toBeInTheDocument();
+    expect(screen.getByText('PostgreSQL vs Qdrant Vector Setup')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeInTheDocument();
+
+    // No hardcoded badge count of 3
+    expect(screen.queryByText('3')).not.toBeInTheDocument();
+  });
+
+  it('displays live conflict and dead-report counts from backend queries', async () => {
+    mockSidebarEndpoints({
+      conflicts: [
+        { conflict_id: 'c1', resolution_status: 'PENDING' },
+        { conflict_id: 'c2', resolution_status: 'RESOLVED' },
+      ],
+      deadReports: [{ id: 'dr1' }, { id: 'dr2' }],
+    });
+
+    renderWithQuery(<Sidebar />);
+
+    expect(await screen.findByText('2')).toBeInTheDocument();
+    expect(screen.getByText('1')).toBeInTheDocument();
   });
 
   it('collapses to an icon rail that hides secondary sections', async () => {
+    mockSidebarEndpoints({
+      conversations: [
+        {
+          id: 'conv_1',
+          title: 'Architecture Patterns Deep Dive',
+          timestamp: '2026-12-01T10:00:00Z',
+        },
+      ],
+    });
     const user = userEvent.setup();
-    render(<Sidebar />);
+    renderWithQuery(<Sidebar />);
+    await screen.findByText('Architecture Patterns Deep Dive');
+
     await user.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
 
     expect(useUIStore.getState().isSidebarExpanded).toBe(false);
@@ -50,18 +187,49 @@ describe('Sidebar', () => {
   });
 
   it('moves search into the header when expanded and opens the search modal', async () => {
+    mockSidebarEndpoints();
     const user = userEvent.setup();
-    render(<Sidebar />);
+    renderWithQuery(<Sidebar />);
     await user.click(screen.getByRole('button', { name: 'Search' }));
     expect(useUIStore.getState().isSearchModalOpen).toBe(true);
   });
 
-  it('filters the conversation list by title', async () => {
+  it('filters the live conversation list by title and loads selected conversation via getConversation', async () => {
+    mockSidebarEndpoints({
+      conversations: [
+        {
+          id: 'conv_1',
+          title: 'Architecture Patterns Deep Dive',
+          timestamp: '2026-12-01T10:00:00Z',
+        },
+        {
+          id: 'conv_2',
+          title: 'PostgreSQL vs Qdrant Vector Setup',
+          timestamp: '2026-12-02T10:00:00Z',
+        },
+      ],
+    });
     const user = userEvent.setup();
-    render(<Sidebar />);
+    renderWithQuery(<Sidebar />);
+    await screen.findByText('Architecture Patterns Deep Dive');
+
     await user.click(screen.getByRole('button', { name: 'Filter conversations' }));
     await user.type(screen.getByLabelText('Filter conversations by title'), 'postgres');
     expect(screen.getByText('PostgreSQL vs Qdrant Vector Setup')).toBeInTheDocument();
     expect(screen.queryByText('Architecture Patterns Deep Dive')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Clear filter' }));
+    await user.click(screen.getByRole('button', { name: 'Architecture Patterns Deep Dive' }));
+
+    await waitFor(() => {
+      expect(useChatStore.getState().conversationId).toBe('conv_1');
+      expect(useChatStore.getState().messages).toHaveLength(2);
+    });
+  });
+
+  it('shows honest empty state when no conversations exist', async () => {
+    mockSidebarEndpoints({ conversations: [] });
+    renderWithQuery(<Sidebar />);
+    expect(await screen.findByText('No conversations yet.')).toBeInTheDocument();
   });
 });

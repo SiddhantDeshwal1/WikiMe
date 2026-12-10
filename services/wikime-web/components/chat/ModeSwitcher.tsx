@@ -6,13 +6,17 @@ import { cn } from '@/lib/utils';
 
 const MODES: { value: ComposerMode; label: string }[] = [
   { value: 'chat', label: 'Chat' },
-  { value: 'capture', label: 'Capture' },
+  { value: 'upload', label: 'Upload' },
 ];
 
 export function ModeSwitcher({ className }: { className?: string }) {
-  const composerMode = useUIStore((s) => s.composerMode);
+  const rawComposerMode = useUIStore((s) => s.composerMode);
   const setComposerMode = useUIStore((s) => s.setComposerMode);
   const tabRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  // Gracefully normalize legacy persisted `'capture'` mode to `'upload'`
+  const composerMode: ComposerMode =
+    (rawComposerMode as string) === 'capture' ? 'upload' : rawComposerMode;
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
     let nextIndex: number | null = null;

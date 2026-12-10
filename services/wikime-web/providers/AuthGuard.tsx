@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
-import { refreshSession } from '@/lib/apiClient';
+import { clearWorkspaceAndSessionCaches, refreshSession } from '@/lib/apiClient';
 import { useAuthStore } from '@/stores/authStore';
 
 interface AuthGuardProps {
@@ -62,6 +62,7 @@ export function AuthGuard({ children }: AuthGuardProps) {
     if (!mounted || isCallbackRoute || isPublicRoute || !authChecked) return;
 
     if (!isAuthenticated && !isGuestOnlyAuthRoute) {
+      clearWorkspaceAndSessionCaches();
       router.replace('/login');
     } else if (isAuthenticated && isGuestOnlyAuthRoute) {
       router.replace('/chat');

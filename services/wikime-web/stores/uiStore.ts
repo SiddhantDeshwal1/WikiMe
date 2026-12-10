@@ -1,7 +1,14 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 
-export type ComposerMode = 'chat' | 'capture';
+export type ComposerMode = 'chat' | 'upload';
+
+function normalizeComposerMode(mode: unknown): ComposerMode {
+  if (mode === 'upload' || mode === 'capture') {
+    return 'upload';
+  }
+  return 'chat';
+}
 
 export interface UIState {
   isHistoryDrawerOpen: boolean;
@@ -33,7 +40,7 @@ export interface UIState {
   setSidebarExpanded: (expanded: boolean) => void;
 
   composerMode: ComposerMode;
-  setComposerMode: (mode: ComposerMode) => void;
+  setComposerMode: (mode: ComposerMode | 'capture') => void;
 
   closeAllDrawers: () => void;
 }
@@ -72,7 +79,8 @@ export const useUIStore = create<UIState>()(
       setSidebarExpanded: (expanded: boolean) => set({ isSidebarExpanded: expanded }),
 
       composerMode: 'chat',
-      setComposerMode: (mode: ComposerMode) => set({ composerMode: mode }),
+      setComposerMode: (mode: ComposerMode | 'capture') =>
+        set({ composerMode: normalizeComposerMode(mode) }),
 
       closeAllDrawers: () =>
         set({
@@ -86,6 +94,11 @@ export const useUIStore = create<UIState>()(
       name: 'wikime-ui',
       skipHydration: true,
       partialize: (state) => ({ isSidebarExpanded: state.isSidebarExpanded }),
+      onRehydrateStorage: () => (state) => {
+        if (state) {
+          state.composerMode = normalizeComposerMode(state.composerMode);
+        }
+      },
     },
   ),
 );

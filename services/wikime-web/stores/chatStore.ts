@@ -9,12 +9,14 @@ function generateId(): string {
 }
 
 export interface ChatState {
+  conversationId: string | null;
   messages: ChatMessageDTO[];
   streamBuffer: string;
   citations: CitationItemDTO[];
   isStreaming: boolean;
   confirmModal: ActionConfirmEventDTO | null;
 
+  setConversationId: (conversationId: string | null) => void;
   appendUserMessage: (text: string) => void;
   appendTokenChunk: (chunk: string) => void;
   addCitation: (citation: CitationItemDTO) => void;
@@ -27,11 +29,16 @@ export interface ChatState {
 }
 
 export const useChatStore = create<ChatState>((set, get) => ({
+  conversationId: null,
   messages: [],
   streamBuffer: '',
   citations: [],
   isStreaming: false,
   confirmModal: null,
+
+  setConversationId: (conversationId: string | null) => {
+    set({ conversationId });
+  },
 
   appendUserMessage: (text: string) => {
     const userMessage: ChatMessageDTO = {
@@ -55,8 +62,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   addCitation: (citation: CitationItemDTO) => {
     set((state) => {
-      // Prevent duplicates by item_id
-      if (state.citations.some((c) => c.item_id === citation.item_id)) {
+      // Deduplicate by chunk_id when available, else item_id
+      const isDuplicate = state.citations.some((c) =>
+        citation.chunk_id && c.chunk_id
+          ? c.chunk_id === citation.chunk_id
+          : c.item_id === citation.item_id,
+      );
+      if (isDuplicate) {
         return state;
       }
       return {
@@ -98,6 +110,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   resetChat: () => {
     set({
+      conversationId: null,
       messages: [],
       streamBuffer: '',
       citations: [],

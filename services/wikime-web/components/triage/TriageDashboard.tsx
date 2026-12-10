@@ -1,47 +1,17 @@
 'use client';
 
-import React, { useState } from 'react';
-import { CheckCircle2, Search, RefreshCw } from 'lucide-react';
-import { cn } from '@/lib/utils';
-import { TriageItemRow } from './TriageItemRow';
-import { ManualPasteModal } from './ManualPasteModal';
+import React, { useMemo, useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { AlertCircle, CheckCircle2, Loader2, RefreshCw, Search, Trash2 } from 'lucide-react';
+import { toast } from 'sonner';
+import { listDeadReports, listIngests } from '@/lib/apiClient';
 import type { DeadReportDTO } from '@/lib/dtos';
-
-export const INITIAL_MOCK_FAILED_ITEMS: DeadReportDTO[] = [
-  {
-    id: 'dlq_001',
-    user_id: 'usr_man37',
-    source_url:
-      'https://www.bloomberg.com/news/articles/2026-10-15/deep-learning-advancements-in-reasoning-models',
-    error_code: 'HTTP_403_BOT_BLOCK',
-    error_message:
-      'Cloudflare Turnstile challenge intercepted; automated scraping halted per zero-bypass security rule.',
-    retry_count: 3,
-    failed_at: new Date(Date.now() - 1000 * 60 * 18).toISOString(), // 18 mins ago
-    status: 'SCRAPE_FAILED',
-  },
-  {
-    id: 'dlq_002',
-    user_id: 'usr_man37',
-    source_url: 'https://twitter.com/karpathy/status/1848123987123948',
-    error_code: 'HTTP_429',
-    error_message:
-      'Rate limit exceeded on upstream platform syndication endpoint. Backoff threshold exhausted.',
-    retry_count: 5,
-    failed_at: new Date(Date.now() - 1000 * 60 * 75).toISOString(), // 1.25 hours ago
-    status: 'SCRAPE_FAILED',
-  },
-  {
-    id: 'dlq_003',
-    user_id: 'usr_man37',
-    source_url: 'https://techcrunch.com/2026/09/20/distributed-rag-architectures-at-scale',
-    error_code: 'HTTP_404',
-    error_message: 'Target web resource returned 404 Not Found or URL slug was permanently moved.',
-    retry_count: 2,
-    failed_at: new Date(Date.now() - 1000 * 60 * 180).toISOString(), // 3 hours ago
-    status: 'SCRAPE_FAILED',
-  },
-];
+import { useIngest } from '@/hooks/useIngest';
+import { useAuthStore } from '@/stores/authStore';
+import { cn } from '@/lib/utils';
+import { ManualPasteModal } from './ManualPasteModal';
+import { TriageItemRow } from './TriageItemRow';
 
 const FILTER_LABELS: Record<'ALL' | '403' | '429' | '404', string> = {
   ALL: 'All',
@@ -50,41 +20,77 @@ const FILTER_LABELS: Record<'ALL' | '403' | '429' | '404', string> = {
   '404': '404',
 };
 
-/**
- * TriageDashboard
- *
- * Specifications:
- * - Header: "Dead-Letter Scraping Triage"
- * - Subtext: "Recover failed scrapes by pasting source text directly"
- * - Table of 3 mock failed items
- * - Resolving an item removes it from list optimistically
- */
 export function TriageDashboard() {
-  const [items, setItems] = useState<DeadReportDTO[]>(INITIAL_MOCK_FAILED_ITEMS);
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  const workspaceId = useAuthStore((s) => s.workspaceId);
+  const { retryDraft, discardDraft, setActiveDraftId } = useIngest({ autoHydrate: false });
+
   const [selectedItem, setSelectedItem] = useState<DeadReportDTO | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFilter, setSelectedFilter] = useState<'ALL' | '403' | '429' | '404'>('ALL');
+  const [busyDraftId, setBusyDraftId] = useState<string | null>(null);
+
+  const deadReportsQuery = useQuery({
+    queryKey: ['dead-reports', workspaceId],
+    queryFn: ({ signal }) => listDeadReports(signal),
+  });
+
+  const failedDraftsQuery = useQuery({
+    queryKey: ['ingests', 'failed', workspaceId],
+    queryFn: ({ signal }) => listIngests('failed', signal),
+  });
+
+  const items = useMemo(() => deadReportsQuery.data ?? [], [deadReportsQuery.data]);
+  const failedDrafts = useMemo(
+    () => (failedDraftsQuery.data ?? []).filter((d) => d.status === 'FAILED'),
+    [failedDraftsQuery.data],
+  );
 
   const handleOpenResolve = (item: DeadReportDTO) => {
     setSelectedItem(item);
     setIsModalOpen(true);
   };
 
-  const handleResolveSuccess = (resolvedId: string) => {
-    setItems((prev) => prev.filter((item) => item.id !== resolvedId));
+  const handleResolveSuccess = () => {
+    void queryClient.invalidateQueries({ queryKey: ['dead-reports'] });
   };
 
-  const handleResetMockItems = () => {
-    setItems(INITIAL_MOCK_FAILED_ITEMS);
+  const handleRetryFailedDraft = async (ingestId: string) => {
+    if (busyDraftId) return;
+    setBusyDraftId(ingestId);
+    try {
+      await retryDraft(ingestId);
+      setActiveDraftId(ingestId);
+      void queryClient.invalidateQueries({ queryKey: ['ingests', 'failed'] });
+      router.push('/chat');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to retry upload.');
+    } finally {
+      setBusyDraftId(null);
+    }
   };
 
-  // Filtered items
+  const handleDiscardFailedDraft = async (ingestId: string, reviewRevision: number) => {
+    if (busyDraftId) return;
+    setBusyDraftId(ingestId);
+    try {
+      await discardDraft(ingestId, reviewRevision);
+      void queryClient.invalidateQueries({ queryKey: ['ingests', 'failed'] });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to discard failed upload.');
+    } finally {
+      setBusyDraftId(null);
+    }
+  };
+
   const filteredItems = items.filter((item) => {
+    const q = searchQuery.toLowerCase();
     const matchesSearch =
-      item.source_url.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.error_code.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.error_message.toLowerCase().includes(searchQuery.toLowerCase());
+      item.source_url.toLowerCase().includes(q) ||
+      item.error_code.toLowerCase().includes(q) ||
+      item.error_message.toLowerCase().includes(q);
 
     if (!matchesSearch) return false;
 
@@ -108,35 +114,12 @@ export function TriageDashboard() {
               Dead-Letter Scraping Triage
             </h1>
             <p className="mt-2 text-sm text-[var(--text-secondary)]">
-              Recover failed scrapes by pasting source text directly
+              Recover failed scrapes by pasting source text directly or retrying failed uploads
             </p>
           </div>
-
-          {/* Reset / Reload Button */}
-          {items.length < INITIAL_MOCK_FAILED_ITEMS.length && (
-            <button
-              type="button"
-              onClick={handleResetMockItems}
-              className={cn(
-                'inline-flex items-center gap-2 h-8 px-3 rounded-lg text-xs font-medium',
-                'bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)]',
-                'border border-[var(--border-hairline)] hover:border-[var(--border-strong)] cursor-pointer self-start sm:self-center',
-                'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
-              )}
-            >
-              <RefreshCw className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
-              <span>
-                Reset queue{' '}
-                <span className="tabular-nums text-[var(--text-muted)]">
-                  ({INITIAL_MOCK_FAILED_ITEMS.length})
-                </span>
-              </span>
-            </button>
-          )}
         </div>
 
-        {/* Unified Asymmetric Summary Strip */}
+        {/* Summary Strip */}
         <div className="mt-6 bg-[var(--bg-card)] border border-[var(--border-hairline)] rounded-xl flex flex-col sm:flex-row sm:items-stretch divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-hairline)]">
           <div className="px-5 py-3 sm:min-w-[200px] flex items-baseline justify-between sm:block">
             <span className="text-xs text-[var(--text-secondary)]">Pending items</span>
@@ -182,9 +165,56 @@ export function TriageDashboard() {
         </div>
       </div>
 
+      {/* Failed Upload Drafts Section (if any) */}
+      {failedDrafts.length > 0 && (
+        <section aria-label="Failed upload drafts" className="mt-6 space-y-3">
+          <h2 className="text-sm font-medium text-[var(--text-primary)]">Failed upload drafts</h2>
+          <div className="space-y-2">
+            {failedDrafts.map((draft) => (
+              <div
+                key={draft.ingest_id}
+                className="rounded-xl border border-[rgba(229,72,77,0.35)] bg-[var(--bg-card)] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <p className="font-medium text-[var(--text-primary)] truncate">
+                    {draft.title || draft.sources[0]?.original_filename || 'Knowledge upload'}
+                  </p>
+                  <p className="text-[var(--semantic-negative-text,#ff8a8d)]">
+                    {draft.failure?.message || 'Upload processing failed.'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {draft.failure?.retryable !== false && (
+                    <button
+                      type="button"
+                      disabled={busyDraftId === draft.ingest_id}
+                      onClick={() => void handleRetryFailedDraft(draft.ingest_id)}
+                      className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)] font-medium cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
+                      <span>Retry</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={busyDraftId === draft.ingest_id}
+                    onClick={() =>
+                      void handleDiscardFailedDraft(draft.ingest_id, draft.review_revision)
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
+                    <span>Discard</span>
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {/* Filter and Search Bar */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 my-6">
-        {/* Search */}
         <div className="relative flex-1 max-w-md">
           <Search
             className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)]"
@@ -205,7 +235,6 @@ export function TriageDashboard() {
           />
         </div>
 
-        {/* Filter Buttons */}
         <div className="flex items-center gap-2 overflow-x-auto">
           {(['ALL', '403', '429', '404'] as const).map((filter) => (
             <button
@@ -229,7 +258,31 @@ export function TriageDashboard() {
 
       {/* Triage Table / Queue Container */}
       <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)] overflow-hidden">
-        {filteredItems.length > 0 ? (
+        {deadReportsQuery.isLoading ? (
+          <div className="py-16 flex flex-col items-center gap-2 text-xs text-[var(--text-muted)]">
+            <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+            <span>Loading failed ingestions...</span>
+          </div>
+        ) : deadReportsQuery.isError ? (
+          <div role="alert" className="p-6 space-y-3 text-sm">
+            <div className="flex items-start gap-2 text-[var(--semantic-negative-text,#ff8a8d)]">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                {deadReportsQuery.error instanceof Error
+                  ? deadReportsQuery.error.message
+                  : 'Unable to load failed ingestions.'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => void deadReportsQuery.refetch()}
+              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Retry</span>
+            </button>
+          </div>
+        ) : filteredItems.length > 0 ? (
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
@@ -248,30 +301,19 @@ export function TriageDashboard() {
             </table>
           </div>
         ) : (
-          /* Empty State */
+          /* Honest Empty State */
           <div className="py-16 px-4 text-center space-y-3">
             <div className="w-10 h-10 mx-auto rounded-lg bg-[var(--semantic-positive-soft)] text-[var(--semantic-positive)] border border-[var(--semantic-positive-border)] flex items-center justify-center">
               <CheckCircle2 className="w-4 h-4" strokeWidth={1.5} />
             </div>
-            <h3 className="text-sm font-medium text-[var(--text-primary)]">Queue clear</h3>
+            <h3 className="text-sm font-medium text-[var(--text-primary)]">
+              No failed ingestions.
+            </h3>
             <p className="text-xs text-[var(--text-secondary)] max-w-sm mx-auto">
-              All failed scrapes have been resolved or dismissed
+              {searchQuery || selectedFilter !== 'ALL'
+                ? 'No items match your current filter.'
+                : 'Any blocked scrapes or failed ingestions requiring manual recovery will appear here.'}
             </p>
-            {items.length === 0 && (
-              <button
-                type="button"
-                onClick={handleResetMockItems}
-                className={cn(
-                  'mt-4 h-8 px-3 rounded-lg text-xs font-medium cursor-pointer',
-                  'bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)]',
-                  'border border-[var(--border-hairline)] hover:border-[var(--border-strong)]',
-                  'transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
-                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
-                )}
-              >
-                Reload sample queue
-              </button>
-            )}
           </div>
         )}
       </div>
@@ -282,7 +324,6 @@ export function TriageDashboard() {
         item={selectedItem}
         onClose={() => {
           setIsModalOpen(false);
-          // Retain the last item while Radix completes the exit animation.
         }}
         onSuccess={handleResolveSuccess}
       />

@@ -26,6 +26,18 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
           };
       await route.fulfill({ json: body });
     });
+    await page.route('**/api/v1/conversations**', async (route) => {
+      await route.fulfill({ json: { items: [] } });
+    });
+    await page.route('**/api/v1/ingest**', async (route) => {
+      await route.fulfill({ json: { items: [] } });
+    });
+    await page.route('**/api/v1/conflicts**', async (route) => {
+      await route.fulfill({ json: { conflicts: [] } });
+    });
+    await page.route('**/api/v1/dead-reports**', async (route) => {
+      await route.fulfill({ json: { items: [] } });
+    });
     await page.goto('/chat');
     const search = page.getByRole('button', { name: 'Search', exact: true }).first();
     await page.evaluate(() => {

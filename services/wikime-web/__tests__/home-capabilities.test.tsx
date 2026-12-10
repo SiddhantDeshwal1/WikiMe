@@ -83,13 +83,13 @@ describe('LandingPage', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders public workflow, honest MVP Preview messaging, and auth CTAs for unauthenticated visitors without fake stats or testimonials', () => {
+  it('renders authentic WikiMe capabilities, honest fallback messaging, and auth CTAs without fake stats or simulated claims', () => {
     render(<LandingPage />);
 
     expect(
       screen.getByRole('heading', {
         level: 1,
-        name: /save links, notes, and transcripts in one structured index/i,
+        name: /save documents, notes, and transcripts in one structured index/i,
       }),
     ).toBeInTheDocument();
 
@@ -111,13 +111,19 @@ describe('LandingPage', () => {
     expect(screen.getByRole('heading', { level: 3, name: 'Organize' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 3, name: 'Recall' })).toBeInTheDocument();
 
-    // Honest MVP Preview copy
-    expect(screen.getByText(/MVP preview · simulated recall/i)).toBeInTheDocument();
-    expect(screen.getAllByText(/Simulated stream/i).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(/PostgreSQL Auth, OTP & OAuth Linking/i)).toBeInTheDocument();
+    // Authentic capabilities copy
+    expect(screen.getAllByText(/\.txt, \.md, \.pdf, and \.docx/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/Upload mode/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/\/upload/i).length).toBeGreaterThanOrEqual(1);
+    expect(
+      screen.getAllByText(/Nothing found in your saved knowledge\./i).length,
+    ).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/PostgreSQL auth, OTP & OAuth linking/i)).toBeInTheDocument();
 
-    // Zero fake social proof / vanity numbers / testimonials
+    // Zero fake stats, simulated recall claims, or hardcoded 3 sources
     const bodyText = document.body.textContent ?? '';
+    expect(bodyText).not.toMatch(/simulated recall/i);
+    expect(bodyText).not.toMatch(/3 sources/i);
     expect(bodyText).not.toMatch(/trusted by\s+\d+/i);
     expect(bodyText).not.toMatch(/\d+[k+]\s+users/i);
     expect(bodyText).not.toMatch(/99\.9%/i);

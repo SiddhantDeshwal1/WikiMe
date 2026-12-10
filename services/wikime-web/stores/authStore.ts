@@ -1,5 +1,29 @@
 import { create } from 'zustand';
 import type { AuthSessionResponseDTO } from '@/lib/dtos';
+import { useChatStore } from '@/stores/chatStore';
+import { useIngestStore } from '@/stores/ingestStore';
+
+type CacheClearListener = () => void;
+const cacheClearListeners = new Set<CacheClearListener>();
+
+export function registerSessionCacheClearer(listener: CacheClearListener): () => void {
+  cacheClearListeners.add(listener);
+  return () => {
+    cacheClearListeners.delete(listener);
+  };
+}
+
+export function clearSessionScopedCaches(): void {
+  useChatStore.getState().resetChat();
+  useIngestStore.getState().resetIngests();
+  for (const listener of cacheClearListeners) {
+    try {
+      listener();
+    } catch {
+      // Ensure all registered caches/stores still reset
+    }
+  }
+}
 
 function getInitialSessionId(): string {
   if (typeof window !== 'undefined') {
@@ -67,7 +91,7 @@ export interface AuthState {
   setSessionId: (sessionId: string) => void;
 }
 
-export const useAuthStore = create<AuthState>((set) => ({
+export const useAuthStore = create<AuthState>((set, get) => ({
   // Access token is strictly held in Zustand memory (never persisted to storage/cookies).
   accessToken: null,
   sessionId: getInitialSessionId(),
@@ -83,6 +107,11 @@ export const useAuthStore = create<AuthState>((set) => ({
   authChecked: false,
 
   setSession: (payload: AuthSessionResponseDTO) => {
+    const prev = get();
+    const tenantChanged =
+      (prev.workspaceId !== null && prev.workspaceId !== payload.workspace.id) ||
+      (prev.userId !== null && prev.userId !== payload.user.id);
+
     set({
       accessToken: payload.access_token,
       userId: payload.user.id,
@@ -96,9 +125,22 @@ export const useAuthStore = create<AuthState>((set) => ({
       authChecked: true,
       isBootstrapping: false,
     });
+
+    if (tenantChanged) {
+      clearSessionScopedCaches();
+    }
   },
 
   setAuth: (token, user, workspace) => {
+    const prev = get();
+    const nextUserId = user?.userId ?? user?.id ?? prev.userId;
+    const nextWorkspaceId = workspace?.workspaceId ?? workspace?.id ?? prev.workspaceId;
+    const tenantChanged =
+      (prev.workspaceId !== null &&
+        nextWorkspaceId !== null &&
+        prev.workspaceId !== nextWorkspaceId) ||
+      (prev.userId !== null && nextUserId !== null && prev.userId !== nextUserId);
+
     set((state) => ({
       accessToken: token,
       isAuthenticated: Boolean(token),
@@ -112,6 +154,10 @@ export const useAuthStore = create<AuthState>((set) => ({
       orgId: workspace?.orgId ?? workspace?.org_id ?? state.orgId,
       role: workspace?.role ?? state.role,
     }));
+
+    if (tenantChanged) {
+      clearSessionScopedCaches();
+    }
   },
 
   clearAuth: () => {
@@ -128,6 +174,7 @@ export const useAuthStore = create<AuthState>((set) => ({
       isBootstrapping: false,
       authChecked: true,
     });
+    clearSessionScopedCaches();
   },
 
   setBootstrapping: (val: boolean) => {

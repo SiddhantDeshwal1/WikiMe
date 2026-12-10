@@ -1,0 +1,270 @@
+import { expect, test } from '@playwright/test';
+
+test.describe('WikiMe Knowledge Loop E2E (Mocked)', () => {
+  test('authenticated user uploads, reviews, confirms to library, asks paraphrased & unanswerable questions, and clears caches on logout', async ({
+    page,
+  }) => {
+    let hasSession = true;
+    let pollCount = 0;
+    let indexedMemoryCreated = false;
+    let draftTitle = 'PgBouncer Transaction Pooling Notes';
+    let draftSummary = 'Use transaction pooling to multiplex service sessions.';
+
+    const sessionPayload = {
+      access_token: 'e2e.knowledge.jwt',
+      token_type: 'bearer',
+      expires_in: 900,
+      user: {
+        id: 'usr_e2e_1',
+        email: 'owner@wikime.dev',
+        display_name: 'WikiMe Owner',
+      },
+      workspace: {
+        id: 'ws_e2e_1',
+        org_id: 'org_e2e_1',
+        name: 'Personal',
+        role: 'owner',
+      },
+    };
+
+    const buildDraft = (status: 'QUEUED' | 'AWAITING_REVIEW' | 'INDEXED', revision: number) => ({
+      ingest_id: 'ing_e2e_1',
+      item_id: status === 'INDEXED' ? 'mem_e2e_1' : null,
+      status,
+      review_revision: revision,
+      title: draftTitle,
+      summary: draftSummary,
+      topics: ['PostgreSQL', 'PgBouncer'],
+      entities: ['PgBouncer'],
+      claims: ['Transaction pooling multiplexes client sessions over fixed server sockets.'],
+      sources: [
+        {
+          source_id: 'src_e2e_1',
+          source_kind: 'file',
+          original_filename: 'pgbouncer-notes.md',
+          byte_size: 128,
+          page_count: 1,
+          char_count: 96,
+          extraction_status: 'EXTRACTED',
+          download_url: '/api/v1/memories/mem_e2e_1/sources/src_e2e_1',
+        },
+      ],
+      extracted_text_preview:
+        'Transaction pooling multiplexes client sessions over a fixed server socket pool.',
+      warnings: [],
+      conflicts: [],
+      failure: null,
+      created_at: '2026-12-10T10:00:00Z',
+      updated_at: '2026-12-10T10:00:05Z',
+    });
+
+    await page.route('**/api/v1/auth/**', async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith('/refresh') && route.request().method() === 'POST') {
+        if (hasSession) {
+          await route.fulfill({ json: sessionPayload });
+        } else {
+          await route.fulfill({ status: 401, json: { detail: 'Signed out' } });
+        }
+        return;
+      }
+      if (url.pathname.endsWith('/logout') && route.request().method() === 'POST') {
+        hasSession = false;
+        await route.fulfill({ json: { status: 'ok' } });
+        return;
+      }
+      if (url.pathname.endsWith('/capabilities')) {
+        await route.fulfill({
+          json: {
+            email_signup: { enabled: true },
+            oauth: { google: { enabled: false }, github: { enabled: false } },
+          },
+        });
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.route('**/api/v1/conversations**', async (route) => {
+      await route.fulfill({ json: { items: [] } });
+    });
+
+    await page.route('**/api/v1/conflicts**', async (route) => {
+      await route.fulfill({ json: { conflicts: [] } });
+    });
+
+    await page.route('**/api/v1/dead-reports**', async (route) => {
+      await route.fulfill({ json: { items: [] } });
+    });
+
+    await page.route('**/api/v1/ingest**', async (route) => {
+      const request = route.request();
+      const url = new URL(request.url());
+
+      if (url.pathname === '/api/v1/ingest' && request.method() === 'GET') {
+        await route.fulfill({ json: { items: [] } });
+        return;
+      }
+
+      if (url.pathname === '/api/v1/ingest' && request.method() === 'POST') {
+        pollCount = 0;
+        await route.fulfill({
+          status: 202,
+          json: {
+            ingest_id: 'ing_e2e_1',
+            job_id: 'job_e2e_1',
+            status: 'QUEUED',
+            review_revision: 1,
+            message: 'Upload received—processing.',
+          },
+        });
+        return;
+      }
+
+      if (url.pathname === '/api/v1/ingest/ing_e2e_1' && request.method() === 'GET') {
+        pollCount += 1;
+        const draft = pollCount >= 1 ? buildDraft('AWAITING_REVIEW', 2) : buildDraft('QUEUED', 1);
+        await route.fulfill({ json: draft });
+        return;
+      }
+
+      if (url.pathname === '/api/v1/ingest/ing_e2e_1/confirm' && request.method() === 'POST') {
+        const body = request.postDataJSON() as { title?: string; summary?: string } | null;
+        if (body?.title) draftTitle = body.title;
+        if (body?.summary) draftSummary = body.summary;
+        indexedMemoryCreated = true;
+        await route.fulfill({ json: buildDraft('INDEXED', 3) });
+        return;
+      }
+
+      await route.continue();
+    });
+
+    await page.route('**/api/v1/memories**', async (route) => {
+      const items = indexedMemoryCreated
+        ? [
+            {
+              item_id: 'mem_e2e_1',
+              title: draftTitle,
+              summary: draftSummary,
+              source_kind: 'file',
+              lifecycle_status: 'INDEXED',
+              topics: ['PostgreSQL', 'PgBouncer'],
+              entities: ['PgBouncer'],
+              version_number: 1,
+              chunks_count: 2,
+              created_at: '2026-12-10T10:00:00Z',
+              updated_at: '2026-12-10T10:00:10Z',
+            },
+          ]
+        : [];
+      await route.fulfill({ json: { items, total: items.length } });
+    });
+
+    await page.route('**/api/v1/chat', async (route) => {
+      const body = route.request().postDataJSON() as { query?: string } | null;
+      const query = (body?.query ?? '').toLowerCase();
+
+      if (query.includes('mars') || query.includes('unanswerable')) {
+        const sse = [
+          'event: status\ndata: {"stage":"retrieving","message":"Searching saved knowledge..."}\n\n',
+          'event: no_answer\ndata: {"message":"Nothing found in your saved knowledge."}\n\n',
+          'event: done\ndata: {"conversation_id":"conv_e2e_1","status":"no_answer"}\n\n',
+        ].join('');
+        await route.fulfill({
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+          body: sse,
+        });
+        return;
+      }
+
+      const sse = [
+        'event: status\ndata: {"stage":"retrieving","message":"Searching saved knowledge..."}\n\n',
+        'event: token\ndata: {"token":"Transaction pooling multiplexes client sessions "}\n\n',
+        'event: token\ndata: {"token":"over a fixed server socket pool."}\n\n',
+        'event: citation\ndata: {"item_id":"mem_e2e_1","chunk_id":"chk_1","title":"PgBouncer Architecture Revised","filename":"pgbouncer-notes.md","page_number":1,"snippet":"Transaction pooling multiplexes client sessions over a fixed server socket pool.","similarity":0.91,"rerank_score":0.91,"source_download_url":"/api/v1/memories/mem_e2e_1/sources/src_e2e_1"}\n\n',
+        'event: done\ndata: {"conversation_id":"conv_e2e_1","message_id":"msg_1","status":"completed"}\n\n',
+      ].join('');
+
+      await route.fulfill({
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+        body: sse,
+      });
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/chat');
+
+    // 1. Switch to Upload mode and submit a .md file
+    await page.getByRole('tab', { name: 'Upload' }).click();
+    const fileInput = page.getByTestId('composer-file-input');
+    await fileInput.setInputFiles({
+      name: 'pgbouncer-notes.md',
+      mimeType: 'text/markdown',
+      buffer: Buffer.from(
+        'Transaction pooling multiplexes client sessions over fixed server sockets.',
+      ),
+    });
+    await page.getByRole('button', { name: 'Upload to knowledge base' }).click();
+
+    // 2. Wait for polling transition QUEUED -> AWAITING_REVIEW
+    const titleInput = page.getByLabel('Title', { exact: true });
+    await expect(titleInput).toBeVisible({ timeout: 10000 });
+    await titleInput.fill('PgBouncer Architecture Revised');
+    await page.getByRole('button', { name: 'Save to memory' }).click();
+
+    await expect(
+      page.getByRole('region', { name: /Upload review/i }).getByText('Saved and searchable'),
+    ).toBeVisible();
+    await page.getByRole('button', { name: 'Dismiss completed upload' }).click();
+
+    // 3. Verify newly indexed memory appears in Library drawer
+    await page.getByRole('button', { name: 'Library' }).click();
+    const libraryDialog = page.getByRole('dialog', { name: 'Knowledge Library' });
+    await expect(libraryDialog).toBeVisible();
+    await expect(libraryDialog.getByText('PgBouncer Architecture Revised')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(libraryDialog).toHaveCount(0);
+
+    // 4. Switch to Chat mode and ask paraphrased question -> streamed answer + citation card
+    await page.getByRole('tab', { name: 'Chat' }).click();
+    const composerInput = page.getByLabel('Ask your saved memories (or type /upload)');
+    await composerInput.fill('How does PgBouncer share server sockets?');
+    await page.getByRole('button', { name: 'Send message' }).click();
+
+    const chatLog = page.getByRole('log');
+    await expect(
+      chatLog
+        .getByText(
+          'Transaction pooling multiplexes client sessions over a fixed server socket pool.',
+        )
+        .first(),
+    ).toBeVisible();
+    const citationButton = chatLog.getByRole('button', {
+      name: /PgBouncer Architecture Revised/i,
+    });
+    await expect(citationButton).toBeVisible();
+    await expect(citationButton).toContainText('pgbouncer-notes.md');
+    await expect(citationButton).toContainText('p. 1');
+    await expect(citationButton).toContainText('0.91');
+    await citationButton.click();
+
+    await expect(
+      chatLog.getByRole('button', { name: /Download pgbouncer-notes\.md/i }),
+    ).toBeVisible();
+    await expect(chatLog.getByText('pgbouncer-notes.md · p. 1 · mem_e2e_1')).toBeVisible();
+
+    // 5. Ask unanswerable question -> honest fallback without error alert
+    await composerInput.fill('What is the unanswerable Mars password?');
+    await page.getByRole('button', { name: 'Send message' }).click();
+
+    await expect(chatLog.getByText('Nothing found in your saved knowledge.')).toBeVisible();
+
+    // 6. Logout clears caches and redirects to /login
+    await page.getByRole('button', { name: 'User profile menu' }).click();
+    await page.getByRole('menuitem', { name: /log out/i }).click();
+    await page.waitForURL('**/login');
+  });
+});

@@ -21,12 +21,211 @@ export interface ChatQueryDTO {
   client_timestamp: string;
 }
 
-export interface CitationItemDTO {
+export interface ChatRequestDTO {
+  conversation_id?: string;
+  query: string;
+  client_request_id?: string;
+  temporary?: boolean;
+  think_mode?: boolean;
+}
+
+export type IngestStatus =
+  | 'QUEUED'
+  | 'EXTRACTING'
+  | 'ANALYZING'
+  | 'AWAITING_REVIEW'
+  | 'INDEXING'
+  | 'INDEXED'
+  | 'DISCARDED'
+  | 'FAILED';
+
+export type IngestConflictAction = 'KEEP_BOTH' | 'REPLACE_EXISTING' | 'MERGE' | 'DISCARD_NEW';
+
+export interface IngestSubmitResponseDTO {
+  ingest_id: string;
+  job_id: string;
+  status: IngestStatus;
+  review_revision: number;
+  message: string;
+}
+
+export interface IngestSourceDTO {
+  source_id: string;
+  id?: string;
+  source_kind: 'pasted_text' | 'file' | string;
+  original_filename: string | null;
+  declared_mime?: string | null;
+  detected_mime?: string | null;
+  byte_size: number | null;
+  page_count: number | null;
+  char_count: number | null;
+  extraction_status: string;
+  extraction_error_code?: string | null;
+  extraction_error_message?: string | null;
+  download_url?: string | null;
+}
+
+export interface IngestWarningDTO {
+  warning_id?: string;
+  existing_item_id: string;
+  existing_title: string;
+  existing_summary?: string | null;
+  similarity_score: number;
+  match_kind: string;
+  reason?: string | null;
+}
+
+export interface IngestConflictClaimPairDTO {
+  existing_claim?: string | null;
+  incoming_claim?: string | null;
+  relationship?: string | null;
+  explanation?: string | null;
+}
+
+export interface IngestConflictDTO {
+  conflict_id: string;
+  ingest_id?: string;
+  existing_item_id: string;
+  existing_version_id?: string | null;
+  existing_title?: string | null;
+  existing_summary?: string | null;
+  existing_claims?: string[];
+  incoming_claims?: string[];
+  claim_pairs?: IngestConflictClaimPairDTO[];
+  claim_comparison?: Record<string, unknown> | null;
+  conflict_scope?: 'upload_review' | 'publish_recheck' | string;
+  match_kind: 'EXACT_HASH_DUPLICATE' | 'HIGH_SIMILARITY' | 'CONTRADICTION' | string;
+  similarity_score: number;
+  requires_resolution: boolean;
+  resolution_status: 'PENDING' | 'RESOLVED' | 'SUPERSEDED_BY_EDIT' | 'DISCARDED' | string;
+  resolution_action?: IngestConflictAction | null;
+  reason?: string | null;
+  created_at?: string;
+  resolved_at?: string | null;
+}
+
+export interface IngestFailureDTO {
+  stage?: string | null;
+  code?: string | null;
+  message?: string | null;
+  retryable: boolean;
+}
+
+export interface IngestDraftDTO {
+  ingest_id: string;
+  item_id?: string | null;
+  item_version_id?: string | null;
+  status: IngestStatus;
+  review_revision: number;
+  title: string | null;
+  summary: string | null;
+  topics: string[];
+  entities: string[];
+  claims: string[];
+  sources: IngestSourceDTO[];
+  extracted_text_preview: string | null;
+  warnings: IngestWarningDTO[];
+  conflicts: IngestConflictDTO[];
+  failure: IngestFailureDTO | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface IngestListResponseDTO {
+  items: IngestDraftDTO[];
+}
+
+export interface PatchIngestPayloadDTO {
+  review_revision: number;
+  title?: string;
+  summary?: string;
+}
+
+export interface ConfirmIngestResolutionDTO {
+  conflict_id: string;
+  action: IngestConflictAction;
+}
+
+export interface ConfirmIngestPayloadDTO {
+  review_revision: number;
+  title?: string;
+  summary?: string;
+  resolutions?: ConfirmIngestResolutionDTO[];
+}
+
+export interface DiscardIngestPayloadDTO {
+  review_revision?: number;
+}
+
+export interface DiscardIngestResponseDTO {
+  ingest_id: string;
+  status: 'DISCARDED' | string;
+}
+
+export interface MemorySummaryDTO {
   item_id: string;
   title: string;
-  url: string | null;
-  similarity: number;
+  summary: string | null;
+  source_kind: string;
+  lifecycle_status: string;
+  topics: string[];
+  entities: string[];
+  version_number: number;
+  chunks_count?: number;
+  source_count?: number;
+  canonical_url?: string | null;
+  created_at: string;
+  updated_at: string;
+  indexed_at?: string | null;
+}
+
+export interface MemoryListResponseDTO {
+  items: MemorySummaryDTO[];
+  total: number;
+}
+
+export interface MemoryDetailDTO extends MemorySummaryDTO {
+  current_version_id?: string | null;
+  claims: string[];
+  extracted_text: string | null;
+  sources: IngestSourceDTO[];
+  chunks_count: number;
+}
+
+export interface DeleteMemoryResponseDTO {
+  item_id: string;
+  status: 'DELETED' | string;
+}
+
+export interface SearchResultDTO {
+  id: string;
+  category: 'memories' | 'chats' | string;
+  title: string;
   snippet: string;
+  score?: number | null;
+  item_id?: string | null;
+  conversation_id?: string | null;
+  updated_at?: string | null;
+}
+
+export interface SearchResponseDTO {
+  results: SearchResultDTO[];
+  total: number;
+}
+
+export interface CitationItemDTO {
+  item_id: string;
+  version_id?: string | null;
+  chunk_id?: string | null;
+  title: string;
+  filename?: string | null;
+  page_number?: number | null;
+  snippet: string;
+  rerank_score?: number | null;
+  similarity: number;
+  url?: string | null;
+  source_url?: string | null;
+  source_download_url?: string | null;
 }
 
 export interface ActionConfirmEventDTO {
@@ -43,9 +242,44 @@ export interface ActionConfirmationPayloadDTO {
 }
 
 export type ConflictResolutionAction =
-  'OVERWRITE_OLD' | 'STORE_DUPLICATE' | 'SYNTHESIZE_MERGE' | 'DISCARD_NEW';
+  IngestConflictAction | 'OVERWRITE_OLD' | 'STORE_DUPLICATE' | 'SYNTHESIZE_MERGE';
 
 export type ConflictType = 'EXACT_OVERLAP' | 'HIGH_PARTIAL_OVERLAP' | 'FACTUAL_CONTRADICTION';
+
+export interface ConflictRecordDTO extends IngestConflictDTO {
+  existing_record?: {
+    item_id: string;
+    title: string;
+    summary: string;
+    content: string;
+    source_url?: string;
+    indexed_at: string;
+  };
+  incoming_record?: {
+    item_id: string;
+    title: string;
+    summary: string;
+    content: string;
+    source_url?: string;
+    submitted_at: string;
+  };
+}
+
+export interface ConflictListResponseDTO {
+  conflicts: ConflictRecordDTO[];
+}
+
+export interface ConflictResolveRequestDTO {
+  action: IngestConflictAction;
+  review_revision?: number;
+}
+
+export interface ConflictResolveResponseDTO {
+  conflict_id: string;
+  status: string;
+  ingest_id: string;
+  draft?: IngestDraftDTO | null;
+}
 
 export interface ConflictItemDTO {
   conflict_id: string;
@@ -73,6 +307,7 @@ export interface ConflictItemDTO {
 
 export interface ConflictResolutionPayloadDTO {
   action: ConflictResolutionAction;
+  review_revision?: number;
 }
 
 export interface DeadReportDTO {
@@ -83,7 +318,7 @@ export interface DeadReportDTO {
   error_message: string;
   retry_count: number;
   failed_at: string;
-  status: 'SCRAPE_FAILED';
+  status: 'SCRAPE_FAILED' | string;
 }
 
 export interface ResolveDeadReportPayloadDTO {
@@ -95,16 +330,28 @@ export interface ChatMessageDTO {
   id: string;
   role: 'user' | 'assistant';
   content: string;
+  status?: string;
   timestamp: string;
+  created_at?: string;
   citations?: CitationItemDTO[];
+  retrieval_metadata?: Record<string, unknown> | null;
 }
 
-export interface ConversationItemDTO {
+export interface ConversationDTO {
   id: string;
   title: string;
+  last_message_at?: string | null;
+  created_at?: string;
+  updated_at?: string;
   timestamp: string;
   preview?: string;
   message_count?: number;
+}
+
+export type ConversationItemDTO = ConversationDTO;
+
+export interface ConversationDetailDTO extends ConversationDTO {
+  messages: ChatMessageDTO[];
 }
 
 export interface AuthUserDTO {

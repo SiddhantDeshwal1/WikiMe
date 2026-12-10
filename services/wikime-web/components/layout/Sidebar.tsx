@@ -1,33 +1,39 @@
 'use client';
 
-import { Collapse } from '@/components/motion/Collapse';
-import { MotionDialog } from '@/components/motion/MotionDialog';
-
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { useRouter, usePathname } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
+import { useQuery } from '@tanstack/react-query';
 import {
-  SquarePen,
-  Search,
-  Library,
-  History,
   AlertCircle,
-  GitMerge,
-  Plus,
-  Folder,
   Filter,
-  Settings,
+  Folder,
+  GitMerge,
+  History,
+  Library,
   PanelLeftClose,
   PanelLeftOpen,
+  Plus,
+  Search,
+  Settings,
+  SquarePen,
   X,
   type LucideIcon,
 } from 'lucide-react';
+import { toast } from 'sonner';
+import { Collapse } from '@/components/motion/Collapse';
+import { MotionDialog } from '@/components/motion/MotionDialog';
 import { WikiMeMark } from '@/components/brand/WikiMeMark';
 import { ConnectedAccountsModal } from '@/components/auth/ConnectedAccountsModal';
-import { useUIStore } from '@/stores/uiStore';
-import { useChatStore } from '@/stores/chatStore';
+import {
+  getConversation,
+  listConflicts,
+  listConversations,
+  listDeadReports,
+} from '@/lib/apiClient';
+import type { ConversationDTO } from '@/lib/dtos';
 import { useAuthStore } from '@/stores/authStore';
-import { MOCK_HISTORY_CONVERSATIONS, buildHistorySessionMessages } from '@/lib/mockHistory';
-import type { HistoryItem } from '@/lib/mockHistory';
+import { useChatStore } from '@/stores/chatStore';
+import { useUIStore } from '@/stores/uiStore';
 import { cn } from '@/lib/utils';
 import { UserAvatar } from './UserAvatar';
 
@@ -55,8 +61,8 @@ const focusRing =
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]';
 
 export function Sidebar({
-  failedScrapesCount = 3,
-  conflictsCount = 0,
+  failedScrapesCount,
+  conflictsCount,
   isMobileOpen = false,
   onMobileClose,
 }: SidebarProps) {
@@ -72,9 +78,15 @@ export function Sidebar({
   const isSidebarExpanded = useUIStore((s) => s.isSidebarExpanded);
   const toggleSidebar = useUIStore((s) => s.toggleSidebar);
 
-  const messagesCount = useChatStore((s) => s.messages.length);
+  const activeConversationId = useChatStore((s) => s.conversationId);
   const resetChat = useChatStore((s) => s.resetChat);
+  const setConversationId = useChatStore((s) => s.setConversationId);
   const setMessages = useChatStore((s) => s.setMessages);
+  const clearStreamBuffer = useChatStore((s) => s.clearStreamBuffer);
+  const setStreaming = useChatStore((s) => s.setStreaming);
+
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const workspaceId = useAuthStore((s) => s.workspaceId);
   const displayName = useAuthStore((s) => s.displayName);
   const email = useAuthStore((s) => s.email);
   const workspaceName = useAuthStore((s) => s.workspaceName) || 'Personal';
@@ -83,7 +95,7 @@ export function Sidebar({
 
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [filterText, setFilterText] = useState('');
-  const [activeHistoryId, setActiveHistoryId] = useState<string | null>(null);
+  const [loadingConversationId, setLoadingConversationId] = useState<string | null>(null);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
   const filterInputRef = useRef<HTMLInputElement>(null);
@@ -93,11 +105,41 @@ export function Sidebar({
 
   const mobileCloseBtnRef = useRef<HTMLButtonElement>(null);
 
+  const conversationsQuery = useQuery({
+    queryKey: ['conversations', workspaceId],
+    queryFn: ({ signal }) => listConversations(signal),
+    enabled: isAuthenticated,
+  });
+
+  const conflictsQuery = useQuery({
+    queryKey: ['conflicts', workspaceId],
+    queryFn: ({ signal }) => listConflicts(signal),
+    enabled: isAuthenticated,
+  });
+
+  const deadReportsQuery = useQuery({
+    queryKey: ['dead-reports', workspaceId],
+    queryFn: ({ signal }) => listDeadReports(signal),
+    enabled: isAuthenticated,
+  });
+
+  const conversations = useMemo(() => conversationsQuery.data ?? [], [conversationsQuery.data]);
+
+  const liveConflictsCount = useMemo(() => {
+    const items = conflictsQuery.data ?? [];
+    return items.filter((c) => !c.resolution_status || c.resolution_status === 'PENDING').length;
+  }, [conflictsQuery.data]);
+
+  const liveFailedScrapesCount = deadReportsQuery.data?.length ?? 0;
+
+  const effectiveConflictsCount = conflictsCount ?? liveConflictsCount ?? 0;
+  const effectiveFailedScrapesCount = failedScrapesCount ?? liveFailedScrapesCount ?? 0;
+
   const filteredHistory = useMemo(() => {
     const needle = filterText.trim().toLowerCase();
-    if (!needle) return MOCK_HISTORY_CONVERSATIONS;
-    return MOCK_HISTORY_CONVERSATIONS.filter((item) => item.title.toLowerCase().includes(needle));
-  }, [filterText]);
+    if (!needle) return conversations;
+    return conversations.filter((item) => item.title.toLowerCase().includes(needle));
+  }, [conversations, filterText]);
 
   // Reset transient filter state when sidebar collapses or mobile drawer closes
   useEffect(() => {
@@ -106,13 +148,6 @@ export function Sidebar({
       setFilterText('');
     }
   }, [isSidebarExpanded, isMobileOpen]);
-
-  // Clear selected history item when returning to empty chat or leaving /chat
-  useEffect(() => {
-    if (pathname !== '/chat' || messagesCount === 0) {
-      setActiveHistoryId(null);
-    }
-  }, [pathname, messagesCount]);
 
   const navigateTo = (target: string) => {
     closeAllDrawers();
@@ -124,7 +159,6 @@ export function Sidebar({
 
   const goToChat = () => {
     resetChat();
-    setActiveHistoryId(null);
     navigateTo('/chat');
   };
 
@@ -143,14 +177,25 @@ export function Sidebar({
     toggleLibraryDrawer();
   };
 
-  const handleSelectSession = (item: HistoryItem) => {
-    setActiveHistoryId(item.id);
-    setMessages(buildHistorySessionMessages(item));
-    navigateTo('/chat');
+  const handleSelectSession = async (item: ConversationDTO) => {
+    if (loadingConversationId) return;
+    setLoadingConversationId(item.id);
+    try {
+      const detail = await getConversation(item.id);
+      setStreaming(false);
+      clearStreamBuffer();
+      setConversationId(detail.id);
+      setMessages(Array.isArray(detail.messages) ? detail.messages : []);
+      navigateTo('/chat');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to load conversation.');
+    } finally {
+      setLoadingConversationId(null);
+    }
   };
 
   const isOverlayOpen = isLibraryDrawerOpen || isHistoryDrawerOpen;
-  const isNewChatActive = pathname === '/chat' && !isOverlayOpen && activeHistoryId === null;
+  const isNewChatActive = pathname === '/chat' && !isOverlayOpen && activeConversationId === null;
 
   const primaryNavItems: NavItemConfig[] = [
     {
@@ -193,7 +238,7 @@ export function Sidebar({
       onClick: () => navigateTo('/triage'),
       isActive: pathname === '/triage' && !isOverlayOpen,
       ariaCurrent: pathname === '/triage' ? 'page' : undefined,
-      badgeCount: failedScrapesCount,
+      badgeCount: effectiveFailedScrapesCount,
       badgeTone: 'muted',
     },
     {
@@ -203,7 +248,7 @@ export function Sidebar({
       onClick: () => navigateTo('/conflicts'),
       isActive: pathname === '/conflicts' && !isOverlayOpen,
       ariaCurrent: pathname === '/conflicts' ? 'page' : undefined,
-      badgeCount: conflictsCount,
+      badgeCount: effectiveConflictsCount,
       badgeTone: 'negative',
     },
   ];
@@ -448,13 +493,14 @@ export function Sidebar({
         </Collapse>
         <ul className="flex flex-col gap-0.5">
           {filteredHistory.map((item) => {
-            const isSelected = activeHistoryId === item.id && pathname === '/chat';
+            const isSelected = activeConversationId === item.id && pathname === '/chat';
             return (
               <li key={item.id}>
                 <button
                   type="button"
-                  onClick={() => handleSelectSession(item)}
-                  className={cn(navRow(isSelected), 'font-normal')}
+                  disabled={loadingConversationId !== null}
+                  onClick={() => void handleSelectSession(item)}
+                  className={cn(navRow(isSelected), 'font-normal disabled:opacity-60')}
                   title={item.title}
                 >
                   <span className="truncate">{item.title}</span>
@@ -463,7 +509,13 @@ export function Sidebar({
             );
           })}
           {filteredHistory.length === 0 && (
-            <li className="px-3 py-2 text-[13px] text-[var(--gx-text-meta)]">No matches</li>
+            <li className="px-3 py-2 text-[13px] text-[var(--gx-text-meta)]">
+              {conversationsQuery.isLoading
+                ? 'Loading conversations...'
+                : filterText.trim()
+                  ? 'No matches'
+                  : 'No conversations yet.'}
+            </li>
           )}
         </ul>
       </nav>

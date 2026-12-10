@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { AlertCircle } from 'lucide-react';
 import { ChatMessageDTO } from '@/lib/dtos';
 import { RichContent } from '../typography/RichContent';
 import { CitationCardsTray } from './CitationCardsTray';
@@ -13,6 +14,7 @@ export interface ChatMessageProps {
 
 export function ChatMessage({ message, className = '' }: ChatMessageProps) {
   const isUser = message.role === 'user';
+  const isError = message.status === 'error';
 
   if (isUser) {
     return (
@@ -35,7 +37,17 @@ export function ChatMessage({ message, className = '' }: ChatMessageProps) {
 
       {/* Assistant Content Container */}
       <div className="flex-1 min-w-0">
-        <RichContent content={message.content} />
+        {isError ? (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-xl border border-[rgba(229,72,77,0.4)] bg-[rgba(229,72,77,0.1)] px-3 py-2.5 text-sm text-[var(--semantic-negative-text,#ff8a8d)]"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.5} aria-hidden="true" />
+            <span>{message.content}</span>
+          </div>
+        ) : (
+          <RichContent content={message.content} />
+        )}
 
         {/* Citations Tray */}
         {message.citations && message.citations.length > 0 && (

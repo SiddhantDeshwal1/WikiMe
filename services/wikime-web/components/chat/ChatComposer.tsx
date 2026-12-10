@@ -2,22 +2,32 @@
 
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { Plus, Mic, ArrowUp, Maximize2, Minimize2, X, ImagePlus, Zap } from 'lucide-react';
-import { toast } from 'sonner';
+import {
+  Plus,
+  Mic,
+  ArrowUp,
+  Maximize2,
+  Minimize2,
+  X,
+  Paperclip,
+  Zap,
+  Square,
+  FileText,
+  AlertCircle,
+} from 'lucide-react';
 import { useUIStore } from '@/stores/uiStore';
-import { useQuickCapture } from '@/hooks/useQuickCapture';
+import { useIngest } from '@/hooks/useIngest';
 import { ThinkMenu } from '@/components/chat/ThinkMenu';
+import { INGEST_LIMITS } from '@/lib/constants';
+import { formatFileSize, parseComposerCommand, validateIngestFiles } from '@/lib/commands';
 import { cn } from '@/lib/utils';
 
 export interface ChatComposerProps {
   onSubmit?: (query: string) => void;
+  isStreaming?: boolean;
+  onStopGeneration?: () => void;
   className?: string;
   autoFocus?: boolean;
-}
-
-interface Attachment {
-  url: string;
-  name: string;
 }
 
 interface SpeechRecognitionLike {
@@ -45,32 +55,41 @@ const LINE_HEIGHT_PX = 24;
 const iconButton =
   'w-9 h-9 rounded-full flex items-center justify-center shrink-0 cursor-pointer text-[var(--gx-text-muted)] hover:text-[var(--gx-text)] hover:bg-[var(--gx-pill)] transition-[color,background-color] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]';
 
-export function ChatComposer({ onSubmit, className = '', autoFocus = false }: ChatComposerProps) {
+export function ChatComposer({
+  onSubmit,
+  isStreaming = false,
+  onStopGeneration,
+  className = '',
+  autoFocus = false,
+}: ChatComposerProps) {
   const [query, setQuery] = useState('');
-  const [attachment, setAttachment] = useState<Attachment | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
+  const [inlineNotice, setInlineNotice] = useState<string | null>(null);
   const [hasWrapped, setHasWrapped] = useState(false);
   const [userExpanded, setUserExpanded] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [canDictate, setCanDictate] = useState(false);
+  const [isUploadSubmitting, setIsUploadSubmitting] = useState(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
 
   const composerMode = useUIStore((s) => s.composerMode);
+  const setComposerMode = useUIStore((s) => s.setComposerMode);
   const setQuickCaptureOpen = useUIStore((s) => s.setQuickCaptureOpen);
-  const { capture } = useQuickCapture();
+  const { submitIngest } = useIngest({ autoHydrate: false });
 
-  const isCapture = composerMode === 'capture';
+  const isUploadMode = composerMode === 'upload' || (composerMode as string) === 'capture';
   const hasQuery = query.trim().length > 0;
-  const isExpanded = userExpanded || attachment !== null || hasWrapped;
+  const hasFiles = files.length > 0;
+  const canSubmit = (hasQuery || hasFiles) && !isUploadSubmitting;
+  const isExpanded = userExpanded || hasFiles || hasWrapped || inlineNotice !== null;
 
   useEffect(() => {
     setCanDictate(getSpeechRecognition() !== null);
   }, []);
 
-  // Auto-grow the textarea and detect when the text no longer fits on one line (hysteresis:
-  // once expanded because of wrapping it stays a card until the draft is cleared).
   useLayoutEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
@@ -91,43 +110,97 @@ export function ChatComposer({ onSubmit, className = '', autoFocus = false }: Ch
     };
   }, []);
 
-  useEffect(() => {
-    return () => {
-      if (attachment) URL.revokeObjectURL(attachment.url);
-    };
-  }, [attachment]);
-
-  const handleFormSubmit = (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    const trimmed = query.trim();
-    if (!trimmed) return;
-    if (isCapture) {
-      capture(trimmed);
-    } else {
-      onSubmit?.(trimmed);
+  const performUpload = async (uploadText: string, uploadFiles: File[]) => {
+    const validation = validateIngestFiles(uploadFiles);
+    if (validation.error) {
+      setInlineNotice(validation.error);
+      return;
     }
+    if (!uploadText.trim() && uploadFiles.length === 0) {
+      return;
+    }
+
+    setIsUploadSubmitting(true);
+    setInlineNotice(null);
+    try {
+      await submitIngest({
+        text: uploadText.trim() || undefined,
+        files: uploadFiles,
+      });
+      // Clear draft ONLY after 202 Accepted
+      setQuery('');
+      setFiles([]);
+      setUserExpanded(false);
+      setInlineNotice(null);
+    } catch (err) {
+      // Retain draft (text + files) so the user can fix or retry
+      const message = err instanceof Error ? err.message : 'Upload failed. Please try again.';
+      setInlineNotice(message);
+    } finally {
+      setIsUploadSubmitting(false);
+    }
+  };
+
+  const handleFormSubmit = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (isUploadSubmitting) return;
+
+    const parsed = parseComposerCommand(query);
+
+    if (parsed.kind === 'unknown_command') {
+      setInlineNotice(`Unknown command "${parsed.command}". ${parsed.helpText}`);
+      return;
+    }
+
+    if (parsed.kind === 'upload') {
+      if (!parsed.text && files.length === 0) {
+        setComposerMode('upload');
+        setQuery('');
+        setInlineNotice(null);
+        textareaRef.current?.focus();
+        return;
+      }
+      await performUpload(parsed.text, files);
+      return;
+    }
+
+    if (isUploadMode || files.length > 0) {
+      if (!parsed.text && files.length === 0) return;
+      await performUpload(parsed.text, files);
+      return;
+    }
+
+    if (!parsed.text) return;
+    setInlineNotice(null);
+    onSubmit?.(parsed.text);
     setQuery('');
-    setAttachment(null);
     setUserExpanded(false);
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      handleFormSubmit();
+      void handleFormSubmit();
     }
   };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const selected = Array.from(e.target.files ?? []);
     e.target.value = '';
-    if (!file || !file.type.startsWith('image/')) return;
-    setAttachment({ url: URL.createObjectURL(file), name: file.name });
-    toast('Image attached for preview', { description: "Attachments aren't sent yet." });
+    if (selected.length === 0) return;
+
+    const { accepted, error } = validateIngestFiles(selected, files);
+    if (error) {
+      setInlineNotice(error);
+      return;
+    }
+    setInlineNotice(null);
+    setFiles(accepted);
   };
 
-  const handleRemoveAttachment = () => {
-    setAttachment(null);
+  const handleRemoveFile = (index: number) => {
+    setFiles((prev) => prev.filter((_, i) => i !== index));
+    setInlineNotice(null);
     textareaRef.current?.focus();
   };
 
@@ -165,7 +238,12 @@ export function ChatComposer({ onSubmit, className = '', autoFocus = false }: Ch
     }
   };
 
-  const placeholder = isCapture ? 'Paste a link or jot a note' : 'Ask your saved memories';
+  const parsedPreview = parseComposerCommand(query);
+  const willUpload = isUploadMode || hasFiles || parsedPreview.kind === 'upload';
+  const placeholder = isUploadMode
+    ? 'Paste a link, jot a note, or attach files (.txt, .md, .pdf, .docx)'
+    : 'Ask your saved memories (or type /upload)';
+
   const gridTemplateColumns = canDictate ? 'auto 1fr auto auto auto' : 'auto 1fr auto auto';
   const gridTemplateAreas = isExpanded
     ? canDictate
@@ -177,7 +255,9 @@ export function ChatComposer({ onSubmit, className = '', autoFocus = false }: Ch
 
   return (
     <form
-      onSubmit={handleFormSubmit}
+      onSubmit={(e) => {
+        void handleFormSubmit(e);
+      }}
       data-state={isExpanded ? 'expanded' : 'compact'}
       style={{
         minHeight: userExpanded ? 340 : isExpanded ? 210 : 60,
@@ -193,26 +273,59 @@ export function ChatComposer({ onSubmit, className = '', autoFocus = false }: Ch
         className,
       )}
     >
-      {/* Attachment thumbnail (expanded only) */}
-      {attachment && (
-        <div
-          style={{ gridArea: 'thumb' }}
-          className="wm-feedback relative w-24 h-24 justify-self-start"
-        >
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={attachment.url}
-            alt={attachment.name}
-            className="w-24 h-24 rounded-2xl object-cover border border-[var(--gx-border)]"
-          />
-          <button
-            type="button"
-            onClick={handleRemoveAttachment}
-            aria-label="Remove attachment"
-            className="absolute -top-2 -right-2 w-6 h-6 rounded-full bg-[var(--gx-pill)] border border-[var(--gx-pill-border)] flex items-center justify-center text-[var(--gx-text)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
-          >
-            <X className="w-3 h-3" strokeWidth={1.5} aria-hidden="true" />
-          </button>
+      {/* Attached files & inline notices (expanded only) */}
+      {(hasFiles || inlineNotice) && (
+        <div style={{ gridArea: 'thumb' }} className="flex flex-col gap-2 w-full min-w-0">
+          {hasFiles && (
+            <div className="flex flex-wrap gap-2" aria-label="Attached files">
+              {files.map((file, idx) => (
+                <div
+                  key={`${file.name}-${file.size}-${file.lastModified}-${idx}`}
+                  className="inline-flex items-center gap-2 rounded-xl border border-[var(--gx-border)] bg-[var(--gx-pill)] px-3 py-1.5 text-xs text-[var(--gx-text)] max-w-full"
+                >
+                  <FileText
+                    className="w-3.5 h-3.5 shrink-0 text-[var(--gx-text-muted)]"
+                    strokeWidth={1.5}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate max-w-[180px] font-medium">{file.name}</span>
+                  <span className="text-[var(--gx-text-muted)] font-mono shrink-0">
+                    {formatFileSize(file.size)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveFile(idx)}
+                    aria-label={`Remove ${file.name}`}
+                    className="ml-0.5 w-4 h-4 rounded-full inline-flex items-center justify-center text-[var(--gx-text-muted)] hover:text-[var(--gx-text)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                  >
+                    <X className="w-3 h-3" strokeWidth={1.5} aria-hidden="true" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {inlineNotice && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-xl border border-[var(--semantic-negative,rgba(229,72,77,0.4))] bg-[var(--semantic-negative-soft,rgba(229,72,77,0.1))] px-3 py-2 text-xs text-[var(--semantic-negative-text,#ff8a8d)]"
+            >
+              <AlertCircle
+                className="w-4 h-4 shrink-0 mt-0.5"
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
+              <span className="flex-1">{inlineNotice}</span>
+              <button
+                type="button"
+                onClick={() => setInlineNotice(null)}
+                aria-label="Dismiss notice"
+                className="shrink-0 text-current opacity-80 hover:opacity-100 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -247,18 +360,18 @@ export function ChatComposer({ onSubmit, className = '', autoFocus = false }: Ch
               side="top"
               align="start"
               sideOffset={8}
-              className="wm-menu z-50 min-w-[200px] rounded-2xl border border-[var(--gx-border)] bg-[var(--gx-composer)] p-1 text-sm text-[var(--gx-text)] focus:outline-none"
+              className="wm-menu z-50 min-w-[230px] rounded-2xl border border-[var(--gx-border)] bg-[var(--gx-composer)] p-1 text-sm text-[var(--gx-text)] focus:outline-none"
             >
               <DropdownMenu.Item
                 onSelect={() => fileInputRef.current?.click()}
                 className="flex items-center gap-3 px-3 py-2 rounded-xl cursor-pointer hover:bg-[var(--gx-pill)] focus:bg-[var(--gx-pill)] focus:outline-none"
               >
-                <ImagePlus
+                <Paperclip
                   className="w-4 h-4 text-[var(--gx-text-muted)]"
                   strokeWidth={1.5}
                   aria-hidden="true"
                 />
-                Attach image
+                Attach files (.txt, .md, .pdf, .docx)
               </DropdownMenu.Item>
               <DropdownMenu.Item
                 onSelect={() => setQuickCaptureOpen(true)}
@@ -277,7 +390,8 @@ export function ChatComposer({ onSubmit, className = '', autoFocus = false }: Ch
         <input
           ref={fileInputRef}
           type="file"
-          accept="image/*"
+          multiple
+          accept={INGEST_LIMITS.ACCEPT_ATTR}
           onChange={handleFileChange}
           className="hidden"
           aria-hidden="true"
@@ -291,7 +405,10 @@ export function ChatComposer({ onSubmit, className = '', autoFocus = false }: Ch
         ref={textareaRef}
         rows={1}
         value={query}
-        onChange={(e) => setQuery(e.target.value)}
+        onChange={(e) => {
+          setQuery(e.target.value);
+          if (inlineNotice) setInlineNotice(null);
+        }}
         onKeyDown={handleKeyDown}
         autoFocus={autoFocus}
         placeholder={placeholder}
@@ -323,16 +440,27 @@ export function ChatComposer({ onSubmit, className = '', autoFocus = false }: Ch
         </div>
       )}
 
-      {/* Submit */}
+      {/* Submit or Stop Streaming */}
       <div style={{ gridArea: 'submit' }} className={isExpanded ? 'self-end' : 'self-center'}>
-        <button
-          type="submit"
-          disabled={!hasQuery}
-          aria-label={isCapture ? 'Save capture' : 'Send message'}
-          className="w-9 h-9 rounded-full inline-flex items-center justify-center bg-[var(--gx-submit)] hover:bg-[var(--gx-submit-hover)] text-white disabled:bg-[var(--gx-pill)] disabled:text-[var(--gx-text-meta)] disabled:cursor-not-allowed cursor-pointer transition-[background-color,color] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
-        >
-          <ArrowUp className="w-5 h-5" strokeWidth={2} aria-hidden="true" />
-        </button>
+        {isStreaming && onStopGeneration ? (
+          <button
+            type="button"
+            onClick={onStopGeneration}
+            aria-label="Stop generation"
+            className="w-9 h-9 rounded-full inline-flex items-center justify-center bg-[var(--gx-pill)] hover:bg-[var(--gx-pill-border)] text-[var(--gx-text)] cursor-pointer transition-[background-color,color] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+          >
+            <Square className="w-4 h-4 fill-current" strokeWidth={1.5} aria-hidden="true" />
+          </button>
+        ) : (
+          <button
+            type="submit"
+            disabled={!canSubmit}
+            aria-label={willUpload ? 'Upload to knowledge base' : 'Send message'}
+            className="w-9 h-9 rounded-full inline-flex items-center justify-center bg-[var(--gx-submit)] hover:bg-[var(--gx-submit-hover)] text-white disabled:bg-[var(--gx-pill)] disabled:text-[var(--gx-text-meta)] disabled:cursor-not-allowed cursor-pointer transition-[background-color,color] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+          >
+            <ArrowUp className="w-5 h-5" strokeWidth={2} aria-hidden="true" />
+          </button>
+        )}
       </div>
     </form>
   );

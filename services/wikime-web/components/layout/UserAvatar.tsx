@@ -6,7 +6,7 @@ import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { Link2, LogOut, User, Folder, Mail } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/stores/authStore';
-import { logoutSession } from '@/lib/apiClient';
+import { clearWorkspaceAndSessionCaches, logoutSession } from '@/lib/apiClient';
 import { cn } from '@/lib/utils';
 import { ConnectedAccountsModal } from '@/components/auth/ConnectedAccountsModal';
 
@@ -80,6 +80,7 @@ export function UserAvatar({ className, circle = false }: UserAvatarProps) {
       // Clear local session even if network logout fails
     } finally {
       clearAuth();
+      clearWorkspaceAndSessionCaches();
       setIsLoggingOut(false);
       router.replace('/login');
     }

@@ -1,94 +1,36 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  GitMerge,
-  Trash2,
-  Copy,
-  XCircle,
-  ExternalLink,
-  Calendar,
+  AlertCircle,
   AlertTriangle,
+  Calendar,
   CheckCircle2,
+  Copy,
+  ExternalLink,
+  GitMerge,
+  Loader2,
   RefreshCw,
+  Trash2,
+  XCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { ApiError, listConflicts, resolveConflict } from '@/lib/apiClient';
+import type { ConflictRecordDTO, IngestConflictAction } from '@/lib/dtos';
+import { useAuthStore } from '@/stores/authStore';
+import { useIngestStore } from '@/stores/ingestStore';
 import { cn } from '@/lib/utils';
-import type { ConflictItemDTO, ConflictResolutionAction, ConflictType } from '@/lib/dtos';
-
-export const INITIAL_MOCK_CONFLICTS: ConflictItemDTO[] = [
-  {
-    conflict_id: 'cnf_3301',
-    conflict_type: 'HIGH_PARTIAL_OVERLAP',
-    similarity_score: 0.89,
-    reason:
-      '89% semantic overlap detected with existing note "Event Gateway Ingress Guide". Contrasting keep-alive specs.',
-    detected_at: '2026-10-11T14:10:00Z',
-    existing_record: {
-      item_id: 'mem_88',
-      title: 'Event Gateway Ingress Guide',
-      summary: 'Production specifications for SSE gateway ingress buffering and chunked transfer.',
-      content:
-        'Configure gateway proxy buffering off and set chunked transfer encoding for all streaming connections.\nWorker thread pool should reserve a minimum of 4 dedicated SSE workers.\nDisable client-side polling fallbacks to reduce upstream load.',
-      source_url: 'https://internal.wiki/arch/sse-ingress',
-      indexed_at: '2026-09-01T10:00:00Z',
-    },
-    incoming_record: {
-      item_id: 'mem_99',
-      title: 'SSE Gateway Protocol v2 & Keep-Alive Tuning',
-      summary:
-        'Updated event-stream protocol with 15-second heartbeat comments to prevent edge timeouts.',
-      content:
-        'Implement 15-second keep-alive comments (: keep-alive) in all SSE event streams to prevent client timeouts at AWS ALB/Cloudflare edges.\nWorker thread pool sizing should scale dynamically based on active TCP socket counts.\nProxy buffering remains strictly disabled.',
-      source_url: 'https://internal.wiki/arch/sse-ingress-v2',
-      submitted_at: '2026-10-11T14:09:50Z',
-    },
-  },
-  {
-    conflict_id: 'cnf_3302',
-    conflict_type: 'FACTUAL_CONTRADICTION',
-    similarity_score: 0.82,
-    reason: 'Factual contradiction regarding recommended client state library.',
-    detected_at: '2026-10-12T09:25:00Z',
-    existing_record: {
-      item_id: 'mem_102',
-      title: 'Frontend State Management Strategy (Legacy)',
-      summary: 'Legacy RFC prescribing Redux Toolkit for complex global state.',
-      content:
-        'Standardize on Redux Toolkit for all application state slices. All server cache must go through RTK Query to maintain a single global store hierarchy.',
-      source_url: 'https://internal.wiki/frontend/rfc-state-2025',
-      indexed_at: '2025-11-15T08:00:00Z',
-    },
-    incoming_record: {
-      item_id: 'mem_109',
-      title: 'WikiMe 2026 State Standard: Zustand + TanStack Query',
-      summary: 'Architectural mandate separating client store from server queries.',
-      content:
-        'Decouple client UI state and server caching entirely.\nClient State: lightweight Zustand stores with in-memory JWT.\nServer State: TanStack Query v5 with optimistic mutations and automatic cache invalidation.',
-      source_url: 'https://internal.wiki/frontend/rfc-state-2026',
-      submitted_at: '2026-10-12T09:20:00Z',
-    },
-  },
-];
 
 export interface ConflictResolutionDrawerProps {
-  conflicts?: ConflictItemDTO[];
-  onActionComplete?: (conflictId: string, action: ConflictResolutionAction) => void;
+  conflicts?: ConflictRecordDTO[];
+  onActionComplete?: (conflictId: string, action: IngestConflictAction) => void;
   className?: string;
 }
 
-function renderConflictBadge(type: ConflictType) {
-  switch (type) {
-    case 'HIGH_PARTIAL_OVERLAP':
-      return (
-        <span className="inline-flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
-          <span
-            className="w-1.5 h-1.5 rounded-full shrink-0 bg-[var(--text-muted)]"
-            aria-hidden="true"
-          />
-          <span>Partial overlap</span>
-        </span>
-      );
+function renderMatchKindBadge(matchKind: string) {
+  switch (matchKind) {
+    case 'CONTRADICTION':
     case 'FACTUAL_CONTRADICTION':
       return (
         <span className="inline-flex items-center gap-2 text-xs font-mono text-[var(--semantic-negative)]">
@@ -99,7 +41,19 @@ function renderConflictBadge(type: ConflictType) {
           <span>Contradiction</span>
         </span>
       );
+    case 'EXACT_HASH_DUPLICATE':
     case 'EXACT_OVERLAP':
+      return (
+        <span className="inline-flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
+          <span
+            className="w-1.5 h-1.5 rounded-full shrink-0 bg-[var(--text-muted)]"
+            aria-hidden="true"
+          />
+          <span>Exact duplicate</span>
+        </span>
+      );
+    case 'HIGH_SIMILARITY':
+    case 'HIGH_PARTIAL_OVERLAP':
     default:
       return (
         <span className="inline-flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
@@ -107,15 +61,18 @@ function renderConflictBadge(type: ConflictType) {
             className="w-1.5 h-1.5 rounded-full shrink-0 bg-[var(--text-muted)]"
             aria-hidden="true"
           />
-          <span>Exact overlap</span>
+          <span>High similarity</span>
         </span>
       );
   }
 }
 
-function formatDate(iso: string): string {
+function formatDate(iso?: string | null): string {
+  if (!iso) return 'Recently';
   try {
-    return new Date(iso).toLocaleDateString(undefined, {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleDateString(undefined, {
       month: 'short',
       day: 'numeric',
       year: 'numeric',
@@ -127,99 +84,120 @@ function formatDate(iso: string): string {
   }
 }
 
-/**
- * ConflictResolutionDrawer
- *
- * Side-by-side reconciliation interface:
- * - Left pane: Existing memory (Title, Source, Timestamp, Content body)
- * - Right pane: Incoming claim (Title, Conflict status tag, Similarity score, Content body)
- * - Action bar with 4 resolution actions:
- *   1. OVERWRITE_OLD (Overwrite old)
- *   2. STORE_DUPLICATE (Keep duplicate)
- *   3. DISCARD_NEW (Discard new)
- *   4. SYNTHESIZE_MERGE (Merge both)
- */
+function formatNumericSimilarity(score: number): string {
+  if (!Number.isFinite(score)) return '0.00';
+  const normalized = score > 1 && score <= 100 ? score / 100 : score;
+  return normalized.toFixed(2);
+}
+
+const ACTION_FEEDBACK: Record<IngestConflictAction, { title: string; description: string }> = {
+  REPLACE_EXISTING: {
+    title: 'Existing memory replaced',
+    description: 'Updated the knowledge index with the incoming version.',
+  },
+  KEEP_BOTH: {
+    title: 'Kept both memories',
+    description: 'Both records are preserved independently in your knowledge library.',
+  },
+  MERGE: {
+    title: 'Merged draft created',
+    description: 'Combined both memories into a draft ready for final review.',
+  },
+  DISCARD_NEW: {
+    title: 'Incoming upload discarded',
+    description: 'Preserved your existing saved memory without changes.',
+  },
+};
+
 export function ConflictResolutionDrawer({
-  conflicts: initialPropConflicts,
+  conflicts: propConflicts,
   onActionComplete,
   className,
 }: ConflictResolutionDrawerProps) {
-  const [conflicts, setConflicts] = useState<ConflictItemDTO[]>(
-    initialPropConflicts || INITIAL_MOCK_CONFLICTS,
-  );
+  const queryClient = useQueryClient();
+  const workspaceId = useAuthStore((s) => s.workspaceId);
+  const draftsMap = useIngestStore((s) => s.drafts);
+  const upsertDraft = useIngestStore((s) => s.upsertDraft);
+
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const [isProcessing, setIsProcessing] = useState(false);
 
-  const activeConflict: ConflictItemDTO | undefined = conflicts[selectedIndex] || conflicts[0];
+  const conflictsQuery = useQuery({
+    queryKey: ['conflicts', workspaceId],
+    queryFn: ({ signal }) => listConflicts(signal),
+    enabled: propConflicts === undefined,
+  });
 
-  const handleResolve = async (action: ConflictResolutionAction) => {
-    if (!activeConflict) return;
+  const allConflicts = useMemo(() => {
+    const raw = propConflicts ?? conflictsQuery.data ?? [];
+    return raw.filter((c) => !c.resolution_status || c.resolution_status === 'PENDING');
+  }, [conflictsQuery.data, propConflicts]);
 
-    const conflictId = activeConflict.conflict_id;
-    setIsProcessing(true);
+  const safeIndex = Math.min(selectedIndex, Math.max(0, allConflicts.length - 1));
+  const activeConflict = allConflicts[safeIndex];
 
-    let feedbackTitle = '';
-    let feedbackDesc = '';
-
-    switch (action) {
-      case 'OVERWRITE_OLD':
-        feedbackTitle = 'Existing memory overwritten';
-        feedbackDesc = `Purged "${activeConflict.existing_record.title}" and saved incoming claim.`;
-        break;
-      case 'STORE_DUPLICATE':
-        feedbackTitle = 'Stored as independent duplicate';
-        feedbackDesc = 'Both memories will be preserved separately in vector storage.';
-        break;
-      case 'SYNTHESIZE_MERGE':
-        feedbackTitle = 'Merge enqueued';
-        feedbackDesc = 'Consolidating both claims into a unified memory entity.';
-        break;
-      case 'DISCARD_NEW':
-        feedbackTitle = 'Incoming claim discarded';
-        feedbackDesc = `Preserved original memory "${activeConflict.existing_record.title}".`;
-        break;
-    }
-
-    // Instant optimistic notification
-    toast.success(feedbackTitle, { description: feedbackDesc });
-
-    // Optimistically remove from list
-    setConflicts((prev) => {
-      const next = prev.filter((c) => c.conflict_id !== conflictId);
-      return next;
-    });
-
-    if (selectedIndex >= conflicts.length - 1) {
-      setSelectedIndex(Math.max(0, conflicts.length - 2));
-    }
-
-    onActionComplete?.(conflictId, action);
-
-    // Asynchronously dispatch to backend
-    try {
-      await fetch(`/api/v1/conflicts/${conflictId}/resolve`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action }),
-      }).catch((err) => {
-        console.warn('Background conflict resolve fallback:', err);
+  const resolveMutation = useMutation({
+    mutationFn: async ({
+      conflict,
+      action,
+    }: {
+      conflict: ConflictRecordDTO;
+      action: IngestConflictAction;
+    }) => {
+      const reviewRevision =
+        conflict.ingest_id && draftsMap[conflict.ingest_id]
+          ? draftsMap[conflict.ingest_id].review_revision
+          : undefined;
+      return resolveConflict(conflict.conflict_id, {
+        action,
+        review_revision: reviewRevision,
       });
-    } catch {
-      // Offline fallback
-    } finally {
-      setIsProcessing(false);
-    }
-  };
-
-  const handleResetMock = () => {
-    setConflicts(INITIAL_MOCK_CONFLICTS);
-    setSelectedIndex(0);
-  };
+    },
+    onSuccess: (res, { conflict, action }) => {
+      if (res.draft) {
+        upsertDraft(res.draft);
+      }
+      const feedback = ACTION_FEEDBACK[action];
+      toast.success(feedback.title, { description: feedback.description });
+      onActionComplete?.(conflict.conflict_id, action);
+      void queryClient.invalidateQueries({ queryKey: ['conflicts'] });
+      void queryClient.invalidateQueries({ queryKey: ['memories'] });
+      void queryClient.invalidateQueries({ queryKey: ['search'] });
+    },
+    onError: (err) => {
+      if (err instanceof ApiError && err.status === 409) {
+        if (err.latestDraft) {
+          upsertDraft(err.latestDraft);
+        }
+        toast.info('Conflict updated before saving. Reloaded the latest state.');
+        void queryClient.invalidateQueries({ queryKey: ['conflicts'] });
+        return;
+      }
+      toast.error(err instanceof Error ? err.message : 'Unable to resolve conflict.');
+    },
+  });
 
   const transitionClass =
     'transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none';
   const focusRingClass =
     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]';
+
+  const existingTitle =
+    activeConflict?.existing_record?.title || activeConflict?.existing_title || 'Existing memory';
+  const existingSummary =
+    activeConflict?.existing_record?.summary || activeConflict?.existing_summary || '';
+  const existingClaims = activeConflict?.existing_claims ?? [];
+  const existingContent = activeConflict?.existing_record?.content || '';
+  const existingSourceUrl = activeConflict?.existing_record?.source_url;
+  const existingDate = activeConflict?.existing_record?.indexed_at || activeConflict?.created_at;
+
+  const incomingDraft = activeConflict?.ingest_id ? draftsMap[activeConflict.ingest_id] : undefined;
+  const incomingTitle =
+    activeConflict?.incoming_record?.title || incomingDraft?.title || 'Incoming upload';
+  const incomingSummary = activeConflict?.incoming_record?.summary || incomingDraft?.summary || '';
+  const incomingClaims = activeConflict?.incoming_claims ?? incomingDraft?.claims ?? [];
+  const incomingContent =
+    activeConflict?.incoming_record?.content || incomingDraft?.extracted_text_preview || '';
+  const incomingSourceUrl = activeConflict?.incoming_record?.source_url;
 
   return (
     <div
@@ -239,33 +217,16 @@ export function ConflictResolutionDrawer({
               Compare colliding claims side by side before updating your index
             </p>
           </div>
-
-          {/* Reset Queue if items were resolved */}
-          {conflicts.length < INITIAL_MOCK_CONFLICTS.length && (
-            <button
-              type="button"
-              onClick={handleResetMock}
-              className={cn(
-                'inline-flex items-center gap-2 h-8 px-3 rounded-lg text-xs font-medium tabular-nums self-start sm:self-center cursor-pointer',
-                'bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)]',
-                transitionClass,
-                focusRingClass,
-              )}
-            >
-              <RefreshCw className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
-              <span>Reset conflicts ({INITIAL_MOCK_CONFLICTS.length})</span>
-            </button>
-          )}
         </div>
 
-        {/* Conflicts Selector Tabs if multiple */}
-        {conflicts.length > 0 && (
+        {/* Conflicts Selector Tabs */}
+        {allConflicts.length > 0 && (
           <div className="flex items-center gap-2 mt-6 overflow-x-auto pb-1">
             <span className="text-xs font-medium text-[var(--text-muted)] mr-1 shrink-0">
               Pending
             </span>
-            {conflicts.map((c, idx) => {
-              const isActive = selectedIndex === idx;
+            {allConflicts.map((c, idx) => {
+              const isActive = safeIndex === idx;
               return (
                 <button
                   key={c.conflict_id}
@@ -280,12 +241,8 @@ export function ConflictResolutionDrawer({
                       : 'bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] border-[var(--border-hairline)] hover:border-[var(--border-strong)]',
                   )}
                 >
-                  <span>
-                    {c.conflict_type === 'FACTUAL_CONTRADICTION'
-                      ? 'Contradiction'
-                      : c.conflict_type === 'EXACT_OVERLAP'
-                        ? 'Exact overlap'
-                        : 'Partial overlap'}
+                  <span className="truncate max-w-[180px]">
+                    {c.existing_record?.title || c.existing_title || c.match_kind}
                   </span>
                   <span
                     className={cn(
@@ -293,7 +250,7 @@ export function ConflictResolutionDrawer({
                       isActive ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]',
                     )}
                   >
-                    {Math.round(c.similarity_score * 100)}%
+                    {formatNumericSimilarity(c.similarity_score)}
                   </span>
                 </button>
               );
@@ -302,7 +259,34 @@ export function ConflictResolutionDrawer({
         )}
       </div>
 
-      {activeConflict ? (
+      {propConflicts === undefined && conflictsQuery.isLoading ? (
+        <div className="mt-12 py-16 flex flex-col items-center gap-2 text-xs text-[var(--text-muted)]">
+          <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+          <span>Loading pending conflicts...</span>
+        </div>
+      ) : propConflicts === undefined && conflictsQuery.isError ? (
+        <div
+          role="alert"
+          className="mt-8 rounded-xl border border-[rgba(229,72,77,0.4)] bg-[rgba(229,72,77,0.1)] p-6 space-y-3 text-sm"
+        >
+          <div className="flex items-start gap-2 text-[var(--semantic-negative-text,#ff8a8d)]">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>
+              {conflictsQuery.error instanceof Error
+                ? conflictsQuery.error.message
+                : 'Unable to load pending conflicts.'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void conflictsQuery.refetch()}
+            className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] cursor-pointer"
+          >
+            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Retry</span>
+          </button>
+        </div>
+      ) : activeConflict ? (
         <div className="mt-6 space-y-6">
           {/* Reason Banner */}
           <div className="rounded-xl bg-[var(--bg-card)] border border-[var(--border-hairline)] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
@@ -311,120 +295,190 @@ export function ConflictResolutionDrawer({
                 className="w-4 h-4 shrink-0 text-[var(--text-secondary)]"
                 strokeWidth={1.5}
               />
-              <span className="leading-5">{activeConflict.reason}</span>
+              <span className="leading-5">
+                {activeConflict.reason || 'Potential overlap or contradiction detected.'}
+              </span>
             </div>
             <span className="font-mono text-xs text-[var(--text-muted)] tabular-nums shrink-0">
-              Detected {formatDate(activeConflict.detected_at)}
+              Detected {formatDate(activeConflict.created_at)}
             </span>
           </div>
+
+          {/* Structured Claim Pairs (when available from AI analysis) */}
+          {activeConflict.claim_pairs && activeConflict.claim_pairs.length > 0 && (
+            <div className="rounded-xl bg-[var(--bg-card)] border border-[var(--border-hairline)] p-4 space-y-3">
+              <h2 className="text-xs font-medium text-[var(--text-secondary)]">
+                Claim-by-claim comparison
+              </h2>
+              <div className="space-y-2.5">
+                {activeConflict.claim_pairs.map((pair, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-page)] p-3 space-y-2 text-xs"
+                  >
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div>
+                        <span className="block text-[11px] font-medium text-[var(--text-muted)] mb-1">
+                          Existing claim
+                        </span>
+                        <p className="text-[var(--text-primary)]">{pair.existing_claim || '—'}</p>
+                      </div>
+                      <div>
+                        <span className="block text-[11px] font-medium text-[var(--text-muted)] mb-1">
+                          Incoming claim
+                        </span>
+                        <p className="text-[var(--text-primary)]">{pair.incoming_claim || '—'}</p>
+                      </div>
+                    </div>
+                    {(pair.relationship || pair.explanation) && (
+                      <div className="pt-2 border-t border-[var(--border-hairline)] text-[var(--text-secondary)] flex flex-wrap gap-2">
+                        {pair.relationship && (
+                          <span className="font-mono text-[11px] text-[var(--accent-ring)]">
+                            {pair.relationship}
+                          </span>
+                        )}
+                        {pair.explanation && <span>{pair.explanation}</span>}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Side-by-Side Comparison Container */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Left Pane: Existing Memory */}
             <div className="flex flex-col rounded-xl bg-[var(--bg-card)] border border-[var(--border-hairline)] overflow-hidden">
-              {/* Left Pane Header */}
               <div className="px-5 py-3 border-b border-[var(--border-hairline)] bg-[var(--bg-rail)] flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-medium text-[var(--text-secondary)]">
                   Existing memory
                 </span>
                 <div className="flex items-center gap-2 text-xs font-mono text-[var(--text-muted)] tabular-nums">
                   <Calendar className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
-                  <span>Indexed {formatDate(activeConflict.existing_record.indexed_at)}</span>
+                  <span>{formatDate(existingDate)}</span>
                 </div>
               </div>
 
-              {/* Left Pane Body */}
               <div className="p-5 flex-1 space-y-4">
                 <div>
                   <h2 className="text-base font-medium text-[var(--text-primary)] leading-snug">
-                    {activeConflict.existing_record.title}
+                    {existingTitle}
                   </h2>
-                  {activeConflict.existing_record.source_url && (
+                  {existingSourceUrl && (
                     <a
-                      href={activeConflict.existing_record.source_url}
+                      href={existingSourceUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       className={cn(
                         'inline-flex items-center gap-2 mt-1 text-xs font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline underline-offset-4 rounded',
-                        'transition-[color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+                        transitionClass,
                         focusRingClass,
                       )}
                     >
-                      <span className="truncate max-w-xs">
-                        {activeConflict.existing_record.source_url}
-                      </span>
+                      <span className="truncate max-w-xs">{existingSourceUrl}</span>
                       <ExternalLink className="w-4 h-4 shrink-0" strokeWidth={1.5} />
                     </a>
                   )}
                 </div>
 
-                <div className="text-[13px] leading-5 text-[var(--text-secondary)] p-3 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)]">
-                  {activeConflict.existing_record.summary}
-                </div>
-
-                <div>
-                  <span className="block text-xs font-medium text-[var(--text-muted)] mb-2">
-                    Stored content
-                  </span>
-                  <div className="p-4 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)] text-[13px] font-mono leading-5 text-[var(--text-primary)] whitespace-pre-wrap">
-                    {activeConflict.existing_record.content}
+                {existingSummary && (
+                  <div className="text-[13px] leading-5 text-[var(--text-secondary)] p-3 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)]">
+                    {existingSummary}
                   </div>
-                </div>
+                )}
+
+                {existingClaims.length > 0 && (
+                  <div>
+                    <span className="block text-xs font-medium text-[var(--text-muted)] mb-2">
+                      Existing claims
+                    </span>
+                    <ul className="p-4 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)] text-[13px] leading-5 text-[var(--text-primary)] list-disc pl-7 space-y-1">
+                      {existingClaims.map((claim, idx) => (
+                        <li key={idx}>{claim}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {existingContent && (
+                  <div>
+                    <span className="block text-xs font-medium text-[var(--text-muted)] mb-2">
+                      Stored content
+                    </span>
+                    <div className="p-4 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)] text-[13px] font-mono leading-5 text-[var(--text-primary)] whitespace-pre-wrap">
+                      {existingContent}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
-            {/* Right Pane: Incoming Claim */}
+            {/* Right Pane: Incoming Upload */}
             <div className="flex flex-col rounded-xl bg-[var(--bg-card)] border border-[var(--border-hairline)] overflow-hidden">
-              {/* Right Pane Header */}
               <div className="px-5 py-3 border-b border-[var(--border-hairline)] border-l-2 border-l-[var(--accent)] bg-[var(--bg-rail)] flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-medium text-[var(--text-primary)]">
                   Incoming claim
                 </span>
                 <div className="flex flex-wrap items-center gap-3">
-                  {renderConflictBadge(activeConflict.conflict_type)}
+                  {renderMatchKindBadge(activeConflict.match_kind)}
                   <span className="font-mono text-xs tabular-nums text-[var(--text-secondary)]">
-                    {Math.round(activeConflict.similarity_score * 100)}% match
+                    {formatNumericSimilarity(activeConflict.similarity_score)} similarity
                   </span>
                 </div>
               </div>
 
-              {/* Right Pane Body */}
               <div className="p-5 flex-1 space-y-4">
                 <div>
                   <h2 className="text-base font-medium text-[var(--text-primary)] leading-snug">
-                    {activeConflict.incoming_record.title}
+                    {incomingTitle}
                   </h2>
-                  {activeConflict.incoming_record.source_url && (
+                  {incomingSourceUrl && (
                     <a
-                      href={activeConflict.incoming_record.source_url}
+                      href={incomingSourceUrl}
                       target="_blank"
                       rel="noopener noreferrer"
                       className={cn(
                         'inline-flex items-center gap-2 mt-1 text-xs font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline underline-offset-4 rounded',
-                        'transition-[color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+                        transitionClass,
                         focusRingClass,
                       )}
                     >
-                      <span className="truncate max-w-xs">
-                        {activeConflict.incoming_record.source_url}
-                      </span>
+                      <span className="truncate max-w-xs">{incomingSourceUrl}</span>
                       <ExternalLink className="w-4 h-4 shrink-0" strokeWidth={1.5} />
                     </a>
                   )}
                 </div>
 
-                <div className="text-[13px] leading-5 text-[var(--text-secondary)] p-3 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)]">
-                  {activeConflict.incoming_record.summary}
-                </div>
-
-                <div>
-                  <span className="block text-xs font-medium text-[var(--text-muted)] mb-2">
-                    Incoming content
-                  </span>
-                  <div className="p-4 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)] text-[13px] font-mono leading-5 text-[var(--text-primary)] whitespace-pre-wrap">
-                    {activeConflict.incoming_record.content}
+                {incomingSummary && (
+                  <div className="text-[13px] leading-5 text-[var(--text-secondary)] p-3 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)]">
+                    {incomingSummary}
                   </div>
-                </div>
+                )}
+
+                {incomingClaims.length > 0 && (
+                  <div>
+                    <span className="block text-xs font-medium text-[var(--text-muted)] mb-2">
+                      Incoming claims
+                    </span>
+                    <ul className="p-4 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)] text-[13px] leading-5 text-[var(--text-primary)] list-disc pl-7 space-y-1">
+                      {incomingClaims.map((claim, idx) => (
+                        <li key={idx}>{claim}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {incomingContent && (
+                  <div>
+                    <span className="block text-xs font-medium text-[var(--text-muted)] mb-2">
+                      Incoming content
+                    </span>
+                    <div className="p-4 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)] text-[13px] font-mono leading-5 text-[var(--text-primary)] whitespace-pre-wrap">
+                      {incomingContent}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -437,79 +491,91 @@ export function ConflictResolutionDrawer({
               </span>
 
               <div className="grid grid-cols-2 sm:flex sm:items-center gap-2">
-                {/* 1. Overwrite old (secondary destructive) */}
                 <button
                   type="button"
-                  disabled={isProcessing}
-                  onClick={() => handleResolve('OVERWRITE_OLD')}
+                  disabled={resolveMutation.isPending}
+                  onClick={() =>
+                    resolveMutation.mutate({
+                      conflict: activeConflict,
+                      action: 'REPLACE_EXISTING',
+                    })
+                  }
                   className={cn(
                     'inline-flex items-center justify-center gap-2 rounded-lg h-9 px-3 text-xs font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
                     'border border-[var(--semantic-negative-border)] text-[var(--semantic-negative-text)] bg-[var(--semantic-negative-soft)] hover:bg-[var(--semantic-negative)]/20',
                     transitionClass,
                     focusRingClass,
                   )}
-                  title="Purge older record and store incoming claim"
                 >
                   <Trash2 className="w-4 h-4" strokeWidth={1.5} />
-                  <span>Overwrite old</span>
+                  <span>Replace existing</span>
                 </button>
 
-                {/* 2. Keep duplicate (secondary neutral) */}
                 <button
                   type="button"
-                  disabled={isProcessing}
-                  onClick={() => handleResolve('STORE_DUPLICATE')}
+                  disabled={resolveMutation.isPending}
+                  onClick={() =>
+                    resolveMutation.mutate({
+                      conflict: activeConflict,
+                      action: 'KEEP_BOTH',
+                    })
+                  }
                   className={cn(
                     'inline-flex items-center justify-center gap-2 rounded-lg h-9 px-3 text-xs font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
                     'bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] text-[var(--text-primary)]',
                     transitionClass,
                     focusRingClass,
                   )}
-                  title="Retain both records independently in vector storage"
                 >
                   <Copy className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
-                  <span>Keep duplicate</span>
+                  <span>Keep both</span>
                 </button>
 
-                {/* 3. Discard new (secondary neutral) */}
                 <button
                   type="button"
-                  disabled={isProcessing}
-                  onClick={() => handleResolve('DISCARD_NEW')}
+                  disabled={resolveMutation.isPending}
+                  onClick={() =>
+                    resolveMutation.mutate({
+                      conflict: activeConflict,
+                      action: 'DISCARD_NEW',
+                    })
+                  }
                   className={cn(
                     'inline-flex items-center justify-center gap-2 rounded-lg h-9 px-3 text-xs font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
                     'bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] text-[var(--text-primary)]',
                     transitionClass,
                     focusRingClass,
                   )}
-                  title="Reject incoming claim and preserve existing record"
                 >
                   <XCircle className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
                   <span>Discard new</span>
                 </button>
 
-                {/* 4. Merge both (single primary action) */}
                 <button
                   type="button"
-                  disabled={isProcessing}
-                  onClick={() => handleResolve('SYNTHESIZE_MERGE')}
+                  disabled={resolveMutation.isPending}
+                  onClick={() =>
+                    resolveMutation.mutate({
+                      conflict: activeConflict,
+                      action: 'MERGE',
+                    })
+                  }
                   className={cn(
                     'inline-flex items-center justify-center gap-2 rounded-lg h-9 px-4 text-xs font-medium cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed',
                     'bg-[var(--btn-primary-bg)] hover:bg-[var(--btn-primary-hover)] text-[var(--btn-primary-ink)] shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]',
                     transitionClass,
                     focusRingClass,
                   )}
-                  title="Consolidate both claims into a unified entity"
                 >
                   <GitMerge className="w-4 h-4" strokeWidth={1.5} />
-                  <span>Merge both</span>
+                  <span>Merge</span>
                 </button>
               </div>
             </div>
           </div>
         </div>
       ) : (
-        /* Empty State */
+        /* Honest Empty State */
         <div className="mt-12 py-16 px-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)] text-center space-y-3">
           <div className="w-12 h-12 mx-auto rounded-lg bg-[var(--semantic-positive-soft)] text-[var(--semantic-positive)] border border-[var(--semantic-positive-border)] flex items-center justify-center">
             <CheckCircle2 className="w-4 h-4" strokeWidth={1.5} />
@@ -518,24 +584,12 @@ export function ConflictResolutionDrawer({
             No pending knowledge conflicts
           </h2>
           <p className="text-xs text-[var(--text-secondary)] max-w-md mx-auto leading-5">
-            All detected overlaps and contradictions have been reconciled
+            New overlaps or contradictions discovered during upload review will appear here.
           </p>
-          <div className="pt-2">
-            <button
-              type="button"
-              onClick={handleResetMock}
-              className={cn(
-                'inline-flex items-center justify-center h-9 px-4 rounded-lg text-xs font-medium cursor-pointer',
-                'bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)]',
-                transitionClass,
-                focusRingClass,
-              )}
-            >
-              Reload sample conflicts
-            </button>
-          </div>
         </div>
       )}
     </div>
   );
 }
+
+export default ConflictResolutionDrawer;
