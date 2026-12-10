@@ -1698,12 +1698,12 @@ A secure, collaborative enterprise second brain where organizations can create t
   - [x] Update PlantUML high-level design diagram (`docs/diagrams/high_level_design.puml`) with idempotency check and deduplication flows
   - [x] Structure modular implementation phases and step-by-step checklists (`PHASE_01` to `PHASE_07`) in `docs/PROGRESS.md`
 
-- [ ] **V1_002: Pre-Commit Semantic Conflict & Overlap Resolution Framework**
-  - [ ] Define conflict schemas, vector status flags (`PENDING_CONFLICT_RESOLUTION`), and resolution payloads
-  - [ ] Implement pre-commit semantic similarity probe and NLI contradiction evaluator in AI Layer
-  - [ ] Implement conflict triage REST endpoints (`GET /api/v1/conflicts`, `POST /api/v1/conflicts/:id/resolve`)
-  - [ ] Build client conflict notification and interactive resolution modal UI (`ConflictResolutionModal`)
-  - [ ] Write automated integration tests for exact overlap, partial overlap, and factual conflict reconciliation
+- [x] **V1_002: Pre-Commit Semantic Conflict & Overlap Resolution Framework** *(integrated into v1 release via `V1_028` & `V1_029`)*
+  - [x] Define conflict schemas, draft lifecycle (`QUEUED -> EXTRACTING -> ANALYZING -> AWAITING_REVIEW -> INDEXING -> INDEXED`), and resolution payloads (`KEEP_BOTH`, `REPLACE_EXISTING`, `MERGE`, `DISCARD_NEW`)
+  - [x] Implement pre-commit semantic similarity probe (`<0.80` none, `0.80..0.90` warning, `>=0.90` mandatory comparison, identical hash deterministic duplicate; contradictions `<0.90` documented as v1 limitation) and structured claim comparator in `wikime-ai`
+  - [x] Implement conflict & ingest triage REST endpoints (`GET /api/v1/conflicts`, `POST /api/v1/conflicts/:id/resolve`, `POST /api/v1/ingest/:id/confirm`)
+  - [x] Build client conflict comparison & review card UI (`IngestReviewCard`, `ConflictResolutionDrawer`)
+  - [x] Write automated integration tests for threshold boundaries (`0.7999`, `0.80`, `0.8999`, `0.90`), compatible vs contradiction, merge-to-review, and stale-revision `409` reconciliation
 
 - [ ] **V1_003: Enterprise Safety, PII Redaction & Llama Guard Gate**
   - [ ] Deploy Prompt Guard 86M and Llama Guard 3 containerized microservices
@@ -1864,3 +1864,39 @@ A secure, collaborative enterprise second brain where organizations can create t
   - [x] Copy full `interviewready-low-level-design` skill (`SKILL.md`, `README.md`, `references/`, `assets/`) into `.agents/skills/interviewready-low-level-design/`
   - [x] Register `interviewready-low-level-design` in `RULES.md`, `AGENTS.md`, and `GEMINI.md` (preserving exact `AGENTS.md` / `GEMINI.md` parity)
   - [x] Verify skill tracking, parity/infra checks, commit with `GENAI=YES`, archive sprint artifacts, and push to `origin main`
+
+- [x] **V1_026: Specification Reconciliation & Shared `wikime_db` Storage Package**
+  - [x] Reconcile platform/service architecture, DB, AI, and API docs around NVIDIA Nemotron 2,048-dim RAG, PostgreSQL jobs, and review-before-index workflow
+  - [x] Add forward-only migration `0004_knowledge_ingestion_and_recall.sql` extending `items` and `audit_logs` and adding `item_versions`, `ingest_drafts`, `upload_sources`, `memory_chunks` (weighted `simple`+`english` FTS), `knowledge_jobs`, `conflicts`, `conversations`, `conversation_messages`, and `api_idempotency_keys`
+  - [x] Implement installable shared `wikime_db` package (`pyproject.toml`, Repository Pattern DAOs, `QdrantStore` with 2,048-dim schema guard & UUIDv5 deterministic point IDs, workspace advisory-lock serializer)
+  - [x] Verify migration idempotency, existing user preservation, and repository/FTS integration tests
+
+- [x] **V1_027: NVIDIA Model Adapters & Readiness Gate**
+  - [x] Implement pooled `httpx.AsyncClient` NVIDIA adapter in `wikime-ai` using Strategy/Factory roles (`STRUCTURE_MODEL`, `CONFLICT_MODEL`, `ANSWER_MODEL`, `EMBEDDING_MODEL`, `RERANK_MODEL`)
+  - [x] Enforce `Semaphore(2)` concurrency cap, `Retry-After` bounded backoff, `enable_thinking=False` + Pydantic validation + 1 JSON repair attempt, `input_type=passage|query`, and raw-logit/sigmoid rerank normalization
+  - [x] Build `scripts/check_nvidia_readiness.py` and mocked provider fault-tolerance tests (`429`, timeouts, malformed JSON, stream abort)
+
+- [x] **V1_028: Upload, Extraction, Summarization, Conflict Comparison & Review Lifecycle**
+  - [x] Implement `POST /api/v1/ingest` (multipart streaming to private `wikime_uploads_data` volume, max 5 files, 10 MiB/file, 25 MiB total, magic-byte validation, transactional `202 Accepted`)
+  - [x] Implement isolated subprocess extractors via Strategy/Factory (`.txt`/`.md`, `pypdf` `.pdf` <=100 pages with encrypted/scanned detection, `python-docx` `.docx` with ZIP-bomb guard, <=200k extracted chars)
+  - [x] Implement map-reduce summarization for long documents, 400-token/50-overlap chunking, exact hash + `<0.80` / `0.80..0.90` / `>=0.90` similarity & claim comparison, and `GET/PATCH/discard/retry` ingest endpoints
+
+- [x] **V1_029: Serialized Publication, Conflict Decisions & Retry-Safe Qdrant Indexing**
+  - [x] Implement `POST /api/v1/ingest/{id}/confirm` & `POST /api/v1/conflicts/{id}/resolve` (`KEEP_BOTH`, `REPLACE_EXISTING`, `MERGE` returning to `AWAITING_REVIEW`, `DISCARD_NEW`)
+  - [x] Serialize workspace publication via `pg_advisory_xact_lock`, recheck newly saved memories prior to indexing (`409` refresh on new mandatory conflict or stale `review_revision`), and execute crash-safe Qdrant upserts + superseded version cleanup
+  - [x] Add `CLEANUP_EXPIRED_DRAFTS` 7-day draft/file expiration and partial-write reconciliation
+
+- [x] **V1_030: Hybrid RAG Recall, Evidence Grounding, Streaming Chat SSE & Conversations**
+  - [x] Implement `POST /api/v1/chat` SSE endpoint + `wikime-ai` `/internal/v1/rag/stream` (query condenser, parallel Qdrant + PostgreSQL FTS `limit=20`, RRF, NVIDIA reranker, authoritative PG ownership/version check, up to 8 passages / 8,000-token budget, adjacent chunk expansion)
+  - [x] Enforce strict negative grounding (`"Nothing found in your saved knowledge."` when unsupported, explicit partial-answer gap reporting, real provider error propagation, client disconnect cancellation)
+  - [x] Implement `GET /api/v1/conversations*`, `GET/DELETE /api/v1/memories*` + authenticated source downloads, `GET /api/v1/search`, and a curated RAG evaluation test set
+
+- [x] **V1_031: Fresh Workspace Web UI, Unified Upload/Review, Streaming & Fixture Removal**
+  - [x] Remove all production fixture imports (`mockAiStream`, `mockHistory`, `MOCK_*`, `INITIAL_MOCK_*`) and wire `LibraryDrawer`, `SearchModal`, `HistoryDrawer`, `Sidebar`, `/conflicts`, and `/triage` to authenticated server APIs with honest empty states
+  - [x] Build unified `/upload` leading command (strict boundary check, unknown `/cmd` help) + `Upload` mode button + `QuickCaptureBar` multi-file upload, draft retention on failure, and persistent `IngestReviewCard` (2s visibility-aware polling, editable title/summary, conflict actions)
+  - [x] Build `useChatStream` (POST SSE `status`/`token`/`citation`/`no_answer`/`error`/`done`, Stop generation, no duplicate auto-retry, rAF token batching) and clear query/chat caches on logout or workspace change
+
+- [x] **V1_032: CI Gates, `wikime-ai` Dual-Arch Builds, Qdrant/Worker Podman Deployment & OCI Vault**
+  - [x] Update `.github/workflows/ci-deploy.yml` (`pnpm format:check`, real `web`/`db`/`backend`/`ai` tests, native dual-arch `wikime-ai` build + `context: .` for Python services)
+  - [x] Provision `wikime-qdrant` Quadlet, `wikime_qdrant_data` & `wikime_uploads_data` volumes, `wikime-ai` + `wikime-knowledge-worker`, and Caddy streaming/upload config
+  - [x] Register `NVIDIA_API_KEY`, `AI_INTERNAL_TOKEN`, and `QDRANT_API_KEY` in `oci-secrets.json`, update `fetch-oci-secrets.py` / `pull-deploy.sh` / `deploy.sh` / `healthcheck.sh` + tests, and configure feature-flagged rollout (`KNOWLEDGE_RAG_ENABLED`)
