@@ -77,7 +77,6 @@ jobs:
         run: pnpm format:check
 
       - name: Scan for exposed secrets
-        working-directory: .
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
@@ -160,6 +159,7 @@ jobs:
         with:
           python-version: '3.11'
           cache: pip
+          cache-dependency-path: services/wikime-db/requirements-dev.txt
       - name: Install database test dependencies
         run: |
           python -m pip install --upgrade pip
@@ -197,6 +197,7 @@ jobs:
         with:
           python-version: '3.11'
           cache: pip
+          cache-dependency-path: services/wikime-backend/requirements-dev.txt
       - name: Install backend test dependencies
         run: |
           python -m pip install --upgrade pip
@@ -243,6 +244,7 @@ jobs:
         with:
           python-version: '3.11'
           cache: pip
+          cache-dependency-path: services/wikime-ai/requirements.txt
       - name: Install AI test dependencies
         run: |
           python -m pip install --upgrade pip
