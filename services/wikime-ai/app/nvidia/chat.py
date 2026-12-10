@@ -1,0 +1,342 @@
+"""NVIDIA NIM Chat adapter with structured JSON (+1 repair) and SSE token streaming."""
+
+from __future__ import annotations
+
+import copy
+import json
+import re
+from collections.abc import AsyncIterator, Sequence
+from typing import Any, TypeVar
+
+from pydantic import BaseModel, ValidationError
+
+from app.nvidia.client import NvidiaHttpClient
+from app.nvidia.schemas import (
+    NvidiaProviderError,
+    NvidiaUpstreamError,
+    StructuredOutputError,
+)
+
+TModel = TypeVar("TModel", bound=BaseModel)
+
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", flags=re.IGNORECASE | re.DOTALL)
+_CODE_FENCE_RE = re.compile(
+    r"^\s*```(?:json)?\s*\n?(.*?)\n?\s*```\s*$",
+    flags=re.IGNORECASE | re.DOTALL,
+)
+
+
+def strip_thinking_and_fences(raw_text: str) -> str:
+    """Remove accidental <think>...</think> reasoning blocks and markdown code fences."""
+    cleaned = _THINK_BLOCK_RE.sub("", raw_text).strip()
+    # Handle truncated unclosed <think> if JSON follows or if wrapping entire output
+    if cleaned.lower().startswith("<think>"):
+        end_idx = cleaned.lower().find("</think>")
+        if end_idx != -1:
+            cleaned = cleaned[end_idx + len("</think>") :].strip()
+        else:
+            cleaned = cleaned[len("<think>") :].strip()
+    fence_match = _CODE_FENCE_RE.match(cleaned)
+    if fence_match:
+        cleaned = fence_match.group(1).strip()
+    return cleaned
+
+
+def _ensure_strict_json_schema(node: Any) -> Any:
+    """Return a copy of a JSON schema with additionalProperties=False on object nodes."""
+    if isinstance(node, dict):
+        result = {k: _ensure_strict_json_schema(v) for k, v in node.items()}
+        if result.get("type") == "object" and "additionalProperties" not in result:
+            result["additionalProperties"] = False
+        return result
+    if isinstance(node, list):
+        return [_ensure_strict_json_schema(item) for item in node]
+    return node
+
+
+class _StreamingThinkFilter:
+    """Stateful filter stripping <think>...</think> blocks across streamed token deltas."""
+
+    _OPEN_TAG = "<think>"
+    _CLOSE_TAG = "</think>"
+
+    def __init__(self) -> None:
+        self._in_think = False
+        self._buffer = ""
+
+    def feed(self, chunk: str) -> str:
+        if not chunk:
+            return ""
+        self._buffer += chunk
+        out_parts: list[str] = []
+
+        while self._buffer:
+            lower = self._buffer.lower()
+            if self._in_think:
+                close_idx = lower.find(self._CLOSE_TAG)
+                if close_idx != -1:
+                    self._buffer = self._buffer[close_idx + len(self._CLOSE_TAG) :]
+                    self._in_think = False
+                    continue
+                keep = self._trailing_tag_prefix_len(lower, self._CLOSE_TAG)
+                self._buffer = self._buffer[-keep:] if keep > 0 else ""
+                break
+
+            open_idx = lower.find(self._OPEN_TAG)
+            if open_idx != -1:
+                if open_idx > 0:
+                    out_parts.append(self._buffer[:open_idx])
+                self._buffer = self._buffer[open_idx + len(self._OPEN_TAG) :]
+                self._in_think = True
+                continue
+
+            keep = self._trailing_tag_prefix_len(lower, self._OPEN_TAG)
+            if keep > 0:
+                emit_end = len(self._buffer) - keep
+                if emit_end > 0:
+                    out_parts.append(self._buffer[:emit_end])
+                self._buffer = self._buffer[emit_end:]
+                break
+
+            out_parts.append(self._buffer)
+            self._buffer = ""
+
+        return "".join(out_parts)
+
+    def flush(self) -> str:
+        if self._in_think:
+            self._buffer = ""
+            return ""
+        remaining = self._buffer
+        self._buffer = ""
+        return remaining
+
+    @staticmethod
+    def _trailing_tag_prefix_len(text: str, tag: str) -> int:
+        max_len = min(len(text), len(tag) - 1)
+        for length in range(max_len, 0, -1):
+            if text.endswith(tag[:length]):
+                return length
+        return 0
+
+
+class NvidiaChatAdapter:
+    """ChatModel adapter for NVIDIA NIM /v1/chat/completions."""
+
+    def __init__(
+        self,
+        client: NvidiaHttpClient,
+        *,
+        default_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b",
+        allow_json_object_fallback: bool = True,
+    ) -> None:
+        self._client = client
+        self._default_model = default_model
+        self._allow_json_object_fallback = allow_json_object_fallback
+
+    def _build_structured_payload(
+        self,
+        *,
+        model: str,
+        messages: Sequence[dict[str, Any]],
+        temperature: float,
+        max_tokens: int | None,
+        response_format: dict[str, Any],
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "model": model,
+            "messages": copy.deepcopy(list(messages)),
+            "temperature": temperature,
+            "response_format": response_format,
+            "chat_template_kwargs": {"enable_thinking": False},
+        }
+        if max_tokens is not None:
+            payload["max_tokens"] = max_tokens
+        return payload
+
+    async def _request_structured_content(
+        self,
+        *,
+        model: str,
+        messages: Sequence[dict[str, Any]],
+        temperature: float,
+        max_tokens: int | None,
+        schema_name: str,
+        strict_schema: dict[str, Any],
+    ) -> str:
+        json_schema_format: dict[str, Any] = {
+            "type": "json_schema",
+            "json_schema": {
+                "name": schema_name,
+                "strict": True,
+                "schema": strict_schema,
+            },
+        }
+        payload = self._build_structured_payload(
+            model=model,
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            response_format=json_schema_format,
+        )
+        try:
+            response_data = await self._client.post_json("chat/completions", payload)
+        except NvidiaProviderError as exc:
+            if (
+                self._allow_json_object_fallback
+                and exc.status_code in (400, 422)
+            ):
+                fallback_payload = self._build_structured_payload(
+                    model=model,
+                    messages=messages,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
+                    response_format={"type": "json_object"},
+                )
+                response_data = await self._client.post_json(
+                    "chat/completions", fallback_payload
+                )
+            else:
+                raise
+
+        return self._extract_message_content(response_data)
+
+    @staticmethod
+    def _extract_message_content(response_data: dict[str, Any]) -> str:
+        choices = response_data.get("choices")
+        if not isinstance(choices, list) or not choices:
+            raise NvidiaUpstreamError(
+                "NVIDIA chat completion returned no choices.",
+                retryable=True,
+            )
+        first = choices[0]
+        if not isinstance(first, dict):
+            raise NvidiaUpstreamError(
+                "NVIDIA chat completion returned malformed choice.",
+                retryable=True,
+            )
+        message = first.get("message")
+        if not isinstance(message, dict):
+            raise NvidiaUpstreamError(
+                "NVIDIA chat completion missing message object.",
+                retryable=True,
+            )
+        content = message.get("content")
+        if not isinstance(content, str):
+            raise NvidiaUpstreamError(
+                "NVIDIA chat completion missing string content.",
+                retryable=True,
+            )
+        return content
+
+    @staticmethod
+    def _parse_and_validate(raw_content: str, response_model: type[TModel]) -> TModel:
+        cleaned = strip_thinking_and_fences(raw_content)
+        if not cleaned:
+            raise ValueError("Empty JSON response after stripping thinking/fences.")
+        parsed = json.loads(cleaned)
+        return response_model.model_validate(parsed)
+
+    async def generate_structured(
+        self,
+        *,
+        messages: Sequence[dict[str, Any]],
+        response_model: type[TModel],
+        model: str | None = None,
+        temperature: float = 0.0,
+        max_tokens: int | None = None,
+        json_schema_name: str | None = None,
+    ) -> TModel:
+        """Generate strict JSON output with at most 1 schema-repair retry."""
+        resolved_model = model or self._default_model
+        schema_name = json_schema_name or response_model.__name__
+        strict_schema = _ensure_strict_json_schema(response_model.model_json_schema())
+
+        raw_content = await self._request_structured_content(
+            model=resolved_model,
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            schema_name=schema_name,
+            strict_schema=strict_schema,
+        )
+
+        try:
+            return self._parse_and_validate(raw_content, response_model)
+        except (ValidationError, json.JSONDecodeError, ValueError) as first_err:
+            error_summary = str(first_err)[:600]
+            repair_messages = [
+                *messages,
+                {"role": "assistant", "content": raw_content[:2000]},
+                {
+                    "role": "user",
+                    "content": (
+                        "Your previous response did not match the required JSON schema. "
+                        f"Validation error: {error_summary}\n"
+                        "Return ONLY strictly valid JSON matching the schema with no markdown fences or commentary."
+                    ),
+                },
+            ]
+
+            repaired_content = await self._request_structured_content(
+                model=resolved_model,
+                messages=repair_messages,
+                temperature=0.0,
+                max_tokens=max_tokens,
+                schema_name=schema_name,
+                strict_schema=strict_schema,
+            )
+
+            try:
+                return self._parse_and_validate(repaired_content, response_model)
+            except (ValidationError, json.JSONDecodeError, ValueError) as second_err:
+                raise StructuredOutputError(
+                    f"Structured output failed schema validation after 1 repair attempt for {schema_name}.",
+                    retryable=True,
+                    validation_detail=str(second_err)[:600],
+                ) from second_err
+
+    async def stream_chat(
+        self,
+        *,
+        messages: Sequence[dict[str, Any]],
+        model: str | None = None,
+        temperature: float = 0.2,
+        max_tokens: int | None = None,
+        enable_thinking: bool = False,
+    ) -> AsyncIterator[str]:
+        """Stream answer tokens cleanly, filtering reasoning_content and <think> tags."""
+        resolved_model = model or self._default_model
+        payload: dict[str, Any] = {
+            "model": resolved_model,
+            "messages": copy.deepcopy(list(messages)),
+            "temperature": temperature,
+            "stream": True,
+            "chat_template_kwargs": {"enable_thinking": enable_thinking},
+        }
+        if max_tokens is not None:
+            payload["max_tokens"] = max_tokens
+
+        think_filter = _StreamingThinkFilter()
+
+        async for event in self._client.stream_sse_events("chat/completions", payload):
+            choices = event.get("choices")
+            if not isinstance(choices, list) or not choices:
+                continue
+            first = choices[0]
+            if not isinstance(first, dict):
+                continue
+            delta = first.get("delta")
+            if not isinstance(delta, dict):
+                continue
+            # Explicitly ignore delta["reasoning_content"]; only forward delta["content"].
+            content_piece = delta.get("content")
+            if not isinstance(content_piece, str) or not content_piece:
+                continue
+            filtered = think_filter.feed(content_piece)
+            if filtered:
+                yield filtered
+
+        tail = think_filter.flush()
+        if tail:
+            yield tail
