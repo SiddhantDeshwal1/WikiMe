@@ -88,6 +88,24 @@ class Settings(BaseSettings):
     GITHUB_CLIENT_SECRET: str = ""
     GITHUB_REDIRECT_URI: str = "https://wikime.dev/api/v1/auth/oauth/github/callback"
 
+    AI_SERVICE_URL: str = "http://wikime-ai:8001"
+    AI_INTERNAL_TOKEN: str = ""
+    AI_REQUEST_TIMEOUT_SECONDS: float = Field(default=60.0, ge=1.0)
+    AI_STREAM_TIMEOUT_SECONDS: float = Field(default=180.0, ge=5.0)
+
+    QDRANT_URL: str = "http://qdrant:6333"
+    QDRANT_API_KEY: str = ""
+    QDRANT_COLLECTION_NAME: str = "wikime_memories_v1_2048"
+    EMBEDDING_DIMENSION: int = Field(default=2048, ge=1)
+
+    UPLOAD_STORAGE_ROOT: str = "/var/lib/wikime/uploads"
+    KNOWLEDGE_RAG_ENABLED: bool = True
+    KNOWLEDGE_RAG_ALLOWED_EMAILS: str = ""
+
+    MAX_UPLOAD_FILES: int = Field(default=5, ge=1)
+    MAX_UPLOAD_FILE_BYTES: int = Field(default=10485760, ge=1)
+    MAX_UPLOAD_TOTAL_BYTES: int = Field(default=26214400, ge=1)
+
     @field_validator("CORS_ALLOWED_ORIGINS", mode="before")
     @classmethod
     def _parse_cors_origins(cls, value: Any) -> list[str]:
@@ -137,6 +155,25 @@ class Settings(BaseSettings):
             and self.GITHUB_CLIENT_SECRET.strip()
             and self.GITHUB_REDIRECT_URI.strip()
         )
+
+    @property
+    def knowledge_allowed_email_set(self) -> frozenset[str]:
+        return frozenset(
+            item.strip().lower()
+            for item in self.KNOWLEDGE_RAG_ALLOWED_EMAILS.split(",")
+            if item.strip()
+        )
+
+    def is_knowledge_enabled_for_email(self, email: str | None) -> bool:
+        """Evaluate master flag and optional comma-separated email allowlist."""
+        if not self.KNOWLEDGE_RAG_ENABLED:
+            return False
+        allowlist = self.knowledge_allowed_email_set
+        if not allowlist:
+            return True
+        if not email:
+            return False
+        return email.strip().lower() in allowlist
 
 
 def _is_insecure_or_placeholder(value: str) -> bool:

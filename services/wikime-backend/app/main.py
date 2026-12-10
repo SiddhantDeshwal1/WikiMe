@@ -1,23 +1,31 @@
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 
-from fastapi import FastAPI, status
+from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.ai_client import close_ai_client, init_ai_client
+from app.auth.deps import ApiError
 from app.auth.router import router as auth_router
+from app.chat.router import router as chat_router
 from app.config import settings, validate_runtime_settings
 from app.db import check_db_health, close_db_pool, init_db_pool
+from app.knowledge.router import router as knowledge_router
+from app.knowledge.service import close_qdrant_store
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Validate critical runtime settings and manage the PostgreSQL connection pool."""
+    """Validate critical runtime settings and manage DB, AI, and Qdrant pools."""
     validate_runtime_settings(settings)
     await init_db_pool(settings.POSTGRES_URL)
+    init_ai_client(settings)
     try:
         yield
     finally:
+        await close_ai_client()
+        await close_qdrant_store()
         await close_db_pool()
 
 
@@ -32,11 +40,32 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type", "X-Workspace-Id", "X-Org-Id"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=[
+        "Authorization",
+        "Content-Type",
+        "X-Workspace-Id",
+        "X-Org-Id",
+        "Idempotency-Key",
+        "X-Request-Id",
+    ],
 )
 
+
+@app.exception_handler(ApiError)
+async def handle_api_error(_request: Request, exc: ApiError) -> JSONResponse:
+    """Render structured ApiError instances as flat JSON `{code, detail, ...}`."""
+    content = {"code": exc.code, "detail": exc.detail, **exc.extra}
+    return JSONResponse(
+        status_code=exc.status_code,
+        content=content,
+        headers=exc.headers or None,
+    )
+
+
 app.include_router(auth_router)
+app.include_router(knowledge_router)
+app.include_router(chat_router)
 
 
 @app.get("/", summary="Service Information")

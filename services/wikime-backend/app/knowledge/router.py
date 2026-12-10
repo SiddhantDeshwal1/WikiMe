@@ -1,0 +1,447 @@
+"""FastAPI routes for knowledge ingestion, review, conflicts, memories, and search."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from typing import Annotated
+
+import asyncpg
+from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi.responses import FileResponse, JSONResponse
+from starlette.datastructures import UploadFile
+from wikime_db import VectorIndex
+
+from app.ai_client import AiClientProtocol, get_ai_client
+from app.auth.deps import ApiError, KnowledgeAuthDep
+from app.config import Settings, get_settings
+from app.db import get_conn
+from app.knowledge.schemas import (
+    ConfirmIngestRequest,
+    ConflictListResponse,
+    ConflictResolveRequest,
+    ConflictResolveResponse,
+    DeadReportListResponse,
+    DeleteMemoryResponse,
+    DiscardIngestRequest,
+    DiscardIngestResponse,
+    IngestDraftDTO,
+    IngestListResponse,
+    MemoryDetailDTO,
+    MemoryListResponse,
+    PatchIngestRequest,
+    SearchResponse,
+)
+from app.knowledge.service import (
+    IngestService,
+    MemorySearchService,
+    get_qdrant_store,
+)
+from app.knowledge.storage import StagedUploadFile, stream_and_validate_uploads
+
+router = APIRouter(prefix="/api/v1", tags=["knowledge"])
+
+DbConnDep = Annotated[asyncpg.Connection, Depends(get_conn)]
+SettingsDep = Annotated[Settings, Depends(get_settings)]
+AiClientDep = Annotated[AiClientProtocol, Depends(get_ai_client)]
+QdrantDep = Annotated[VectorIndex, Depends(get_qdrant_store)]
+
+
+def _get_ingest_service(cfg: SettingsDep, ai_client: AiClientDep) -> IngestService:
+    return IngestService(cfg=cfg, ai_client=ai_client)
+
+
+def _get_memory_service(
+    cfg: SettingsDep,
+    ai_client: AiClientDep,
+    qdrant_store: QdrantDep,
+) -> MemorySearchService:
+    return MemorySearchService(
+        cfg=cfg,
+        ai_client=ai_client,
+        qdrant_store=qdrant_store,
+    )
+
+
+IngestSvcDep = Annotated[IngestService, Depends(_get_ingest_service)]
+MemorySvcDep = Annotated[MemorySearchService, Depends(_get_memory_service)]
+
+
+@router.post(
+    "/ingest",
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Submit text or files for knowledge ingestion",
+)
+async def submit_ingest(
+    request: Request,
+    auth: KnowledgeAuthDep,
+    conn: DbConnDep,
+    cfg: SettingsDep,
+    svc: IngestSvcDep,
+):
+    """Accept multipart/form-data or application/json ingestion requests."""
+    content_type = (request.headers.get("content-type") or "").lower()
+    idempotency_key = (request.headers.get("idempotency-key") or "").strip() or None
+
+    text: str | None = None
+    title: str | None = None
+    staged_files: list[StagedUploadFile] = []
+
+    if "application/json" in content_type:
+        try:
+            raw_body = await request.json()
+        except json.JSONDecodeError as exc:
+            raise ApiError(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                code="INVALID_JSON",
+                detail="Invalid JSON payload.",
+            ) from exc
+        if not isinstance(raw_body, dict):
+            raise ApiError(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                code="INVALID_JSON_OBJECT",
+                detail="JSON payload must be an object.",
+            )
+        raw_text = raw_body.get("text")
+        raw_title = raw_body.get("title")
+        if raw_text is not None and not isinstance(raw_text, str):
+            raise ApiError(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                code="INVALID_TEXT_FIELD",
+                detail="'text' must be a string.",
+            )
+        if raw_title is not None and not isinstance(raw_title, str):
+            raise ApiError(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                code="INVALID_TITLE_FIELD",
+                detail="'title' must be a string.",
+            )
+        text = raw_text
+        title = raw_title
+    elif "multipart/form-data" in content_type:
+        form = await request.form()
+        raw_text = form.get("text")
+        raw_title = form.get("title")
+        text = raw_text if isinstance(raw_text, str) else None
+        title = raw_title if isinstance(raw_title, str) else None
+
+        upload_items: list[UploadFile] = []
+        for field_name in ("files", "files[]"):
+            for item in form.getlist(field_name):
+                if isinstance(item, UploadFile) and item.filename:
+                    upload_items.append(item)
+
+        if upload_items:
+            staged_files = await stream_and_validate_uploads(
+                files=upload_items,
+                storage_root=cfg.UPLOAD_STORAGE_ROOT,
+                workspace_id=auth.workspace_id,
+                staging_batch_id=uuid.uuid4(),
+                max_files=cfg.MAX_UPLOAD_FILES,
+                max_file_bytes=cfg.MAX_UPLOAD_FILE_BYTES,
+                max_total_bytes=cfg.MAX_UPLOAD_TOTAL_BYTES,
+            )
+    else:
+        raise ApiError(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            code="UNSUPPORTED_CONTENT_TYPE",
+            detail="Content-Type must be application/json or multipart/form-data.",
+        )
+
+    status_code, response_body = await svc.submit_ingest(
+        conn,
+        auth=auth,
+        text=text,
+        title=title,
+        staged_files=staged_files,
+        idempotency_key=idempotency_key,
+    )
+    return JSONResponse(status_code=status_code, content=response_body)
+
+
+@router.get(
+    "/ingest",
+    response_model=IngestListResponse,
+    summary="List ingest drafts",
+)
+async def list_ingests(
+    auth: KnowledgeAuthDep,
+    conn: DbConnDep,
+    svc: IngestSvcDep,
+    status_filter: str = Query("active", alias="status"),
+    limit: int = Query(50, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+):
+    items = await svc.list_drafts(
+        conn,
+        auth=auth,
+        status_filter=status_filter,
+        limit=limit,
+        offset=offset,
+    )
+    return IngestListResponse(items=items)
+
+
+@router.get(
+    "/ingest/{ingest_id}",
+    response_model=IngestDraftDTO,
+    summary="Get ingest draft detail",
+)
+async def get_ingest(
+    ingest_id: uuid.UUID,
+    auth: KnowledgeAuthDep,
+    conn: DbConnDep,
+    svc: IngestSvcDep,
+):
+    return await svc.get_draft(conn, auth=auth, ingest_id=ingest_id)
+
+
+@router.patch(
+    "/ingest/{ingest_id}",
+    response_model=IngestDraftDTO,
+    summary="Update draft metadata prior to confirmation",
+)
+async def patch_ingest(
+    ingest_id: uuid.UUID,
+    payload: PatchIngestRequest,
+    request: Request,
+    auth: KnowledgeAuthDep,
+    conn: DbConnDep,
+    svc: IngestSvcDep,
+):
+    request_id = request.headers.get("x-request-id")
+    return await svc.patch_draft(
+        conn,
+        auth=auth,
+        ingest_id=ingest_id,
+        body=payload,
+        request_id=request_id,
+    )
+
+
+@router.post(
+    "/ingest/{ingest_id}/confirm",
+    summary="Confirm reviewed draft and queue memory publication",
+)
+async def confirm_ingest(
+    ingest_id: uuid.UUID,
+    payload: ConfirmIngestRequest,
+    request: Request,
+    auth: KnowledgeAuthDep,
+    conn: DbConnDep,
+    svc: IngestSvcDep,
+):
+    idempotency_key = (request.headers.get("idempotency-key") or "").strip() or None
+    request_id = request.headers.get("x-request-id")
+    http_status, body = await svc.confirm_draft(
+        conn,
+        auth=auth,
+        ingest_id=ingest_id,
+        body=payload,
+        idempotency_key=idempotency_key,
+        request_id=request_id,
+    )
+    return JSONResponse(status_code=http_status, content=body)
+
+
+@router.post(
+    "/ingest/{ingest_id}/discard",
+    response_model=DiscardIngestResponse,
+    summary="Discard an unindexed ingest draft",
+)
+async def discard_ingest(
+    ingest_id: uuid.UUID,
+    auth: KnowledgeAuthDep,
+    conn: DbConnDep,
+    svc: IngestSvcDep,
+    payload: DiscardIngestRequest | None = None,
+):
+    result = await svc.discard_draft(
+        conn,
+        auth=auth,
+        ingest_id=ingest_id,
+        expected_revision=payload.review_revision if payload else None,
+    )
+    return DiscardIngestResponse.model_validate(result)
+
+
+@router.post(
+    "/ingest/{ingest_id}/retry",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=IngestDraftDTO,
+    summary="Retry a failed ingest draft",
+)
+async def retry_ingest(
+    ingest_id: uuid.UUID,
+    auth: KnowledgeAuthDep,
+    conn: DbConnDep,
+    svc: IngestSvcDep,
+):
+    return await svc.retry_draft(conn, auth=auth, ingest_id=ingest_id)
+
+
+@router.get(
+    "/conflicts",
+    response_model=ConflictListResponse,
+    summary="List conflicts for current user and workspace",
+)
+async def list_conflicts(
+    auth: KnowledgeAuthDep,
+    conn: DbConnDep,
+    svc: IngestSvcDep,
+    ingest_id: uuid.UUID | None = None,
+    status_filter: str | None = Query("PENDING", alias="status"),
+):
+    conflicts = await svc.list_conflicts(
+        conn,
+        auth=auth,
+        ingest_id=ingest_id,
+        resolution_status=status_filter,
+    )
+    return ConflictListResponse(conflicts=conflicts)
+
+
+@router.post(
+    "/conflicts/{conflict_id}/resolve",
+    response_model=ConflictResolveResponse,
+    summary="Resolve a pending conflict",
+)
+async def resolve_conflict(
+    conflict_id: uuid.UUID,
+    payload: ConflictResolveRequest,
+    request: Request,
+    auth: KnowledgeAuthDep,
+    conn: DbConnDep,
+    svc: IngestSvcDep,
+):
+    idempotency_key = (request.headers.get("idempotency-key") or "").strip() or None
+    request_id = request.headers.get("x-request-id")
+    return await svc.resolve_conflict(
+        conn,
+        auth=auth,
+        conflict_id=conflict_id,
+        body=payload,
+        idempotency_key=idempotency_key,
+        request_id=request_id,
+    )
+
+
+@router.get(
+    "/memories",
+    response_model=MemoryListResponse,
+    summary="List indexed memories",
+)
+async def list_memories(
+    auth: KnowledgeAuthDep,
+    conn: DbConnDep,
+    svc: MemorySvcDep,
+    q: str | None = None,
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+):
+    items, total = await svc.list_memories(
+        conn,
+        auth=auth,
+        query=q,
+        limit=limit,
+        offset=offset,
+    )
+    return MemoryListResponse(items=items, total=total)
+
+
+@router.get(
+    "/memories/{item_id}",
+    response_model=MemoryDetailDTO,
+    summary="Get memory item detail",
+)
+async def get_memory(
+    item_id: uuid.UUID,
+    auth: KnowledgeAuthDep,
+    conn: DbConnDep,
+    svc: MemorySvcDep,
+):
+    return await svc.get_memory(conn, auth=auth, item_id=item_id)
+
+
+@router.delete(
+    "/memories/{item_id}",
+    response_model=DeleteMemoryResponse,
+    summary="Soft-delete memory and purge vectors and files",
+)
+async def delete_memory(
+    item_id: uuid.UUID,
+    auth: KnowledgeAuthDep,
+    conn: DbConnDep,
+    svc: MemorySvcDep,
+):
+    result = await svc.delete_memory(conn, auth=auth, item_id=item_id)
+    return DeleteMemoryResponse.model_validate(result)
+
+
+@router.get(
+    "/memories/{item_id}/sources/{source_id}",
+    summary="Download authenticated memory source file",
+)
+async def download_memory_source(
+    item_id: uuid.UUID,
+    source_id: uuid.UUID,
+    auth: KnowledgeAuthDep,
+    conn: DbConnDep,
+    svc: MemorySvcDep,
+):
+    file_path, filename, media_type = await svc.get_download_source(
+        conn,
+        auth=auth,
+        item_id=item_id,
+        source_id=source_id,
+    )
+    return FileResponse(
+        path=file_path,
+        media_type=media_type,
+        filename=filename,
+        content_disposition_type="attachment",
+        headers={
+            "X-Content-Type-Options": "nosniff",
+            "Cache-Control": "private, no-store",
+        },
+    )
+
+
+@router.get(
+    "/search",
+    response_model=SearchResponse,
+    summary="Search across saved memories and conversations",
+)
+async def search_knowledge(
+    request: Request,
+    auth: KnowledgeAuthDep,
+    conn: DbConnDep,
+    svc: MemorySvcDep,
+    q: str = "",
+    category: str = "all",
+    limit: int = Query(20, ge=1, le=50),
+):
+    request_id = request.headers.get("x-request-id")
+    results = await svc.search(
+        conn,
+        auth=auth,
+        query=q,
+        category=category,
+        limit=limit,
+        request_id=request_id,
+    )
+    return SearchResponse(results=results, total=len(results))
+
+
+@router.get(
+    "/dead-reports",
+    response_model=DeadReportListResponse,
+    summary="List failed ingest extractions for triage",
+)
+async def list_dead_reports(
+    auth: KnowledgeAuthDep,
+    conn: DbConnDep,
+    svc: MemorySvcDep,
+):
+    items = await svc.list_dead_reports(conn, auth=auth)
+    return DeadReportListResponse(items=items)

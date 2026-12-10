@@ -10,8 +10,12 @@ WORKDIR /build
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
-COPY requirements.lock .
+COPY services/wikime-backend/requirements.lock .
 RUN pip install --no-cache-dir -r requirements.lock
+
+COPY services/wikime-db /tmp/wikime-db
+RUN pip install --no-cache-dir --no-deps --no-build-isolation /tmp/wikime-db && \
+    rm -rf /tmp/wikime-db
 
 FROM python:3.11-slim AS runtime
 
@@ -22,10 +26,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 RUN groupadd --gid 1001 appuser && \
-    useradd --uid 1001 --gid 1001 --shell /usr/sbin/nologin --create-home appuser
+    useradd --uid 1001 --gid 1001 --shell /usr/sbin/nologin --create-home appuser && \
+    mkdir -p /var/lib/wikime/uploads && \
+    chown -R appuser:appuser /var/lib/wikime
 
 COPY --from=builder /opt/venv /opt/venv
-COPY --chown=appuser:appuser app/ ./app/
+COPY --chown=appuser:appuser services/wikime-backend/app/ ./app/
 
 USER appuser
 

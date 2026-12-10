@@ -1,0 +1,204 @@
+"""Pydantic request and response DTOs for knowledge ingestion, conflicts, memories, and search."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+ConflictActionLiteral = Literal[
+    "KEEP_BOTH",
+    "REPLACE_EXISTING",
+    "MERGE",
+    "DISCARD_NEW",
+]
+
+
+class IngestSubmitResponse(BaseModel):
+    ingest_id: uuid.UUID
+    job_id: uuid.UUID
+    status: str = "QUEUED"
+    review_revision: int = 1
+    message: str = "Upload received—processing."
+
+
+class IngestSourceDTO(BaseModel):
+    source_id: uuid.UUID
+    source_kind: str
+    original_filename: str | None = None
+    declared_mime: str | None = None
+    detected_mime: str | None = None
+    byte_size: int = 0
+    page_count: int | None = None
+    char_count: int = 0
+    extraction_status: str = "PENDING"
+    extraction_error_code: str | None = None
+    extraction_error_message: str | None = None
+
+
+class IngestFailureDTO(BaseModel):
+    stage: str | None = None
+    code: str | None = None
+    message: str | None = None
+    retryable: bool = False
+
+
+class IngestConflictDTO(BaseModel):
+    conflict_id: uuid.UUID
+    ingest_id: uuid.UUID
+    existing_item_id: uuid.UUID
+    existing_version_id: uuid.UUID | None = None
+    existing_title: str | None = None
+    existing_summary: str | None = None
+    existing_claims: list[Any] = Field(default_factory=list)
+    incoming_claims: list[Any] = Field(default_factory=list)
+    claim_pairs: list[dict[str, Any]] = Field(default_factory=list)
+    claim_comparison: dict[str, Any] = Field(default_factory=dict)
+    conflict_scope: str = "upload_review"
+    match_kind: str
+    similarity_score: float
+    requires_resolution: bool = True
+    resolution_status: str
+    resolution_action: str | None = None
+    reason: str | None = None
+    created_at: datetime | None = None
+    resolved_at: datetime | None = None
+
+
+class IngestDraftDTO(BaseModel):
+    ingest_id: uuid.UUID
+    item_id: uuid.UUID | None = None
+    item_version_id: uuid.UUID | None = None
+    status: str
+    review_revision: int
+    title: str | None = None
+    summary: str | None = None
+    topics: list[str] = Field(default_factory=list)
+    entities: list[str] = Field(default_factory=list)
+    claims: list[Any] = Field(default_factory=list)
+    sources: list[IngestSourceDTO] = Field(default_factory=list)
+    extracted_text_preview: str | None = None
+    warnings: list[Any] = Field(default_factory=list)
+    conflicts: list[IngestConflictDTO] = Field(default_factory=list)
+    failure: IngestFailureDTO | None = None
+    analyzed_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class IngestListResponse(BaseModel):
+    items: list[IngestDraftDTO] = Field(default_factory=list)
+
+
+class PatchIngestRequest(BaseModel):
+    review_revision: int = Field(ge=1)
+    title: str | None = None
+    summary: str | None = None
+    topics: list[str] | None = None
+    entities: list[str] | None = None
+    claims: list[Any] | None = None
+
+
+class ConfirmResolutionItem(BaseModel):
+    conflict_id: uuid.UUID
+    action: ConflictActionLiteral
+
+
+class ConfirmIngestRequest(BaseModel):
+    review_revision: int = Field(ge=1)
+    title: str | None = None
+    summary: str | None = None
+    resolutions: list[ConfirmResolutionItem] = Field(default_factory=list)
+
+
+class DiscardIngestRequest(BaseModel):
+    review_revision: int | None = Field(default=None, ge=1)
+
+
+class DiscardIngestResponse(BaseModel):
+    ingest_id: uuid.UUID
+    status: str = "DISCARDED"
+
+
+class ConflictListResponse(BaseModel):
+    conflicts: list[IngestConflictDTO] = Field(default_factory=list)
+
+
+class ConflictResolveRequest(BaseModel):
+    action: ConflictActionLiteral
+    review_revision: int | None = Field(default=None, ge=1)
+
+
+class ConflictResolveResponse(BaseModel):
+    conflict_id: uuid.UUID
+    status: str
+    ingest_id: uuid.UUID
+    draft: IngestDraftDTO | None = None
+
+
+class MemorySummaryDTO(BaseModel):
+    item_id: uuid.UUID
+    title: str
+    summary: str | None = None
+    source_kind: str = "file"
+    lifecycle_status: str = "INDEXED"
+    topics: list[str] = Field(default_factory=list)
+    entities: list[str] = Field(default_factory=list)
+    version_number: int = 1
+    chunks_count: int = 0
+    source_count: int = 0
+    canonical_url: str | None = None
+    created_at: datetime
+    updated_at: datetime
+    indexed_at: datetime | None = None
+
+
+class MemoryListResponse(BaseModel):
+    items: list[MemorySummaryDTO] = Field(default_factory=list)
+    total: int = 0
+
+
+class MemoryDetailDTO(MemorySummaryDTO):
+    current_version_id: uuid.UUID | None = None
+    claims: list[Any] = Field(default_factory=list)
+    extracted_text: str | None = None
+    sources: list[IngestSourceDTO] = Field(default_factory=list)
+
+
+class DeleteMemoryResponse(BaseModel):
+    item_id: uuid.UUID
+    status: str = "DELETED"
+
+
+class SearchResultDTO(BaseModel):
+    id: str
+    category: Literal["memories", "chats"]
+    title: str
+    snippet: str
+    score: float | None = None
+    item_id: uuid.UUID | None = None
+    conversation_id: uuid.UUID | None = None
+    updated_at: datetime | None = None
+
+
+class SearchResponse(BaseModel):
+    results: list[SearchResultDTO] = Field(default_factory=list)
+    total: int = 0
+
+
+class DeadReportDTO(BaseModel):
+    id: uuid.UUID
+    ingest_id: uuid.UUID
+    user_id: uuid.UUID
+    source_url: str
+    error_code: str
+    error_message: str
+    retry_count: int = 0
+    failed_at: datetime
+    status: str = "FAILED"
+
+
+class DeadReportListResponse(BaseModel):
+    items: list[DeadReportDTO] = Field(default_factory=list)

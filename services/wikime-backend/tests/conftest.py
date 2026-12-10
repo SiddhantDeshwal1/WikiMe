@@ -25,7 +25,11 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-MIGRATIONS_DIR = BACKEND_DIR.parent / "wikime-db" / "migrations"
+WIKIME_DB_DIR = BACKEND_DIR.parent / "wikime-db"
+if str(WIKIME_DB_DIR) not in sys.path:
+    sys.path.insert(0, str(WIKIME_DB_DIR))
+
+MIGRATIONS_DIR = WIKIME_DB_DIR / "migrations"
 
 # Configure deterministic test environment before importing app.config / app.main
 os.environ.setdefault("ENVIRONMENT", "production")
@@ -41,12 +45,14 @@ os.environ.setdefault("CORS_ALLOWED_ORIGINS", "https://wikime.dev")
 os.environ.setdefault("LOGIN_MAX_ATTEMPTS", "5")
 os.environ.setdefault("LOGIN_LOCKOUT_MINUTES", "15")
 
+from app.ai_client import AiServiceError, get_ai_client
 from app.auth.email import EmailDeliveryError, get_email_service
 from app.auth.oauth import HttpOAuthProviderClient, get_oauth_client
 from app.config import Settings, get_settings
 from app.db import get_db_pool
+from app.knowledge.service import get_qdrant_store
 from app.main import app
-from app.security import hash_password
+from app.security import create_access_token, hash_password
 
 
 def _require_postgres_url() -> str:
@@ -82,6 +88,17 @@ async def _truncate_auth_tables(conn: asyncpg.Connection) -> None:
     await conn.execute(
         """
         TRUNCATE TABLE
+            api_idempotency_keys,
+            conversation_messages,
+            conversations,
+            conflicts,
+            knowledge_jobs,
+            memory_chunks,
+            upload_sources,
+            ingest_drafts,
+            item_versions,
+            items,
+            audit_logs,
             email_outbox,
             auth_exchange_codes,
             oauth_states,
@@ -420,3 +437,309 @@ def oauth_harness() -> OAuthTestHarness:
     app.dependency_overrides[get_settings] = lambda: cfg
     app.dependency_overrides[get_oauth_client] = lambda: harness.oauth_client
     return harness
+
+
+class FakeAiClient:
+    """Configurable in-memory AiClientProtocol double for backend tests."""
+
+    def __init__(self) -> None:
+        self.recheck_calls: list[dict[str, Any]] = []
+        self.merge_calls: list[dict[str, Any]] = []
+        self.search_calls: list[dict[str, Any]] = []
+        self.chat_calls: list[dict[str, Any]] = []
+        self.recheck_conflicts: list[dict[str, Any]] = []
+        self.merge_response: dict[str, Any] = {
+            "title": "Merged Memory Title",
+            "summary": "Merged summary combining existing and incoming knowledge.",
+            "topics": ["MergedTopic"],
+            "entities": ["MergedEntity"],
+            "claims": ["Merged claim 1", "Merged claim 2"],
+            "merged_text": "Merged full knowledge text combining both versions.",
+        }
+        self.semantic_hits: list[dict[str, Any]] = []
+        self.chat_events: list[dict[str, Any]] = [
+            {"event": "status", "data": {"message": "Retrieving saved knowledge..."}},
+            {"event": "token", "data": {"token": "Hello "}},
+            {"event": "token", "data": {"token": "world."}},
+            {"event": "done", "data": {"finish_reason": "stop"}},
+        ]
+        self.chat_error: AiServiceError | None = None
+        self.stream_delay_seconds: float = 0.0
+        self.stream_closed: bool = False
+
+    async def recheck_ingest(
+        self,
+        *,
+        workspace_id: str,
+        user_id: str,
+        ingest_id: str,
+        title: str,
+        summary: str,
+        claims: Any,
+        normalized_content_hash: str | None = None,
+        analyzed_at: datetime | None = None,
+        exclude_item_ids: Any = (),
+        recent_items: Any = (),
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        self.recheck_calls.append(
+            {
+                "workspace_id": workspace_id,
+                "user_id": user_id,
+                "ingest_id": ingest_id,
+                "title": title,
+                "summary": summary,
+                "claims": list(claims),
+                "normalized_content_hash": normalized_content_hash,
+                "analyzed_at": analyzed_at,
+                "exclude_item_ids": list(exclude_item_ids),
+                "recent_items": list(recent_items),
+            }
+        )
+        excluded = {str(x) for x in exclude_item_ids}
+        filtered = [
+            c
+            for c in self.recheck_conflicts
+            if str(c.get("existing_item_id")) not in excluded
+        ]
+        return {"conflicts": filtered}
+
+    async def generate_merge_draft(
+        self,
+        *,
+        workspace_id: str,
+        user_id: str,
+        ingest_id: str,
+        existing_item_id: str,
+        existing_version_id: str | None,
+        existing_title: str,
+        existing_summary: str,
+        existing_text: str,
+        existing_claims: Any,
+        new_title: str,
+        new_summary: str,
+        new_text: str,
+        new_claims: Any,
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        self.merge_calls.append(
+            {
+                "workspace_id": workspace_id,
+                "user_id": user_id,
+                "ingest_id": ingest_id,
+                "existing_item_id": existing_item_id,
+                "existing_title": existing_title,
+                "new_title": new_title,
+            }
+        )
+        return dict(self.merge_response)
+
+    async def semantic_search(
+        self,
+        *,
+        workspace_id: str,
+        user_id: str,
+        query: str,
+        limit: int = 20,
+        request_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        self.search_calls.append(
+            {
+                "workspace_id": workspace_id,
+                "user_id": user_id,
+                "query": query,
+                "limit": limit,
+            }
+        )
+        return list(self.semantic_hits)
+
+    async def stream_rag_chat(
+        self,
+        *,
+        workspace_id: str,
+        user_id: str,
+        conversation_id: str | None,
+        query: str,
+        history: Any = (),
+        think_mode: bool = False,
+        request_id: str | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        import asyncio
+
+        self.chat_calls.append(
+            {
+                "workspace_id": workspace_id,
+                "user_id": user_id,
+                "conversation_id": conversation_id,
+                "query": query,
+                "history": list(history),
+                "think_mode": think_mode,
+            }
+        )
+        try:
+            if self.chat_error is not None:
+                raise self.chat_error
+            for evt in self.chat_events:
+                if self.stream_delay_seconds > 0:
+                    await asyncio.sleep(self.stream_delay_seconds)
+                yield evt
+        finally:
+            self.stream_closed = True
+
+
+class FakeQdrantStore:
+    """In-memory VectorIndex fake for backend delete/reconcile tests."""
+
+    def __init__(self) -> None:
+        self.collection_name = "wikime_memories_v1_2048"
+        self.dimension = 2048
+        self.deleted_items: list[dict[str, str]] = []
+
+    async def ensure_collection(self) -> None:
+        return None
+
+    async def upsert_version_points(self, *, points: Any) -> list[uuid.UUID]:
+        return []
+
+    async def search(self, **kwargs: Any) -> list[Any]:
+        return []
+
+    async def swap_item_version(self, **kwargs: Any) -> list[uuid.UUID]:
+        return []
+
+    async def delete_item_vectors(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        item_id: uuid.UUID | str,
+        item_version_id: uuid.UUID | str | None = None,
+    ) -> None:
+        self.deleted_items.append(
+            {
+                "workspace_id": str(workspace_id),
+                "user_id": str(user_id),
+                "item_id": str(item_id),
+            }
+        )
+
+    async def reconcile_item_vectors(self, **kwargs: Any) -> int:
+        return 0
+
+
+class KnowledgeTestHarness:
+    """Bundle of fakes, temp upload root, and settings overrides for knowledge tests."""
+
+    def __init__(
+        self,
+        *,
+        ai_client: FakeAiClient,
+        qdrant_store: FakeQdrantStore,
+        upload_root: Path,
+        cfg: Settings,
+    ) -> None:
+        self.ai_client = ai_client
+        self.qdrant_store = qdrant_store
+        self.upload_root = upload_root
+        self.cfg = cfg
+
+    def update_settings(self, **overrides: Any) -> Settings:
+        self.cfg = self.cfg.model_copy(update=overrides)
+        app.dependency_overrides[get_settings] = lambda: self.cfg
+        return self.cfg
+
+    def issue_token(
+        self,
+        *,
+        user_id: uuid.UUID,
+        email: str,
+        org_id: uuid.UUID | None,
+        workspace_id: uuid.UUID | None,
+        role: str = "owner",
+    ) -> str:
+        token, _ = create_access_token(
+            user_id=user_id,
+            email=email,
+            org_id=org_id,
+            workspace_id=workspace_id,
+            role=role,
+            settings=self.cfg,
+        )
+        return token
+
+
+@pytest.fixture
+def knowledge_harness(tmp_path: Path) -> KnowledgeTestHarness:
+    """Provide temp UPLOAD_STORAGE_ROOT, FakeAiClient, and FakeQdrantStore overrides."""
+    upload_root = tmp_path / "uploads"
+    upload_root.mkdir(parents=True, exist_ok=True)
+    cfg = get_settings().model_copy(
+        update={
+            "UPLOAD_STORAGE_ROOT": str(upload_root),
+            "KNOWLEDGE_RAG_ENABLED": True,
+            "KNOWLEDGE_RAG_ALLOWED_EMAILS": "",
+        }
+    )
+    ai_client = FakeAiClient()
+    qdrant_store = FakeQdrantStore()
+
+    app.dependency_overrides[get_settings] = lambda: cfg
+    app.dependency_overrides[get_ai_client] = lambda: ai_client
+    app.dependency_overrides[get_qdrant_store] = lambda: qdrant_store
+
+    return KnowledgeTestHarness(
+        ai_client=ai_client,
+        qdrant_store=qdrant_store,
+        upload_root=upload_root,
+        cfg=cfg,
+    )
+
+
+async def create_user_with_workspace(
+    db_pool: asyncpg.Pool,
+    *,
+    email: str,
+    display_name: str = "Test User",
+    workspace_name: str = "Personal",
+    role: str = "owner",
+) -> dict[str, Any]:
+    """Create a user, org, workspace, and membership in PostgreSQL."""
+    password_hash = hash_password("CorrectHorseBatteryStaple!")
+    async with db_pool.acquire() as conn, conn.transaction():
+        org_id = await conn.fetchval(
+            "INSERT INTO organizations (name) VALUES ($1) RETURNING id;",
+            f"{display_name} Org",
+        )
+        workspace_id = await conn.fetchval(
+            "INSERT INTO workspaces (org_id, name) VALUES ($1, $2) RETURNING id;",
+            org_id,
+            workspace_name,
+        )
+        user_id = await conn.fetchval(
+            """
+            INSERT INTO users (email, display_name, is_active, email_verified_at)
+            VALUES ($1, $2, TRUE, NOW())
+            RETURNING id;
+            """,
+            email,
+            display_name,
+        )
+        await conn.execute(
+            "INSERT INTO user_credentials (user_id, password_hash) VALUES ($1, $2);",
+            user_id,
+            password_hash,
+        )
+        await conn.execute(
+            "INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, $3);",
+            workspace_id,
+            user_id,
+            role,
+        )
+    return {
+        "user_id": user_id,
+        "email": email,
+        "display_name": display_name,
+        "org_id": org_id,
+        "workspace_id": workspace_id,
+        "role": role,
+    }
