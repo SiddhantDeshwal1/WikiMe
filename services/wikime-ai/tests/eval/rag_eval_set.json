@@ -1,0 +1,184 @@
+{
+  "version": "1.0",
+  "corpus": [
+    {
+      "key": "advisory_lock_doc",
+      "title": "PostgreSQL Advisory Lock Architecture",
+      "filename": "advisory_locks.md",
+      "topic_slot": 10,
+      "lifecycle_status": "INDEXED",
+      "chunks": [
+        {
+          "chunk_index": 0,
+          "page_number": 1,
+          "section_heading": "Publication Serialization",
+          "chunk_text": "WikiMe acquires pg_advisory_xact_lock(hashtextextended(workspace_id || ':' || user_id, 0)) during confirm and PUBLISH_MEMORY."
+        },
+        {
+          "chunk_index": 1,
+          "page_number": 1,
+          "section_heading": "Isolation Guarantees",
+          "chunk_text": "This transaction-scoped advisory lock serializes writes for the same tenant user without blocking other workspaces."
+        }
+      ]
+    },
+    {
+      "key": "qdrant_spec_doc",
+      "title": "Qdrant Vector Collection Spec",
+      "filename": "vector_spec.md",
+      "topic_slot": 20,
+      "lifecycle_status": "INDEXED",
+      "chunks": [
+        {
+          "chunk_index": 0,
+          "page_number": 3,
+          "section_heading": "Collection Geometry",
+          "chunk_text": "Collection wikime_memories_v1_2048 stores 2048-dim Cosine embeddings from nvidia/nemotron-3.5-embed-1b."
+        },
+        {
+          "chunk_index": 1,
+          "page_number": 3,
+          "section_heading": "Error Codes",
+          "chunk_text": "Dimension mismatches raise ERR_QDRANT_DIM_2048 during startup schema verification."
+        }
+      ]
+    },
+    {
+      "key": "region_policy_doc",
+      "title": "Primary Database Region Policy",
+      "filename": "region_policy.md",
+      "topic_slot": 30,
+      "lifecycle_status": "INDEXED",
+      "superseded_v1": {
+        "title": "Primary Database Region Policy (v1)",
+        "chunk_text": "Primary PostgreSQL database runs in us-east-1."
+      },
+      "chunks": [
+        {
+          "chunk_index": 0,
+          "page_number": 1,
+          "section_heading": "Updated Region",
+          "chunk_text": "Primary PostgreSQL database runs in eu-central-1 following the December 2026 migration."
+        }
+      ]
+    },
+    {
+      "key": "release_cadence_doc",
+      "title": "Backend Release Cadence",
+      "filename": "release_cadence.md",
+      "topic_slot": 40,
+      "lifecycle_status": "INDEXED",
+      "chunks": [
+        {
+          "chunk_index": 0,
+          "page_number": 2,
+          "section_heading": "Schedule",
+          "chunk_text": "The backend API deploys every Friday at 18:00 UTC after CI verification."
+        }
+      ]
+    },
+    {
+      "key": "deleted_secret_doc",
+      "title": "Deleted Legacy Token Note",
+      "filename": "deleted.md",
+      "topic_slot": 50,
+      "lifecycle_status": "DELETED",
+      "chunks": [
+        {
+          "chunk_index": 0,
+          "page_number": 1,
+          "section_heading": "Legacy",
+          "chunk_text": "Legacy rotation interval was 999 days before deletion."
+        }
+      ]
+    },
+    {
+      "key": "other_tenant_doc",
+      "title": "Another User Private Roadmap",
+      "filename": "private.md",
+      "topic_slot": 60,
+      "owner": "other_user",
+      "lifecycle_status": "INDEXED",
+      "chunks": [
+        {
+          "chunk_index": 0,
+          "page_number": 1,
+          "section_heading": "Private",
+          "chunk_text": "Project Phoenix launch date is January 15 2027."
+        }
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "id": "answerable_advisory_lock",
+      "category": "answerable",
+      "query": "How does WikiMe serialize memory publication writes?",
+      "target_doc": "advisory_lock_doc",
+      "expected_outcome": "answer",
+      "expected_answer_substrings": ["pg_advisory_xact_lock", "workspace"],
+      "expected_doc_keys": ["advisory_lock_doc"]
+    },
+    {
+      "id": "paraphrase_embedding_geometry",
+      "category": "paraphrase",
+      "query": "What vector size and similarity metric does the vector database enforce?",
+      "target_doc": "qdrant_spec_doc",
+      "expected_outcome": "answer",
+      "expected_answer_substrings": ["2048", "Cosine"],
+      "expected_doc_keys": ["qdrant_spec_doc"]
+    },
+    {
+      "id": "exact_identifier_error_code",
+      "category": "exact_identifier",
+      "query": "When does ERR_QDRANT_DIM_2048 get raised?",
+      "target_doc": "qdrant_spec_doc",
+      "expected_outcome": "answer",
+      "expected_answer_substrings": ["ERR_QDRANT_DIM_2048", "startup"],
+      "expected_doc_keys": ["qdrant_spec_doc"]
+    },
+    {
+      "id": "contradiction_superseded_region",
+      "category": "contradiction",
+      "query": "Which region does the primary PostgreSQL database run in?",
+      "target_doc": "region_policy_doc",
+      "expected_outcome": "answer",
+      "expected_answer_substrings": ["eu-central-1"],
+      "forbidden_answer_substrings": ["us-east-1"],
+      "expected_doc_keys": ["region_policy_doc"]
+    },
+    {
+      "id": "partial_evidence_release",
+      "category": "partial_evidence",
+      "query": "When do the backend API and iOS mobile app deploy?",
+      "target_doc": "release_cadence_doc",
+      "expected_outcome": "answer",
+      "expected_answer_substrings": ["Friday", "missing"],
+      "expected_doc_keys": ["release_cadence_doc"]
+    },
+    {
+      "id": "unanswerable_flight_booking",
+      "category": "unanswerable",
+      "query": "What is my airline confirmation code for Tokyo?",
+      "target_doc": null,
+      "expected_outcome": "no_answer",
+      "expected_doc_keys": []
+    },
+    {
+      "id": "unanswerable_deleted_memory",
+      "category": "unanswerable_deleted",
+      "query": "What was the legacy rotation interval in Deleted Legacy Token Note?",
+      "target_doc": "deleted_secret_doc",
+      "expected_outcome": "no_answer",
+      "expected_doc_keys": []
+    },
+    {
+      "id": "unanswerable_cross_tenant",
+      "category": "unanswerable_cross_tenant",
+      "query": "When is the Project Phoenix launch date?",
+      "target_doc": "other_tenant_doc",
+      "expected_outcome": "no_answer",
+      "expected_doc_keys": []
+    }
+  ]
+}

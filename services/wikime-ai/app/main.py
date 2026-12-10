@@ -1,336 +1,629 @@
-import asyncio
-import json
-import re
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+"""Internal FastAPI service for WikiMe RAG streaming, conflict recheck, merge, and semantic search."""
 
-from fastapi import FastAPI, HTTPException, status
-from fastapi.middleware.cors import CORSMiddleware
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hmac
+import logging
+import os
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from typing import Any, Literal
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from wikime_db import QdrantVectorStore, close_pool, create_pool
+from wikime_db.repositories import MemoryRepository
 
-from app.config import settings
+from app.config import Settings, get_settings
+from app.conflicts import ConflictEvaluator, MergeDraftResult
+from app.nvidia import NvidiaModelProvider
+from app.nvidia.schemas import NvidiaProviderError
+from app.rag import HybridRetriever, QueryCondenser, RagPipeline
 
-app = FastAPI(
-    title="WikiMe AI Service",
-    version="1.0.0",
-    description="AI Gateway, RAG pipeline, safety cascade, conflict resolution, and synthesis engine for WikiMe",
-)
-
-# CORS Middleware
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+logger = logging.getLogger(__name__)
 
 
-# ---------------------------------------------------------------------------
-# Data Models
-# ---------------------------------------------------------------------------
+class HistoryTurn(BaseModel):
+    """Single conversation turn passed into RAG stream."""
 
-class Entity(BaseModel):
-    name: str
-    category: str
-    confidence: float = 0.95
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1)
 
 
-class StructureRequest(BaseModel):
-    text: str = Field(..., description="Raw text, transcript, or document content to structure")
-    source_id: Optional[str] = Field(None, description="Optional identifier for the source")
-    metadata: Optional[Dict[str, Any]] = Field(default_factory=dict, description="Arbitrary source metadata")
+class RagStreamRequest(BaseModel):
+    """Request body for POST /internal/v1/rag/stream."""
+
+    workspace_id: uuid.UUID
+    user_id: uuid.UUID
+    query: str = Field(..., min_length=1, max_length=4000)
+    history: list[HistoryTurn] = Field(default_factory=list)
+    think_mode: bool = False
 
 
-class StructureResponse(BaseModel):
-    summary: str
-    entities: List[Entity]
-    hyde_queries: List[str]
-    raw_token_estimate: int
-    processed_at: str
+class IngestRecheckRequest(BaseModel):
+    """Request body for POST /internal/v1/ingest/recheck."""
+
+    workspace_id: uuid.UUID
+    user_id: uuid.UUID
+    ingest_id: uuid.UUID | None = None
+    title: str = Field(..., min_length=1, max_length=255)
+    summary: str = Field(..., min_length=1)
+    claims: list[str] = Field(default_factory=list)
+    normalized_content_hash: str | None = None
+    analyzed_at: datetime | None = None
+    existing_item_id: uuid.UUID | None = None
 
 
-class ExistingMemory(BaseModel):
-    id: str
-    text: str
-    similarity_score: float = 0.85
-    metadata: Optional[Dict[str, Any]] = Field(default_factory=dict)
+class IngestRecheckResponse(BaseModel):
+    """Response body for POST /internal/v1/ingest/recheck."""
+
+    warnings: list[dict[str, Any]] = Field(default_factory=list)
+    conflicts: list[dict[str, Any]] = Field(default_factory=list)
+    summary_embedding: list[float] = Field(default_factory=list)
 
 
-class ConflictCheckRequest(BaseModel):
-    incoming_chunk: str = Field(..., description="New memory or note chunk to evaluate")
-    existing_memories: Optional[List[ExistingMemory]] = Field(
-        default_factory=list,
-        description="Candidate existing memory chunks retrieved via vector similarity",
+class MergeDraftRequest(BaseModel):
+    """Request body for POST /internal/v1/conflicts/merge-draft."""
+
+    existing_version: dict[str, Any]
+    incoming_draft: dict[str, Any]
+
+
+class SemanticSearchRequest(BaseModel):
+    """Request body for POST /internal/v1/search/semantic."""
+
+    workspace_id: uuid.UUID
+    user_id: uuid.UUID
+    query: str = Field(..., min_length=1, max_length=1000)
+    limit: int = Field(default=20, ge=1, le=50)
+
+
+class SemanticSearchHitDTO(BaseModel):
+    """Single verified semantic hit returned by /internal/v1/search/semantic."""
+
+    item_id: str
+    item_version_id: str | None = None
+    chunk_id: str | None = None
+    chunk_index: int | None = None
+    title: str = ""
+    snippet: str = ""
+    score: float
+
+
+class SemanticSearchResponse(BaseModel):
+    """Response body for POST /internal/v1/search/semantic."""
+
+    hits: list[SemanticSearchHitDTO] = Field(default_factory=list)
+
+
+def _is_production_env() -> bool:
+    env = (os.getenv("APP_ENV") or os.getenv("ENVIRONMENT") or "").strip().lower()
+    return env in {"prod", "production"}
+
+
+def _build_runtime_components(
+    cfg: Settings,
+    *,
+    pg_pool: Any | None,
+    vector_store: Any | None,
+    model_provider: Any | None,
+) -> dict[str, Any]:
+    memory_repo = MemoryRepository(pg_pool) if pg_pool is not None else None
+    condenser = QueryCondenser(
+        model_provider,
+        model=cfg.ANSWER_MODEL,
     )
-    similarity_threshold: float = Field(
-        0.75, description="Cosine similarity threshold for overlap detection"
+    retriever = (
+        HybridRetriever(
+            embedding_model=model_provider,
+            rerank_model=model_provider,
+            vector_index=vector_store,
+            memory_store=memory_repo,
+            embedding_model_name=cfg.EMBEDDING_MODEL,
+            rerank_model_name=cfg.RERANK_MODEL,
+            relevance_threshold=cfg.RERANK_RELEVANCE_THRESHOLD,
+        )
+        if vector_store is not None and memory_repo is not None
+        else None
     )
-
-
-class ConflictDetail(BaseModel):
-    memory_id: str
-    conflicting_text: str
-    conflict_type: str  # "contradiction" | "overlap" | "none"
-    confidence: float
-    explanation: str
-
-
-class ConflictCheckResponse(BaseModel):
-    has_conflict: bool
-    conflict_type: str  # "contradiction" | "overlap" | "none"
-    conflicts: List[ConflictDetail]
-    evaluated_count: int
-    recommendation: str  # "supersede" | "append" | "merge" | "retain"
-
-
-class CitationSource(BaseModel):
-    source_id: str
-    title: str
-    url: Optional[str] = None
-    chunk_id: Optional[str] = None
-    relevance_score: Optional[float] = 1.0
-
-
-class SynthesizeRequest(BaseModel):
-    query: str = Field(..., description="User query to answer")
-    context_chunks: List[str] = Field(default_factory=list, description="Retrieved context chunks")
-    sources: Optional[List[CitationSource]] = Field(default_factory=list, description="Grounding source citations")
-    stream: bool = Field(True, description="Whether to stream response tokens via SSE")
-
-
-# ---------------------------------------------------------------------------
-# Endpoints
-# ---------------------------------------------------------------------------
-
-@app.get("/", tags=["Metadata"])
-def get_metadata() -> Dict[str, Any]:
-    """Return AI engine metadata and service status."""
+    rag_pipeline = (
+        RagPipeline(
+            condenser=condenser,
+            retriever=retriever,
+            chat_model=model_provider,
+            answer_model=cfg.ANSWER_MODEL,
+        )
+        if retriever is not None
+        else None
+    )
+    conflict_evaluator = (
+        ConflictEvaluator(
+            model_provider=model_provider,
+            vector_index=vector_store,
+            memory_reader=memory_repo,
+            conflict_model=cfg.CONFLICT_MODEL,
+            embedding_model=cfg.EMBEDDING_MODEL,
+        )
+        if vector_store is not None
+        else None
+    )
     return {
-        "service": "wikime-ai",
-        "version": "1.0.0",
-        "status": "online",
-        "model": settings.LITELLM_MODEL,
-        "qdrant_url": settings.QDRANT_URL,
-        "redis_url": settings.REDIS_URL,
-        "capabilities": [
-            "structuring",
-            "conflict-check",
-            "synthesize",
-            "hyde-generation",
-            "safety-cascade",
-        ],
-        "endpoints": {
-            "root": "/",
-            "healthz": "/healthz",
-            "structure": "/api/v1/structure",
-            "conflict_check": "/api/v1/conflict-check",
-            "synthesize": "/api/v1/synthesize",
-        },
+        "memory_repo": memory_repo,
+        "rag_pipeline": rag_pipeline,
+        "conflict_evaluator": conflict_evaluator,
     }
 
 
-@app.get("/healthz", tags=["Health"])
-def healthcheck() -> Dict[str, str]:
-    """Healthcheck endpoint for orchestrators (Docker / K8s)."""
-    return {
-        "status": "healthy",
-        "service": "wikime-ai",
-        "timestamp": datetime.now(timezone.utc).isoformat(),
-    }
+def _create_lifespan(cfg_override: Settings | None = None):
+    @asynccontextmanager
+    async def lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
+        cfg = cfg_override or get_settings()
+        fastapi_app.state.settings = cfg
 
+        owns_pool = False
+        owns_vector_store = False
+        owns_provider = False
 
-@app.post("/api/v1/structure", response_model=StructureResponse, tags=["Structuring"])
-async def structure_content(request: StructureRequest) -> StructureResponse:
-    """
-    Accepts raw text/transcript, generates a concise summary, extracts entities,
-    and produces 3 mock HyDE (Hypothetical Document Embeddings) retrieval queries.
-    """
-    raw_text = request.text.strip()
-    if not raw_text:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Input text must not be empty.",
+        pg_pool = getattr(fastapi_app.state, "pg_pool", None)
+        if pg_pool is None and cfg.POSTGRES_URL:
+            try:
+                pg_pool = await create_pool(cfg.POSTGRES_URL)
+                owns_pool = True
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("PostgreSQL pool init failed (%s)", exc.__class__.__name__)
+                pg_pool = None
+        fastapi_app.state.pg_pool = pg_pool
+
+        vector_store = getattr(fastapi_app.state, "vector_store", None)
+        if vector_store is None and cfg.QDRANT_ENABLED:
+            vector_store = QdrantVectorStore(
+                url=cfg.QDRANT_URL,
+                api_key=cfg.QDRANT_API_KEY or None,
+                collection_name=cfg.QDRANT_COLLECTION_NAME,
+                dimension=cfg.EMBEDDING_DIMENSION,
+            )
+            owns_vector_store = True
+        fastapi_app.state.vector_store = vector_store
+
+        model_provider = getattr(fastapi_app.state, "model_provider", None)
+        if model_provider is None:
+            model_provider = NvidiaModelProvider.from_settings(cfg)
+            await model_provider.__aenter__()
+            owns_provider = True
+        fastapi_app.state.model_provider = model_provider
+
+        components = _build_runtime_components(
+            cfg,
+            pg_pool=pg_pool,
+            vector_store=vector_store,
+            model_provider=model_provider,
         )
+        if getattr(fastapi_app.state, "memory_repo", None) is None:
+            fastapi_app.state.memory_repo = components["memory_repo"]
+        if getattr(fastapi_app.state, "rag_pipeline", None) is None:
+            fastapi_app.state.rag_pipeline = components["rag_pipeline"]
+        if getattr(fastapi_app.state, "conflict_evaluator", None) is None:
+            fastapi_app.state.conflict_evaluator = components["conflict_evaluator"]
 
-    # Estimate token count (simple heuristic: ~4 chars per token)
-    raw_token_estimate = max(1, len(raw_text) // 4)
-
-    # Clean summary heuristic
-    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", raw_text) if s.strip()]
-    if sentences:
-        summary = " ".join(sentences[:3])
-        if len(sentences) > 3:
-            summary += "..."
-    else:
-        summary = raw_text[:200] + ("..." if len(raw_text) > 200 else "")
-
-    # Extract lightweight entities
-    words = [w.strip(".,;:\"'()[]{}") for w in raw_text.split() if len(w) > 3]
-    unique_capitalized = list(dict.fromkeys([w for w in words if w[0].isupper()]))[:6]
-
-    entities: List[Entity] = []
-    for word in unique_capitalized:
-        entities.append(Entity(name=word, category="Concept/Entity", confidence=0.92))
-
-    if not entities:
-        entities = [
-            Entity(name="Knowledge Item", category="Topic", confidence=0.88),
-            Entity(name="User Memory", category="Personal", confidence=0.85),
-        ]
-
-    # Generate 3 HyDE (Hypothetical Document Embeddings) queries
-    topic_hint = sentences[0] if sentences else "captured memory"
-    if len(topic_hint) > 60:
-        topic_hint = topic_hint[:57] + "..."
-
-    hyde_queries = [
-        f"What are the key insights regarding {topic_hint}?",
-        f"How does {topic_hint} relate to my existing knowledge base and projects?",
-        f"Explain the technical background, action items, and conclusions for {topic_hint}.",
-    ]
-
-    return StructureResponse(
-        summary=summary,
-        entities=entities,
-        hyde_queries=hyde_queries,
-        raw_token_estimate=raw_token_estimate,
-        processed_at=datetime.now(timezone.utc).isoformat(),
-    )
-
-
-@app.post("/api/v1/conflict-check", response_model=ConflictCheckResponse, tags=["Conflict Resolution"])
-async def evaluate_conflicts(request: ConflictCheckRequest) -> ConflictCheckResponse:
-    """
-    Evaluates an incoming chunk against existing memory embeddings for overlap or contradiction.
-    """
-    incoming = request.incoming_chunk.strip().lower()
-    if not incoming:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Incoming chunk must not be empty.",
-        )
-
-    memories = request.existing_memories or []
-    conflicts: List[ConflictDetail] = []
-    overall_type = "none"
-    recommendation = "append"
-
-    # Evaluation loop across candidate memories
-    for mem in memories:
-        existing_text = mem.text.strip().lower()
-
-        # Check for semantic overlap or direct conflict
-        has_negation_diff = any(
-            (neg in incoming and neg not in existing_text) or (neg in existing_text and neg not in incoming)
-            for neg in ["not", "never", "deprecated", "removed", "no longer", "false", "disabled"]
-        )
-
-        overlap_words = set(incoming.split()) & set(existing_text.split())
-        overlap_ratio = len(overlap_words) / max(1, len(set(incoming.split())))
-
-        if mem.similarity_score >= request.similarity_threshold or overlap_ratio > 0.4:
-            if has_negation_diff:
-                conflicts.append(
-                    ConflictDetail(
-                        memory_id=mem.id,
-                        conflicting_text=mem.text,
-                        conflict_type="contradiction",
-                        confidence=0.89,
-                        explanation="Incoming chunk contains factual negation or status updates conflicting with previous memory.",
-                    )
-                )
-                overall_type = "contradiction"
-                recommendation = "supersede"
-            else:
-                conflicts.append(
-                    ConflictDetail(
-                        memory_id=mem.id,
-                        conflicting_text=mem.text,
-                        conflict_type="overlap",
-                        confidence=0.82,
-                        explanation="Incoming chunk overlaps significantly in content with existing memory.",
-                    )
-                )
-                if overall_type != "contradiction":
-                    overall_type = "overlap"
-                    recommendation = "merge"
-
-    if not memories:
-        conflicts = []
-        overall_type = "none"
-        recommendation = "append"
-
-    has_conflict = len(conflicts) > 0
-
-    return ConflictCheckResponse(
-        has_conflict=has_conflict,
-        conflict_type=overall_type,
-        conflicts=conflicts,
-        evaluated_count=len(memories),
-        recommendation=recommendation,
-    )
-
-
-@app.post("/api/v1/synthesize", tags=["Synthesis"])
-async def synthesize_response(request: SynthesizeRequest):
-    """
-    Returns Server-Sent Events (SSE) token stream with source citation metadata.
-    """
-    query = request.query.strip()
-    if not query:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Query must not be empty.",
-        )
-
-    # Prepare grounding context
-    sources_data = [s.model_dump() for s in (request.sources or [])]
-
-    # Pre-computed tokens to stream
-    synthesis_narrative = (
-        f"Based on your synthesized memories and indexed notes, here is the synthesized answer for: '{query}'. "
-        f"The system reviewed {len(request.context_chunks)} contextual reference blocks. "
-        "All claims in this response are cross-referenced with your personal knowledge graph "
-        "and verified for temporal recency."
-    )
-    tokens = synthesis_narrative.split(" ")
-
-    async def event_generator():
         try:
-            for token in tokens:
-                chunk_data = json.dumps({"type": "token", "content": token + " "})
-                yield f"data: {chunk_data}\n\n"
-                await asyncio.sleep(0.04)  # Simulate LLM token stream latency
+            yield
+        finally:
+            if owns_provider and model_provider is not None:
+                await model_provider.aclose()
+            if owns_vector_store and vector_store is not None and hasattr(vector_store, "close"):
+                await vector_store.close()
+            if owns_pool and pg_pool is not None:
+                await close_pool(pg_pool)
 
-            # Emit citation metadata event
-            citations_data = json.dumps({
-                "type": "citations",
-                "sources": sources_data,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-            })
-            yield f"data: {citations_data}\n\n"
+    return lifespan
 
-            # SSE Done signal
-            yield "data: [DONE]\n\n"
-        except asyncio.CancelledError:
-            pass
 
-    if not request.stream:
+def verify_internal_service_token(
+    request: Request,
+    x_internal_service_token: str | None = Header(default=None, alias="X-Internal-Service-Token"),
+) -> None:
+    """Enforce constant-time X-Internal-Service-Token check on /internal/v1/* routes."""
+    cfg: Settings = getattr(request.app.state, "settings", None) or get_settings()
+    expected = (cfg.AI_INTERNAL_TOKEN or "").strip()
+
+    if not expected:
+        if _is_production_env():
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Internal service authentication is not configured.",
+            )
+        return
+
+    provided = (x_internal_service_token or "").strip()
+    if not provided or not hmac.compare_digest(provided, expected):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing internal service token.",
+        )
+
+
+def create_app(
+    *,
+    cfg: Settings | None = None,
+    pg_pool: Any | None = None,
+    vector_store: Any | None = None,
+    model_provider: Any | None = None,
+    memory_repo: Any | None = None,
+    rag_pipeline: Any | None = None,
+    conflict_evaluator: Any | None = None,
+) -> FastAPI:
+    """Create configured WikiMe AI FastAPI application (supports test double injection)."""
+    fastapi_app = FastAPI(
+        title="WikiMe AI Service",
+        version="1.0.0",
+        description="Internal AI service for hybrid RAG streaming, conflict evaluation, and semantic search",
+        lifespan=_create_lifespan(cfg),
+    )
+
+    if cfg is not None:
+        fastapi_app.state.settings = cfg
+    if pg_pool is not None:
+        fastapi_app.state.pg_pool = pg_pool
+    if vector_store is not None:
+        fastapi_app.state.vector_store = vector_store
+    if model_provider is not None:
+        fastapi_app.state.model_provider = model_provider
+    if memory_repo is not None:
+        fastapi_app.state.memory_repo = memory_repo
+    if rag_pipeline is not None:
+        fastapi_app.state.rag_pipeline = rag_pipeline
+    if conflict_evaluator is not None:
+        fastapi_app.state.conflict_evaluator = conflict_evaluator
+
+    @fastapi_app.get("/", tags=["Metadata"])
+    def get_metadata(request: Request) -> dict[str, Any]:
+        active_cfg: Settings = getattr(request.app.state, "settings", None) or get_settings()
         return {
-            "query": query,
-            "answer": synthesis_narrative,
-            "sources": sources_data,
-            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "service": "wikime-ai",
+            "version": "1.0.0",
+            "status": "online",
+            "ai_enabled": active_cfg.AI_ENABLED,
+            "qdrant_collection": active_cfg.QDRANT_COLLECTION_NAME,
+            "embedding_dimension": active_cfg.EMBEDDING_DIMENSION,
+            "models": {
+                "structure": active_cfg.STRUCTURE_MODEL,
+                "conflict": active_cfg.CONFLICT_MODEL,
+                "answer": active_cfg.ANSWER_MODEL,
+                "embedding": active_cfg.EMBEDDING_MODEL,
+                "rerank": active_cfg.RERANK_MODEL,
+            },
         }
 
-    return StreamingResponse(
-        event_generator(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
+    @fastapi_app.get("/healthz", tags=["Health"])
+    async def healthcheck(request: Request) -> dict[str, Any]:
+        """Process liveness probe plus non-blocking AI/Qdrant/PG status."""
+        active_cfg: Settings = getattr(request.app.state, "settings", None) or get_settings()
+
+        qdrant_status = "disabled"
+        if active_cfg.QDRANT_ENABLED:
+            vs = getattr(request.app.state, "vector_store", None)
+            if vs is None:
+                qdrant_status = "uninitialized"
+            else:
+                client = getattr(vs, "_client", None)
+                if client is not None and hasattr(client, "collection_exists"):
+                    try:
+                        exists = await asyncio.wait_for(
+                            client.collection_exists(vs.collection_name),
+                            timeout=1.5,
+                        )
+                        qdrant_status = "ok" if exists else "collection_missing"
+                    except Exception:  # noqa: BLE001
+                        qdrant_status = "unavailable"
+                else:
+                    qdrant_status = "ok"
+
+        pg_status = "unconfigured"
+        pool = getattr(request.app.state, "pg_pool", None)
+        if pool is not None:
+            try:
+                async with asyncio.timeout(1.5):
+                    async with pool.acquire() as conn:
+                        await conn.fetchval("SELECT 1;")
+                pg_status = "ok"
+            except Exception:  # noqa: BLE001
+                pg_status = "unavailable"
+
+        return {
+            "status": "healthy",
+            "service": "wikime-ai",
+            "ai_enabled": active_cfg.AI_ENABLED,
+            "qdrant": qdrant_status,
+            "postgres": pg_status,
+            "timestamp": datetime.now(UTC).isoformat(),
+        }
+
+    @fastapi_app.post(
+        "/internal/v1/rag/stream",
+        dependencies=[Depends(verify_internal_service_token)],
+        tags=["Internal RAG"],
     )
+    async def rag_stream(request: Request, body: RagStreamRequest) -> StreamingResponse:
+        active_cfg: Settings = getattr(request.app.state, "settings", None) or get_settings()
+        pipeline: RagPipeline | None = getattr(request.app.state, "rag_pipeline", None)
+
+        if not active_cfg.AI_ENABLED:
+            async def _disabled_stream() -> AsyncIterator[str]:
+                from app.rag.pipeline import RagEvent
+
+                yield RagEvent(
+                    "error",
+                    {
+                        "code": "AI_DISABLED",
+                        "message": "AI service is currently disabled.",
+                        "retryable": False,
+                    },
+                ).to_sse()
+
+            return StreamingResponse(
+                _disabled_stream(),
+                media_type="text/event-stream",
+                headers={
+                    "Cache-Control": "no-cache",
+                    "Connection": "keep-alive",
+                    "X-Accel-Buffering": "no",
+                },
+            )
+
+        if pipeline is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="RAG pipeline dependencies (PostgreSQL/Qdrant) are not initialized.",
+            )
+
+        history_dicts = [t.model_dump() for t in body.history]
+
+        async def _event_generator() -> AsyncIterator[str]:
+            stream_iter = pipeline.stream(
+                workspace_id=body.workspace_id,
+                user_id=body.user_id,
+                query=body.query,
+                history=history_dicts,
+                think_mode=body.think_mode,
+            )
+            try:
+                async for event in stream_iter:
+                    if await request.is_disconnected():
+                        logger.info("Client disconnected during RAG stream; cancelling.")
+                        break
+                    yield event.to_sse()
+            except asyncio.CancelledError:
+                logger.info("RAG SSE stream cancelled cleanly.")
+                raise
+            finally:
+                aclose = getattr(stream_iter, "aclose", None)
+                if callable(aclose):
+                    with contextlib.suppress(Exception):
+                        await aclose()
+
+        return StreamingResponse(
+            _event_generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
+
+    @fastapi_app.post(
+        "/internal/v1/ingest/recheck",
+        response_model=IngestRecheckResponse,
+        dependencies=[Depends(verify_internal_service_token)],
+        tags=["Internal Ingestion"],
+    )
+    async def ingest_recheck(
+        request: Request,
+        body: IngestRecheckRequest,
+    ) -> IngestRecheckResponse:
+        evaluator: ConflictEvaluator | None = getattr(
+            request.app.state, "conflict_evaluator", None
+        )
+        if evaluator is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Conflict evaluator is not initialized.",
+            )
+
+        try:
+            result = await evaluator.evaluate_candidate(
+                workspace_id=body.workspace_id,
+                user_id=body.user_id,
+                title=body.title,
+                summary=body.summary,
+                claims=body.claims,
+                normalized_content_hash=body.normalized_content_hash,
+                exclude_item_ids=[body.existing_item_id] if body.existing_item_id else (),
+                since=body.analyzed_at,
+            )
+        except NvidiaProviderError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=exc.message,
+            ) from exc
+
+        return IngestRecheckResponse(
+            warnings=result.warnings,
+            conflicts=result.conflicts,
+            summary_embedding=result.summary_embedding,
+        )
+
+    @fastapi_app.post(
+        "/internal/v1/conflicts/merge-draft",
+        response_model=MergeDraftResult,
+        dependencies=[Depends(verify_internal_service_token)],
+        tags=["Internal Conflicts"],
+    )
+    async def conflicts_merge_draft(
+        request: Request,
+        body: MergeDraftRequest,
+    ) -> MergeDraftResult:
+        evaluator: ConflictEvaluator | None = getattr(
+            request.app.state, "conflict_evaluator", None
+        )
+        if evaluator is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Conflict evaluator is not initialized.",
+            )
+
+        try:
+            return await evaluator.generate_merge_draft(
+                existing_version=body.existing_version,
+                incoming_draft=body.incoming_draft,
+            )
+        except NvidiaProviderError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=exc.message,
+            ) from exc
+
+    @fastapi_app.post(
+        "/internal/v1/search/semantic",
+        response_model=SemanticSearchResponse,
+        dependencies=[Depends(verify_internal_service_token)],
+        tags=["Internal Search"],
+    )
+    async def semantic_search(
+        request: Request,
+        body: SemanticSearchRequest,
+    ) -> SemanticSearchResponse:
+        active_cfg: Settings = getattr(request.app.state, "settings", None) or get_settings()
+        provider = getattr(request.app.state, "model_provider", None)
+        vector_store = getattr(request.app.state, "vector_store", None)
+        memory_repo = getattr(request.app.state, "memory_repo", None)
+
+        if provider is None or vector_store is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Semantic search dependencies are not initialized.",
+            )
+
+        try:
+            vectors = await provider.embed_texts(
+                [body.query.strip()],
+                input_type="query",
+                model=active_cfg.EMBEDDING_MODEL,
+            )
+        except NvidiaProviderError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=exc.message,
+            ) from exc
+
+        if not vectors:
+            return SemanticSearchResponse(hits=[])
+
+        raw_hits = await vector_store.search(
+            query_vector=vectors[0],
+            workspace_id=body.workspace_id,
+            user_id=body.user_id,
+            limit=body.limit,
+            status="INDEXED",
+        )
+        if not raw_hits:
+            return SemanticSearchResponse(hits=[])
+
+        # Verify against authoritative PG state if memory_repo is configured
+        verified_by_chunk_id: dict[str, dict[str, Any]] = {}
+        verified_by_ver_chunk: dict[tuple[str, int], dict[str, Any]] = {}
+        verified_first_by_ver: dict[str, dict[str, Any]] = {}
+
+        if memory_repo is not None:
+            chunk_ids = [
+                str(h.payload["chunk_id"])
+                for h in raw_hits
+                if h.payload.get("chunk_id") is not None
+            ]
+            version_ids = list(
+                dict.fromkeys(
+                    str(h.payload["item_version_id"])
+                    for h in raw_hits
+                    if h.payload.get("item_version_id") is not None
+                )
+            )
+            verified_rows = await memory_repo.verify_indexed_chunks(
+                workspace_id=body.workspace_id,
+                user_id=body.user_id,
+                chunk_ids=chunk_ids,
+                item_version_ids=version_ids,
+            )
+            for row in verified_rows:
+                cid = str(row["id"])
+                vid = str(row["item_version_id"])
+                cidx = int(row["chunk_index"])
+                verified_by_chunk_id[cid] = row
+                verified_by_ver_chunk[(vid, cidx)] = row
+                if vid not in verified_first_by_ver or cidx < int(
+                    verified_first_by_ver[vid]["chunk_index"]
+                ):
+                    verified_first_by_ver[vid] = row
+
+        hits: list[SemanticSearchHitDTO] = []
+        seen_items: set[tuple[str, int | None]] = set()
+        for h in raw_hits:
+            payload = h.payload or {}
+            item_id = str(payload.get("item_id") or "")
+            vid = str(payload.get("item_version_id") or "")
+            cid = str(payload["chunk_id"]) if payload.get("chunk_id") is not None else None
+            cidx = int(payload["chunk_index"]) if payload.get("chunk_index") is not None else None
+
+            if memory_repo is not None:
+                row = None
+                if cid and cid in verified_by_chunk_id:
+                    row = verified_by_chunk_id[cid]
+                elif vid and cidx is not None and (vid, cidx) in verified_by_ver_chunk:
+                    row = verified_by_ver_chunk[(vid, cidx)]
+                elif vid and vid in verified_first_by_ver:
+                    row = verified_first_by_ver[vid]
+                if row is None:
+                    continue
+                dedup_key = (str(row["item_id"]), int(row["chunk_index"]))
+                if dedup_key in seen_items:
+                    continue
+                seen_items.add(dedup_key)
+                text = " ".join(str(row.get("chunk_text") or "").split())
+                hits.append(
+                    SemanticSearchHitDTO(
+                        item_id=str(row["item_id"]),
+                        item_version_id=str(row["item_version_id"]),
+                        chunk_id=str(row["id"]),
+                        chunk_index=int(row["chunk_index"]),
+                        title=str(row.get("item_title") or payload.get("title") or ""),
+                        snippet=text[:240],
+                        score=round(float(h.score), 4),
+                    )
+                )
+            else:
+                dedup_key = (item_id, cidx)
+                if dedup_key in seen_items:
+                    continue
+                seen_items.add(dedup_key)
+                hits.append(
+                    SemanticSearchHitDTO(
+                        item_id=item_id,
+                        item_version_id=vid or None,
+                        chunk_id=cid,
+                        chunk_index=cidx,
+                        title=str(payload.get("title") or ""),
+                        snippet=str(payload.get("summary") or "")[:240],
+                        score=round(float(h.score), 4),
+                    )
+                )
+
+        return SemanticSearchResponse(hits=hits)
+
+    return fastapi_app
+
+
+app = create_app()
