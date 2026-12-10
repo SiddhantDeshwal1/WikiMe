@@ -107,7 +107,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 | Deployment & Infrastructure | [`docs/deployment/README.md`](docs/deployment/README.md), [`infra/README.md`](infra/README.md), [`.github/workflows/ci-deploy.yml`](.github/workflows/ci-deploy.yml) |
 | Service Docs | `services/wikime-web/docs/`, `services/wikime-backend/docs/`, `services/wikime-ai/docs/`, `services/wikime-db/docs/` |
 | Auth & Secret Scripts | `scripts/authentication/` |
-| Progressive Skills | [`.agents/skills/manage-secrets/SKILL.md`](.agents/skills/manage-secrets/SKILL.md), [`.agents/skills/manage-database/SKILL.md`](.agents/skills/manage-database/SKILL.md), [`.agents/skills/deploy-service/SKILL.md`](.agents/skills/deploy-service/SKILL.md), [`.agents/skills/git-commit/SKILL.md`](.agents/skills/git-commit/SKILL.md) |
+| Progressive Skills | [`.agents/skills/manage-secrets/SKILL.md`](.agents/skills/manage-secrets/SKILL.md), [`.agents/skills/manage-database/SKILL.md`](.agents/skills/manage-database/SKILL.md), [`.agents/skills/deploy-service/SKILL.md`](.agents/skills/deploy-service/SKILL.md), [`.agents/skills/git-commit/SKILL.md`](.agents/skills/git-commit/SKILL.md), [`.agents/skills/interviewready-low-level-design/SKILL.md`](.agents/skills/interviewready-low-level-design/SKILL.md) |
 
 ---
 
