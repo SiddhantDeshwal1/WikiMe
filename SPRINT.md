@@ -45,3 +45,20 @@
 
 - **Finished:** 2026-12-10 05:57:06
 - Implementation release: `b56d032`; all nine jobs passed in [Actions run 48403249004](https://github.com/SiddhantDeshwal1/WikiMe/actions/runs/48403249004).
+
+---
+
+## V1_025: Add InterviewReady Low Level Design Skill
+
+- **Author/Assignee:** @siddhantdeshwal1
+- **Task:** V1_025 - Add InterviewReady Low Level Design Skill
+- **Started:** 2026-12-10 12:32:41
+- **Finished:** 2026-12-10 12:33:30
+
+### Sprint Checklist (`V1_025`)
+
+- [x] Phase 0: Register `V1_025` in `docs/PROGRESS.md`, load into `SPRINT.md`, and create `plan_v1_025_add_lld_skill.md`
+- [x] Phase 1: Copy full `interviewready-low-level-design` skill into `.agents/skills/interviewready-low-level-design/`
+- [x] Phase 2: Update progressive skills lists in `RULES.md`, `AGENTS.md`, and `GEMINI.md`
+- [x] Phase 3: Run parity, infra/auth validation, and git tracking verification
+- [x] Phase 4: Commit (`GENAI=YES`), archive `GIT_V1_025.md` and `plan_v1_025_add_lld_skill.md`, and push to `origin main`

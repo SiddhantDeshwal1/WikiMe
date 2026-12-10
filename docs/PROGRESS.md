@@ -1859,3 +1859,8 @@ A secure, collaborative enterprise second brain where organizations can create t
   - [x] Implement shared dependency-free motion, accessible overlays, expansion, and reduced motion
   - [x] Verify browser interactions, performance, and frontend gates
   - [x] Commit, push, and monitor GitHub Actions
+
+- [x] **V1_025: Add InterviewReady Low Level Design Skill**
+  - [x] Copy full `interviewready-low-level-design` skill (`SKILL.md`, `README.md`, `references/`, `assets/`) into `.agents/skills/interviewready-low-level-design/`
+  - [x] Register `interviewready-low-level-design` in `RULES.md`, `AGENTS.md`, and `GEMINI.md` (preserving exact `AGENTS.md` / `GEMINI.md` parity)
+  - [x] Verify skill tracking, parity/infra checks, commit with `GENAI=YES`, archive sprint artifacts, and push to `origin main`
