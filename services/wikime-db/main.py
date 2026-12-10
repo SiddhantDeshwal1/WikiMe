@@ -29,6 +29,9 @@ logging.basicConfig(
 logger = logging.getLogger("wikime-db-migrate")
 
 DEFAULT_POSTGRES_URL = "postgresql://wikime_dev:wikime_dev_secret@postgres:5432/wikime"
+DEFAULT_QDRANT_URL = "http://qdrant:6333"
+DEFAULT_QDRANT_COLLECTION_NAME = "wikime_memories_v1_2048"
+DEFAULT_EMBEDDING_DIMENSION = 2048
 DEFAULT_MIGRATIONS_DIR = Path(__file__).resolve().parent / "migrations"
 MIGRATION_ADVISORY_LOCK_ID = 849201736
 
@@ -52,6 +55,10 @@ try:
             extra="ignore",
         )
         postgres_url: str = DEFAULT_POSTGRES_URL
+        qdrant_url: str = DEFAULT_QDRANT_URL
+        qdrant_api_key: str | None = None
+        qdrant_collection_name: str = DEFAULT_QDRANT_COLLECTION_NAME
+        embedding_dimension: int = DEFAULT_EMBEDDING_DIMENSION
         max_retries: int = 60
         retry_delay_seconds: float = 2.0
         owner_email: str | None = None
@@ -67,6 +74,14 @@ except ImportError:
 
         def __init__(self) -> None:
             self.postgres_url: str = os.getenv("POSTGRES_URL", DEFAULT_POSTGRES_URL)
+            self.qdrant_url: str = os.getenv("QDRANT_URL", DEFAULT_QDRANT_URL)
+            self.qdrant_api_key: str | None = os.getenv("QDRANT_API_KEY") or None
+            self.qdrant_collection_name: str = os.getenv(
+                "QDRANT_COLLECTION_NAME", DEFAULT_QDRANT_COLLECTION_NAME
+            )
+            self.embedding_dimension: int = int(
+                os.getenv("EMBEDDING_DIMENSION", str(DEFAULT_EMBEDDING_DIMENSION))
+            )
             self.max_retries: int = int(os.getenv("MAX_RETRIES", "60"))
             self.retry_delay_seconds: float = float(
                 os.getenv("RETRY_DELAY_SECONDS", "2.0")
@@ -394,6 +409,61 @@ async def run_seed_owner(
         await conn.close()
 
 
+async def run_ensure_qdrant(
+    qdrant_url: str = DEFAULT_QDRANT_URL,
+    qdrant_api_key: str | None = None,
+    collection_name: str = DEFAULT_QDRANT_COLLECTION_NAME,
+    dimension: int = DEFAULT_EMBEDDING_DIMENSION,
+    max_retries: int = 60,
+    retry_delay_seconds: float = 2.0,
+) -> None:
+    """Wait for Qdrant and idempotently ensure the 2,048-dim collection and payload indexes."""
+    from wikime_db.vector_store import QdrantVectorStore
+
+    if max_retries < 1:
+        raise ValueError("max_retries must be at least 1.")
+
+    target = qdrant_url.split("@")[-1]
+    for attempt in range(1, max_retries + 1):
+        store = QdrantVectorStore(
+            url=qdrant_url,
+            api_key=qdrant_api_key,
+            collection_name=collection_name,
+            dimension=dimension,
+        )
+        try:
+            logger.info(
+                "Ensuring Qdrant collection '%s' (dim=%d) at %s (attempt %d/%d)...",
+                collection_name,
+                dimension,
+                target,
+                attempt,
+                max_retries,
+            )
+            await store.ensure_collection()
+            logger.info(
+                "Qdrant collection '%s' (dim=%d) and payload indexes verified.",
+                collection_name,
+                dimension,
+            )
+            return
+        except ValueError:
+            raise
+        except Exception as exc:
+            if attempt >= max_retries:
+                raise RuntimeError(
+                    f"Timed out ensuring Qdrant collection '{collection_name}': {exc}"
+                ) from exc
+            logger.warning(
+                "Qdrant not ready yet: %s. Retrying in %ss...",
+                exc,
+                retry_delay_seconds,
+            )
+            await asyncio.sleep(retry_delay_seconds)
+        finally:
+            await store.close()
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Construct the CLI argument parser for `wikime-db-migrate`."""
     parser = argparse.ArgumentParser(
@@ -443,6 +513,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="Default workspace name (defaults to DEFAULT_WORKSPACE_NAME env var or 'Personal').",
     )
 
+    qdrant_parser = subparsers.add_parser(
+        "ensure-qdrant",
+        help="Wait for Qdrant and idempotently create/validate the vector collection and payload indexes.",
+    )
+    qdrant_parser.add_argument(
+        "--qdrant-url",
+        default=None,
+        help="Qdrant URL (defaults to QDRANT_URL env var).",
+    )
+    qdrant_parser.add_argument(
+        "--collection-name",
+        default=None,
+        help="Qdrant collection name (defaults to QDRANT_COLLECTION_NAME env var).",
+    )
+    qdrant_parser.add_argument(
+        "--dimension",
+        type=int,
+        default=None,
+        help="Embedding vector dimension (defaults to EMBEDDING_DIMENSION env var or 2048).",
+    )
+
     return parser
 
 
@@ -488,6 +579,29 @@ async def async_main(argv: list[str] | None = None) -> int:
                 args.default_workspace_name
                 if args.default_workspace_name is not None
                 else settings.default_workspace_name
+            ),
+            max_retries=settings.max_retries,
+            retry_delay_seconds=settings.retry_delay_seconds,
+        )
+        return 0
+
+    if args.command == "ensure-qdrant":
+        await run_ensure_qdrant(
+            qdrant_url=(
+                args.qdrant_url
+                if args.qdrant_url is not None
+                else settings.qdrant_url
+            ),
+            qdrant_api_key=settings.qdrant_api_key,
+            collection_name=(
+                args.collection_name
+                if args.collection_name is not None
+                else settings.qdrant_collection_name
+            ),
+            dimension=(
+                args.dimension
+                if args.dimension is not None
+                else settings.embedding_dimension
             ),
             max_retries=settings.max_retries,
             retry_delay_seconds=settings.retry_delay_seconds,

@@ -1,0 +1,757 @@
+"""Repository for ingest_drafts and upload_sources state transitions and queries."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Mapping, Sequence
+from datetime import datetime, timedelta
+from typing import Any
+
+import asyncpg
+
+from wikime_db.repositories._base import (
+    as_uuid,
+    borrow_conn,
+    decode_jsonb,
+    encode_jsonb,
+    utc_now,
+)
+
+VALID_DRAFT_TRANSITIONS: dict[str, frozenset[str]] = {
+    "QUEUED": frozenset({"EXTRACTING", "FAILED", "DISCARDED"}),
+    "EXTRACTING": frozenset({"ANALYZING", "FAILED", "DISCARDED"}),
+    "ANALYZING": frozenset({"AWAITING_REVIEW", "FAILED", "DISCARDED"}),
+    "AWAITING_REVIEW": frozenset({"AWAITING_REVIEW", "INDEXING", "FAILED", "DISCARDED"}),
+    "INDEXING": frozenset({"INDEXED", "AWAITING_REVIEW", "FAILED", "DISCARDED"}),
+    "FAILED": frozenset({"QUEUED", "DISCARDED"}),
+    "INDEXED": frozenset(),
+    "DISCARDED": frozenset(),
+}
+
+ACTIVE_DRAFT_STATUSES: tuple[str, ...] = (
+    "QUEUED",
+    "EXTRACTING",
+    "ANALYZING",
+    "AWAITING_REVIEW",
+    "INDEXING",
+)
+
+
+class InvalidDraftTransitionError(ValueError):
+    """Raised when an ingest_drafts status transition violates the state machine."""
+
+
+class RevisionConflictError(RuntimeError):
+    """Raised when optimistic concurrency on ingest_drafts.review_revision fails."""
+
+    def __init__(self, message: str, latest_draft: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.latest_draft = latest_draft
+
+
+def _row_to_draft(row: asyncpg.Record) -> dict[str, Any]:
+    data = dict(row)
+    for json_field, fallback in (
+        ("proposed_topics", []),
+        ("proposed_entities", []),
+        ("proposed_claims", []),
+        ("warnings", []),
+    ):
+        data[json_field] = decode_jsonb(data.get(json_field), default=fallback)
+    return data
+
+
+def _row_to_source(row: asyncpg.Record) -> dict[str, Any]:
+    data = dict(row)
+    data["extraction_metadata"] = decode_jsonb(
+        data.get("extraction_metadata"), default={}
+    )
+    return data
+
+
+class IngestRepository:
+    """Data access for ingest_drafts and upload_sources."""
+
+    def __init__(self, pool: asyncpg.Pool | None = None) -> None:
+        self._pool = pool
+
+    async def create_draft(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        raw_text_input: str | None = None,
+        sources: Sequence[Mapping[str, Any]] = (),
+        expires_in_days: int = 7,
+        now: datetime | None = None,
+        conn: asyncpg.Connection | None = None,
+    ) -> dict[str, Any]:
+        """Create a QUEUED ingest draft and associated upload_sources."""
+        ts = utc_now(now)
+        expires_at = ts + timedelta(days=expires_in_days)
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+
+        async with borrow_conn(self._pool, conn) as db:
+            draft_row = await db.fetchrow(
+                """
+                INSERT INTO ingest_drafts (
+                    workspace_id, user_id, status, review_revision,
+                    raw_text_input, expires_at, created_at, updated_at
+                )
+                VALUES ($1, $2, 'QUEUED', 1, $3, $4, $5, $5)
+                RETURNING *;
+                """,
+                ws_id,
+                uid,
+                raw_text_input,
+                expires_at,
+                ts,
+            )
+            assert draft_row is not None
+            draft = _row_to_draft(draft_row)
+
+            inserted_sources: list[dict[str, Any]] = []
+            for src in sources:
+                src_row = await db.fetchrow(
+                    """
+                    INSERT INTO upload_sources (
+                        ingest_id, workspace_id, user_id, source_kind,
+                        original_filename, declared_mime, detected_mime,
+                        byte_size, sha256_hash, storage_key,
+                        page_count, char_count, extraction_status,
+                        extraction_metadata, expires_at, created_at
+                    )
+                    VALUES (
+                        $1, $2, $3, $4,
+                        $5, $6, $7,
+                        $8, $9, $10,
+                        $11, $12, $13,
+                        $14::jsonb, $15, $16
+                    )
+                    RETURNING *;
+                    """,
+                    draft["id"],
+                    ws_id,
+                    uid,
+                    src["source_kind"],
+                    src.get("original_filename"),
+                    src.get("declared_mime"),
+                    src.get("detected_mime"),
+                    int(src.get("byte_size", 0)),
+                    src["sha256_hash"],
+                    src.get("storage_key"),
+                    src.get("page_count"),
+                    int(src.get("char_count", 0)),
+                    src.get("extraction_status", "PENDING"),
+                    encode_jsonb(src.get("extraction_metadata"), default={}),
+                    src.get("expires_at", expires_at),
+                    ts,
+                )
+                if src_row is not None:
+                    inserted_sources.append(_row_to_source(src_row))
+
+            draft["sources"] = inserted_sources
+            return draft
+
+    async def get_draft(
+        self,
+        *,
+        ingest_id: uuid.UUID | str,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        conn: asyncpg.Connection | None = None,
+    ) -> dict[str, Any] | None:
+        """Fetch an ingest draft and its upload_sources scoped to tenant+user."""
+        iid = as_uuid(ingest_id)
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+
+        async with borrow_conn(self._pool, conn) as db:
+            row = await db.fetchrow(
+                """
+                SELECT * FROM ingest_drafts
+                WHERE id = $1 AND workspace_id = $2 AND user_id = $3;
+                """,
+                iid,
+                ws_id,
+                uid,
+            )
+            if row is None:
+                return None
+
+            sources_rows = await db.fetch(
+                """
+                SELECT * FROM upload_sources
+                WHERE ingest_id = $1 AND deleted_at IS NULL
+                ORDER BY created_at ASC;
+                """,
+                iid,
+            )
+            draft = _row_to_draft(row)
+            draft["sources"] = [_row_to_source(s) for s in sources_rows]
+            return draft
+
+    async def list_drafts(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        status_filter: str = "active",
+        limit: int = 50,
+        offset: int = 0,
+        conn: asyncpg.Connection | None = None,
+    ) -> list[dict[str, Any]]:
+        """List ingest drafts for a workspace+user filtered by active, failed, or all."""
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        filter_key = (status_filter or "active").lower()
+
+        if filter_key == "active":
+            statuses = list(ACTIVE_DRAFT_STATUSES)
+        elif filter_key == "failed":
+            statuses = ["FAILED"]
+        elif filter_key == "all":
+            statuses = None
+        else:
+            raise ValueError(f"Unsupported status_filter: {status_filter}")
+
+        async with borrow_conn(self._pool, conn) as db:
+            if statuses is not None:
+                rows = await db.fetch(
+                    """
+                    SELECT * FROM ingest_drafts
+                    WHERE workspace_id = $1
+                      AND user_id = $2
+                      AND status = ANY($3::text[])
+                    ORDER BY updated_at DESC
+                    LIMIT $4 OFFSET $5;
+                    """,
+                    ws_id,
+                    uid,
+                    statuses,
+                    max(1, int(limit)),
+                    max(0, int(offset)),
+                )
+            else:
+                rows = await db.fetch(
+                    """
+                    SELECT * FROM ingest_drafts
+                    WHERE workspace_id = $1 AND user_id = $2
+                    ORDER BY updated_at DESC
+                    LIMIT $3 OFFSET $4;
+                    """,
+                    ws_id,
+                    uid,
+                    max(1, int(limit)),
+                    max(0, int(offset)),
+                )
+
+            drafts = [_row_to_draft(row) for row in rows]
+            if not drafts:
+                return []
+
+            draft_ids = [d["id"] for d in drafts]
+            source_rows = await db.fetch(
+                """
+                SELECT * FROM upload_sources
+                WHERE ingest_id = ANY($1::uuid[]) AND deleted_at IS NULL
+                ORDER BY created_at ASC;
+                """,
+                draft_ids,
+            )
+            by_ingest: dict[uuid.UUID, list[dict[str, Any]]] = {}
+            for s in source_rows:
+                by_ingest.setdefault(s["ingest_id"], []).append(_row_to_source(s))
+            for draft in drafts:
+                draft["sources"] = by_ingest.get(draft["id"], [])
+            return drafts
+
+    async def transition_status(
+        self,
+        *,
+        ingest_id: uuid.UUID | str,
+        to_status: str,
+        now: datetime | None = None,
+        conn: asyncpg.Connection | None = None,
+    ) -> dict[str, Any]:
+        """Transition ingest_drafts.status validating the state machine."""
+        iid = as_uuid(ingest_id)
+        ts = utc_now(now)
+
+        async with borrow_conn(self._pool, conn) as db:
+            current = await db.fetchrow(
+                "SELECT id, status FROM ingest_drafts WHERE id = $1 FOR UPDATE;",
+                iid,
+            )
+            if current is None:
+                raise LookupError(f"Ingest draft {iid} not found.")
+
+            from_status = current["status"]
+            allowed = VALID_DRAFT_TRANSITIONS.get(from_status, frozenset())
+            if to_status not in allowed:
+                raise InvalidDraftTransitionError(
+                    f"Invalid ingest_drafts transition: {from_status} -> {to_status}."
+                )
+
+            updated = await db.fetchrow(
+                """
+                UPDATE ingest_drafts
+                SET status = $2, updated_at = $3
+                WHERE id = $1
+                RETURNING *;
+                """,
+                iid,
+                to_status,
+                ts,
+            )
+            assert updated is not None
+            return _row_to_draft(updated)
+
+    async def save_analysis_result(
+        self,
+        *,
+        ingest_id: uuid.UUID | str,
+        proposed_title: str,
+        proposed_summary: str,
+        proposed_topics: Sequence[str] = (),
+        proposed_entities: Sequence[str] = (),
+        proposed_claims: Sequence[Any] = (),
+        warnings: Sequence[Any] = (),
+        item_id: uuid.UUID | str | None = None,
+        item_version_id: uuid.UUID | str | None = None,
+        now: datetime | None = None,
+        conn: asyncpg.Connection | None = None,
+    ) -> dict[str, Any]:
+        """Persist extraction & summarization output and move draft to AWAITING_REVIEW."""
+        iid = as_uuid(ingest_id)
+        ts = utc_now(now)
+
+        async with borrow_conn(self._pool, conn) as db:
+            current = await db.fetchrow(
+                "SELECT id, status FROM ingest_drafts WHERE id = $1 FOR UPDATE;",
+                iid,
+            )
+            if current is None:
+                raise LookupError(f"Ingest draft {iid} not found.")
+            if current["status"] not in {"ANALYZING", "EXTRACTING", "QUEUED"}:
+                raise InvalidDraftTransitionError(
+                    f"Cannot save analysis result from status {current['status']}."
+                )
+
+            row = await db.fetchrow(
+                """
+                UPDATE ingest_drafts
+                SET status = 'AWAITING_REVIEW',
+                    proposed_title = $2,
+                    proposed_summary = $3,
+                    proposed_topics = $4::jsonb,
+                    proposed_entities = $5::jsonb,
+                    proposed_claims = $6::jsonb,
+                    warnings = $7::jsonb,
+                    item_id = COALESCE($8, item_id),
+                    item_version_id = COALESCE($9, item_version_id),
+                    analyzed_at = $10,
+                    failure_stage = NULL,
+                    failure_code = NULL,
+                    failure_message = NULL,
+                    retryable = FALSE,
+                    updated_at = $10
+                WHERE id = $1
+                RETURNING *;
+                """,
+                iid,
+                proposed_title,
+                proposed_summary,
+                encode_jsonb(list(proposed_topics), default=[]),
+                encode_jsonb(list(proposed_entities), default=[]),
+                encode_jsonb(list(proposed_claims), default=[]),
+                encode_jsonb(list(warnings), default=[]),
+                as_uuid(item_id) if item_id is not None else None,
+                as_uuid(item_version_id) if item_version_id is not None else None,
+                ts,
+            )
+            assert row is not None
+            return _row_to_draft(row)
+
+    async def update_draft_review(
+        self,
+        *,
+        ingest_id: uuid.UUID | str,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        expected_revision: int,
+        title: str | None = None,
+        summary: str | None = None,
+        topics: Sequence[str] | None = None,
+        entities: Sequence[str] | None = None,
+        claims: Sequence[Any] | None = None,
+        now: datetime | None = None,
+        conn: asyncpg.Connection | None = None,
+    ) -> dict[str, Any]:
+        """Update review fields with optimistic revision check and bump review_revision."""
+        iid = as_uuid(ingest_id)
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        ts = utc_now(now)
+
+        async with borrow_conn(self._pool, conn) as db:
+            current = await db.fetchrow(
+                """
+                SELECT * FROM ingest_drafts
+                WHERE id = $1 AND workspace_id = $2 AND user_id = $3
+                FOR UPDATE;
+                """,
+                iid,
+                ws_id,
+                uid,
+            )
+            if current is None:
+                raise LookupError(f"Ingest draft {iid} not found.")
+            if current["status"] != "AWAITING_REVIEW":
+                raise InvalidDraftTransitionError(
+                    f"Cannot edit draft in status {current['status']}."
+                )
+            if current["review_revision"] != expected_revision:
+                raise RevisionConflictError(
+                    f"Stale review_revision: expected {expected_revision}, "
+                    f"current {current['review_revision']}.",
+                    latest_draft=_row_to_draft(current),
+                )
+
+            updated = await db.fetchrow(
+                """
+                UPDATE ingest_drafts
+                SET proposed_title = COALESCE($2, proposed_title),
+                    proposed_summary = COALESCE($3, proposed_summary),
+                    proposed_topics = COALESCE($4::jsonb, proposed_topics),
+                    proposed_entities = COALESCE($5::jsonb, proposed_entities),
+                    proposed_claims = COALESCE($6::jsonb, proposed_claims),
+                    review_revision = review_revision + 1,
+                    updated_at = $7
+                WHERE id = $1
+                RETURNING *;
+                """,
+                iid,
+                title,
+                summary,
+                encode_jsonb(list(topics)) if topics is not None else None,
+                encode_jsonb(list(entities)) if entities is not None else None,
+                encode_jsonb(list(claims)) if claims is not None else None,
+                ts,
+            )
+            assert updated is not None
+
+            await db.execute(
+                """
+                UPDATE conflicts
+                SET resolution_status = 'SUPERSEDED_BY_EDIT',
+                    updated_at = $2
+                WHERE ingest_id = $1
+                  AND review_revision < $3
+                  AND resolution_status = 'PENDING';
+                """,
+                iid,
+                ts,
+                updated["review_revision"],
+            )
+            return _row_to_draft(updated)
+
+    async def mark_failed(
+        self,
+        *,
+        ingest_id: uuid.UUID | str,
+        failure_stage: str,
+        failure_code: str,
+        failure_message: str,
+        retryable: bool = True,
+        now: datetime | None = None,
+        conn: asyncpg.Connection | None = None,
+    ) -> dict[str, Any]:
+        """Transition draft to FAILED with structured failure metadata."""
+        iid = as_uuid(ingest_id)
+        ts = utc_now(now)
+
+        async with borrow_conn(self._pool, conn) as db:
+            row = await db.fetchrow(
+                """
+                UPDATE ingest_drafts
+                SET status = 'FAILED',
+                    failure_stage = $2,
+                    failure_code = $3,
+                    failure_message = $4,
+                    retryable = $5,
+                    updated_at = $6
+                WHERE id = $1
+                RETURNING *;
+                """,
+                iid,
+                failure_stage,
+                failure_code,
+                failure_message,
+                bool(retryable),
+                ts,
+            )
+            if row is None:
+                raise LookupError(f"Ingest draft {iid} not found.")
+            return _row_to_draft(row)
+
+    async def retry_draft(
+        self,
+        *,
+        ingest_id: uuid.UUID | str,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        now: datetime | None = None,
+        conn: asyncpg.Connection | None = None,
+    ) -> dict[str, Any]:
+        """Reset a FAILED draft back to QUEUED for worker reprocessing."""
+        iid = as_uuid(ingest_id)
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        ts = utc_now(now)
+
+        async with borrow_conn(self._pool, conn) as db:
+            current = await db.fetchrow(
+                """
+                SELECT * FROM ingest_drafts
+                WHERE id = $1 AND workspace_id = $2 AND user_id = $3
+                FOR UPDATE;
+                """,
+                iid,
+                ws_id,
+                uid,
+            )
+            if current is None:
+                raise LookupError(f"Ingest draft {iid} not found.")
+            if current["status"] != "FAILED":
+                raise InvalidDraftTransitionError(
+                    f"Only FAILED drafts can be retried (current={current['status']})."
+                )
+            row = await db.fetchrow(
+                """
+                UPDATE ingest_drafts
+                SET status = 'QUEUED',
+                    failure_stage = NULL,
+                    failure_code = NULL,
+                    failure_message = NULL,
+                    retryable = FALSE,
+                    updated_at = $2
+                WHERE id = $1
+                RETURNING *;
+                """,
+                iid,
+                ts,
+            )
+            assert row is not None
+            return _row_to_draft(row)
+
+    async def discard_draft(
+        self,
+        *,
+        ingest_id: uuid.UUID | str,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        expected_revision: int | None = None,
+        now: datetime | None = None,
+        conn: asyncpg.Connection | None = None,
+    ) -> dict[str, Any]:
+        """Discard a draft and mark pending conflicts as DISCARDED."""
+        iid = as_uuid(ingest_id)
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        ts = utc_now(now)
+
+        async with borrow_conn(self._pool, conn) as db:
+            current = await db.fetchrow(
+                """
+                SELECT * FROM ingest_drafts
+                WHERE id = $1 AND workspace_id = $2 AND user_id = $3
+                FOR UPDATE;
+                """,
+                iid,
+                ws_id,
+                uid,
+            )
+            if current is None:
+                raise LookupError(f"Ingest draft {iid} not found.")
+            if current["status"] == "INDEXED":
+                raise InvalidDraftTransitionError(
+                    "Cannot discard an already INDEXED ingest draft."
+                )
+            if (
+                expected_revision is not None
+                and current["review_revision"] != expected_revision
+            ):
+                raise RevisionConflictError(
+                    f"Stale review_revision: expected {expected_revision}, "
+                    f"current {current['review_revision']}.",
+                    latest_draft=_row_to_draft(current),
+                )
+
+            row = await db.fetchrow(
+                """
+                UPDATE ingest_drafts
+                SET status = 'DISCARDED',
+                    updated_at = $2
+                WHERE id = $1
+                RETURNING *;
+                """,
+                iid,
+                ts,
+            )
+            assert row is not None
+            await db.execute(
+                """
+                UPDATE conflicts
+                SET resolution_status = 'DISCARDED',
+                    updated_at = $2
+                WHERE ingest_id = $1 AND resolution_status = 'PENDING';
+                """,
+                iid,
+                ts,
+            )
+            return _row_to_draft(row)
+
+    async def mark_indexed(
+        self,
+        *,
+        ingest_id: uuid.UUID | str,
+        item_id: uuid.UUID | str,
+        item_version_id: uuid.UUID | str,
+        now: datetime | None = None,
+        conn: asyncpg.Connection | None = None,
+    ) -> dict[str, Any]:
+        """Mark an INDEXING draft as INDEXED and link item_id + item_version_id."""
+        iid = as_uuid(ingest_id)
+        ts = utc_now(now)
+
+        async with borrow_conn(self._pool, conn) as db:
+            current = await db.fetchrow(
+                "SELECT id, status FROM ingest_drafts WHERE id = $1 FOR UPDATE;",
+                iid,
+            )
+            if current is None:
+                raise LookupError(f"Ingest draft {iid} not found.")
+            if current["status"] not in {"INDEXING", "AWAITING_REVIEW"}:
+                raise InvalidDraftTransitionError(
+                    f"Cannot mark draft INDEXED from status {current['status']}."
+                )
+            row = await db.fetchrow(
+                """
+                UPDATE ingest_drafts
+                SET status = 'INDEXED',
+                    item_id = $2,
+                    item_version_id = $3,
+                    updated_at = $4
+                WHERE id = $1
+                RETURNING *;
+                """,
+                iid,
+                as_uuid(item_id),
+                as_uuid(item_version_id),
+                ts,
+            )
+            assert row is not None
+            return _row_to_draft(row)
+
+    async def update_upload_source_extraction(
+        self,
+        *,
+        source_id: uuid.UUID | str,
+        extraction_status: str,
+        page_count: int | None = None,
+        char_count: int = 0,
+        error_code: str | None = None,
+        error_message: str | None = None,
+        metadata: Mapping[str, Any] | None = None,
+        item_id: uuid.UUID | str | None = None,
+        item_version_id: uuid.UUID | str | None = None,
+        conn: asyncpg.Connection | None = None,
+    ) -> dict[str, Any]:
+        """Update extraction outcome and optional item/version links on upload_sources."""
+        sid = as_uuid(source_id)
+        async with borrow_conn(self._pool, conn) as db:
+            row = await db.fetchrow(
+                """
+                UPDATE upload_sources
+                SET extraction_status = $2,
+                    page_count = COALESCE($3, page_count),
+                    char_count = $4,
+                    extraction_error_code = $5,
+                    extraction_error_message = $6,
+                    extraction_metadata = COALESCE($7::jsonb, extraction_metadata),
+                    item_id = COALESCE($8, item_id),
+                    item_version_id = COALESCE($9, item_version_id)
+                WHERE id = $1
+                RETURNING *;
+                """,
+                sid,
+                extraction_status,
+                page_count,
+                max(0, int(char_count)),
+                error_code,
+                error_message,
+                encode_jsonb(dict(metadata)) if metadata is not None else None,
+                as_uuid(item_id) if item_id is not None else None,
+                as_uuid(item_version_id) if item_version_id is not None else None,
+            )
+            if row is None:
+                raise LookupError(f"Upload source {sid} not found.")
+            return _row_to_source(row)
+
+    async def expire_stale_drafts(
+        self,
+        *,
+        now: datetime | None = None,
+        limit: int = 100,
+        conn: asyncpg.Connection | None = None,
+    ) -> list[dict[str, Any]]:
+        """Mark expired unindexed drafts as DISCARDED and soft-delete their upload_sources."""
+        ts = utc_now(now)
+        async with borrow_conn(self._pool, conn) as db:
+            rows = await db.fetch(
+                """
+                WITH target AS (
+                    SELECT id
+                    FROM ingest_drafts
+                    WHERE expires_at IS NOT NULL
+                      AND expires_at <= $1
+                      AND status IN ('QUEUED', 'AWAITING_REVIEW', 'FAILED')
+                    ORDER BY expires_at ASC
+                    LIMIT $2
+                    FOR UPDATE SKIP LOCKED
+                )
+                UPDATE ingest_drafts d
+                SET status = 'DISCARDED',
+                    updated_at = $1
+                FROM target
+                WHERE d.id = target.id
+                RETURNING d.*;
+                """,
+                ts,
+                max(1, int(limit)),
+            )
+            if not rows:
+                return []
+            expired_ids = [r["id"] for r in rows]
+            await db.execute(
+                """
+                UPDATE upload_sources
+                SET deleted_at = $2
+                WHERE ingest_id = ANY($1::uuid[]) AND deleted_at IS NULL;
+                """,
+                expired_ids,
+                ts,
+            )
+            await db.execute(
+                """
+                UPDATE conflicts
+                SET resolution_status = 'DISCARDED',
+                    updated_at = $2
+                WHERE ingest_id = ANY($1::uuid[]) AND resolution_status = 'PENDING';
+                """,
+                expired_ids,
+                ts,
+            )
+            return [_row_to_draft(r) for r in rows]

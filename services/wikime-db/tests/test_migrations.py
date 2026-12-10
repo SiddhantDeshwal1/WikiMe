@@ -32,6 +32,15 @@ SAMPLE_ARGON2ID_HASH_B = (
 
 ALL_MANAGED_TABLES = (
     "schema_migrations",
+    "api_idempotency_keys",
+    "conversation_messages",
+    "conversations",
+    "conflicts",
+    "knowledge_jobs",
+    "memory_chunks",
+    "upload_sources",
+    "ingest_drafts",
+    "item_versions",
     "email_outbox",
     "auth_exchange_codes",
     "oauth_states",
@@ -106,6 +115,7 @@ async def test_run_migrations_applies_initial_schema_and_records_version(
         "0001_initial_auth_schema.sql",
         "0002_signup_oauth_and_outbox.sql",
         "0003_outbox_worker_lease_and_delivery.sql",
+        "0004_knowledge_ingestion_and_recall.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -114,6 +124,7 @@ async def test_run_migrations_applies_initial_schema_and_records_version(
             "0001_initial_auth_schema.sql",
             "0002_signup_oauth_and_outbox.sql",
             "0003_outbox_worker_lease_and_delivery.sql",
+            "0004_knowledge_ingestion_and_recall.sql",
         ):
             migration_sql = (DEFAULT_MIGRATIONS_DIR / filename).read_text(
                 encoding="utf-8"
@@ -151,6 +162,15 @@ async def test_run_migrations_applies_initial_schema_and_records_version(
             "oauth_states",
             "auth_exchange_codes",
             "email_outbox",
+            "item_versions",
+            "ingest_drafts",
+            "upload_sources",
+            "memory_chunks",
+            "knowledge_jobs",
+            "conflicts",
+            "conversations",
+            "conversation_messages",
+            "api_idempotency_keys",
         }.issubset(table_names)
     finally:
         await conn.close()
@@ -169,6 +189,7 @@ async def test_run_migrations_is_idempotent(clean_pg_url: str) -> None:
         "0001_initial_auth_schema.sql",
         "0002_signup_oauth_and_outbox.sql",
         "0003_outbox_worker_lease_and_delivery.sql",
+        "0004_knowledge_ingestion_and_recall.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -527,6 +548,7 @@ async def test_migration_0002_preserves_pre_existing_users_and_sessions_and_back
     assert applied_0002 == [
         "0002_signup_oauth_and_outbox.sql",
         "0003_outbox_worker_lease_and_delivery.sql",
+        "0004_knowledge_ingestion_and_recall.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -1035,6 +1057,15 @@ async def test_canonical_schema_sql_executes_idempotently(clean_pg_url: str) -> 
             "oauth_states",
             "auth_exchange_codes",
             "email_outbox",
+            "item_versions",
+            "ingest_drafts",
+            "upload_sources",
+            "memory_chunks",
+            "knowledge_jobs",
+            "conflicts",
+            "conversations",
+            "conversation_messages",
+            "api_idempotency_keys",
         }.issubset(table_names)
 
         outbox_columns = {
@@ -1186,7 +1217,10 @@ async def test_migration_0003_preserves_existing_outbox_and_owner_rows_and_backf
         max_retries=2,
         retry_delay_seconds=0.1,
     )
-    assert applied_0003 == ["0003_outbox_worker_lease_and_delivery.sql"]
+    assert applied_0003 == [
+        "0003_outbox_worker_lease_and_delivery.sql",
+        "0004_knowledge_ingestion_and_recall.sql",
+    ]
 
     reapplied = await run_migrations(
         clean_pg_url,
@@ -1464,5 +1498,130 @@ async def test_email_outbox_0003_columns_constraints_index_and_event_key(
                 user_id,
                 f"delivery:pending:{user_id}",
             )
+    finally:
+        await conn.close()
+
+
+@pytest.mark.asyncio
+async def test_migration_0004_preserves_pre_existing_users_items_and_audit_logs(
+    clean_pg_url: str, tmp_path: Path
+) -> None:
+    """Applying 0004 after 0001..0003 preserves existing users, items, and audit_logs and adds RAG structures."""
+    pre_0004_dir = tmp_path / "migrations_0001_0003"
+    pre_0004_dir.mkdir()
+    for filename in (
+        "0001_initial_auth_schema.sql",
+        "0002_signup_oauth_and_outbox.sql",
+        "0003_outbox_worker_lease_and_delivery.sql",
+    ):
+        (pre_0004_dir / filename).write_text(
+            (DEFAULT_MIGRATIONS_DIR / filename).read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+
+    applied_pre = await run_migrations(
+        clean_pg_url,
+        migrations_dir=pre_0004_dir,
+        max_retries=2,
+        retry_delay_seconds=0.1,
+    )
+    assert applied_pre == [
+        "0001_initial_auth_schema.sql",
+        "0002_signup_oauth_and_outbox.sql",
+        "0003_outbox_worker_lease_and_delivery.sql",
+    ]
+
+    conn = await asyncpg.connect(clean_pg_url)
+    try:
+        user_ids = []
+        for idx in range(3):
+            uid = await conn.fetchval(
+                """
+                INSERT INTO users (email, display_name, email_verified_at)
+                VALUES ($1, $2, CURRENT_TIMESTAMP)
+                RETURNING id;
+                """,
+                f"user{idx}@wikime.dev",
+                f"User {idx}",
+            )
+            user_ids.append(uid)
+
+        legacy_item_id = await conn.fetchval(
+            """
+            INSERT INTO items (user_id, canonical_url, title, status, summary)
+            VALUES ($1, 'https://example.com/note', 'Legacy Item', 'pending', 'Legacy summary')
+            RETURNING id;
+            """,
+            user_ids[0],
+        )
+        legacy_audit_id = await conn.fetchval(
+            """
+            INSERT INTO audit_logs (user_id, action, sha256_hash)
+            VALUES ($1, 'LEGACY_LOGIN', 'deadbeef')
+            RETURNING id;
+            """,
+            user_ids[0],
+        )
+    finally:
+        await conn.close()
+
+    applied_0004 = await run_migrations(
+        clean_pg_url,
+        migrations_dir=DEFAULT_MIGRATIONS_DIR,
+        max_retries=2,
+        retry_delay_seconds=0.1,
+    )
+    assert applied_0004 == ["0004_knowledge_ingestion_and_recall.sql"]
+
+    conn = await asyncpg.connect(clean_pg_url)
+    try:
+        assert await conn.fetchval("SELECT COUNT(*) FROM users;") == 3
+
+        item_row = await conn.fetchrow("SELECT * FROM items WHERE id = $1;", legacy_item_id)
+        assert item_row is not None
+        assert isinstance(item_row["id"], uuid.UUID)
+        assert item_row["title"] == "Legacy Item"
+        assert item_row["lifecycle_status"] == "DRAFT"
+        assert item_row["deleted_at"] is None
+
+        audit_row = await conn.fetchrow("SELECT * FROM audit_logs WHERE id = $1;", legacy_audit_id)
+        assert audit_row is not None
+        assert isinstance(audit_row["id"], uuid.UUID)
+        assert audit_row["action"] == "LEGACY_LOGIN"
+        assert audit_row["sha256_hash"] == "deadbeef"
+        assert audit_row["sequence_num"] is not None
+
+        tsv_gin_def = await conn.fetchval(
+            """
+            SELECT indexdef FROM pg_indexes
+            WHERE schemaname = 'public'
+              AND tablename = 'memory_chunks'
+              AND indexname = 'idx_memory_chunks_tsv_gin';
+            """
+        )
+        assert tsv_gin_def is not None
+        assert "gin (tsv)" in tsv_gin_def.lower()
+
+        jobs_due_def = await conn.fetchval(
+            """
+            SELECT indexdef FROM pg_indexes
+            WHERE schemaname = 'public'
+              AND tablename = 'knowledge_jobs'
+              AND indexname = 'idx_knowledge_jobs_due';
+            """
+        )
+        assert jobs_due_def is not None
+        assert "next_attempt_at" in jobs_due_def
+
+        conv_req_idx = await conn.fetchval(
+            """
+            SELECT indexdef FROM pg_indexes
+            WHERE schemaname = 'public'
+              AND tablename = 'conversation_messages'
+              AND indexname = 'uq_conversation_messages_client_req';
+            """
+        )
+        assert conv_req_idx is not None
+        assert "client_request_id IS NOT NULL" in conv_req_idx
     finally:
         await conn.close()
