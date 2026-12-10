@@ -1855,7 +1855,7 @@ A secure, collaborative enterprise second brain where organizations can create t
   - [x] Verify all local gates, commit cleanly without disturbing `V1_022`, push to `origin/main`, and watch GitHub Actions workflows to completion
 
 
-- [ ] **V1_024: Smooth, Lightweight UI Motion**
+- [x] **V1_024: Smooth, Lightweight UI Motion**
   - [x] Implement shared dependency-free motion, accessible overlays, expansion, and reduced motion
   - [x] Verify browser interactions, performance, and frontend gates
-  - [ ] Commit, push, and monitor GitHub Actions
+  - [x] Commit, push, and monitor GitHub Actions
