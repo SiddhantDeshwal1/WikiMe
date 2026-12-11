@@ -136,10 +136,92 @@ class FetchOciSecretsTests(unittest.TestCase):
             "alpha-home-01-wikime-resend-api-key": _b64("re_test_key_value_999"),
         }
 
+    def _write_local_map(self, *, include_ai: bool = False) -> Path:
+        secrets_cfg: dict[str, object] = {
+            "POSTGRES_PASSWORD": {
+                "secret_name": "alpha-home-01-wikime-postgres-password",
+                "required": "always",
+                "targets": ["migrate", "backend", "worker", "postgres"],
+            },
+            "JWT_SECRET": {
+                "secret_name": "alpha-home-01-wikime-jwt-secret",
+                "required": "always",
+                "targets": ["backend", "worker"],
+            },
+            "OWNER_PASSWORD_HASH": {
+                "secret_name": "alpha-home-01-wikime-owner-password-hash",
+                "required": "when_nonempty:OWNER_EMAIL",
+                "targets": ["migrate"],
+            },
+            "RESEND_API_KEY": {
+                "secret_name": "alpha-home-01-wikime-resend-api-key",
+                "required": "when:RESEND_ENABLED=true",
+                "targets": ["backend", "worker"],
+            },
+            "GOOGLE_CLIENT_SECRET": {
+                "secret_name": "alpha-home-01-wikime-google-client-secret",
+                "required": "when:GOOGLE_OAUTH_ENABLED=true",
+                "targets": ["backend"],
+            },
+        }
+        secret_keys = [
+            "POSTGRES_PASSWORD",
+            "POSTGRES_URL",
+            "JWT_SECRET",
+            "OWNER_PASSWORD_HASH",
+            "RESEND_API_KEY",
+            "GOOGLE_CLIENT_SECRET",
+        ]
+        if include_ai:
+            secrets_cfg["NVIDIA_API_KEY"] = {
+                "secret_name": "alpha-home-01-wikime-nvidia-api-key",
+                "required": "when:AI_ENABLED=true",
+                "targets": ["ai", "knowledge_worker"],
+            }
+            secrets_cfg["AI_INTERNAL_TOKEN"] = {
+                "secret_name": "alpha-home-01-wikime-ai-internal-token",
+                "required": "when:AI_ENABLED=true",
+                "targets": ["backend", "ai"],
+            }
+            secrets_cfg["QDRANT_API_KEY"] = {
+                "secret_name": "alpha-home-01-wikime-qdrant-api-key",
+                "required": "when:QDRANT_ENABLED=true",
+                "targets": ["qdrant", "ai", "knowledge_worker", "migrate"],
+            }
+            secret_keys.extend(["NVIDIA_API_KEY", "AI_INTERNAL_TOKEN", "QDRANT_API_KEY"])
+
+        local_map = {
+            "schema_version": 1,
+            "vault_id_env": "OCI_VAULT_OCID",
+            "region_env": "OCI_REGION",
+            "secrets": secrets_cfg,
+            "derived": {
+                "POSTGRES_URL": {
+                    "type": "postgres_url",
+                    "host_default": "wikime-postgres",
+                    "port_default": 5432,
+                    "targets": ["migrate", "backend", "worker", "ai", "knowledge_worker"],
+                }
+            },
+            "secret_keys": secret_keys,
+            "web_allowed_keys": [
+                "PORT",
+                "NODE_ENV",
+                "PUBLIC_WEB_URL",
+                "BACKEND_INTERNAL_URL",
+                "DOMAIN",
+                "WEB_HOST_PORT",
+            ],
+        }
+        map_file = self.root / ("oci-secrets-local-ai.json" if include_ai else "oci-secrets-local.json")
+        map_file.write_text(json.dumps(local_map), encoding="utf-8")
+        return map_file
+
     def tearDown(self) -> None:
         self.tmp_dir.cleanup()
 
     def test_write_scoped_envs_and_zero_secret_leakage(self) -> None:
+        local_map = self._write_local_map()
         fake_oci, calls = _make_fake_oci(self.valid_secrets, signer_failures=1)
         stdout_buf = io.StringIO()
         stderr_buf = io.StringIO()
@@ -153,7 +235,7 @@ class FetchOciSecretsTests(unittest.TestCase):
                         "--base-env",
                         str(self.base_env),
                         "--map",
-                        str(MAP_PATH),
+                        str(local_map),
                         "--vault-env",
                         str(self.vault_env),
                         "--write-dir",
@@ -206,6 +288,7 @@ class FetchOciSecretsTests(unittest.TestCase):
             self.assertNotIn(forbidden, web_env)
 
     def test_missing_mandatory_secret_fails_before_writing_files(self) -> None:
+        local_map = self._write_local_map()
         incomplete = dict(self.valid_secrets)
         incomplete.pop("alpha-home-01-wikime-resend-api-key")
         fake_oci, _ = _make_fake_oci(incomplete)
@@ -218,7 +301,7 @@ class FetchOciSecretsTests(unittest.TestCase):
                         "--base-env",
                         str(self.base_env),
                         "--map",
-                        str(MAP_PATH),
+                        str(local_map),
                         "--vault-env",
                         str(self.vault_env),
                         "--write-dir",
@@ -231,6 +314,7 @@ class FetchOciSecretsTests(unittest.TestCase):
         self.assertFalse(self.out_dir.exists())
 
     def test_rejects_short_jwt_and_invalid_base64(self) -> None:
+        local_map = self._write_local_map()
         bad = dict(self.valid_secrets)
         bad["alpha-home-01-wikime-jwt-secret"] = _b64("too-short")
         bad["alpha-home-01-wikime-postgres-password"] = "not!valid!b64"
@@ -245,7 +329,7 @@ class FetchOciSecretsTests(unittest.TestCase):
                         "--base-env",
                         str(self.base_env),
                         "--map",
-                        str(MAP_PATH),
+                        str(local_map),
                         "--vault-env",
                         str(self.vault_env),
                         "--check-only",
@@ -259,6 +343,7 @@ class FetchOciSecretsTests(unittest.TestCase):
         self.assertIn("Failed to Base64/UTF-8 decode", combined)
 
     def test_rejects_embedded_newline_in_secret(self) -> None:
+        local_map = self._write_local_map()
         bad = dict(self.valid_secrets)
         bad["alpha-home-01-wikime-resend-api-key"] = _b64("line1\nJWT_SECRET=hijack")
         fake_oci, _ = _make_fake_oci(bad)
@@ -272,7 +357,7 @@ class FetchOciSecretsTests(unittest.TestCase):
                         "--base-env",
                         str(self.base_env),
                         "--map",
-                        str(MAP_PATH),
+                        str(local_map),
                         "--vault-env",
                         str(self.vault_env),
                         "--check-only",
@@ -285,11 +370,12 @@ class FetchOciSecretsTests(unittest.TestCase):
         self.assertIn("embedded newline", combined)
 
     def test_version_record_can_pin_a_snapshot(self) -> None:
+        local_map = self._write_local_map()
         fake_oci, calls = _make_fake_oci(self.valid_secrets)
         record = self.root / "versions.json"
         with mock.patch.dict(sys.modules, {"oci": fake_oci}), redirect_stdout(io.StringIO()):
             rc = fetcher.main([
-                "--base-env", str(self.base_env), "--map", str(MAP_PATH),
+                "--base-env", str(self.base_env), "--map", str(local_map),
                 "--vault-env", str(self.vault_env), "--check-only",
                 "--versions-file", str(record),
             ])
@@ -301,7 +387,7 @@ class FetchOciSecretsTests(unittest.TestCase):
             })
             self.assertNotIn("p@ss/w:ord+123", record.read_text(encoding="utf-8"))
             rc = fetcher.main([
-                "--base-env", str(self.base_env), "--map", str(MAP_PATH),
+                "--base-env", str(self.base_env), "--map", str(local_map),
                 "--vault-env", str(self.vault_env), "--write-dir", str(self.out_dir),
                 "--pin-versions", str(record),
             ])
@@ -309,12 +395,13 @@ class FetchOciSecretsTests(unittest.TestCase):
         self.assertEqual(len(calls["gets"]), 8)
 
     def test_postgres_target_does_not_read_unrelated_secrets(self) -> None:
+        local_map = self._write_local_map()
         only_postgres = {"alpha-home-01-wikime-postgres-password": self.valid_secrets[
             "alpha-home-01-wikime-postgres-password"]}
         fake_oci, calls = _make_fake_oci(only_postgres)
         with mock.patch.dict(sys.modules, {"oci": fake_oci}), redirect_stdout(io.StringIO()):
             rc = fetcher.main([
-                "--base-env", str(self.base_env), "--map", str(MAP_PATH),
+                "--base-env", str(self.base_env), "--map", str(local_map),
                 "--vault-env", str(self.vault_env), "--write-dir", str(self.out_dir),
                 "--target", "postgres",
             ])
@@ -325,12 +412,13 @@ class FetchOciSecretsTests(unittest.TestCase):
                          "p@ss/w:ord+123")
 
     def test_rejects_missing_pinned_version_before_writing(self) -> None:
+        local_map = self._write_local_map()
         record = self.root / "versions.json"
         record.write_text("{}", encoding="utf-8")
         fake_oci, _ = _make_fake_oci(self.valid_secrets)
         with mock.patch.dict(sys.modules, {"oci": fake_oci}), redirect_stderr(io.StringIO()):
             rc = fetcher.main([
-                "--base-env", str(self.base_env), "--map", str(MAP_PATH),
+                "--base-env", str(self.base_env), "--map", str(local_map),
                 "--vault-env", str(self.vault_env), "--write-dir", str(self.out_dir),
                 "--pin-versions", str(record),
             ])
@@ -351,26 +439,22 @@ class FetchOciSecretsTests(unittest.TestCase):
         return google_env
 
     def _write_google_oauth_map(self) -> Path:
-        mapping = json.loads(MAP_PATH.read_text(encoding="utf-8"))
-        mapping.setdefault("secrets", {})["GOOGLE_CLIENT_SECRET"] = {
-            "secret_name": "alpha-home-01-wikime-google-client-secret",
-            "required": "when:GOOGLE_OAUTH_ENABLED=true",
-            "targets": ["backend"],
-        }
-        secret_keys = list(mapping.get("secret_keys") or [])
-        if "GOOGLE_CLIENT_SECRET" not in secret_keys:
-            secret_keys.append("GOOGLE_CLIENT_SECRET")
-        mapping["secret_keys"] = secret_keys
-        map_file = self.root / "oci-secrets-google.json"
-        map_file.write_text(json.dumps(mapping), encoding="utf-8")
-        return map_file
+        return self._write_local_map()
 
     def _assert_google_oauth_enabled_scoped_to_backend(
-        self, map_path: Path, out_dir: Path
+        self,
+        map_path: Path,
+        out_dir: Path,
+        *,
+        base_env_path: Path | None = None,
+        extra_secrets: dict[str, str] | None = None,
+        non_backend_targets: tuple[str, ...] = ("worker.env", "migrate.env", "postgres.env", "web.env"),
     ) -> None:
-        google_env = self._write_google_oauth_base_env()
+        google_env = base_env_path or self._write_google_oauth_base_env()
         synthetic_google_secret = "GOCSPX-synthetic-unit-test-secret-01"
         secrets = dict(self.valid_secrets)
+        if extra_secrets:
+            secrets.update(extra_secrets)
         secrets["alpha-home-01-wikime-google-client-secret"] = _b64(synthetic_google_secret)
         fake_oci, calls = _make_fake_oci(secrets)
         stdout_buf = io.StringIO()
@@ -401,7 +485,7 @@ class FetchOciSecretsTests(unittest.TestCase):
         backend_env = fetcher.parse_env_file(out_dir / "backend.env")
         self.assertEqual(backend_env.get("GOOGLE_CLIENT_SECRET"), synthetic_google_secret)
 
-        for non_backend in ("worker.env", "migrate.env", "postgres.env", "web.env"):
+        for non_backend in non_backend_targets:
             env_path = out_dir / non_backend
             parsed = fetcher.parse_env_file(env_path)
             self.assertNotIn("GOOGLE_CLIENT_SECRET", parsed, non_backend)
@@ -419,10 +503,18 @@ class FetchOciSecretsTests(unittest.TestCase):
             )
 
     def _assert_google_oauth_enabled_missing_secret_fails_closed(
-        self, map_path: Path, out_dir: Path
+        self,
+        map_path: Path,
+        out_dir: Path,
+        *,
+        base_env_path: Path | None = None,
+        extra_secrets: dict[str, str] | None = None,
     ) -> None:
-        google_env = self._write_google_oauth_base_env()
-        fake_oci, _ = _make_fake_oci(dict(self.valid_secrets))
+        google_env = base_env_path or self._write_google_oauth_base_env()
+        secrets = dict(self.valid_secrets)
+        if extra_secrets:
+            secrets.update(extra_secrets)
+        fake_oci, _ = _make_fake_oci(secrets)
         stdout_buf = io.StringIO()
         stderr_buf = io.StringIO()
 
@@ -457,11 +549,38 @@ class FetchOciSecretsTests(unittest.TestCase):
 
     def test_live_map_google_oauth_enabled_when_configured(self) -> None:
         live_map = json.loads(MAP_PATH.read_text(encoding="utf-8"))
-        if "GOOGLE_CLIENT_SECRET" not in (live_map.get("secrets") or {}):
+        live_secrets = live_map.get("secrets") or {}
+        if "GOOGLE_CLIENT_SECRET" not in live_secrets:
             self.skipTest("live oci-secrets.json does not yet declare GOOGLE_CLIENT_SECRET")
-        self._assert_google_oauth_enabled_scoped_to_backend(MAP_PATH, self.root / "live-out")
+        if "NEON_APP_PASSWORD" in live_secrets:
+            base_env_path = self._write_neon_base_env(
+                [
+                    "GOOGLE_OAUTH_ENABLED=true",
+                    "GOOGLE_CLIENT_ID=1234567890-test.apps.googleusercontent.com",
+                    "GOOGLE_REDIRECT_URI=https://wikime.dev/api/v1/auth/oauth/google/callback",
+                ]
+            )
+            extra = {
+                "alpha-home-01-wikime-neon-app-password": _b64("app-pass"),
+                "alpha-home-01-wikime-neon-migrate-password": _b64("mig-pass"),
+            }
+            non_backend = ("worker.env", "migrate.env", "web.env")
+        else:
+            base_env_path = None
+            extra = None
+            non_backend = ("worker.env", "migrate.env", "postgres.env", "web.env")
+        self._assert_google_oauth_enabled_scoped_to_backend(
+            MAP_PATH,
+            self.root / "live-out",
+            base_env_path=base_env_path,
+            extra_secrets=extra,
+            non_backend_targets=non_backend,
+        )
         self._assert_google_oauth_enabled_missing_secret_fails_closed(
-            MAP_PATH, self.root / "live-missing-out"
+            MAP_PATH,
+            self.root / "live-missing-out",
+            base_env_path=base_env_path,
+            extra_secrets=extra,
         )
 
     def test_allow_unpinned_new_permits_newly_enabled_conditional_secret_only(self) -> None:
@@ -574,6 +693,7 @@ class FetchOciSecretsTests(unittest.TestCase):
 
     def test_ai_and_qdrant_secrets_scoped_least_privilege(self) -> None:
         ai_base_env = self._write_ai_qdrant_base_env()
+        ai_map = self._write_local_map(include_ai=True)
         secrets = dict(self.valid_secrets)
         secrets.update(
             {
@@ -591,7 +711,7 @@ class FetchOciSecretsTests(unittest.TestCase):
                 rc = fetcher.main(
                     [
                         "--base-env", str(ai_base_env),
-                        "--map", str(MAP_PATH),
+                        "--map", str(ai_map),
                         "--vault-env", str(self.vault_env),
                         "--write-dir", str(self.out_dir),
                     ]
@@ -666,13 +786,14 @@ class FetchOciSecretsTests(unittest.TestCase):
 
     def test_qdrant_and_ai_targets_fetch_only_required_secrets(self) -> None:
         ai_base_env = self._write_ai_qdrant_base_env()
+        ai_map = self._write_local_map(include_ai=True)
         only_qdrant = {"alpha-home-01-wikime-qdrant-api-key": _b64("qdrant-only-key")}
         fake_oci, calls = _make_fake_oci(only_qdrant)
         with mock.patch.dict(sys.modules, {"oci": fake_oci}), redirect_stdout(io.StringIO()):
             rc = fetcher.main(
                 [
                     "--base-env", str(ai_base_env),
-                    "--map", str(MAP_PATH),
+                    "--map", str(ai_map),
                     "--vault-env", str(self.vault_env),
                     "--write-dir", str(self.out_dir),
                     "--target", "qdrant",
@@ -697,7 +818,7 @@ class FetchOciSecretsTests(unittest.TestCase):
             rc_ai = fetcher.main(
                 [
                     "--base-env", str(ai_base_env),
-                    "--map", str(MAP_PATH),
+                    "--map", str(ai_map),
                     "--vault-env", str(self.vault_env),
                     "--write-dir", str(ai_out),
                     "--target", "ai",
@@ -1199,6 +1320,7 @@ class FetchOciSecretsTests(unittest.TestCase):
         self.assertEqual(len(calls["gets"]), 10)
 
     def test_local_provider_supports_optional_sslmode_and_port(self) -> None:
+        local_map = self._write_local_map()
         local_env = self.root / "prod-local-ssl.env"
         local_env.write_text(
             self.base_env.read_text(encoding="utf-8")
@@ -1210,7 +1332,7 @@ class FetchOciSecretsTests(unittest.TestCase):
             rc = fetcher.main(
                 [
                     "--base-env", str(local_env),
-                    "--map", str(MAP_PATH),
+                    "--map", str(local_map),
                     "--vault-env", str(self.vault_env),
                     "--write-dir", str(self.out_dir),
                 ]

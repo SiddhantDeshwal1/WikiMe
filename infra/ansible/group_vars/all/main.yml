@@ -35,7 +35,7 @@ wikime_postgres_sslmode: "disable"
 wikime_postgres_migrate_user: "{{ wikime_postgres_user }}"
 
 # Qdrant vector store & shared uploads storage
-wikime_qdrant_enabled: "true"
+wikime_qdrant_enabled: "false"
 wikime_qdrant_container: "wikime-qdrant"
 wikime_qdrant_image: "docker.io/qdrant/qdrant:v1.12.6"
 wikime_qdrant_volume: "wikime_qdrant_data"
@@ -47,7 +47,7 @@ wikime_uploads_volume: "wikime_uploads_data"
 wikime_uploads_dir: "/var/lib/wikime/uploads"
 
 # AI & Knowledge RAG pipeline configuration (feature-flagged rollout)
-wikime_ai_enabled: "true"
+wikime_ai_enabled: "false"
 wikime_knowledge_rag_enabled: "false"
 wikime_ai_service_url: "http://wikime-ai:8080"
 wikime_nvidia_base_url: "https://integrate.api.nvidia.com/v1"
