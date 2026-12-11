@@ -369,7 +369,8 @@ jobs:
           merge_service() {
             local svc="$1"
             local output_key="$2"
-            local amd64_digest arm64_digest multi_digest
+            local amd64_digest arm64_digest multi_digest attempt manifest_file
+            manifest_file="/tmp/${svc}-manifest.json"
 
             amd64_digest=$(tr -d '[:space:]' < "/tmp/digests/${svc}--amd64.txt")
             arm64_digest=$(tr -d '[:space:]' < "/tmp/digests/${svc}--arm64.txt")
@@ -386,8 +387,18 @@ jobs:
               "ghcr.io/${OWNER}/${svc}@${amd64_digest}" \
               "ghcr.io/${OWNER}/${svc}@${arm64_digest}"
 
-            multi_digest=$(docker buildx imagetools inspect --raw "ghcr.io/${OWNER}/${svc}:sha-${COMMIT_SHA}" | sha256sum | awk '{print "sha256:"$1}')
-            if [ -z "${multi_digest}" ] || [ "${multi_digest}" = "sha256:" ]; then
+            multi_digest=""
+            for attempt in 1 2 3 4 5 6; do
+              if docker buildx imagetools inspect --raw "ghcr.io/${OWNER}/${svc}:sha-${COMMIT_SHA}" > "${manifest_file}" 2>/dev/null && [ -s "${manifest_file}" ]; then
+                multi_digest=$(sha256sum "${manifest_file}" | awk '{print "sha256:"$1}')
+                break
+              fi
+              echo "Waiting for GHCR tag propagation for ${svc} (attempt ${attempt}/6)..." >&2
+              sleep 3
+            done
+            rm -f "${manifest_file}"
+
+            if [[ ! "${multi_digest}" =~ ^sha256:[a-f0-9]{64}$ ]]; then
               echo "Failed to resolve multi-arch manifest digest for ${svc}." >&2
               exit 1
             fi
