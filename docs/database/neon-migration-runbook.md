@@ -1,6 +1,6 @@
-# Neon PostgreSQL Migration Runbook (`alpha-home-01-wikime`)
+# Neon PostgreSQL Migration Runbook (`alpha-home-01-wikime-postgres`)
 
-This runbook governs the migration of WikiMe's canonical PostgreSQL database from the local `wikime-postgres` Podman Quadlet (**PostgreSQL 16.16**) on `alpha-home-01` to **Neon PostgreSQL 18** (`alpha-home-01-wikime`, project ID `flat-brook-78326106`, `V1_033`).
+This runbook governs the migration of WikiMe's canonical PostgreSQL database from the local `wikime-postgres` Podman Quadlet (**PostgreSQL 16.16**) on `alpha-home-01` to **Neon PostgreSQL 18** (`alpha-home-01-wikime-postgres`, project ID `flat-brook-78326106`, `V1_033`).
 
 > **Live vs. Target Status:** `wikime-postgres` (`wikime-postgres.service`, volume `wikime_postgres_data`) **remains the live production database until Phase 3 cutover completes**. Do not switch `wikime_postgres_provider` to `"neon"` in production without explicit cutover window approval, verified backups, and completed Phase 2 rehearsal evidence.
 
@@ -10,7 +10,7 @@ This runbook governs the migration of WikiMe's canonical PostgreSQL database fro
 
 | Attribute | Target Specification |
 | --- | --- |
-| **Provider / Project** | Neon PostgreSQL (`alpha-home-01-wikime`, project ID `flat-brook-78326106`, branch `main` / `br-lingering-base-bidlqex7`, direct endpoint `ep-square-dust-bilvm8pa.c-5.ap-southeast-1.aws.neon.tech`) |
+| **Provider / Project** | Neon PostgreSQL (`alpha-home-01-wikime-postgres`, project ID `flat-brook-78326106`, branch `main` / `br-lingering-base-bidlqex7`, direct endpoint `ep-square-dust-bilvm8pa.c-5.ap-southeast-1.aws.neon.tech`) |
 | **Version Migration** | Local **PostgreSQL 16.16** (`postgres:16-alpine`) → Neon **PostgreSQL 18** (via pinned ARM64 `pgcopydb` supporting PG 18 + matching PG 18 client tools) |
 | **Region** | `aws-ap-southeast-1` |
 | **Database** | `wikime` |
@@ -35,10 +35,10 @@ This runbook governs the migration of WikiMe's canonical PostgreSQL database fro
 Before touching replication or provisioning:
 1. Run read-only inventory on `alpha-home-01` (`wikime-postgres` **PostgreSQL 16.16** version confirmation, DB/table sizes, row counts, extensions, roles, indexes, `schema_migrations` checksums, current `wal_level`, replication slots/senders, host free disk, and running container digests).
 2. Confirm no unexpected writers exist outside `wikime-backend`, `wikime-outbox-worker`, `wikime-knowledge-worker`, `wikime-ai`, and `wikime-db-migrate`.
-3. Verify Neon `alpha-home-01-wikime` (`flat-brook-78326106`, **PostgreSQL 18**) storage, compute (100 CU-hours/month shared quota accounting for `wikime-outbox-worker` and `wikime-knowledge-worker` using `min_size=0`, `max_inactive_connection_lifetime=60s`, and adaptive idle polling backoff up to `360s` max on Neon so idle compute auto-suspends cleanly), and monthly egress budget (including daily DataOps PG 18 `pg_dump` exports).
+3. Verify Neon `alpha-home-01-wikime-postgres` (`flat-brook-78326106`, **PostgreSQL 18**) storage, compute (100 CU-hours/month shared quota accounting for `wikime-outbox-worker` and `wikime-knowledge-worker` using `min_size=0`, `max_inactive_connection_lifetime=60s`, and adaptive idle polling backoff up to `360s` max on Neon so idle compute auto-suspends cleanly), and monthly egress budget (including daily DataOps PG 18 `pg_dump` exports).
 
 ### 2.2 Neon Provisioning & Network Verification
-1. Provision database `wikime`, extension `pgcrypto`, roles (`wikime_owner`, `wikime_migrate`, `wikime_app`, `wikime_backup` with password authentication enabled), default privileges, and a **disposable rehearsal branch** in `alpha-home-01-wikime` (`flat-brook-78326106`, default branch `main`, **PostgreSQL 18.7**).
+1. Provision database `wikime`, extension `pgcrypto`, roles (`wikime_owner`, `wikime_migrate`, `wikime_app`, `wikime_backup` with password authentication enabled), default privileges, and a **disposable rehearsal branch** in `alpha-home-01-wikime-postgres` (`flat-brook-78326106`, default branch `main`, **PostgreSQL 18.7**).
 2. From `alpha-home-01`, verify outbound DNS resolution, TLS verification (`sslmode=verify-full` with system CA bundle), `pgcrypto` availability, `0001`–`0004` + `memory_chunks` generated `tsvector` + GIN index compatibility on **PostgreSQL 18**, `asyncpg` DSN compatibility, and baseline round-trip query latency.
 3. On the operator laptop only, provision `alpha-home-01-wikime-neon-app-password` and `alpha-home-01-wikime-neon-migrate-password` in `alpha-vault-01` (and `alpha-home-01-wikime-neon-backup-password` for DataOps). **Keep `infra/config/oci-secrets.json` active-only on `local` until Phase 3 cutover.**
 
@@ -60,17 +60,17 @@ Before touching replication or provisioning:
 ## 3. PostgreSQL 16.16 → PostgreSQL 18 Migration & Rehearsal (`pgcopydb --follow`)
 
 ### 3.1 Security, Tooling & Version-Bridge Rules
-- **Major-Version Upgrade Path (`PostgreSQL 16.16` → `PostgreSQL 18`):** Local `wikime-postgres` runs **PostgreSQL 16.16**, whereas Neon `alpha-home-01-wikime` (`flat-brook-78326106`) runs **PostgreSQL 18**. All migration and backup tooling must bridge major versions safely:
+- **Major-Version Upgrade Path (`PostgreSQL 16.16` → `PostgreSQL 18`):** Local `wikime-postgres` runs **PostgreSQL 16.16**, whereas Neon `alpha-home-01-wikime-postgres` (`flat-brook-78326106`) runs **PostgreSQL 18**. All migration and backup tooling must bridge major versions safely:
   - **Pinned ARM64 `pgcopydb` Supporting PG 18:** Run a pinned ARM64 `pgcopydb` container image whose bundled PostgreSQL client libraries (`pg_dump`, `pg_restore`, `libpq`) explicitly support **PostgreSQL 18** target servers (while reading logical replication from PG 16.16 `wikime-postgres`).
   - **Matching PG 18 Client Tools (`pg_dump` / `pg_restore`):** Both maintenance-window fallback exports/restores and Phase 4 DataOps Neon backups/restores must use **matching PostgreSQL 18 `pg_dump` / `pg_restore` client tools** (`pg_dump` 18 can dump from both PG 16.16 and PG 18; PG 16 client tools cannot talk to PG 18).
-- **Outbound-only from `wikime-net`:** Run the pinned ARM64 `pgcopydb` container attached to `wikime-net` so it reaches `wikime-postgres:5432` internally and connects **outbound over TLS** (`sslmode=verify-full`) to Neon `alpha-home-01-wikime`. Never publish PostgreSQL ports on `0.0.0.0` or open inbound DB firewall rules on `alpha-home-01`.
+- **Outbound-only from `wikime-net`:** Run the pinned ARM64 `pgcopydb` container attached to `wikime-net` so it reaches `wikime-postgres:5432` internally and connects **outbound over TLS** (`sslmode=verify-full`) to Neon `alpha-home-01-wikime-postgres`. Never publish PostgreSQL ports on `0.0.0.0` or open inbound DB firewall rules on `alpha-home-01`.
 - **RAM-backed `PGPASSFILE`:** Store source/target credentials only in a `0600` `pgpass` file inside `$XDG_RUNTIME_DIR` or `/dev/shm` (`PGPASSFILE`), never in CLI flags, `podman inspect` environment variables, logs, or `/opt/wikime` disk files. Remove the RAM `pgpass` file immediately on exit.
 
 ### 3.2 Phase 2 Rehearsal Results (`pgcopydb --follow` Outcome & Measured PG 18 `pg_dump` / `pg_restore` Cutover)
-During Phase 2 rehearsal on `alpha-home-01` against disposable Neon **PostgreSQL 18.7** branch `rehearsal-migration` (`alpha-home-01-wikime` / `flat-brook-78326106`, branched from `main`):
+During Phase 2 rehearsal on `alpha-home-01` against disposable Neon **PostgreSQL 18.7** branch `rehearsal-migration` (`alpha-home-01-wikime-postgres` / `flat-brook-78326106`, branched from `main`):
 - [x] Verified pinned ARM64 `ghcr.io/dimitri/pgcopydb:latest` (`0.18.27`, compatible with PG 14–18) and `docker.io/library/postgres:18-alpine` (`pg_dump` / `pg_restore` `18.7`).
 - [x] Tested `pgcopydb clone --follow` (PG 16.16 -> PG 18) with RAM-backed `PGPASSFILE` (`:ro,Z` SELinux mount) and `sslmode=verify-full&sslrootcert=system`. **`pgcopydb` created publication/slot `pgcopydb` on source and failed on Neon with `ERROR: permission denied for function pg_replication_origin_oid`** because Neon roles (`neon_superuser`) have `rolsuper = f`. Per Step 2.5, follow mode was stopped without exposing local PostgreSQL publicly, and the temporary source slot/publication/`wikime_repl` role were removed (`0` replication slots remaining).
-- [x] Rehearsed and timed the **write-paused `pg_dump` / `pg_restore` (`postgres:18-alpine`)** cutover against `alpha-home-01-wikime` (`rehearsal-migration`):
+- [x] Rehearsed and timed the **write-paused `pg_dump` / `pg_restore` (`postgres:18-alpine`)** cutover against `alpha-home-01-wikime-postgres` (`rehearsal-migration`):
   - `pg_dump -Fc --no-owner --no-acl`: **`0.32s`** (`84,798` bytes).
   - `pg_restore --no-owner --no-acl --exit-on-error` (filtering `EXTENSION - pgcrypto` via `--use-list` since `pgcrypto 1.4` is pre-created in Neon `wikime`, using `PGSSLMODE=verify-full` + `PGSSLROOTCERT=system`): **`16.11s`** (**`16.43s`** total dump+restore).
   - Verified `wikime-db-migrate` (`app_role=wikime_app`, `0` newly applied, `0001`–`0004` checksums verified, `wikime_app` default privileges applied), parity (`23` tables, `76` indexes, `292` PG 18 constraints vs `111` PG 16 non-`NOT NULL` constraints, `users=3`, `workspaces=3`), and `asyncpg` TLS (`sslmode=verify-full`) least-privilege checks (`ddl_blocked=True`, `bak_dml_blocked=True`), then deleted `rehearsal-migration`.
@@ -90,7 +90,7 @@ Because Neon denies `pg_replication_origin_oid`, Phase 3 uses the rehearsed writ
 
 ### Step 1: Pre-Cutover Checks
 1. Confirm `alpha-home-01-wikime-neon-app-password` and `alpha-home-01-wikime-neon-migrate-password` exist and pass validation in `alpha-vault-01` (along with any active `V1_032` AI/Qdrant secrets if `AI_ENABLED`/`QDRANT_ENABLED` are active).
-2. Confirm clean target `wikime` database on Neon `alpha-home-01-wikime` (`flat-brook-78326106`, branch `main`, **PostgreSQL 18.7**, `pgcrypto 1.4` installed, `wikime_owner` / `wikime_migrate` / `wikime_app` / `wikime_backup` roles and default privileges configured).
+2. Confirm clean target `wikime` database on Neon `alpha-home-01-wikime-postgres` (`flat-brook-78326106`, branch `main`, **PostgreSQL 18.7**, `pgcrypto 1.4` installed, `wikime_owner` / `wikime_migrate` / `wikime_app` / `wikime_backup` roles and default privileges configured).
 3. Take a fresh `pg_dump -Fc` of `wikime-postgres` (PG 16.16) and verify with `pg_restore --list`.
 4. Disable auto-deploy polling during the cutover window (`systemctl --user stop wikime-auto-deploy.timer` or Ansible `-e wikime_auto_deploy_enabled=false`).
 
@@ -153,7 +153,7 @@ If verification fails **before** Neon `wikime` receives any new production write
 ## 6. Phase 4 Handoff: DataOps + Pulse Recovery Gate
 
 Cutover is not operationally complete until independent cloud recovery is proven:
-1. Register WikiMe Neon (`alpha-home-01-wikime` / `flat-brook-78326106` / `wikime`, **PostgreSQL 18**, direct TLS `sslmode=verify-full`) in DataOps using the read-only `wikime_backup` role (`alpha-home-01-wikime-neon-backup-password` in `alpha-vault-01`) and **matching PG 18 `pg_dump`/`pg_restore` client tools**.
+1. Register WikiMe Neon (`alpha-home-01-wikime-postgres` / `flat-brook-78326106` / `wikime`, **PostgreSQL 18**, direct TLS `sslmode=verify-full`) in DataOps using the read-only `wikime_backup` role (`alpha-home-01-wikime-neon-backup-password` in `alpha-vault-01`) and **matching PG 18 `pg_dump`/`pg_restore` client tools**.
 2. Run 24-hour client-side encrypted logical exports pushed to OCI Object Storage bucket `alpha-database-backups` (keeping 5 verified generations; failed runs never delete prior generations).
 3. Pass remote SHA-256 hash verification and an **isolated clean PG 18 Neon branch restore drill** using the independently held recovery key and matching PG 18 `pg_restore` before Pulse marks WikiMe PostgreSQL `protected`.
 4. Maintain strict **DataOps + Pulse read-only boundary**: Pulse consumes only DataOps's local read-only status contract and never holds DB passwords, Vault access, encryption keys, or backup/restore execution authority.
