@@ -66,24 +66,22 @@ Before touching replication or provisioning:
 - **Outbound-only from `wikime-net`:** Run the pinned ARM64 `pgcopydb` container attached to `wikime-net` so it reaches `wikime-postgres:5432` internally and connects **outbound over TLS** (`sslmode=verify-full`) to Neon `alpha-postgres-01`. Never publish PostgreSQL ports on `0.0.0.0` or open inbound DB firewall rules on `alpha-home-01`.
 - **RAM-backed `PGPASSFILE`:** Store source/target credentials only in a `0600` `pgpass` file inside `$XDG_RUNTIME_DIR` or `/dev/shm` (`PGPASSFILE`), never in CLI flags, `podman inspect` environment variables, logs, or `/opt/wikime` disk files. Remove the RAM `pgpass` file immediately on exit.
 
-### 3.2 Phase 2 Rehearsal Checklist (Against Disposable PG 18 Neon Branch)
-Run the full rehearsal against the disposable Neon **PostgreSQL 18** rehearsal branch before scheduling cutover:
-- [ ] Verify the pinned ARM64 `pgcopydb` container version and confirm its bundled `pg_dump`/`pg_restore`/`psql` client tools support **PostgreSQL 18**.
-- [ ] Start `pgcopydb clone --follow` (PG 16.16 → PG 18) with RAM-backed `PGPASSFILE` and direct `sslmode=verify-full` target URI.
-- [ ] Verify initial snapshot copy and schema migration compatibility (`0001`–`0004`) on **PostgreSQL 18**, explicitly checking `pgcrypto` functions/defaults, `memory_chunks` generated weighted `tsvector` column (`tsv`), **GIN indexes** (`idx_memory_chunks_tsv` and related indexes), and `schema_migrations`.
-- [ ] Insert/update synthetic test rows on a local test table or validate WAL streaming catch-up and pause/resume recovery (`--resume` / slot continuity).
-- [ ] Verify full parity on the PG 18 rehearsal branch: row counts across all 23 tables (`organizations`, `workspaces`, `users`, `user_credentials`, `workspace_members`, `refresh_sessions`, `items`, `item_versions`, `ingest_drafts`, `upload_sources`, `memory_chunks`, `knowledge_jobs`, `conflicts`, `conversations`, `conversation_messages`, `api_idempotency_keys`, `audit_logs`, `signup_challenges`, `oauth_identities`, `oauth_states`, `auth_exchange_codes`, `email_outbox`, `schema_migrations`), checksums, constraints, GIN/B-tree indexes, and sequence `last_value` parity.
-- [ ] Rehearse and time the **matching PG 18 `pg_dump` / `pg_restore`** fallback path against the disposable PG 18 branch (confirming client-tool compatibility for both cutover fallback and DataOps).
-- [ ] Record end-to-end `pgcopydb` rehearsal duration, fallback `pg_dump`/`pg_restore` duration, and WAL growth rate.
-- [ ] Drop/reset the disposable rehearsal branch and confirm zero stray replication slots remain on `wikime-postgres` (`SELECT * FROM pg_replication_slots;`).
+### 3.2 Phase 2 Rehearsal Results (`pgcopydb --follow` Outcome & Measured PG 18 `pg_dump` / `pg_restore` Cutover)
+During Phase 2 rehearsal on `alpha-home-01` against disposable Neon **PostgreSQL 18.7** branch `rehearsal-migration` (`alpha-postgres-01` / `divine-mud-82226556`):
+- [x] Verified pinned ARM64 `ghcr.io/dimitri/pgcopydb:latest` (`0.18.27`, compatible with PG 14–18) and `docker.io/library/postgres:18-alpine` (`pg_dump` / `pg_restore` `18.7`).
+- [x] Tested `pgcopydb clone --follow` (PG 16.16 -> PG 18) with RAM-backed `PGPASSFILE` (`:ro,Z` SELinux mount) and `sslmode=verify-full&sslrootcert=system`. **`pgcopydb` created publication/slot `pgcopydb` on source and failed on Neon with `ERROR: permission denied for function pg_replication_origin_oid`** because Neon roles (`alpha-postgres_owner` / `neon_superuser`) have `rolsuper = f`. Per Step 2.5, follow mode was stopped without exposing local PostgreSQL publicly, and the temporary source slot/publication/`wikime_repl` role were removed (`0` replication slots remaining).
+- [x] Tested clean `wikime-db-migrate` (`0001`–`0004`) on Neon PG 18.7 (`3.08s`, `asyncpg==0.32.0`, `sslmode=verify-full`), confirming `pgcrypto 1.4`, `memory_chunks` generated `tsvector`, GIN indexes, and `wikime_app` / `wikime_backup` least-privilege boundaries (`ddl_blocked=True`, `write_blocked=True`, `118.8 ms` RTT).
+- [x] Rehearsed and timed the **write-paused `pg_dump` / `pg_restore` (`postgres:18-alpine`)** cutover against `rehearsal-migration`:
+  - `pg_dump -Fc --no-owner --no-acl --no-comments`: **`0.30s`** (`84,611` bytes).
+  - `pg_restore --no-owner --no-acl --exit-on-error` (filtering `EXTENSION - pgcrypto` via `--use-list` since `pgcrypto` is pre-created in Neon `wikime`, using `PGSSLMODE=verify-full` + `PGSSLROOTCERT=system`): **`14.72s`** (**`15.03s`** total copy/restore).
+  - Verified `wikime-db-migrate` (`0` newly applied, all 4 checksums verified, `wikime_app` grants applied) and 100% parity (`23` tables, `76` indexes, `292` constraints, `4` migrations, `audit_logs_sequence_num_seq`), then deleted `rehearsal-migration`.
 
-### 3.3 Maintenance-Window Fallback (Matching PG 18 `pg_dump` / `pg_restore`)
-If `pgcopydb --follow` encounters logical replication incompatibilities, slot invalidation, or unexplained lag during the cutover window, abort replication and fall back to a deterministic cold cutover using **matching PostgreSQL 18 client tools**:
+### 3.3 Approved Maintenance-Window Cutover (`pg_dump` / `pg_restore`, PG 18 Client Tools)
+Because Neon denies `pg_replication_origin_oid`, Phase 3 uses the rehearsed write-paused `pg_dump` / `pg_restore` cutover (~15–30s write freeze window):
 1. Freeze application writes (`wikime-backend`, `wikime-outbox-worker`, `wikime-knowledge-worker`, and `wikime-ai` stopped).
-2. Using **PG 18 `pg_dump`**, run a consistent `pg_dump -Fc --no-owner --no-acl` from `wikime-postgres` (PG 16.16) into `/opt/wikime/backups/`.
-3. Reset/create clean schema on Neon `wikime` (**PostgreSQL 18**) as `wikime_migrate`, run **PG 18 `pg_restore --no-owner --no-acl -d <neon_direct_uri>`**, and verify `ALTER DEFAULT PRIVILEGES` grants for `wikime_app` and `wikime_backup`.
-4. Verify all table row counts, `schema_migrations` checksums (`0001`–`0004`), `pgcrypto`, `memory_chunks` generated `tsvector` + GIN indexes, and sequence values before switching `POSTGRES_PROVIDER=neon`.
-5. Use the Phase 2 measured fallback `pg_dump` + `pg_restore` timing so the maintenance window duration is bounded in advance.
+2. Run a consistent `pg_dump -Fc --no-owner --no-acl --no-comments` from `wikime-postgres` (PG 16.16) into `/opt/wikime/backups/` (or `pg_dump` 18 over `wikime-net`).
+3. Filter `EXTENSION - pgcrypto` from `pg_restore --list`, run **PG 18 `pg_restore --no-owner --no-acl --exit-on-error --use-list=... -d wikime`** against Neon direct endpoint (`PGSSLMODE=verify-full`, `PGSSLROOTCERT=system`, RAM-backed `PGPASSFILE` mounted `:ro,Z`) as `wikime_migrate`, and grant `SELECT` on all restored tables/sequences to `wikime_backup`.
+4. Run `wikime-db-migrate migrate` (verifies `0001`–`0004` checksums and ensures `wikime_app` + `ALTER DEFAULT PRIVILEGES` grants) and verify all 23 table row counts, `76` indexes, `292` constraints, and sequence values before switching `POSTGRES_PROVIDER=neon`.
 
 ---
 
@@ -92,23 +90,21 @@ If `pgcopydb --follow` encounters logical replication incompatibilities, slot in
 > **Approval Gate:** Execute Phase 3 **only** after explicit operator cutover window approval, verified laptop-provisioned Neon secrets in `alpha-vault-01`, verified Phase 2 rehearsal parity, and a fresh pre-cutover `pg_dump`.
 
 ### Step 1: Pre-Cutover Checks
-1. Confirm `alpha-home-01-wikime-neon-app-password` and `alpha-home-01-wikime-neon-migrate-password` exist and pass validation in `alpha-vault-01`.
+1. Confirm `alpha-home-01-wikime-neon-app-password` and `alpha-home-01-wikime-neon-migrate-password` exist and pass validation in `alpha-vault-01` (along with any active `V1_032` AI/Qdrant secrets if `AI_ENABLED`/`QDRANT_ENABLED` are active).
 2. Confirm clean target `wikime` database on Neon `alpha-postgres-01` (`divine-mud-82226556`, **PostgreSQL 18**, `pgcrypto` installed, `wikime_migrate` / `wikime_app` / `wikime_backup` roles and default privileges configured).
 3. Take a fresh `pg_dump -Fc` of `wikime-postgres` (PG 16.16) and verify with `pg_restore --list`.
 4. Disable auto-deploy polling during the cutover window (`systemctl --user stop wikime-auto-deploy.timer` or Ansible `-e wikime_auto_deploy_enabled=false`).
 
-### Step 2: Initial Sync & Catch-Up
-1. Start `pgcopydb clone --follow` from `wikime-postgres` (on `wikime-net`) to Neon `wikime` (`sslmode=verify-full`) using a RAM-backed `PGPASSFILE`.
-2. Monitor catch-up until initial table copy completes and streaming replication reaches steady state near zero lag.
-
-### Step 3: Short Write Freeze & Zero-Lag Parity Gate
+### Step 2: Short Write Freeze & Deterministic Export/Restore (~15–30s)
 1. Stop `wikime-backend`, `wikime-outbox-worker`, `wikime-knowledge-worker`, and `wikime-ai` on `alpha-home-01` to freeze all application writes.
 2. Verify zero active non-replication writers in `wikime-postgres` (`SELECT pid, usename, application_name, state FROM pg_stat_activity WHERE datname = 'wikime';`).
-3. Wait for `pgcopydb --follow` to drain remaining WAL events to zero lag (`sent_lsn == write_lsn == flush_lsn == replay_lsn`), record the final replication end position/LSN, and cleanly stop `pgcopydb` (confirming replication slot cleanup).
-4. Verify exact parity on Neon `wikime`:
-   - Identical row counts for every table in `public`.
-   - Identical `schema_migrations` versions and SHA-256 checksums (`0001`–`0004`).
-   - Sequence `last_value` parity (`>=` max ID / source `last_value`).
+3. Take the final write-frozen `pg_dump -Fc --no-owner --no-acl --no-comments`, filter `EXTENSION - pgcrypto`, and restore into Neon `wikime` using PG 18 `pg_restore` as `wikime_migrate` (`PGSSLMODE=verify-full`, `PGSSLROOTCERT=system`).
+
+### Step 3: Parity Gate
+1. Grant `SELECT` on all tables/sequences to `wikime_backup`, run `wikime-db-migrate migrate` (`app_role=wikime_app`) to verify `0001`–`0004` checksums and runtime privileges.
+2. Verify exact parity on Neon `wikime`:
+   - Identical row counts for all 23 tables in `public`.
+   - Identical `schema_migrations` versions and SHA-256 checksums (`0001`–`0004`), `76` indexes, `292` constraints, and `audit_logs_sequence_num_seq` `last_value`.
    - Ownership and grants verified for `wikime_migrate`, `wikime_app`, and `wikime_backup`.
 
 ### Step 4: Provider Switch & Live Verification
