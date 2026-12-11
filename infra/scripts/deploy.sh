@@ -67,6 +67,8 @@ AI_HOST_PORT="${AI_HOST_PORT:-}"
 UPLOADS_VOLUME="${UPLOADS_VOLUME:-wikime_uploads_data}"
 UPLOADS_MOUNT_PATH="${UPLOADS_MOUNT_PATH:-/var/lib/wikime/uploads}"
 DOMAIN="${DOMAIN:-}"
+POSTGRES_PROVIDER="${POSTGRES_PROVIDER:-}"
+PREV_POSTGRES_PROVIDER=""
 
 MIN_FREE_KB="${MIN_FREE_KB:-2097152}"
 EXPECTED_BOOTSTRAP_VERSION="1"
@@ -681,6 +683,9 @@ cleanup_candidates() {
 }
 
 set_database_role_password() {
+  if [[ "${POSTGRES_PROVIDER:-local}" == "neon" ]]; then
+    return 0
+  fi
   local password="$1"
   local sql_file
   sql_file="$(mktemp "${OCI_TMP_DIR}/.rotate-db.XXXXXX")"
@@ -703,6 +708,9 @@ PY
 }
 
 rotate_database_password_if_needed() {
+  if [[ "${POSTGRES_PROVIDER:-local}" == "neon" ]]; then
+    return 0
+  fi
   [[ -n "$OCI_TMP_DIR" ]] || return 0
   local old_env="" new_password="" old_password=""
   if [[ -n "$OCI_OLD_TMP_DIR" ]]; then
@@ -738,7 +746,7 @@ on_exit() {
       cleanup_candidates
     fi
 
-    if [[ "$DB_PASSWORD_ROTATED" -eq 1 ]]; then
+    if [[ "$DB_PASSWORD_ROTATED" -eq 1 ]] && [[ "${POSTGRES_PROVIDER:-local}" != "neon" ]]; then
       if ! set_database_role_password "$OLD_DB_PASSWORD"; then
         err "CRITICAL: Database password rollback failed."
       fi
@@ -751,14 +759,33 @@ on_exit() {
         "$BACKEND_CONTAINER" "$WEB_CONTAINER" "$WORKER_CONTAINER" "$AI_CONTAINER" "$KNOWLEDGE_WORKER_CONTAINER"
 
       if [[ -n "$PREV_WEB_IMAGE" ]] && [[ -n "$PREV_BACKEND_IMAGE" ]]; then
+        local rollback_backend_env="${PREV_BACKEND_ENV_FILE:-$BACKEND_ENV_FILE}"
+        local rollback_web_env="${PREV_WEB_ENV_FILE:-$WEB_ENV_FILE}"
+        local rollback_worker_env="${PREV_WORKER_ENV_FILE:-$WORKER_ENV_FILE}"
+        local rollback_ai_env="${PREV_AI_ENV_FILE:-$AI_ENV_FILE}"
+        local rollback_knowledge_worker_env="${PREV_KNOWLEDGE_WORKER_ENV_FILE:-$KNOWLEDGE_WORKER_ENV_FILE}"
+        local prev_env_provider=""
+        if [[ -n "${PREV_BACKEND_ENV_FILE:-}" ]]; then
+          prev_env_provider="$(read_env_key "$PREV_BACKEND_ENV_FILE" "POSTGRES_PROVIDER")"
+          prev_env_provider="${prev_env_provider,,}"
+        fi
+        if [[ "${POSTGRES_PROVIDER:-local}" == "neon" ]] \
+          && { [[ "${PREV_POSTGRES_PROVIDER:-}" == "local" ]] || [[ "$prev_env_provider" == "local" ]]; }; then
+          log "WARNING: Refusing to restore local-provider env files during POSTGRES_PROVIDER=neon rollback; keeping current neon env files for container image rollback."
+          rollback_backend_env="$BACKEND_ENV_FILE"
+          rollback_web_env="$WEB_ENV_FILE"
+          rollback_worker_env="$WORKER_ENV_FILE"
+          rollback_ai_env="$AI_ENV_FILE"
+          rollback_knowledge_worker_env="$KNOWLEDGE_WORKER_ENV_FILE"
+        fi
         log "Restoring previous containers: backend=$PREV_BACKEND_IMAGE web=$PREV_WEB_IMAGE ai=${PREV_AI_IMAGE:-none}"
         if start_active_pair "$PREV_BACKEND_IMAGE" "$PREV_WEB_IMAGE" \
-          "${PREV_BACKEND_ENV_FILE:-$BACKEND_ENV_FILE}" \
-          "${PREV_WEB_ENV_FILE:-$WEB_ENV_FILE}" \
-          "${PREV_WORKER_ENV_FILE:-$WORKER_ENV_FILE}" \
+          "$rollback_backend_env" \
+          "$rollback_web_env" \
+          "$rollback_worker_env" \
           "$PREV_AI_IMAGE" \
-          "${PREV_AI_ENV_FILE:-$AI_ENV_FILE}" \
-          "${PREV_KNOWLEDGE_WORKER_ENV_FILE:-$KNOWLEDGE_WORKER_ENV_FILE}" \
+          "$rollback_ai_env" \
+          "$rollback_knowledge_worker_env" \
           && hc_probe_backend_health "http://127.0.0.1:${BACKEND_HOST_PORT}" 60 \
           && hc_probe_web_health "http://127.0.0.1:${WEB_HOST_PORT}" 60 \
           && hc_probe_worker_health "$WORKER_CONTAINER" 30 \
@@ -936,6 +963,19 @@ main() {
 
   resolve_runtime_env_file
 
+  if [[ -z "${POSTGRES_PROVIDER:-}" ]]; then
+    POSTGRES_PROVIDER="$(read_env_key "$EFFECTIVE_ENV_FILE" "POSTGRES_PROVIDER")"
+  fi
+  if [[ -z "${POSTGRES_PROVIDER:-}" ]] && [[ "$EFFECTIVE_ENV_FILE" != "$ENV_FILE" ]]; then
+    POSTGRES_PROVIDER="$(read_env_key "$ENV_FILE" "POSTGRES_PROVIDER")"
+  fi
+  POSTGRES_PROVIDER="${POSTGRES_PROVIDER:-local}"
+  POSTGRES_PROVIDER="${POSTGRES_PROVIDER,,}"
+  if [[ "$POSTGRES_PROVIDER" != "local" && "$POSTGRES_PROVIDER" != "neon" ]]; then
+    err "Invalid POSTGRES_PROVIDER '${POSTGRES_PROVIDER}': must be 'local' or 'neon'."
+    exit 1
+  fi
+
   if [[ -z "${DOMAIN:-}" ]]; then
     DOMAIN="$(read_env_key "$EFFECTIVE_ENV_FILE" "DOMAIN")"
   fi
@@ -957,14 +997,25 @@ main() {
   AI_HOST_PORT="${AI_HOST_PORT:-8080}"
 
   mkdir -p "$LOGS_DIR"
-  wait_for_postgres_container
+  if [[ "$POSTGRES_PROVIDER" == "neon" ]]; then
+    log "Skipping local PostgreSQL container wait (POSTGRES_PROVIDER=neon)."
+  else
+    wait_for_postgres_container
+  fi
   wait_for_qdrant_container
 
   # Previous image digests are captured before changing database credentials.
   PREV_WEB_IMAGE="$(resolve_active_digest "$WEB_CONTAINER" "WEB_IMAGE")"
   PREV_BACKEND_IMAGE="$(resolve_active_digest "$BACKEND_CONTAINER" "BACKEND_IMAGE")"
   PREV_AI_IMAGE="$(resolve_active_digest "$AI_CONTAINER" "AI_IMAGE")"
-  rotate_database_password_if_needed
+  if [[ "$POSTGRES_PROVIDER" == "neon" ]]; then
+    log "Skipping local PostgreSQL role password rotation (POSTGRES_PROVIDER=neon)."
+  else
+    rotate_database_password_if_needed
+  fi
+
+  PREV_POSTGRES_PROVIDER="$(read_env_key "$CURRENT_ENV_FILE" "POSTGRES_PROVIDER")"
+  PREV_POSTGRES_PROVIDER="${PREV_POSTGRES_PROVIDER,,}"
 
   # ---------------------------------------------------------------------------
   # Step 3: Save currently active digests to /opt/wikime/releases/previous.env
@@ -974,6 +1025,7 @@ main() {
     "WEB_IMAGE=${PREV_WEB_IMAGE}" \
     "BACKEND_IMAGE=${PREV_BACKEND_IMAGE}" \
     "AI_IMAGE=${PREV_AI_IMAGE}" \
+    "POSTGRES_PROVIDER=${POSTGRES_PROVIDER}" \
     "SAVED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 
   # ---------------------------------------------------------------------------
@@ -1091,6 +1143,7 @@ main() {
     "BACKEND_IMAGE=${BACKEND_IMAGE}" \
     "MIGRATE_IMAGE=${MIGRATE_IMAGE}" \
     "AI_IMAGE=${AI_IMAGE}" \
+    "POSTGRES_PROVIDER=${POSTGRES_PROVIDER}" \
     "OCI_VAULT_ENABLED=$([[ -n "$OCI_VERSION_FILE" ]] && printf true || printf false)" \
     "DEPLOYED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 

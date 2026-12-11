@@ -66,6 +66,12 @@ class OutboxWorkerRunner:
         self._claim_owner = claim_owner or default_claim_owner()
         self._stop_event = asyncio.Event()
         self._last_metrics_logged_at: float | None = None
+        self._last_metrics: dict[str, int] | None = None
+        self._idle_poll_seconds = max(
+            self._cfg.OUTBOX_WORKER_POLL_SECONDS,
+            self._cfg.OUTBOX_WORKER_IDLE_POLL_SECONDS,
+        )
+        self._idle_streak = 0
 
     @property
     def claim_owner(self) -> str:
@@ -90,6 +96,7 @@ class OutboxWorkerRunner:
             metrics = await get_outbox_metrics(conn)
 
         self._last_metrics_logged_at = now
+        self._last_metrics = metrics
         logger.info(
             "outbox_metrics %s",
             json.dumps(
@@ -126,13 +133,40 @@ class OutboxWorkerRunner:
         await self.maybe_log_metrics()
         return summary
 
+    def _next_poll_delay(self, summary: dict[str, int]) -> float:
+        """Return next poll interval using exponential backoff when outbox is idle."""
+        has_active_work = any(summary.values()) or (
+            self._last_metrics is not None
+            and any(
+                self._last_metrics.get(key, 0) > 0
+                for key in (
+                    "pending",
+                    "sending",
+                    "accepted",
+                    "failed",
+                    "needs_reconciliation",
+                )
+            )
+        )
+        if has_active_work:
+            self._idle_streak = 0
+            return self._cfg.OUTBOX_WORKER_POLL_SECONDS
+
+        delay = min(
+            self._idle_poll_seconds,
+            self._cfg.OUTBOX_WORKER_POLL_SECONDS * (2 ** min(self._idle_streak, 30)),
+        )
+        self._idle_streak += 1
+        return delay
+
     async def run_forever(self, *, max_iterations: int | None = None) -> None:
         """Poll email_outbox until stopped or max_iterations is reached."""
         iterations = 0
         logger.info(
-            "Starting outbox worker loop (claim_owner=%s, poll_seconds=%.2f, batch_size=%d)",
+            "Starting outbox worker loop (claim_owner=%s, poll_seconds=%.2f, idle_poll_seconds=%.2f, batch_size=%d)",
             self._claim_owner,
             self._cfg.OUTBOX_WORKER_POLL_SECONDS,
+            self._idle_poll_seconds,
             self._cfg.OUTBOX_WORKER_BATCH_SIZE,
         )
         while not self._stop_event.is_set():
@@ -140,8 +174,9 @@ class OutboxWorkerRunner:
                 break
 
             iterations += 1
+            summary: dict[str, int] = {}
             try:
-                await self.run_once()
+                summary = await self.run_once()
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     "Outbox worker iteration failed (claim_owner=%s, error_type=%s)",
@@ -157,7 +192,7 @@ class OutboxWorkerRunner:
             try:
                 await asyncio.wait_for(
                     self._stop_event.wait(),
-                    timeout=self._cfg.OUTBOX_WORKER_POLL_SECONDS,
+                    timeout=self._next_poll_delay(summary),
                 )
             except TimeoutError:
                 continue
@@ -180,7 +215,12 @@ async def main_async(cfg: Settings | None = None) -> None:
     """Validate runtime settings, connect to PostgreSQL, and run the outbox worker."""
     resolved_cfg = cfg or get_settings()
     validate_runtime_settings(resolved_cfg)
-    pool = await init_db_pool(resolved_cfg.POSTGRES_URL)
+    pool = await init_db_pool(
+        resolved_cfg.POSTGRES_URL,
+        min_size=0,
+        max_size=5,
+        max_inactive_connection_lifetime=60.0,
+    )
     email_service = ResendEmailService(resolved_cfg)
     runner = OutboxWorkerRunner(
         cfg=resolved_cfg,

@@ -91,6 +91,10 @@ case "$cmd" in
         label="migrate_${args[-1]}"
       fi
       cp "$env_file" "${STATE_DIR}/seen_${label}.env"
+      if [[ "$name" == "wikime-backend" ]]; then
+        pg_url="$(grep -E '^POSTGRES_URL=' "$env_file" | tail -n 1 || true)"
+        printf '%s|%s\n' "${args[-1]}" "$pg_url" >> "${STATE_DIR}/backend_runs.log"
+      fi
     fi
     if [[ "${MOCK_MIGRATE_FAIL:-false}" == "true" && "${args[-1]}" == "migrate" ]]; then
       exit 1
@@ -123,7 +127,13 @@ while [[ "$#" -gt 0 ]]; do
     *) url="$1"; shift ;;
   esac
 done
-if [[ "$url" == *"/api/healthz"* ]]; then
+if [[ "${MOCK_FAIL_LIVE_PUBLIC:-false}" == "true" && "$url" == https://* ]]; then
+  printf '<html>unavailable</html>' > "$out_file"
+  printf '503'
+elif [[ "${MOCK_FAIL_CANDIDATE_AUTH:-false}" == "true" && "$url" == *":18100/api/v1/auth/login"* ]]; then
+  printf '{"detail":"unavailable"}' > "$out_file"
+  printf '503'
+elif [[ "$url" == *"/api/healthz"* ]]; then
   printf '{"status":"ok"}' > "$out_file"
   printf '200'
 elif [[ "$url" == *":18080/healthz"* || "$url" == *":8080/healthz"* ]]; then
@@ -159,18 +169,26 @@ write_dir = Path(sys.argv[sys.argv.index("--write-dir") + 1])
 write_dir.mkdir(parents=True, exist_ok=True)
 old = "--pin-versions" in sys.argv
 db_password = "dbpass" if old else os.environ.get("MOCK_DB_PASSWORD", "dbpass")
+if os.environ.get("MOCK_NEON_CUTOVER") == "true":
+    pg_url = (
+        "postgresql://wikime:dbpass@wikime-postgres:5432/wikime"
+        if old
+        else "postgresql://neondb_owner:neonpass@ep-test.neon.tech/wikime?sslmode=require"
+    )
+else:
+    pg_url = os.environ.get("MOCK_POSTGRES_URL", "postgresql://wikime:dbpass@wikime-postgres:5432/wikime")
 if "--versions-file" in sys.argv:
     import json
     version_path = Path(sys.argv[sys.argv.index("--versions-file") + 1])
     version_path.write_text(json.dumps({"POSTGRES_PASSWORD": {"secret_name": "alpha-home-01-wikime-postgres-password", "version_number": 1 if old else int(os.environ.get("MOCK_SECRET_VERSION", "1"))}}), encoding="utf-8")
 files = {
     "postgres.env": f"POSTGRES_PASSWORD={db_password}\nPOSTGRES_USER=wikime\nPOSTGRES_DB=wikime\n",
-    "backend.env": "DOMAIN=wikime.dev\nWEB_HOST_PORT=13001\nBACKEND_HOST_PORT=18100\nAI_HOST_PORT=18080\nJWT_SECRET=super_secret_jwt_value_0123456789abcdef\nAI_INTERNAL_TOKEN=internal_ai_tok_123\nPOSTGRES_URL=postgresql://wikime:dbpass@wikime-postgres:5432/wikime\n",
-    "worker.env": "DOMAIN=wikime.dev\nJWT_SECRET=super_secret_jwt_value_0123456789abcdef\nPOSTGRES_URL=postgresql://wikime:dbpass@wikime-postgres:5432/wikime\n",
-    "migrate.env": "POSTGRES_URL=postgresql://wikime:dbpass@wikime-postgres:5432/wikime\nQDRANT_URL=http://wikime-qdrant:6333\nQDRANT_API_KEY=qdrant_key_123\nOWNER_EMAIL=owner@wikime.dev\nOWNER_PASSWORD_HASH=$argon2id$v=19$m=65536,t=3,p=4$salt$hash\n",
+    "backend.env": f"DOMAIN=wikime.dev\nWEB_HOST_PORT=13001\nBACKEND_HOST_PORT=18100\nAI_HOST_PORT=18080\nJWT_SECRET=super_secret_jwt_value_0123456789abcdef\nAI_INTERNAL_TOKEN=internal_ai_tok_123\nPOSTGRES_URL={pg_url}\n",
+    "worker.env": f"DOMAIN=wikime.dev\nJWT_SECRET=super_secret_jwt_value_0123456789abcdef\nPOSTGRES_URL={pg_url}\n",
+    "migrate.env": f"POSTGRES_URL={pg_url}\nQDRANT_URL=http://wikime-qdrant:6333\nQDRANT_API_KEY=qdrant_key_123\nOWNER_EMAIL=owner@wikime.dev\nOWNER_PASSWORD_HASH=$argon2id$v=19$m=65536,t=3,p=4$salt$hash\n",
     "web.env": "DOMAIN=wikime.dev\nWEB_HOST_PORT=13001\nPUBLIC_WEB_URL=https://wikime.dev\n",
-    "ai.env": "DOMAIN=wikime.dev\nAI_HOST_PORT=18080\nQDRANT_URL=http://wikime-qdrant:6333\nNVIDIA_API_KEY=nvapi_test_secret_123\nAI_INTERNAL_TOKEN=internal_ai_tok_123\nQDRANT_API_KEY=qdrant_key_123\nPOSTGRES_URL=postgresql://wikime:dbpass@wikime-postgres:5432/wikime\n",
-    "knowledge_worker.env": "DOMAIN=wikime.dev\nQDRANT_URL=http://wikime-qdrant:6333\nNVIDIA_API_KEY=nvapi_test_secret_123\nQDRANT_API_KEY=qdrant_key_123\nPOSTGRES_URL=postgresql://wikime:dbpass@wikime-postgres:5432/wikime\n",
+    "ai.env": f"DOMAIN=wikime.dev\nAI_HOST_PORT=18080\nQDRANT_URL=http://wikime-qdrant:6333\nNVIDIA_API_KEY=nvapi_test_secret_123\nAI_INTERNAL_TOKEN=internal_ai_tok_123\nQDRANT_API_KEY=qdrant_key_123\nPOSTGRES_URL={pg_url}\n",
+    "knowledge_worker.env": f"DOMAIN=wikime.dev\nQDRANT_URL=http://wikime-qdrant:6333\nNVIDIA_API_KEY=nvapi_test_secret_123\nQDRANT_API_KEY=qdrant_key_123\nPOSTGRES_URL={pg_url}\n",
     "qdrant.env": "QDRANT__SERVICE__API_KEY=qdrant_key_123\nQDRANT_API_KEY=qdrant_key_123\n",
 }
 for name, content in files.items():
@@ -316,6 +334,165 @@ EOF
     fail "Scenario 4: prod.env fallback failed"
   fi
   pass "Scenario 4 (OCI_VAULT_ENABLED=false preserves prod.env rollback behavior)"
+
+  # Re-enable OCI Vault and configure POSTGRES_PROVIDER=neon for Scenarios 5-9
+  sed -i 's/OCI_VAULT_ENABLED=false/OCI_VAULT_ENABLED=true/' "${deploy_root}/env/oci-vault.env"
+  printf 'POSTGRES_PROVIDER=neon\n' >> "${deploy_root}/env/prod.env"
+
+  # Scenario 5: Invalid POSTGRES_PROVIDER fails fast before touching containers or images
+  rm -f "${state_dir}/podman_calls.log"
+  if POSTGRES_PROVIDER="invalid" "$DEPLOY_SCRIPT" "$web_img" "$backend_img" "$migrate_img" "$ai_img" >/dev/null 2>&1; then
+    fail "Scenario 5: expected deploy.sh to fail for invalid POSTGRES_PROVIDER"
+  fi
+  if grep -qE '^(pull|rm|run|exec|container exists wikime-postgres)' "${state_dir}/podman_calls.log"; then
+    fail "Scenario 5: podman pull/rm/run/exec/postgres must NOT execute for invalid POSTGRES_PROVIDER"
+  fi
+  pass "Scenario 5 (invalid POSTGRES_PROVIDER fails fast before touching containers)"
+
+  # Scenario 6: Successful POSTGRES_PROVIDER=neon deploy
+  rm -f "${state_dir}/podman_calls.log" "${state_dir}/role_sql.log" "${state_dir}"/seen_*.env
+  export MOCK_POSTGRES_URL="postgresql://neondb_owner:neonpass@ep-test.neon.tech/wikime?sslmode=require"
+  export MOCK_DB_PASSWORD="neon_ignored_password" MOCK_SECRET_VERSION=3
+  local neon_ok_out
+  neon_ok_out="$("$DEPLOY_SCRIPT" "$web_img" "$backend_img" "$migrate_img" "$ai_img" 2>&1)"
+  if grep -q "container exists wikime-postgres" "${state_dir}/podman_calls.log"; then
+    fail "Scenario 6: wikime-postgres existence check must NOT run under POSTGRES_PROVIDER=neon"
+  fi
+  if grep -q " psql " "${state_dir}/podman_calls.log" || [[ -f "${state_dir}/role_sql.log" ]]; then
+    fail "Scenario 6: psql role password rotation must NOT run under POSTGRES_PROVIDER=neon"
+  fi
+  if ! printf '%s' "$neon_ok_out" | grep -q "Skipping local PostgreSQL container wait (POSTGRES_PROVIDER=neon)"; then
+    fail "Scenario 6: expected skip log for local PostgreSQL container wait"
+  fi
+  if ! grep -q "ep-test.neon.tech" "${state_dir}/seen_migrate_migrate.env"; then
+    fail "Scenario 6: migrate did not receive Neon POSTGRES_URL"
+  fi
+  if ! grep -q "OWNER_PASSWORD_HASH" "${state_dir}/seen_migrate_seed-owner.env"; then
+    fail "Scenario 6: seed-owner did not receive OWNER_PASSWORD_HASH"
+  fi
+  if ! grep -q "QDRANT_API_KEY" "${state_dir}/seen_migrate_ensure-qdrant.env"; then
+    fail "Scenario 6: ensure-qdrant did not receive QDRANT_API_KEY"
+  fi
+  if ! grep -q "ep-test.neon.tech" "${state_dir}/seen_wikime-ai.env" || ! grep -q "ep-test.neon.tech" "${state_dir}/seen_wikime-knowledge-worker.env"; then
+    fail "Scenario 6: AI or knowledge worker did not receive Neon POSTGRES_URL"
+  fi
+  if grep -qE "JWT_SECRET|POSTGRES_URL|OWNER_PASSWORD_HASH|NVIDIA_API_KEY|AI_INTERNAL_TOKEN|QDRANT_API_KEY" "${state_dir}/seen_wikime-web.env"; then
+    fail "Scenario 6: wikime-web received unexpected secrets"
+  fi
+  if ! grep -q "^POSTGRES_PROVIDER=neon$" "${deploy_root}/releases/current.env"; then
+    fail "Scenario 6: current.env did not record POSTGRES_PROVIDER=neon"
+  fi
+  if ! grep -q "^AI_IMAGE=${ai_img}$" "${deploy_root}/releases/current.env"; then
+    fail "Scenario 6: current.env did not record AI_IMAGE"
+  fi
+  if ! grep -q "^POSTGRES_PROVIDER=neon$" "${deploy_root}/releases/previous.env"; then
+    fail "Scenario 6: previous.env did not record POSTGRES_PROVIDER=neon"
+  fi
+  if find "$runtime_dir" -mindepth 1 | grep -q .; then
+    fail "Scenario 6: temporary runtime files leaked after neon deploy"
+  fi
+  unset MOCK_DB_PASSWORD MOCK_SECRET_VERSION
+  pass "Scenario 6 (POSTGRES_PROVIDER=neon deploy skips local postgres, runs migrate/seed/qdrant/live checks, records neon)"
+
+  # Scenario 7: Migration failure under POSTGRES_PROVIDER=neon aborts cleanly without touching local Postgres
+  rm -f "${state_dir}/podman_calls.log" "${state_dir}/role_sql.log" "${state_dir}"/seen_*.env
+  export MOCK_MIGRATE_FAIL=true
+  if "$DEPLOY_SCRIPT" "$web_img" "$backend_img" "$migrate_img" "$ai_img" >/dev/null 2>&1; then
+    fail "Scenario 7: expected migration failure under neon"
+  fi
+  unset MOCK_MIGRATE_FAIL
+  if grep -q "container exists wikime-postgres" "${state_dir}/podman_calls.log"; then
+    fail "Scenario 7: wikime-postgres was touched under neon migration failure"
+  fi
+  if grep -q " psql " "${state_dir}/podman_calls.log" || [[ -f "${state_dir}/role_sql.log" ]]; then
+    fail "Scenario 7: psql was called under neon migration failure"
+  fi
+  if grep -qE "wikime-backend-cand|wikime-ai-cand" "${state_dir}/podman_calls.log"; then
+    fail "Scenario 7: candidate containers should not start after migration failure"
+  fi
+  if find "$runtime_dir" -mindepth 1 | grep -q .; then
+    fail "Scenario 7: temporary runtime files leaked after neon migration failure"
+  fi
+  pass "Scenario 7 (migration failure under neon aborts cleanly without touching local postgres)"
+
+  # Scenario 8: Candidate health failure under POSTGRES_PROVIDER=neon cleans up candidates and aborts cleanly
+  rm -f "${state_dir}/podman_calls.log" "${state_dir}/role_sql.log" "${state_dir}"/seen_*.env
+  export MOCK_FAIL_CANDIDATE_AUTH=true
+  if "$DEPLOY_SCRIPT" "$web_img" "$backend_img" "$migrate_img" "$ai_img" >/dev/null 2>&1; then
+    fail "Scenario 8: expected candidate health failure under neon"
+  fi
+  unset MOCK_FAIL_CANDIDATE_AUTH
+  if [[ "$(grep -c 'rm -f wikime-backend-cand wikime-web-cand wikime-ai-cand' "${state_dir}/podman_calls.log")" -lt 2 ]]; then
+    fail "Scenario 8: candidate containers were not cleaned up on health failure"
+  fi
+  if grep -q "container exists wikime-postgres" "${state_dir}/podman_calls.log" || grep -q " psql " "${state_dir}/podman_calls.log"; then
+    fail "Scenario 8: local postgres was touched under neon candidate health failure"
+  fi
+  if grep -q -- "--name wikime-backend " "${state_dir}/podman_calls.log"; then
+    fail "Scenario 8: active containers should not be replaced on candidate health failure"
+  fi
+  if find "$runtime_dir" -mindepth 1 | grep -q .; then
+    fail "Scenario 8: temporary runtime files leaked after candidate health failure"
+  fi
+  pass "Scenario 8 (candidate health failure under neon cleans up candidates and aborts cleanly)"
+
+  # Scenario 9: Live activation failure under neon after rollback armed keeps neon env files across local->neon boundary
+  rm -f "${state_dir}/podman_calls.log" "${state_dir}/role_sql.log" "${state_dir}/backend_runs.log" "${state_dir}"/seen_*.env
+  local prev_web_img="ghcr.io/test/wikime-web@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  local prev_backend_img="ghcr.io/test/wikime-backend@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  local prev_migrate_img="ghcr.io/test/wikime-db-migrate@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  local prev_ai_img="ghcr.io/test/wikime-ai@sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+  cat > "${deploy_root}/releases/current.env" <<EOF
+WEB_IMAGE=${prev_web_img}
+BACKEND_IMAGE=${prev_backend_img}
+MIGRATE_IMAGE=${prev_migrate_img}
+AI_IMAGE=${prev_ai_img}
+POSTGRES_PROVIDER=local
+OCI_VAULT_ENABLED=true
+DEPLOYED_AT=2026-12-01T00:00:00Z
+EOF
+  chmod 600 "${deploy_root}/releases/current.env"
+  printf '{"POSTGRES_PASSWORD": {"secret_name": "alpha-home-01-wikime-postgres-password", "version_number": 1}}\n' > "${deploy_root}/releases/current-secrets.json"
+  chmod 600 "${deploy_root}/releases/current-secrets.json"
+
+  export MOCK_NEON_CUTOVER=true MOCK_SECRET_VERSION=2 MOCK_FAIL_LIVE_PUBLIC=true
+  local neon_rb_out
+  if neon_rb_out="$("$DEPLOY_SCRIPT" "$web_img" "$backend_img" "$migrate_img" "$ai_img" 2>&1)"; then
+    fail "Scenario 9: expected live activation failure under neon"
+  fi
+  unset MOCK_NEON_CUTOVER MOCK_SECRET_VERSION MOCK_FAIL_LIVE_PUBLIC MOCK_POSTGRES_URL
+
+  if ! printf '%s' "$neon_rb_out" | grep -q "Refusing to restore local-provider env files"; then
+    fail "Scenario 9: expected rollback safety guard warning across local->neon boundary"
+  fi
+  if ! printf '%s' "$neon_rb_out" | grep -q "Automatic rollback succeeded and previous services are healthy"; then
+    fail "Scenario 9: expected automatic rollback to succeed with neon env files"
+  fi
+  if [[ "$(wc -l < "${state_dir}/backend_runs.log" | tr -d '[:space:]')" != "2" ]]; then
+    fail "Scenario 9: expected 2 wikime-backend runs (activation + rollback)"
+  fi
+  if grep -q "wikime-postgres" "${state_dir}/backend_runs.log"; then
+    fail "Scenario 9: rollback switched back to local wikime-postgres env file!"
+  fi
+  if ! grep -q "^${prev_backend_img}|POSTGRES_URL=postgresql://neondb_owner:neonpass@ep-test.neon.tech/wikime?sslmode=require$" "${state_dir}/backend_runs.log"; then
+    fail "Scenario 9: rollback did not restore previous backend image with neon POSTGRES_URL"
+  fi
+  if grep -q "wikime-postgres" "${state_dir}/seen_wikime-ai.env" || ! grep -q "ep-test.neon.tech" "${state_dir}/seen_wikime-ai.env"; then
+    fail "Scenario 9: rollback switched wikime-ai back to local wikime-postgres env file!"
+  fi
+  if grep -q "wikime-postgres" "${state_dir}/seen_wikime-knowledge-worker.env" || ! grep -q "ep-test.neon.tech" "${state_dir}/seen_wikime-knowledge-worker.env"; then
+    fail "Scenario 9: rollback switched wikime-knowledge-worker back to local wikime-postgres env file!"
+  fi
+  if grep -q "container exists wikime-postgres" "${state_dir}/podman_calls.log" || grep -q " psql " "${state_dir}/podman_calls.log" || [[ -f "${state_dir}/role_sql.log" ]]; then
+    fail "Scenario 9: local postgres was touched during neon rollback"
+  fi
+  if ! grep -q "^POSTGRES_PROVIDER=local$" "${deploy_root}/releases/current.env"; then
+    fail "Scenario 9: failed deploy unexpectedly overwrote current.env"
+  fi
+  if find "$runtime_dir" -mindepth 1 | grep -q .; then
+    fail "Scenario 9: temporary runtime files leaked after neon rollback"
+  fi
+  pass "Scenario 9 (live activation failure under neon rolls back images using neon env without reverting to local)"
 }
 
 main "$@"

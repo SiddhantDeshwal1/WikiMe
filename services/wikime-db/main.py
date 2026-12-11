@@ -16,9 +16,12 @@ import asyncio
 import hashlib
 import logging
 import os
+import re
+import ssl
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 logging.basicConfig(
     level=logging.INFO,
@@ -55,6 +58,8 @@ try:
             extra="ignore",
         )
         postgres_url: str = DEFAULT_POSTGRES_URL
+        postgres_user: str | None = None
+        postgres_migrate_user: str | None = None
         qdrant_url: str = DEFAULT_QDRANT_URL
         qdrant_api_key: str | None = None
         qdrant_collection_name: str = DEFAULT_QDRANT_COLLECTION_NAME
@@ -74,6 +79,8 @@ except ImportError:
 
         def __init__(self) -> None:
             self.postgres_url: str = os.getenv("POSTGRES_URL", DEFAULT_POSTGRES_URL)
+            self.postgres_user: str | None = os.getenv("POSTGRES_USER")
+            self.postgres_migrate_user: str | None = os.getenv("POSTGRES_MIGRATE_USER")
             self.qdrant_url: str = os.getenv("QDRANT_URL", DEFAULT_QDRANT_URL)
             self.qdrant_api_key: str | None = os.getenv("QDRANT_API_KEY") or None
             self.qdrant_collection_name: str = os.getenv(
@@ -95,9 +102,134 @@ except ImportError:
             )
 
 
+_PG_IDENTIFIER_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
+
+
 def _redact_postgres_url(postgres_url: str) -> str:
     """Return PostgreSQL target without embedded credentials for safe logging."""
-    return postgres_url.split("@")[-1]
+    if not postgres_url or not postgres_url.strip():
+        return "<empty>"
+    try:
+        parts = urlsplit(postgres_url.strip())
+    except ValueError:
+        return "<invalid-postgres-url>"
+
+    host_part = parts.netloc.rsplit("@", 1)[-1]
+    query_part = ""
+    if parts.query:
+        safe_params = [
+            (key, "***" if key.lower() in {"password", "sslpassword"} else value)
+            for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        ]
+        query_part = urlencode(safe_params)
+
+    if parts.scheme and host_part:
+        return urlunsplit((parts.scheme, host_part, parts.path, query_part, ""))
+    if host_part:
+        return f"{host_part}{parts.path}" + (f"?{query_part}" if query_part else "")
+    return "<redacted>"
+
+
+def normalize_postgres_url(postgres_url: str) -> str:
+    """Normalize a PostgreSQL DSN for asyncpg compatibility.
+
+    Strips the libpq-only ``channel_binding`` query parameter (which asyncpg
+    otherwise forwards as an unknown PostgreSQL startup parameter) while
+    preserving ``sslmode`` and all other connection parameters.
+    """
+    stripped = postgres_url.strip()
+    if not stripped:
+        return ""
+
+    parts = urlsplit(stripped)
+    if not parts.query:
+        return stripped
+
+    query_params = parse_qsl(parts.query, keep_blank_values=True)
+    filtered_params = [
+        (key, value)
+        for key, value in query_params
+        if key.lower() != "channel_binding"
+    ]
+    if len(filtered_params) == len(query_params):
+        return stripped
+
+    return urlunsplit(
+        (
+            parts.scheme,
+            parts.netloc,
+            parts.path,
+            urlencode(filtered_params),
+            parts.fragment,
+        )
+    )
+
+
+def resolve_asyncpg_ssl(postgres_url: str) -> Any:
+    """Return an explicit asyncpg ``ssl`` argument when system CA trust is needed.
+
+    asyncpg 0.32.0 handles ``sslmode=verify-full`` / ``verify-ca`` by looking only
+    for ``sslrootcert``, ``PGSSLROOTCERT``, or ``~/.postgresql/root.crt`` rather
+    than falling back to system CA certificates. When ``sslmode`` requires
+    certificate verification and no custom root cert file is configured, return
+    ``True`` (for ``verify-full``) or a system-CA ``SSLContext`` (for
+    ``verify-ca``) so asyncpg uses the container's ``ca-certificates`` bundle.
+    """
+    stripped = postgres_url.strip()
+    if not stripped:
+        return None
+
+    parts = urlsplit(stripped)
+    params = {
+        key.lower(): value
+        for key, value in parse_qsl(parts.query, keep_blank_values=True)
+    }
+    sslmode = params.get("sslmode", "").strip().lower()
+    if sslmode not in {"verify-full", "verify-ca"}:
+        return None
+
+    sslrootcert = params.get("sslrootcert", "").strip()
+    if sslrootcert and sslrootcert.lower() != "system":
+        return None
+    if os.getenv("PGSSLROOTCERT", "").strip():
+        return None
+    if sslrootcert.lower() != "system":
+        try:
+            if (Path.home() / ".postgresql" / "root.crt").is_file():
+                return None
+        except RuntimeError:
+            pass
+
+    if sslmode == "verify-full":
+        return True
+
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    return ctx
+
+
+def validate_pg_identifier(identifier: str) -> str:
+    """Validate a PostgreSQL identifier to prevent SQL injection in DDL."""
+    cleaned = identifier.strip()
+    if not cleaned or len(cleaned) > 63 or not _PG_IDENTIFIER_RE.fullmatch(cleaned):
+        raise ValueError(
+            f"Invalid PostgreSQL role identifier: {identifier!r}. "
+            "Must match ^[a-z_][a-z0-9_]*$ (max 63 chars)."
+        )
+    return cleaned
+
+
+def resolve_app_role(
+    postgres_user: str | None,
+    postgres_migrate_user: str | None,
+) -> str | None:
+    """Return runtime app role when separate migrate and runtime users are configured."""
+    runtime_user = (postgres_user or "").strip()
+    migrate_user = (postgres_migrate_user or "").strip()
+    if not runtime_user or not migrate_user or runtime_user == migrate_user:
+        return None
+    return validate_pg_identifier(runtime_user)
 
 
 def _normalize_email(owner_email: str | None) -> str:
@@ -136,7 +268,9 @@ async def wait_for_postgres(
     if max_retries < 1:
         raise ValueError("max_retries must be at least 1.")
 
-    target = _redact_postgres_url(postgres_url)
+    normalized_url = normalize_postgres_url(postgres_url)
+    ssl_arg = resolve_asyncpg_ssl(normalized_url)
+    target = _redact_postgres_url(normalized_url)
     for attempt in range(1, max_retries + 1):
         try:
             logger.info(
@@ -145,7 +279,10 @@ async def wait_for_postgres(
                 attempt,
                 max_retries,
             )
-            conn = await asyncpg.connect(postgres_url)
+            if ssl_arg is None:
+                conn = await asyncpg.connect(normalized_url)
+            else:
+                conn = await asyncpg.connect(normalized_url, ssl=ssl_arg)
             try:
                 await conn.execute("SELECT 1;")
             except Exception:
@@ -197,17 +334,60 @@ async def _apply_single_migration(conn: Any, migration_path: Path) -> bool:
     return True
 
 
+async def _grant_app_role_privileges(conn: Any, app_role: str) -> None:
+    """Idempotently grant least-privilege DML/sequence permissions to the runtime role."""
+    validated_role = validate_pg_identifier(app_role)
+    current_user = await conn.fetchval("SELECT current_user;")
+    if current_user == validated_role:
+        logger.info(
+            "Skipping runtime role grants because current_user matches app_role (%s).",
+            validated_role,
+        )
+        return
+
+    logger.info(
+        "Granting least-privilege runtime permissions on schema public to role '%s'...",
+        validated_role,
+    )
+    statements = (
+        f"GRANT USAGE ON SCHEMA public TO {validated_role};",
+        f"GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO {validated_role};",
+        f"GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO {validated_role};",
+        f"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO {validated_role};",
+        f"ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO {validated_role};",
+    )
+    async with conn.transaction():
+        for statement in statements:
+            await conn.execute(statement)
+    logger.info(
+        "Least-privilege runtime permissions granted to role '%s'.",
+        validated_role,
+    )
+
+
 async def run_migrations(
     postgres_url: str,
     migrations_dir: Path | None = None,
     max_retries: int = 60,
     retry_delay_seconds: float = 2.0,
+    app_role: str | None = None,
 ) -> list[str]:
     """Run all pending SQL migrations under a PostgreSQL advisory lock.
 
     Returns the list of migration filenames newly applied during this run.
     """
     import asyncpg
+
+    if app_role is not None:
+        cleaned_role = app_role.strip()
+        validated_app_role = (
+            validate_pg_identifier(cleaned_role) if cleaned_role else None
+        )
+    else:
+        validated_app_role = resolve_app_role(
+            os.getenv("POSTGRES_USER"),
+            os.getenv("POSTGRES_MIGRATE_USER"),
+        )
 
     resolved_dir = (
         Path(migrations_dir) if migrations_dir is not None else DEFAULT_MIGRATIONS_DIR
@@ -234,6 +414,9 @@ async def run_migrations(
         for migration_path in migration_files:
             if await _apply_single_migration(conn, migration_path):
                 applied_versions.append(migration_path.name)
+
+        if validated_app_role is not None:
+            await _grant_app_role_privileges(conn, validated_app_role)
 
         logger.info(
             "Migration run complete (%d newly applied, %d total files).",
@@ -544,11 +727,16 @@ async def async_main(argv: list[str] | None = None) -> int:
     settings = Settings()
 
     if args.command == "migrate":
+        app_role = resolve_app_role(
+            settings.postgres_user,
+            settings.postgres_migrate_user,
+        )
         await run_migrations(
             postgres_url=settings.postgres_url,
             migrations_dir=args.migrations_dir,
             max_retries=settings.max_retries,
             retry_delay_seconds=settings.retry_delay_seconds,
+            app_role=app_role or "",
         )
         return 0
 

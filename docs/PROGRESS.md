@@ -37,7 +37,7 @@ By expanding the scope beyond just video to include text posts, articles, and ge
   - **PII Scrubbing Hook**: Scan incoming manual text notes (`raw_text`) and strip sensitive secrets, credit card numbers, SSNs, and private API keys before queueing or structuring.
   - **Idempotency Check**: Rapid metadata query in Vector DB with filter: `{"user_id": "usr_...", "canonical_url": "..."}`.
   - **Bypass Logic**: If already indexed, immediately return `200 OK (Already Indexed)` and skip queueing, scraping, and embedding.
-- [ ] **Message Queue (MQ)**: If unindexed, push payload envelope into `media-ingestion-queue` (Redis / BullMQ). API Gateway immediately returns `202 Accepted` (`{"job_id": "...", "status": "queued"}`). Payload carries `workspace_id` context hook for future multi-tenant RBAC.
+- [ ] **Message Queue (MQ)**: If unindexed, commit the ingestion job durably to PostgreSQL (target: Neon) first, then emit a wake-up signal onto `media-ingestion-queue` in the disposable local Redis instance (workers reconcile pending jobs against PostgreSQL/Neon after any Redis restart). API Gateway immediately returns `202 Accepted` (`{"job_id": "...", "status": "queued"}`). Payload carries `workspace_id` context hook for future multi-tenant RBAC.
 
 ### Phase 2: Dispatch & Scraping (Asynchronous Workers - Zero Video Download)
 
@@ -48,7 +48,7 @@ By expanding the scope beyond just video to include text posts, articles, and ge
   - [ ] `Web_Worker`: Handles web articles and blogs using headless browser / Firecrawl / Readability to extract clean Markdown text, stripping navigation, ads, and boilerplate.
 - [ ] **Retry Queue & Dead-Letter Queue (DLQ)**:
   - Implement exponential backoff retry ($2^{\text{retry\_count}} \times 30\text{s}$) up to 3 attempts on rate limits (HTTP 429) or transient failures.
-  - If retries exceed 3, route payload to `dlq-failed-ingestion`. The DLQ worker writes a stub record into Vector DB with metadata `status: "SCRAPE_FAILED"`, `error_code`, `source_url`, and `user_id` for client triage.
+  - If retries exceed 3, mark the durable job failed in PostgreSQL (Neon) and emit a `dlq-failed-ingestion` signal. The DLQ handler writes a stub record into Vector DB with metadata `status: "SCRAPE_FAILED"`, `error_code`, `source_url`, and `user_id` for client triage.
 
 ### Phase 3: The AI Structurer (Text & Transcript Processing)
 
@@ -175,11 +175,9 @@ The Backend orchestrates synchronous network traffic, enforces authentication, e
   - Handles CORS, rate limiting, request validation, and JWT verification.
   - **URL Sanitizer**: Strips query tracking parameters (`?igsh=...`, `?utm_source=...`, `&t=12s`, session hashes) to produce clean `canonical_url`.
   - **Idempotency Gate**: Intercepts payloads and performs a fast metadata lookup against the Vector DB (`user_id` + `canonical_url`) before enqueuing.
-- **Message Broker (`redis-broker`)**: Redis instance configured with persistence (AOF/RDB) hosting BullMQ or Celery queues.
-  - **Queue: `media-ingestion-queue`**: Holds raw incoming URLs waiting for scraping and extraction.
-  - **Queue: `dlq-failed-ingestion`**: Dead-letter queue holding jobs that failed all retry attempts.
-- **Session Cache (`redis-session-store`)**: Redis Key-Value store managing sliding-window chat conversation turns.
-- **Task Dispatcher (`queue-dispatcher`)**: Background service consuming jobs from `media-ingestion-queue` and invoking the Extraction Microservice via gRPC.
+- **Wake-Up Coordinator (`redis-broker`)**: Single disposable, non-canonical per-application in-memory Redis instance (no AOF/RDB durability guarantee) used only for fast worker wake-up coordination (`media-ingestion-queue`, `dlq-failed-ingestion` signals). Durable job state is committed first in PostgreSQL (Neon), and workers reconcile against PostgreSQL/Neon after any Redis restart.
+- **Session Cache (`redis-session-store`)**: Disposable Redis Key-Value store managing sliding-window chat conversation turns.
+- **Task Dispatcher (`queue-dispatcher`)**: Background service consuming wake-up signals from `media-ingestion-queue`, reconciling durable jobs in PostgreSQL (Neon), and invoking the Extraction Microservice via gRPC.
 
 ### 2.2 Data Structures & Internal Queue Payloads
 
@@ -230,7 +228,7 @@ The Backend orchestrates synchronous network traffic, enforces authentication, e
   1. **URL Sanitization**: Strips tracking queries and fragments to compute `canonical_url`.
   2. **Idempotency Check**: Queries Vector DB metadata filter: `{"user_id": user_id, "canonical_url": canonical_url}`.
   3. **Bypass Logic**: If record already exists in Vector DB, Gateway immediately returns `200 OK` (`{"status": "already_indexed"}`) and completely bypasses the Redis queue, extraction, and embedding phases.
-  4. **Enqueue**: If not found, Gateway constructs `QueueJobMessage` with `canonical_url`, pushes to Redis `media-ingestion-queue`, and returns `202 Accepted` (`{"job_id": job_id, "status": "queued"}`).
+  4. **Enqueue**: If not found, Gateway commits the `QueueJobMessage` (`canonical_url`) to the durable PostgreSQL (Neon) ingestion table, emits a non-durable wake-up signal to Redis `media-ingestion-queue`, and returns `202 Accepted` (`{"job_id": job_id, "status": "queued"}`).
 
 ---
 
@@ -293,9 +291,9 @@ message MediaExtractResponse {
   - Default fallback $\rightarrow$ delegate to `WebArticleWorker`.
 - If the scraper receives an HTTP 429 (Rate Limited) or bot challenge:
   - Worker returns `success: false` with `error_code: "RATE_LIMITED"`.
-  - Dispatcher increments `retry_count` and re-enqueues the job to Redis with an exponential backoff delay ($2^{\text{retry\_count}} \times 30\text{ seconds}$).
+  - Dispatcher persists the incremented `retry_count` and next attempt time in PostgreSQL (Neon) and schedules a wake-up signal in Redis with exponential backoff ($2^{\text{retry\_count}} \times 30\text{ seconds}$).
 - If `retry_count >= 3`:
-  - Job is routed to `dlq-failed-ingestion`.
+  - Durable job state is marked failed in PostgreSQL (Neon) and signaled via `dlq-failed-ingestion`.
   - Payload is logged as a Dead Report in the database layer with `status: "SCRAPE_FAILED"`.
 
 ---
@@ -684,12 +682,12 @@ These six end-to-end execution paths define the entire runtime life cycle of dat
     ├── Idempotency Check: Fast Vector DB query (user_id + canonical_url)
     │     ├── [If Found] -> Return 200 OK ({"status": "already_indexed"}) -> Halt
     │     └── [If Not Found] -> Continue
-    ├── Construct QueueJobMessage with canonical_url
-    ├── LPUSH to Redis: media-ingestion-queue
+    ├── Commit QueueJobMessage to durable PostgreSQL (Neon) table
+    ├── Emit best-effort wake-up to Redis: media-ingestion-queue
     └── Return 202 Accepted to [Client] (Client shows "Saved! Will be searchable shortly." toast)
           │
           ▼
-[Task Dispatcher] (Pops from Redis)
+[Task Dispatcher] (Reconciles from PostgreSQL/Neon; woken by Redis)
     │
     ▼
 [Media Extraction Microservice] (gRPC - Zero Video Download)
@@ -797,7 +795,7 @@ These six end-to-end execution paths define the entire runtime life cycle of dat
           │
           ▼
 [Task Dispatcher]
-    ├── Routes payload to dlq-failed-ingestion
+    ├── Marks job failed in PostgreSQL (Neon) & signals dlq-failed-ingestion
     └── Calls VectorStore.upsert with payload:
         { user_id: "usr_...", status: "SCRAPE_FAILED", source_url: "...", error_code: "RATE_LIMITED" }
           │
@@ -985,7 +983,7 @@ $$C = 0.10 L_{\text{syn}} + 0.25 H_{\text{hop}} + 0.15 A_{\text{amb}} + 0.25 D_{
 - **Detection Targets**: Credit cards (Luhn validated), SSNs, personal emails, phone numbers, OpenAI/Anthropic API keys, AWS access/secret keys, GitHub tokens, and private RSA/SSH keys.
 - **Scrubbing Policies**:
   - *Scraped Public Content*: **Strictly Irreversible**. Replaced with `[REDACTED:ENTITY_TYPE]`; raw text is purged.
-  - *User Notes (`ManualNoteDTO`)*: **Reversible Vault Tokenization**. Replaced with `<PII:UUID>`; token mapping is encrypted (AES-256-GCM) in Redis (`vault:pii:{uid}:{item_id}`) and resolved only on authorized client egress.
+  - *User Notes (`ManualNoteDTO`)*: **Reversible Vault Tokenization**. Replaced with `<PII:UUID>`; token mapping is encrypted (AES-256-GCM) in a **canonical cloud store (Neon PostgreSQL or future MongoDB Atlas)**—never in disposable local Redis—and resolved only on authorized client egress.
 
 ### Dual-Phase Egress Validation (Zero TTFT Overhead)
 1. **Synchronous Fast Path**: Sliding-window Aho-Corasick multi-pattern scanner evaluating every token chunk (<0.8ms overhead) for the system canary token, API keys, and internal infrastructure URLs.
@@ -1023,7 +1021,7 @@ The API Gateway injects cryptographically verified JWT context claims directly i
 ```
 
 ### Immutable Cryptographic Audit Logging
-- **Broker**: Asynchronous LPUSH to Redis `audit-events-queue` (zero API latency overhead).
+- **Durability**: Committed/staged durably in PostgreSQL (Neon) rather than relying on volatile Redis queues; optional Redis signal may trigger async flushing without holding canonical events.
 - **Storage**: Append-only PostgreSQL `audit_logs` table with SHA-256 cryptographic hash chaining linking each record to the prior entry for tamper-evidence.
 - **Coverage**: Ingestions, queries, memory mutations, conflict resolutions, permission adjustments, and LLM tool calls.
 
@@ -1113,7 +1111,7 @@ Environments are dynamic configurations applied to an identical codebase across 
   - Public ingress: Exposing authenticated REST & SSE endpoints (`/api/v1/*`).
   - Auth & tenancy: Validating JWTs, checking workspace RBAC permissions, and enforcing rate limits.
   - Ingestion staging: Sanitizing source URLs (`canonical_url`), idempotency checks against PostgreSQL, and immediately returning `202 Accepted`.
-  - Queue coordination: Enqueueing ingestion tasks onto Redis `media-ingestion-queue` and populating `audit-events-queue`.
+  - Queue coordination: Committing durable ingestion jobs in PostgreSQL (Neon) and emitting best-effort wake-up signals onto disposable local Redis `media-ingestion-queue`.
   - Session lifecycle: Managing sliding chat histories in Redis (`chat:history:{uid}:{sid}`).
   - Tool execution: Handling destructive tool-calls requiring human authorization (e.g., executing `delete_memory` after confirmation).
 - **Forbidden**:
@@ -1323,7 +1321,7 @@ Root `WikiMe/docker-compose.yml` provides the shared local backing datastore con
 
 - **PostgreSQL 16**: Exposing port `5432` as the canonical relational system of record (users, workspaces, items, conflicts, audit logs).
 - **Qdrant Vector DB**: Exposing port `6333` (HTTP REST) and port `6334` (Internal gRPC) for derived Parent-Child HNSW vector collections.
-- **Redis Stack (with RediSearch & RedisJSON)**: Exposing port `6379` (RESP3 protocol) and port `8001` (RedisInsight GUI) for ingestion queues, semantic vector caching, PII vault, and sliding session state.
+- **Redis Stack (with RediSearch & RedisJSON)**: Exposing port `6379` (RESP3 protocol) and port `8001` (RedisInsight GUI) as a **single disposable, non-canonical per-application in-memory instance** for semantic vector caching, sliding session state, and worker wake-up coordination (not canonical for queues or PII vault).
 - **Network Bridge (`wikime-network`)**: Enables service-to-service DNS resolution and persistent named volumes (`postgres_data`, `qdrant_data`, `redis_data`).
 
 ##### 3. Local DB Testing Rule (Never Clone Raw Prod DBs)
@@ -1385,11 +1383,11 @@ To guarantee that feature pushes and CI/CD redeploys **never** restart, wipe, or
   - When `services/wikime-db/` changes, `wikime-db-migrate` runs **forward-only, idempotent** expand-and-contract migrations against the live databases and exits `0` without recreating volumes.
 
 #### 2. Polyglot Source-of-Truth & Crash / OOM Resilience
-- **Canonical vs. Derived Storage:** **PostgreSQL** is the single source of truth for users, workspaces, RBAC, saved items, conflicts, and cryptographic audit logs. **Qdrant** and **Redis** are derived/ephemeral stores that can be rebuilt from PostgreSQL + raw content if corrupted. Cross-engine updates commit to PostgreSQL first with an async queue/outbox event rather than fragile distributed 2-phase commits.
+- **Canonical vs. Derived / Disposable Storage:** **PostgreSQL** (`wikime-postgres` live until `V1_033` Phase 3 cutover; target Neon `alpha-postgres-01`) is the single source of truth for users, workspaces, RBAC, saved items, durable ingestion jobs, conflicts, and cryptographic audit logs; reversible PII token mappings must likewise be stored encrypted in a canonical cloud store (Neon or future MongoDB Atlas per [`docs/database/atlas-contract.md`](./database/atlas-contract.md)). **Qdrant** (target Qdrant Cloud, gated on free-tier sizing and DataOps snapshot/restore verification) is derived/rebuildable from PostgreSQL + raw content. **Local Redis** is a single **disposable, non-canonical** per-application in-memory instance used solely for semantic/session caching and worker wake-up coordination. Cross-engine updates commit to PostgreSQL/Neon first before emitting best-effort Redis wake-ups or async Qdrant indexing.
 - **What Container Isolation Protects (and What It Doesn't):**
-  - *App Crash / Redeploy:* A crash in `wikime-web`, `wikime-backend`, or `wikime-ai` leaves `postgres`, `redis`, and `qdrant` untouched.
-  - *Host Reboot:* PostgreSQL WAL (`fsync`) and Qdrant WAL preserve committed writes; Redis must run with **AOF persistence (`--appendonly yes`, `appendfsync everysec`)** so queued jobs and PII vault tokens survive restarts.
-  - *Same-VPS Resource Contention & Disk Loss:* Because app and DB containers share a single VPS (e.g., 12 GB RAM Oracle VPS), enforce strict Docker `mem_limit` and log rotation on every container so an AI/backend memory spike cannot OOM-kill Postgres. Furthermore, **single-VPS volumes do not protect against host disk failure or destructive SQL bugs**—schedule automated daily off-VPS backups (`pg_dump`, Qdrant snapshots, Redis RDB) to Object Storage (e.g., Oracle Object Storage / S3), and migrate **PostgreSQL** to a managed multi-AZ service (e.g., OCI PostgreSQL, Neon, or RDS) as production SLAs scale.
+  - *App Crash / Redeploy:* A crash in `wikime-web`, `wikime-backend`, or `wikime-ai` leaves backing datastores untouched.
+  - *Host Reboot / Redis Restart:* PostgreSQL WAL (`fsync`) and Qdrant WAL preserve committed writes; **local Redis is disposable and non-canonical (no `--appendonly yes` / AOF durability guarantee)**—workers reconcile pending ingestion jobs directly from PostgreSQL/Neon after any Redis restart, and encrypted PII token mappings live in canonical cloud storage.
+  - *Same-VPS Resource Contention & Disk Loss:* Enforce strict container `mem_limit` and log rotation so an AI/backend memory spike cannot OOM-kill host databases. Furthermore, **single-VPS volumes do not protect against host disk failure or destructive SQL bugs**—migrate **PostgreSQL** to Neon (`V1_033`), gate **Qdrant Cloud** on DataOps snapshot/restore verification, and run independent 24h client-side encrypted DataOps backups (`pg_dump` via `wikime_backup`, Qdrant snapshots when onboarded) to OCI Object Storage (`alpha-database-backups`, 5 retained generations) with isolated restore drills (disposable local Redis is excluded from backups).
 
 ---
 
@@ -1446,7 +1444,7 @@ Establishes the synchronous entry point of the system. Implements the API Gatewa
 - [ ] **Step 2.1 [STEP_02_01]**: Initialize API Gateway service (FastAPI / Node.js) with CORS headers, rate-limiting guards, and JWT authentication middleware.
 - [ ] **Step 2.2 [STEP_02_02]**: Implement URL Sanitizer utility to normalize incoming URLs into clean `canonical_url` representations by stripping tracking parameters (`?igsh=...`, `?utm_source=...`, `&t=12s`, session tokens, and deep-link fragments).
 - [ ] **Step 2.3 [STEP_02_03]**: Implement Idempotency Gate in the gateway: queries `VectorStore` (`user_id` + `canonical_url`) and returns `200 OK (Already Indexed)` immediately if previously indexed.
-- [ ] **Step 2.4 [STEP_02_04]**: Configure Redis message broker hosting `media-ingestion-queue` and `dlq-failed-ingestion` using BullMQ or Celery with persistent storage (AOF/RDB).
+- [ ] **Step 2.4 [STEP_02_04]**: Configure durable ingestion job table in PostgreSQL (Neon) and use disposable local Redis (`media-ingestion-queue`, `dlq-failed-ingestion`) strictly as a non-durable wake-up coordination channel (workers reconcile pending jobs from Neon on restart).
 - [ ] **Step 2.5 [STEP_02_05]**: Implement `POST /api/v1/ingest` endpoint:
   - Handles direct manual text notes (`raw_text`), routing directly to AI structuring.
   - Enqueues unindexed URL job envelopes (`QueueJobMessage`) with `canonical_url` into Redis and immediately returns `202 Accepted` (`{"job_id": "...", "status": "queued"}`).
@@ -1475,9 +1473,9 @@ Implements an isolated cluster of format-specific extraction workers communicati
 - [ ] **Step 3.2 [STEP_03_02]**: Implement `YouTubeWorker`: extracts auto-generated captions, video titles, and creator transcripts via platform APIs and `yt-dlp` metadata extraction without downloading `.mp4` video streams.
 - [ ] **Step 3.3 [STEP_03_03]**: Implement `SocialWorker`: extracts post captions, creator metadata, and audio transcripts for Instagram Reels and TikTok via managed anti-bot scraping APIs (Supadata / ScrapFly) without downloading video media.
 - [ ] **Step 3.4 [STEP_03_04]**: Implement `WebArticleWorker`: extracts clean Markdown text from web links and blogs using headless browser / Firecrawl / Readability, stripping ads, scripts, and navigation chrome.
-- [ ] **Step 3.5 [STEP_03_05]**: Implement `queue-dispatcher` worker consuming from Redis `media-ingestion-queue`, routing URLs by domain, and invoking the gRPC extraction service.
+- [ ] **Step 3.5 [STEP_03_05]**: Implement `queue-dispatcher` worker woken by Redis `media-ingestion-queue` signals and reconciling durable jobs from PostgreSQL (Neon), routing URLs by domain and invoking the gRPC extraction service.
 - [ ] **Step 3.6 [STEP_03_06]**: Implement exponential backoff retry handler ($2^{\text{retry\_count}} \times 30\text{s}$) up to 3 attempts on rate limits (HTTP 429) or transient network errors.
-- [ ] **Step 3.7 [STEP_03_07]**: Implement Dead-Letter Queue coordinator (`dlq-handler`): routes exhausted jobs (retry $\ge$ 3) to `dlq-failed-ingestion` and writes a stub record into `VectorStore` with `status: "SCRAPE_FAILED"`, `error_code`, `source_url`, and `user_id`.
+- [ ] **Step 3.7 [STEP_03_07]**: Implement Dead-Letter Queue coordinator (`dlq-handler`): marks exhausted jobs (retry $\ge$ 3) failed in PostgreSQL (Neon), signals `dlq-failed-ingestion`, and writes a stub record into `VectorStore` with `status: "SCRAPE_FAILED"`, `error_code`, `source_url`, and `user_id`.
 
 ### Expected Outcome (Definition of Done)
 
@@ -1619,7 +1617,7 @@ Deploys enterprise perimeter safety and data privacy protection across ingestion
 
 - [ ] **Step 8.1 [STEP_08_01]**: Deploy containerized Llama Guard 3 (1B/8B quantized) and Prompt Guard 86M microservices behind LiteLLM Proxy.
 - [ ] **Step 8.2 [STEP_08_02]**: Implement Ingestion PII Scrubber (Microsoft Presidio + custom regex/NER recognizers) stripping credit cards, SSNs, personal emails, phone numbers, and secrets/API keys before Structurer embedding.
-- [ ] **Step 8.3 [STEP_08_03]**: Implement Reversible PII Vault tokenization for user notes (`ManualNoteDTO`) with AES-256-GCM encryption in Redis (`vault:pii:{user_id}:{item_id}`).
+- [ ] **Step 8.3 [STEP_08_03]**: Implement Reversible PII Vault tokenization for user notes (`ManualNoteDTO`) with AES-256-GCM encryption stored in a **canonical cloud store (Neon PostgreSQL or future MongoDB Atlas)** keyed by `(user_id, item_id)`—never in disposable local Redis.
 - [ ] **Step 8.4 [STEP_08_04]**: Implement Ingress Safety Cascade in API Gateway: Tier 0 Canary/Regex check (<3ms) $\rightarrow$ Tier 1 Prompt Guard 86M (<12ms) $\rightarrow$ Tier 2 Llama Guard 3 (<60ms) enforcing MLCommons S1–S16 hazard categories.
 - [ ] **Step 8.5 [STEP_08_05]**: Implement Dual-Phase Egress Validation: real-time Sliding-Window Aho-Corasick canary/secret scanner (<1ms/chunk) paired with speculative async Llama Guard 3 validation with immediate socket termination on breach.
 - [ ] **Step 8.6 [STEP_08_06]**: Write red-teaming integration test suite validating prompt injection blocking ($\ge 98\%$), zero PII vector leakage, and strict sub-100ms safety latency overhead.
@@ -1673,7 +1671,7 @@ Scales E-Brain into an enterprise collaborative second brain. Introduces 4-tier 
 - [ ] **Step 10.2 [STEP_10_02]**: Extend Vector Database schemas (Qdrant / Pinecone) with mandatory ACL attributes (`org_id`, `workspace_id`, `collection_id`, `owner_id`, `access_level`, `allowed_roles`).
 - [ ] **Step 10.3 [STEP_10_03]**: Implement FastAPI Role Guard middleware verifying JWT token claims and dynamically injecting unforgeable ACL filters into all vector similarity search queries.
 - [ ] **Step 10.4 [STEP_10_04]**: Enforce RBAC permission matrix: restrict Viewer role to read-only retrieval, require Editor/Owner role for ingestion and note mutations, and restrict workspace admin actions to Admin/Owner.
-- [ ] **Step 10.5 [STEP_10_05]**: Implement Immutable Cryptographic Audit Logging Engine: streams security events asynchronously via Redis queue and writes tamper-evident SHA-256 hash-chained records to `audit_logs`.
+- [ ] **Step 10.5 [STEP_10_05]**: Implement Immutable Cryptographic Audit Logging Engine: commits/stages security events durably in PostgreSQL (Neon) and writes tamper-evident SHA-256 hash-chained records to `audit_logs` (using Redis at most as a wake-up signal).
 - [ ] **Step 10.6 [STEP_10_06]**: Execute multi-tenant penetration tests verifying zero cross-organization or cross-workspace vector bleed across all retrieval flows.
 
 ### Expected Outcome (Definition of Done)
@@ -1707,7 +1705,7 @@ A secure, collaborative enterprise second brain where organizations can create t
 
 - [ ] **V1_003: Enterprise Safety, PII Redaction & Llama Guard Gate**
   - [ ] Deploy Prompt Guard 86M and Llama Guard 3 containerized microservices
-  - [ ] Build Ingestion PII text scrubber (Microsoft Presidio) and reversible note vault in Redis
+  - [ ] Build Ingestion PII text scrubber (Microsoft Presidio) and reversible encrypted PII note vault in canonical cloud storage (Neon PostgreSQL or future Atlas)
   - [ ] Implement Ingress 3-tier safety cascade (Canary/Regex $\rightarrow$ Prompt Guard $\rightarrow$ Llama Guard 3)
   - [ ] Implement real-time Sliding-Window Canary Scanner for streaming SSE responses
   - [ ] Write red-teaming test suite evaluating prompt injection defense and PII protection
@@ -1900,3 +1898,11 @@ A secure, collaborative enterprise second brain where organizations can create t
   - [x] Update `.github/workflows/ci-deploy.yml` (`pnpm format:check`, real `web`/`db`/`backend`/`ai` tests, native dual-arch `wikime-ai` build + `context: .` for Python services)
   - [x] Provision `wikime-qdrant` Quadlet, `wikime_qdrant_data` & `wikime_uploads_data` volumes, `wikime-ai` + `wikime-knowledge-worker`, and Caddy streaming/upload config
   - [x] Register `NVIDIA_API_KEY`, `AI_INTERNAL_TOKEN`, and `QDRANT_API_KEY` in `oci-secrets.json`, update `fetch-oci-secrets.py` / `pull-deploy.sh` / `deploy.sh` / `healthcheck.sh` + tests, and configure feature-flagged rollout (`KNOWLEDGE_RAG_ENABLED`)
+
+- [ ] **V1_033: Cloud Database Migration (Neon PostgreSQL) & Store Governance**
+  - [ ] Phase 0: Register task, align `dataops/PLAN.md`, establish live DB/host inventory, and verify Neon `alpha-postgres-01` capacity
+  - [ ] Phase 1: Make deployment, Vault secret fetcher (`POSTGRES_PROVIDER=local|neon`), Ansible, `wikime-db-migrate`, `wikime_db`, `wikime-backend`, and `wikime-ai` independent of local PostgreSQL (with TLS `verify-full` and least-privilege role grants)
+  - [ ] Phase 2: Provision `wikime` DB/roles/rehearsal branch in `alpha-postgres-01`, rehearse outbound-only `pgcopydb --follow`, and verify fallback timing
+  - [ ] Phase 3: Execute approved PostgreSQL cutover to Neon with write freeze, zero-lag validation, and 14-day local `wikime_postgres_data` hold
+  - [ ] Phase 4: Register WikiMe Neon in DataOps for encrypted 24h OCI Object Storage backups and isolated restore drill before Pulse marks protected
+  - [ ] Phase 5: Sync architecture/roadmap docs (disposable local Redis, Qdrant Cloud gating, MongoDB Atlas contract) and verify all gates

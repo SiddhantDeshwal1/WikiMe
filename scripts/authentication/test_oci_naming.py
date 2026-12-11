@@ -44,6 +44,9 @@ class OciNamingTests(unittest.TestCase):
             "alpha-home-01-wikime-nvidia-api-key",
             "alpha-home-01-wikime-ai-internal-token",
             "alpha-home-01-wikime-qdrant-api-key",
+            "alpha-home-01-wikime-neon-app-password",
+            "alpha-home-01-wikime-neon-migrate-password",
+            "alpha-postgres-01-neon-owner-password",
         ]
         for name in valid_names:
             with self.subTest(name=name):
@@ -153,6 +156,138 @@ class OciNamingTests(unittest.TestCase):
             with self.assertRaises(ValueError) as ctx:
                 validator.validate_mapping(map_file, LIVE_MAIN_YML_PATH)
             self.assertIn("GITHUB_CLIENT_SECRET", str(ctx.exception))
+
+    def test_accepts_valid_neon_mapping(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            map_file = tmp_dir / "oci-secrets-neon.json"
+            main_yml = tmp_dir / "main.yml"
+
+            main_yml.write_text('wikime_postgres_provider: "neon"\n', encoding="utf-8")
+            map_data = {
+                "schema_version": 1,
+                "vault_id_env": "OCI_VAULT_OCID",
+                "region_env": "OCI_REGION",
+                "secrets": {
+                    "NEON_APP_PASSWORD": {
+                        "secret_name": "alpha-home-01-wikime-neon-app-password",
+                        "required": "when:POSTGRES_PROVIDER=neon",
+                        "targets": ["backend", "worker", "ai", "knowledge_worker"],
+                    },
+                    "NEON_MIGRATE_PASSWORD": {
+                        "secret_name": "alpha-home-01-wikime-neon-migrate-password",
+                        "required": "when:POSTGRES_PROVIDER=neon",
+                        "targets": ["migrate"],
+                    },
+                    "JWT_SECRET": {
+                        "secret_name": "alpha-home-01-wikime-jwt-secret",
+                        "required": "always",
+                        "targets": ["backend", "worker"],
+                    },
+                },
+                "derived": {
+                    "POSTGRES_URL": {
+                        "type": "postgres_url",
+                        "port_default": 5432,
+                        "app_password_key": "NEON_APP_PASSWORD",
+                        "migrate_password_key": "NEON_MIGRATE_PASSWORD",
+                        "sslmode_default": "verify-full",
+                        "targets": ["migrate", "backend", "worker", "ai", "knowledge_worker"],
+                    }
+                },
+                "secret_keys": [
+                    "NEON_APP_PASSWORD",
+                    "NEON_MIGRATE_PASSWORD",
+                    "POSTGRES_URL",
+                    "JWT_SECRET",
+                ],
+                "web_allowed_keys": ["PORT", "NODE_ENV", "PUBLIC_WEB_URL"],
+            }
+            map_file.write_text(json.dumps(map_data), encoding="utf-8")
+
+            validator.validate_mapping(map_file, main_yml)
+
+            stdout_buf = io.StringIO()
+            stderr_buf = io.StringIO()
+            with redirect_stdout(stdout_buf), redirect_stderr(stderr_buf):
+                rc = validator.main(["--map", str(map_file), "--main-yml", str(main_yml)])
+            self.assertEqual(rc, 0, stderr_buf.getvalue())
+            self.assertIn("OK: validated 3 active OCI secret(s)", stdout_buf.getvalue())
+
+    def test_rejects_mismatched_postgres_provider_and_insecure_neon_derived(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            map_file = tmp_dir / "oci-secrets-neon.json"
+            main_yml = tmp_dir / "main.yml"
+
+            # Mismatched wikime_postgres_provider ("local" vs when:POSTGRES_PROVIDER=neon)
+            main_yml.write_text('wikime_postgres_provider: "local"\n', encoding="utf-8")
+            map_data = {
+                "schema_version": 1,
+                "vault_id_env": "OCI_VAULT_OCID",
+                "region_env": "OCI_REGION",
+                "secrets": {
+                    "POSTGRES_PASSWORD": {
+                        "secret_name": "alpha-home-01-wikime-postgres-password",
+                        "required": "when:POSTGRES_PROVIDER=local",
+                        "targets": ["migrate", "backend", "worker", "postgres"],
+                    },
+                    "NEON_APP_PASSWORD": {
+                        "secret_name": "alpha-home-01-wikime-neon-app-password",
+                        "required": "when:POSTGRES_PROVIDER=neon",
+                        "targets": ["backend", "worker"],
+                    },
+                },
+                "derived": {
+                    "POSTGRES_URL": {
+                        "type": "postgres_url",
+                        "targets": ["migrate", "backend", "worker", "ai", "knowledge_worker"],
+                    }
+                },
+                "secret_keys": ["POSTGRES_PASSWORD", "NEON_APP_PASSWORD", "POSTGRES_URL"],
+                "web_allowed_keys": ["PORT"],
+            }
+            map_file.write_text(json.dumps(map_data), encoding="utf-8")
+            with self.assertRaises(ValueError) as ctx:
+                validator.validate_mapping(map_file, main_yml)
+            self.assertIn("wikime_postgres_provider", str(ctx.exception))
+
+            # Neon active, but insecure sslmode_default, postgres target, and leaked role targets
+            main_yml.write_text('wikime_postgres_provider: "neon"\n', encoding="utf-8")
+            bad_neon = {
+                "schema_version": 1,
+                "vault_id_env": "OCI_VAULT_OCID",
+                "region_env": "OCI_REGION",
+                "secrets": {
+                    "NEON_APP_PASSWORD": {
+                        "secret_name": "alpha-home-01-wikime-neon-app-password",
+                        "required": "when:POSTGRES_PROVIDER=neon",
+                        "targets": ["backend", "worker", "migrate", "qdrant"],
+                    },
+                    "NEON_MIGRATE_PASSWORD": {
+                        "secret_name": "alpha-home-01-wikime-neon-migrate-password",
+                        "required": "when:POSTGRES_PROVIDER=neon",
+                        "targets": ["migrate", "ai"],
+                    },
+                },
+                "derived": {
+                    "POSTGRES_URL": {
+                        "type": "postgres_url",
+                        "sslmode_default": "disable",
+                        "targets": ["migrate", "backend", "worker", "postgres"],
+                    }
+                },
+                "secret_keys": ["NEON_APP_PASSWORD", "NEON_MIGRATE_PASSWORD", "POSTGRES_URL"],
+                "web_allowed_keys": ["PORT"],
+            }
+            map_file.write_text(json.dumps(bad_neon), encoding="utf-8")
+            with self.assertRaises(ValueError) as ctx_bad:
+                validator.validate_mapping(map_file, main_yml)
+            err_text = str(ctx_bad.exception)
+            self.assertIn("sslmode_default", err_text)
+            self.assertIn("postgres", err_text)
+            self.assertIn("NEON_APP_PASSWORD", err_text)
+            self.assertIn("NEON_MIGRATE_PASSWORD", err_text)
 
 
 if __name__ == "__main__":

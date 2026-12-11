@@ -110,14 +110,14 @@ Authenticated via `X-Internal-Service-Token: <AI_INTERNAL_TOKEN>`:
 
 ---
 
-## 6. Deferred for Later Evaluation
+## 6. Deferred for Later Evaluation & Store Governance
 
 The following capabilities from earlier architectural drafts are **deferred for later evaluation** and are not active in v1:
 - LiteLLM Proxy gateway and gRPC transport (`AIService.proto`).
-- Redis RediSearch semantic query cache (`idx:semantic_cache`) and `ebrain:cache:dep:*`.
+- Redis RediSearch semantic query cache (`idx:semantic_cache`) and `ebrain:cache:dep:*`. If evaluated later, Redis must run strictly as a single **disposable, non-canonical** per-application in-memory instance (no AOF/RDB durability guarantee; any cache cold-miss safely falls back to Qdrant and PostgreSQL/Neon).
 - HyDE (Hypothetical Document Embeddings) synthetic question vectors.
 - TypeSafe AI Jev discriminative filtering (replaced by RRF + `nvidia/nemotron-3.5-rerank-1b`).
-- Microsoft Presidio / Prompt Guard 86M / Meta Llama Guard 3 / AES-256 Redis PII vault.
+- Microsoft Presidio / Prompt Guard 86M / Meta Llama Guard 3 / reversible PII vault tokenization. If reversible PII vault tokenization for personal notes is ever added later, encrypted (`AES-256-GCM`) token mappings must live in a **canonical cloud store** (Neon PostgreSQL or future MongoDB Atlas per [`docs/database/atlas-contract.md`](../../../docs/database/atlas-contract.md))—**never** in disposable local Redis.
 
 ---
 
@@ -125,4 +125,4 @@ The following capabilities from earlier architectural drafts are **deferred for 
 
 - **No User Auth Minting**: Authentication and JWT/session checks happen in `wikime-backend`. `wikime-ai` validates `X-Internal-Service-Token` and trusts scoped tenant identifiers passed by `wikime-backend` / `wikime-knowledge-worker`.
 - **No Direct Internet Ingress**: Runs strictly on internal Podman bridge `wikime-net` (`:8080`, unpublished on host).
-- **No Raw SQL Schema Migrations**: DDL and Qdrant collection lifecycle are owned by `wikime-db` (`wikime-db-migrate`).
+- **No Raw SQL Schema Migrations**: DDL and Qdrant collection lifecycle are owned by `wikime-db` (`wikime-db-migrate`). Through `wikime_db`, `wikime-ai` connects as least-privilege `wikime_app` (target Neon `alpha-postgres-01` over direct TLS `sslmode=verify-full` post-`V1_033` cutover; `wikime-postgres` remains live until Phase 3 cutover) and uses `wikime-qdrant` (`wikime_memories_v1_2048`, gated on DataOps snapshot/restore verification for Qdrant Cloud).

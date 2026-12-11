@@ -64,6 +64,7 @@ class Settings(BaseSettings):
     RESEND_WELCOME_FROM_EMAIL: str = "WikiMe <welcome-no-reply@wikime.dev>"
 
     OUTBOX_WORKER_POLL_SECONDS: float = Field(default=5.0, ge=0.5)
+    OUTBOX_WORKER_IDLE_POLL_SECONDS: float = Field(default=360.0, ge=0.5)
     OUTBOX_WORKER_BATCH_SIZE: int = Field(default=20, ge=1, le=200)
     OUTBOX_WORKER_LEASE_SECONDS: int = Field(default=60, ge=15)
     OUTBOX_MAX_ATTEMPTS: int = Field(default=5, ge=1, le=20)

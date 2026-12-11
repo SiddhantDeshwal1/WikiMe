@@ -30,6 +30,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates && \
+    rm -rf /var/lib/apt/lists/*
+
 RUN groupadd --gid 1001 appuser && \
     useradd --uid 1001 --gid 1001 --shell /usr/sbin/nologin --create-home appuser
 

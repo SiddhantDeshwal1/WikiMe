@@ -23,6 +23,8 @@ ENV_KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 VALID_TARGETS = frozenset(
     {"migrate", "backend", "worker", "postgres", "web", "ai", "knowledge_worker", "qdrant"}
 )
+VALID_POSTGRES_PROVIDERS = frozenset({"local", "neon"})
+VALID_NEON_SSLMODES = frozenset({"require", "verify-ca", "verify-full"})
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_MAP_PATH = REPO_ROOT / "infra" / "config" / "oci-secrets.json"
@@ -157,6 +159,11 @@ def _validate_required_rule(
         expected_norm = expected.strip().lower()
         if not ENV_KEY_RE.fullmatch(flag_key) or not expected_norm:
             return [f"Secret '{env_key}' has invalid conditional rule '{rule}'."]
+        if flag_key == "POSTGRES_PROVIDER" and expected_norm not in VALID_POSTGRES_PROVIDERS:
+            return [
+                f"Secret '{env_key}' has invalid POSTGRES_PROVIDER value "
+                f"'{expected.strip()}' in rule '{rule}'."
+            ]
 
         ansible_var = f"wikime_{flag_key.lower()}"
         if ansible_var not in main_vars:
@@ -198,6 +205,15 @@ def validate_mapping(map_path: Path | str, main_yml_path: Path | str) -> None:
 
     main_vars = parse_ansible_main_yml(main_file)
     errors: list[str] = []
+
+    raw_provider = main_vars.get("wikime_postgres_provider", "local")
+    active_provider = raw_provider.strip().lower() or "local"
+    if active_provider not in VALID_POSTGRES_PROVIDERS:
+        errors.append(
+            f"Invalid 'wikime_postgres_provider' value '{raw_provider}' in {main_file} "
+            "(expected 'local' or 'neon')."
+        )
+        active_provider = "local"
 
     if mapping.get("schema_version") != 1:
         errors.append("Top-level 'schema_version' must be integer 1.")
@@ -249,6 +265,11 @@ def validate_mapping(map_path: Path | str, main_yml_path: Path | str) -> None:
             errors.append(
                 f"Secret '{env_key}' must define non-empty 'targets' from {sorted(VALID_TARGETS)}."
             )
+        elif active_provider == "neon" and "postgres" in targets:
+            errors.append(
+                f"Secret '{env_key}' must not target 'postgres' when "
+                "wikime_postgres_provider is 'neon'."
+            )
 
         errors.extend(
             _validate_required_rule(env_key, spec.get("required"), main_vars, main_file)
@@ -257,8 +278,98 @@ def validate_mapping(map_path: Path | str, main_yml_path: Path | str) -> None:
     for derived_key, spec in derived.items():
         if not isinstance(derived_key, str) or not ENV_KEY_RE.fullmatch(derived_key):
             errors.append(f"Invalid derived env key '{derived_key}'.")
-        elif not isinstance(spec, dict) or not spec.get("type"):
+            continue
+        if not isinstance(spec, dict) or not spec.get("type"):
             errors.append(f"Derived entry '{derived_key}' must define 'type'.")
+            continue
+
+        if spec.get("type") == "postgres_url":
+            derived_targets = spec.get("targets")
+            if not isinstance(derived_targets, list) or not derived_targets or not all(
+                isinstance(t, str) and t in VALID_TARGETS for t in derived_targets
+            ):
+                errors.append(
+                    f"Derived '{derived_key}' must define non-empty 'targets' from "
+                    f"{sorted(VALID_TARGETS)}."
+                )
+                derived_targets = []
+
+            if "host_default" in spec and (
+                not isinstance(spec["host_default"], str) or not spec["host_default"].strip()
+            ):
+                errors.append(f"Derived '{derived_key}' has invalid 'host_default'.")
+
+            if "port_default" in spec:
+                port_val = spec["port_default"]
+                if isinstance(port_val, bool) or not isinstance(port_val, int) or not (1 <= port_val <= 65535):
+                    errors.append(f"Derived '{derived_key}' has invalid 'port_default'.")
+
+            for ref_key in ("password_key", "app_password_key", "migrate_password_key"):
+                if ref_key in spec:
+                    ref_val = spec[ref_key]
+                    if not isinstance(ref_val, str) or not ENV_KEY_RE.fullmatch(ref_val):
+                        errors.append(f"Derived '{derived_key}' has invalid '{ref_key}'.")
+
+            if "sslmode_default" in spec and not isinstance(spec["sslmode_default"], str):
+                errors.append(f"Derived '{derived_key}' has invalid 'sslmode_default'.")
+
+            if active_provider == "neon":
+                if "postgres" in derived_targets:
+                    errors.append(
+                        f"Derived '{derived_key}' must not target 'postgres' when "
+                        "wikime_postgres_provider is 'neon'."
+                    )
+                if "sslmode_default" in spec and isinstance(spec["sslmode_default"], str):
+                    sslmode_norm = spec["sslmode_default"].strip().lower()
+                    if sslmode_norm not in VALID_NEON_SSLMODES:
+                        errors.append(
+                            f"Derived '{derived_key}' has insecure or invalid 'sslmode_default' "
+                            f"'{spec['sslmode_default']}' for neon."
+                        )
+
+                app_pw_key = spec.get("app_password_key") or "NEON_APP_PASSWORD"
+                migrate_pw_key = spec.get("migrate_password_key") or "NEON_MIGRATE_PASSWORD"
+
+                app_role_targets = ("backend", "worker", "ai", "knowledge_worker")
+                if any(t in derived_targets for t in app_role_targets) and isinstance(app_pw_key, str):
+                    if app_pw_key not in secrets:
+                        errors.append(
+                            f"Derived '{derived_key}' requires active secret '{app_pw_key}' "
+                            "for neon app targets."
+                        )
+                    elif isinstance(secrets.get(app_pw_key), dict):
+                        app_targets = secrets[app_pw_key].get("targets") or []
+                        bad_targets = [
+                            t for t in app_targets if t in ("migrate", "web", "postgres", "qdrant")
+                        ]
+                        if bad_targets:
+                            errors.append(
+                                f"Secret '{app_pw_key}' must not target {bad_targets} in neon mode."
+                            )
+
+                if "migrate" in derived_targets and isinstance(migrate_pw_key, str):
+                    if migrate_pw_key not in secrets:
+                        errors.append(
+                            f"Derived '{derived_key}' requires active secret '{migrate_pw_key}' "
+                            "for neon migrate target."
+                        )
+                    elif isinstance(secrets.get(migrate_pw_key), dict):
+                        mig_targets = secrets[migrate_pw_key].get("targets") or []
+                        bad_targets = [
+                            t
+                            for t in mig_targets
+                            if t in ("backend", "worker", "web", "postgres", "ai", "knowledge_worker", "qdrant")
+                        ]
+                        if bad_targets:
+                            errors.append(
+                                f"Secret '{migrate_pw_key}' must not target {bad_targets} in neon mode."
+                            )
+            else:
+                pw_key = spec.get("password_key") or "POSTGRES_PASSWORD"
+                if isinstance(pw_key, str) and pw_key not in secrets:
+                    errors.append(
+                        f"Derived '{derived_key}' requires active secret '{pw_key}' for local provider."
+                    )
 
     secret_keys = mapping.get("secret_keys")
     if not isinstance(secret_keys, list) or not all(

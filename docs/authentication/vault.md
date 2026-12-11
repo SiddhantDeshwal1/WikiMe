@@ -21,18 +21,21 @@ Production runs on `alpha-home-01` with **read-only** access to OCI Vault:
    - Rejects insecure placeholder markers (`changeme`, `change-me`, `change_me`, `dev-secret`, `dev_secret`, `insecure`, `placeholder`).
    - Enforces `JWT_SECRET` length `>= 32` characters.
    - Enforces `OWNER_PASSWORD_HASH` starts with `$argon2id$` and contains no whitespace.
-5. **RAM-Only Scoped Env Materialization:**
+5. **RAM-Only Scoped Env Materialization (`POSTGRES_PROVIDER=local|neon`):**
    - Secrets are written only to RAM-backed storage (`$XDG_RUNTIME_DIR` or `/dev/shm`) inside a `0700` temporary directory as `0600` container-scoped files:
-     - `postgres.env`: `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` (no `POSTGRES_URL`).
+     - `postgres.env` (`local` provider only): `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` (no `POSTGRES_URL`).
      - `qdrant.env`: `QDRANT_API_KEY` (mapped for `wikime-qdrant.service` Quadlet).
      - `backend.env`: non-secret base config + backend secrets (`POSTGRES_PASSWORD`, `JWT_SECRET`, `RESEND_API_KEY`, `GOOGLE_CLIENT_SECRET`, `AI_INTERNAL_TOKEN`) + derived `POSTGRES_URL`.
      - `worker.env`: non-secret base config + email outbox worker secrets (`POSTGRES_PASSWORD`, `JWT_SECRET`, `RESEND_API_KEY`) + derived `POSTGRES_URL`.
      - `knowledge-worker.env`: non-secret base config + knowledge ingestion worker secrets (`POSTGRES_PASSWORD`, `AI_INTERNAL_TOKEN`, `QDRANT_API_KEY`) + derived `POSTGRES_URL`.
      - `ai.env`: non-secret base config + `wikime-ai` secrets (`POSTGRES_PASSWORD`, `NVIDIA_API_KEY`, `AI_INTERNAL_TOKEN`, `QDRANT_API_KEY`) + derived `POSTGRES_URL`.
-     - `migrate.env`: migration subset (`POSTGRES_DB`, `POSTGRES_USER`, `OWNER_EMAIL`, `OWNER_DISPLAY_NAME`, `DEFAULT_ORG_NAME`, `DEFAULT_WORKSPACE_NAME`, `MAX_RETRIES`, `RETRY_DELAY_SECONDS`) + `POSTGRES_PASSWORD`, `OWNER_PASSWORD_HASH`, `QDRANT_API_KEY` (when RAG is enabled), and derived `POSTGRES_URL`.
+     - `migrate.env`: migration subset (`POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_MIGRATE_USER`, `OWNER_EMAIL`, `OWNER_DISPLAY_NAME`, `DEFAULT_ORG_NAME`, `DEFAULT_WORKSPACE_NAME`, `MAX_RETRIES`, `RETRY_DELAY_SECONDS`) + DB password, `OWNER_PASSWORD_HASH`, `QDRANT_API_KEY` (when RAG is enabled), and derived `POSTGRES_URL`.
      - `web.env`: **secret-free** allowlisted subset (`PORT`, `NODE_ENV`, `PUBLIC_WEB_URL`, `BACKEND_INTERNAL_URL`, `DOMAIN`, `WEB_HOST_PORT`).
-   - `POSTGRES_URL` is derived at runtime from `POSTGRES_PASSWORD` + `POSTGRES_USER` + `POSTGRES_DB` + `POSTGRES_HOST` (`host_default: "wikime-postgres"`, `port_default: 5432`) with `urllib.parse.quote_plus` escaping.
+   - `POSTGRES_URL` is derived at runtime using `urllib.parse.quote_plus` escaping:
+     - On `POSTGRES_PROVIDER=local` (**current live production until `V1_033` Phase 3 cutover**): uses `POSTGRES_PASSWORD` (`alpha-home-01-wikime-postgres-password`) + `POSTGRES_USER` (`wikime`) + `POSTGRES_DB` + `POSTGRES_HOST` (`wikime-postgres`, port `5432`).
+     - On `POSTGRES_PROVIDER=neon` (**target post-cutover**): uses target-scoped Neon passwords (`alpha-home-01-wikime-neon-app-password` for `backend`, `worker`, `knowledge_worker`, `ai` as `wikime_app`, and `alpha-home-01-wikime-neon-migrate-password` for `migrate` as `wikime_migrate`) + direct Neon endpoint `POSTGRES_HOST` + `?sslmode=verify-full` (and omits `postgres.env`).
    - Scoped files are passed via `podman run --env-file` and removed after container startup; containers never hold OCI credentials.
+   - **DataOps & Pulse Boundary:** DataOps fetches its own read-only backup credential (`alpha-home-01-wikime-neon-backup-password`) independently under its dedicated OS user; Pulse receives **zero** Vault access, database credentials, or encryption keys.
 
 ### Operator Writes (Strictly Laptop-Only)
 
@@ -112,16 +115,18 @@ Server names follow `<namespace>-<role>-<index>`. The WikiMe production host is 
 
 #### Active WikiMe Runtime Keys (in `infra/config/oci-secrets.json`)
 
+> **Live Provider Note:** `wikime-postgres` (`POSTGRES_PROVIDER=local`) remains live until `V1_033` Phase 3 cutover completes, so `infra/config/oci-secrets.json` keeps only `alpha-home-01-wikime-postgres-password` active for PostgreSQL until cutover. Neon secrets (`alpha-home-01-wikime-neon-app-password`, `alpha-home-01-wikime-neon-migrate-password`) are provisioned in `alpha-vault-01` at Phase 2/3 and added to `oci-secrets.json` only at Phase 3 cutover.
+
 | OCI Secret Name | Env Var | `required` Rule | Container Targets | Notes |
 | --- | --- | --- | --- | --- |
-| `alpha-home-01-wikime-postgres-password` | `POSTGRES_PASSWORD` | `always` | `migrate`, `backend`, `worker`, `knowledge-worker`, `ai`, `postgres` | Also derives `POSTGRES_URL` for `migrate`, `backend`, `worker`, `knowledge-worker`, `ai` |
+| `alpha-home-01-wikime-postgres-password` | `POSTGRES_PASSWORD` | `always` | `migrate`, `backend`, `worker`, `knowledge-worker`, `ai`, `postgres` | Active on `POSTGRES_PROVIDER=local`; also derives `POSTGRES_URL` for `migrate`, `backend`, `worker`, `knowledge-worker`, `ai` |
 | `alpha-home-01-wikime-jwt-secret` | `JWT_SECRET` | `always` | `backend`, `worker` | Minimum 32 characters |
 | `alpha-home-01-wikime-owner-password-hash` | `OWNER_PASSWORD_HASH` | `when_nonempty:OWNER_EMAIL` | `migrate` | Must be a valid `$argon2id$` hash with no whitespace |
 | `alpha-home-01-wikime-resend-api-key` | `RESEND_API_KEY` | `when:RESEND_ENABLED=true` | `backend`, `worker` | Resend sending key (`wikime_resend_enabled: "true"`) |
 | `alpha-home-01-wikime-google-client-secret` | `GOOGLE_CLIENT_SECRET` | `when:GOOGLE_OAUTH_ENABLED=true` | `backend` | Google OIDC client secret for `alpha-home-01-wikime-web-client` |
 | `alpha-home-01-wikime-nvidia-api-key` | `NVIDIA_API_KEY` | `when:KNOWLEDGE_RAG_ENABLED=true` | `ai` | Host-scoped NVIDIA NIM API key for `wikime-ai` (never shared with `web` or `backend`) |
 | `alpha-home-01-wikime-ai-internal-token` | `AI_INTERNAL_TOKEN` | `when:KNOWLEDGE_RAG_ENABLED=true` | `backend`, `knowledge-worker`, `ai` | Shared bearer token for `X-Internal-Service-Token` on `wikime-ai` `/internal/v1/*` |
-| `alpha-home-01-wikime-qdrant-api-key` | `QDRANT_API_KEY` | `when:KNOWLEDGE_RAG_ENABLED=true` | `migrate`, `knowledge-worker`, `ai`, `qdrant` | Qdrant REST/client API key for `wikime-qdrant.service` (`wikime_memories_v1_2048`) |
+| `alpha-home-01-wikime-qdrant-api-key` | `QDRANT_API_KEY` | `when:KNOWLEDGE_RAG_ENABLED=true` | `migrate`, `knowledge-worker`, `ai`, `qdrant` | Qdrant REST/client API key for local `wikime-qdrant.service` (`wikime_memories_v1_2048`); Qdrant Cloud cutover also requires passing the DataOps snapshot/restore gate |
 
 #### Valid Non-WikiMe Global Key (Excluded from `oci-secrets.json`)
 
@@ -135,19 +140,22 @@ Server names follow `<namespace>-<role>-<index>`. The WikiMe production host is 
 | --- | --- | --- |
 | `global-nvidia-api-key` | Missing `alpha-` namespace prefix; duplicate of `alpha-global-nvidia-api-key` | Pending verification that no workload references it, followed by **laptop-only** deletion via `docs/authentication/runbooks/remove-secret.md` |
 
-#### Approved Future Names (Not Yet in `infra/config/oci-secrets.json`)
+#### Approved Cutover & Future Names (Not Yet in `infra/config/oci-secrets.json`)
 
-Provision in `alpha-vault-01` and add to `infra/config/oci-secrets.json` **only** when the corresponding service/feature is enabled:
+Provision in `alpha-vault-01` and add to `infra/config/oci-secrets.json` **only** at Phase 2/3 cutover or when the corresponding service/feature is enabled (if Redis is ever evaluated later, local Redis is a disposable in-memory instance and requires no cloud-hosted Vault mapping):
 
-| Category | Approved OCI Secret Name | Target Env Var (Future) |
-| --- | --- | --- |
-| OAuth | `alpha-home-01-wikime-github-client-secret` | `GITHUB_CLIENT_SECRET` |
-| Databases | `alpha-home-01-wikime-mongodb-password` | `MONGODB_PASSWORD` |
-| Databases | `alpha-home-01-wikime-cassandra-password` | `CASSANDRA_PASSWORD` |
-| Vector / Cache / Search | `alpha-home-01-wikime-redis-password` | `REDIS_PASSWORD` |
-| Vector / Cache / Search | `alpha-home-01-wikime-elasticsearch-password` | `ELASTICSEARCH_PASSWORD` |
-| Global AI | `alpha-global-gemini-api-key` | Non-WikiMe / future global scope |
-| Global AI | `alpha-global-openai-api-key` | Non-WikiMe / future global scope |
+| Category | Approved OCI Secret Name | Target Env Var / Role | Activation Gate |
+| --- | --- | --- | --- |
+| Neon Cutover (`V1_033`) | `alpha-home-01-wikime-neon-app-password` | `wikime_app` password (`backend`, `worker`, `knowledge_worker`, `ai`) | Provision at Phase 2/3; map in `oci-secrets.json` only at Phase 3 cutover (`POSTGRES_PROVIDER=neon`) |
+| Neon Cutover (`V1_033`) | `alpha-home-01-wikime-neon-migrate-password` | `wikime_migrate` password (`migrate`) | Provision at Phase 2/3; map in `oci-secrets.json` only at Phase 3 cutover (`POSTGRES_PROVIDER=neon`) |
+| Neon Backup (DataOps) | `alpha-home-01-wikime-neon-backup-password` | `wikime_backup` read-only role | Consumed by DataOps worker only; excluded from WikiMe `oci-secrets.json` |
+| OAuth | `alpha-home-01-wikime-github-client-secret` | `GITHUB_CLIENT_SECRET` | Enable only when `wikime_github_oauth_enabled: "true"` |
+| Databases (Deferred) | `alpha-home-01-wikime-mongodb-password` | `MONGODB_PASSWORD` | Deferred; requires [`docs/database/atlas-contract.md`](../database/atlas-contract.md) & owning feature |
+| Databases | `alpha-home-01-wikime-cassandra-password` | `CASSANDRA_PASSWORD` | Future only |
+| Vector / Cache / Search | `alpha-home-01-wikime-redis-password` | `REDIS_PASSWORD` | Deferred in v1; if ever enabled, local Redis is disposable/in-memory (provision only if Redis auth is enabled) |
+| Vector / Cache / Search | `alpha-home-01-wikime-elasticsearch-password` | `ELASTICSEARCH_PASSWORD` | Future only |
+| Global AI | `alpha-global-gemini-api-key` | Non-WikiMe / future global scope | Shared global key (excluded from `oci-secrets.json`) |
+| Global AI | `alpha-global-openai-api-key` | Non-WikiMe / future global scope | Shared global key (excluded from `oci-secrets.json`) |
 
 ---
 
@@ -167,6 +175,11 @@ oci-secret-add alpha-vault-01 alpha-home-01 wikime-google-client-secret
 oci-secret-add alpha-vault-01 alpha-home-01 wikime-nvidia-api-key
 oci-secret-add alpha-vault-01 alpha-home-01 wikime-ai-internal-token
 oci-secret-add alpha-vault-01 alpha-home-01 wikime-qdrant-api-key
+
+# Neon cutover & backup secrets (provision on laptop at Phase 2/3; map in oci-secrets.json only at cutover)
+oci-secret-add alpha-vault-01 alpha-home-01 wikime-neon-app-password
+oci-secret-add alpha-vault-01 alpha-home-01 wikime-neon-migrate-password
+oci-secret-add alpha-vault-01 alpha-home-01 wikime-neon-backup-password
 
 # Approved future service secrets (provision only when enabling the service)
 oci-secret-add alpha-vault-01 alpha-home-01 wikime-github-client-secret

@@ -20,6 +20,8 @@ from typing import Any
 from urllib.parse import quote_plus
 
 VALID_ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+VALID_POSTGRES_PROVIDERS = frozenset({"local", "neon"})
+VALID_NEON_SSLMODES = frozenset({"require", "verify-ca", "verify-full"})
 INSECURE_MARKERS = (
     "changeme",
     "change-me",
@@ -53,6 +55,19 @@ def parse_env_file(path: Path) -> dict[str, str]:
     return values
 
 
+def get_postgres_provider(base_env: dict[str, str]) -> str:
+    """Return normalized POSTGRES_PROVIDER ('local' or 'neon'), defaulting to 'local'."""
+    raw = base_env.get("POSTGRES_PROVIDER")
+    if raw is None or not raw.strip():
+        return "local"
+    normalized = raw.strip().lower()
+    if normalized not in VALID_POSTGRES_PROVIDERS:
+        raise ValueError(
+            f"Invalid POSTGRES_PROVIDER '{raw}': must be 'local' or 'neon'."
+        )
+    return normalized
+
+
 def evaluate_required(rule: str, base_env: dict[str, str]) -> bool:
     """Evaluate a secret mapping requiredness rule against base configuration."""
     normalized = (rule or "optional").strip()
@@ -65,8 +80,15 @@ def evaluate_required(rule: str, base_env: dict[str, str]) -> bool:
         if "=" not in expr:
             raise ValueError(f"Invalid conditional rule: {rule}")
         key, expected = expr.split("=", 1)
-        actual = base_env.get(key.strip(), "").strip().lower()
-        return actual == expected.strip().lower()
+        key_name = key.strip()
+        expected_norm = expected.strip().lower()
+        if key_name == "POSTGRES_PROVIDER":
+            if expected_norm not in VALID_POSTGRES_PROVIDERS:
+                raise ValueError(f"Invalid POSTGRES_PROVIDER in rule: {rule}")
+            actual = get_postgres_provider(base_env)
+        else:
+            actual = base_env.get(key_name, "").strip().lower()
+        return actual == expected_norm
     if normalized.startswith("when_nonempty:"):
         key = normalized[len("when_nonempty:") :].strip()
         return bool(base_env.get(key, "").strip())
@@ -251,33 +273,93 @@ def write_version_record(path: Path, versions: dict[str, dict[str, Any]]) -> Non
             temp_path.unlink()
 
 
+def _resolve_neon_sslmode(base_env: dict[str, str], spec: dict[str, Any]) -> str:
+    """Resolve and strictly enforce TLS sslmode when POSTGRES_PROVIDER=neon."""
+    if "POSTGRES_SSLMODE" in base_env:
+        raw_sslmode = base_env["POSTGRES_SSLMODE"].strip()
+    else:
+        raw_sslmode = str(spec.get("sslmode_default", "verify-full")).strip()
+    normalized = raw_sslmode.lower()
+    if normalized not in VALID_NEON_SSLMODES:
+        raise ValueError(
+            f"Insecure or empty POSTGRES_SSLMODE '{raw_sslmode}' is not allowed when "
+            "POSTGRES_PROVIDER=neon (must be 'verify-full', 'verify-ca', or 'require')."
+        )
+    return normalized
+
+
 def build_derived_values(
     mapping: dict[str, Any],
     base_env: dict[str, str],
     fetched_secrets: dict[str, str],
-) -> dict[str, tuple[str, list[str]]]:
-    """Build derived runtime values such as POSTGRES_URL from base config + fetched secrets."""
-    derived_out: dict[str, tuple[str, list[str]]] = {}
+    target: str | None = None,
+) -> dict[str, dict[str, str]]:
+    """Build derived runtime values per target from base config + fetched secrets."""
+    provider = get_postgres_provider(base_env)
+    derived_out: dict[str, dict[str, str]] = {}
     for env_key, spec in (mapping.get("derived") or {}).items():
-        if spec.get("type") == "postgres_url":
-            pg_password = fetched_secrets.get("POSTGRES_PASSWORD")
+        if spec.get("type") != "postgres_url":
+            continue
+
+        all_targets = list(spec.get("targets") or [])
+        active_targets = [t for t in all_targets if target is None or t == target]
+        if not active_targets:
+            continue
+
+        app_user = base_env.get("POSTGRES_USER", "wikime").strip() or "wikime"
+        pg_db = base_env.get("POSTGRES_DB", "wikime").strip() or "wikime"
+        pg_port = base_env.get("POSTGRES_PORT", "").strip() or str(spec.get("port_default", 5432))
+
+        if provider == "local":
+            pw_key = str(spec.get("password_key") or "POSTGRES_PASSWORD")
+            pg_password = fetched_secrets.get(pw_key)
             if not pg_password:
                 raise RuntimeError(
-                    "Cannot derive POSTGRES_URL: POSTGRES_PASSWORD was not fetched."
+                    f"Cannot derive {env_key}: {pw_key} was not fetched."
                 )
-            pg_user = base_env.get("POSTGRES_USER", "wikime").strip() or "wikime"
-            pg_db = base_env.get("POSTGRES_DB", "wikime").strip() or "wikime"
-            pg_host = (
-                base_env.get("POSTGRES_HOST", spec.get("host_default", "wikime-postgres")).strip()
-                or str(spec.get("host_default", "wikime-postgres"))
+            host_default = str(spec.get("host_default", "wikime-postgres"))
+            pg_host = base_env.get("POSTGRES_HOST", host_default).strip() or host_default
+            raw_sslmode = base_env.get("POSTGRES_SSLMODE", "").strip()
+            ssl_query = (
+                f"?sslmode={quote_plus(raw_sslmode)}"
+                if raw_sslmode and raw_sslmode.lower() != "disable"
+                else ""
             )
-            pg_port = str(spec.get("port_default", 5432))
             dsn = (
-                f"postgresql://{quote_plus(pg_user)}:{quote_plus(pg_password)}"
-                f"@{pg_host}:{pg_port}/{pg_db}"
+                f"postgresql://{quote_plus(app_user)}:{quote_plus(pg_password)}"
+                f"@{pg_host}:{pg_port}/{pg_db}{ssl_query}"
             )
-            targets = list(spec.get("targets") or [])
-            derived_out[env_key] = (dsn, targets)
+            derived_out[env_key] = {t: dsn for t in active_targets}
+        else:
+            pg_host = base_env.get("POSTGRES_HOST", "").strip()
+            if not pg_host:
+                raise RuntimeError(
+                    f"Cannot derive {env_key} for POSTGRES_PROVIDER=neon: POSTGRES_HOST is required."
+                )
+            sslmode = _resolve_neon_sslmode(base_env, spec)
+            app_pw_key = str(spec.get("app_password_key") or "NEON_APP_PASSWORD")
+            migrate_pw_key = str(spec.get("migrate_password_key") or "NEON_MIGRATE_PASSWORD")
+            migrate_user = base_env.get("POSTGRES_MIGRATE_USER", "").strip() or app_user
+
+            per_target: dict[str, str] = {}
+            for t in active_targets:
+                if t == "migrate":
+                    t_user = migrate_user
+                    t_pw_key = migrate_pw_key
+                else:
+                    t_user = app_user
+                    t_pw_key = app_pw_key
+                t_pw = fetched_secrets.get(t_pw_key)
+                if not t_pw:
+                    raise RuntimeError(
+                        f"Cannot derive {env_key} for target '{t}': {t_pw_key} was not fetched."
+                    )
+                per_target[t] = (
+                    f"postgresql://{quote_plus(t_user)}:{quote_plus(t_pw)}"
+                    f"@{pg_host}:{pg_port}/{pg_db}?sslmode={quote_plus(sslmode)}"
+                )
+            derived_out[env_key] = per_target
+
     return derived_out
 
 
@@ -301,9 +383,10 @@ def build_target_envs(
     mapping: dict[str, Any],
     base_env: dict[str, str],
     fetched_secrets: dict[str, str],
-    derived_values: dict[str, tuple[str, list[str]]],
+    derived_values: dict[str, Any],
 ) -> dict[str, dict[str, str]]:
     """Construct least-privilege environment dictionaries per container target."""
+    provider = get_postgres_provider(base_env)
     secret_keys = set(mapping.get("secret_keys") or [])
     secret_specs = mapping.get("secrets") or {}
     secret_keys.update(secret_specs.keys())
@@ -319,6 +402,11 @@ def build_target_envs(
     migrate_allowed = {
         "POSTGRES_DB",
         "POSTGRES_USER",
+        "POSTGRES_MIGRATE_USER",
+        "POSTGRES_HOST",
+        "POSTGRES_PORT",
+        "POSTGRES_SSLMODE",
+        "POSTGRES_PROVIDER",
         "OWNER_EMAIL",
         "OWNER_DISPLAY_NAME",
         "DEFAULT_ORG_NAME",
@@ -390,11 +478,12 @@ def build_target_envs(
         "worker": worker_env,
         "migrate": migrate_env,
         "web": web_env,
-        "postgres": postgres_env,
         "ai": dict(ai_base),
         "knowledge_worker": dict(ai_base),
         "qdrant": qdrant_env,
     }
+    if provider == "local":
+        target_envs["postgres"] = postgres_env
 
     for env_key, val in fetched_secrets.items():
         for target in secret_specs.get(env_key, {}).get("targets", []):
@@ -403,10 +492,16 @@ def build_target_envs(
                 if target == "qdrant" and env_key == "QDRANT_API_KEY":
                     target_envs[target]["QDRANT__SERVICE__API_KEY"] = val
 
-    for env_key, (val, targets) in derived_values.items():
-        for target in targets:
-            if target in target_envs:
-                target_envs[target][env_key] = val
+    for env_key, derived_entry in derived_values.items():
+        if isinstance(derived_entry, dict):
+            for target, val in derived_entry.items():
+                if target in target_envs:
+                    target_envs[target][env_key] = val
+        else:
+            val, targets = derived_entry
+            for target in targets:
+                if target in target_envs:
+                    target_envs[target][env_key] = val
 
     return target_envs
 
@@ -449,6 +544,19 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     base_env = parse_env_file(args.base_env)
+    try:
+        postgres_provider = get_postgres_provider(base_env)
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    if postgres_provider == "neon" and args.target == "postgres":
+        print(
+            "ERROR: --target postgres is not supported when POSTGRES_PROVIDER=neon.",
+            file=sys.stderr,
+        )
+        return 1
+
     with args.map.open("r", encoding="utf-8") as fh:
         mapping = json.load(fh)
 
@@ -497,7 +605,19 @@ def main(argv: list[str] | None = None) -> int:
                 and d_spec.get("type") == "postgres_url"
                 and args.target in (d_spec.get("targets") or [])
             ):
-                needed_for_derived.add("POSTGRES_PASSWORD")
+                if postgres_provider == "neon":
+                    if args.target == "migrate":
+                        needed_for_derived.add(
+                            str(d_spec.get("migrate_password_key") or "NEON_MIGRATE_PASSWORD")
+                        )
+                    else:
+                        needed_for_derived.add(
+                            str(d_spec.get("app_password_key") or "NEON_APP_PASSWORD")
+                        )
+                else:
+                    needed_for_derived.add(
+                        str(d_spec.get("password_key") or "POSTGRES_PASSWORD")
+                    )
 
     for env_key, spec in (mapping.get("secrets") or {}).items():
         if (
@@ -567,8 +687,11 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     try:
-        derived_values = ({} if args.target in ("postgres", "web", "qdrant") else
-                          build_derived_values(mapping, base_env, fetched_secrets))
+        derived_values = (
+            {}
+            if args.target in ("postgres", "web", "qdrant")
+            else build_derived_values(mapping, base_env, fetched_secrets, target=args.target)
+        )
         target_envs = build_target_envs(mapping, base_env, fetched_secrets, derived_values)
         if args.target:
             target_envs = {args.target: target_envs[args.target]}

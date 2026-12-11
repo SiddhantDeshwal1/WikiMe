@@ -54,4 +54,6 @@ This roadmap tracks the implementation milestones for `wikime-ai`, aligned with 
 
 ## Deferred for Later Evaluation
 
-- LiteLLM Proxy gateway, gRPC (`AIService.proto`), Redis semantic cache (`idx:semantic_cache`), HyDE vectors, TypeSafe AI Jev, and Presidio/Llama Guard 3 safety cascades.
+- LiteLLM Proxy gateway, gRPC (`AIService.proto`), HyDE vectors, and TypeSafe AI Jev.
+- Redis semantic cache (`idx:semantic_cache`) / sliding session cache (if later evaluated, strictly in a disposable, non-canonical per-application local Redis instance where restarts safely cold-miss to Qdrant/Neon; durable conversations remain in PostgreSQL/Neon `conversations` + `conversation_messages`).
+- Presidio / Prompt Guard 86M / Llama Guard 3 safety cascades (if later evaluated, any reversible `AES-256-GCM` PII token mappings must live in a canonical cloud store—Neon PostgreSQL or future MongoDB Atlas per [`docs/database/atlas-contract.md`](../../../docs/database/atlas-contract.md)—never in disposable local Redis).

@@ -59,6 +59,8 @@ class Settings(BaseSettings):
     # Concurrency, timeouts & threshold budgets
     AI_MAX_CONCURRENT_PROVIDER_REQUESTS: int = Field(default=2, ge=1)
     WORKER_CONCURRENCY: int = Field(default=1, ge=1)
+    KNOWLEDGE_WORKER_POLL_SECONDS: float = Field(default=2.0, ge=0.05)
+    KNOWLEDGE_WORKER_IDLE_POLL_SECONDS: float = Field(default=360.0, ge=0.05)
     RERANK_RELEVANCE_THRESHOLD: float = Field(default=0.35, ge=0.0, le=1.0)
     MAX_EXTRACTED_CHARS: int = Field(default=200_000, ge=1)
     MAX_PDF_PAGES: int = Field(default=100, ge=1)

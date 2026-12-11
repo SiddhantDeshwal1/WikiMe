@@ -49,7 +49,7 @@ from app.ai_client import AiServiceError, get_ai_client
 from app.auth.email import EmailDeliveryError, get_email_service
 from app.auth.oauth import HttpOAuthProviderClient, get_oauth_client
 from app.config import Settings, get_settings
-from app.db import get_db_pool
+from app.db import get_db_pool, normalize_postgres_url, resolve_asyncpg_ssl
 from app.knowledge.service import get_qdrant_store
 from app.main import app
 from app.security import create_access_token, hash_password
@@ -69,8 +69,13 @@ async def _ensure_schema_initialized(postgres_url: str) -> None:
     if not migration_paths:
         pytest.fail(f"No migration SQL files found in {MIGRATIONS_DIR}")
 
+    normalized_url = normalize_postgres_url(postgres_url)
+    ssl_arg = resolve_asyncpg_ssl(normalized_url)
+    connect_kwargs: dict[str, Any] = {"timeout": 5.0}
+    if ssl_arg is not None:
+        connect_kwargs["ssl"] = ssl_arg
     try:
-        conn = await asyncpg.connect(postgres_url, timeout=5.0)
+        conn = await asyncpg.connect(normalized_url, **connect_kwargs)
     except (OSError, asyncpg.PostgresError) as exc:
         if os.getenv("CI"):
             pytest.fail(f"Unable to connect to PostgreSQL in CI: {exc}")

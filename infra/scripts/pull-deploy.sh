@@ -100,6 +100,7 @@ main() {
   local new_web_image new_backend_image new_migrate_image new_ai_image
   local cur_web_image cur_backend_image cur_migrate_image cur_ai_image
   local vault_enabled="" versions_dir="" versions_file="" source_revision="" revision=""
+  local postgres_provider="" cur_postgres_provider=""
 
   # ---------------------------------------------------------------------------
   # Step 1: Acquire non-blocking exclusive flock on pull.lock
@@ -133,6 +134,17 @@ main() {
     IMAGE_TAG="$(read_env_key "$ENV_FILE" "IMAGE_TAG")"
   fi
   IMAGE_TAG="${IMAGE_TAG:-production}"
+
+  postgres_provider="${POSTGRES_PROVIDER:-}"
+  if [[ -z "$postgres_provider" ]]; then
+    postgres_provider="$(read_env_key "$ENV_FILE" "POSTGRES_PROVIDER")"
+  fi
+  postgres_provider="${postgres_provider:-local}"
+  postgres_provider="${postgres_provider,,}"
+  if [[ "$postgres_provider" != "local" && "$postgres_provider" != "neon" ]]; then
+    err "Invalid POSTGRES_PROVIDER '${postgres_provider}': must be 'local' or 'neon'."
+    exit 1
+  fi
 
   vault_enabled="$(read_env_key "$OCI_VAULT_ENV_FILE" "OCI_VAULT_ENABLED")"
   vault_enabled="${vault_enabled,,}"
@@ -210,11 +222,15 @@ main() {
   cur_backend_image="$(read_env_key "$CURRENT_ENV_FILE" "BACKEND_IMAGE")"
   cur_migrate_image="$(read_env_key "$CURRENT_ENV_FILE" "MIGRATE_IMAGE")"
   cur_ai_image="$(read_env_key "$CURRENT_ENV_FILE" "AI_IMAGE")"
+  cur_postgres_provider="$(read_env_key "$CURRENT_ENV_FILE" "POSTGRES_PROVIDER")"
+  cur_postgres_provider="${cur_postgres_provider:-local}"
+  cur_postgres_provider="${cur_postgres_provider,,}"
 
   if [[ "$new_web_image" == "$cur_web_image" ]] \
     && [[ "$new_backend_image" == "$cur_backend_image" ]] \
     && [[ "$new_migrate_image" == "$cur_migrate_image" ]] \
     && [[ "$new_ai_image" == "$cur_ai_image" ]] \
+    && [[ "$cur_postgres_provider" == "$postgres_provider" ]] \
     && [[ "$(read_env_key "$CURRENT_ENV_FILE" "OCI_VAULT_ENABLED")" == "$vault_enabled" ]] \
     && { [[ -z "$versions_file" ]] || { [[ -f "$CURRENT_SECRETS_FILE" ]] && cmp -s "$versions_file" "$CURRENT_SECRETS_FILE"; }; }; then
     if container_is_running "$WEB_CONTAINER" \

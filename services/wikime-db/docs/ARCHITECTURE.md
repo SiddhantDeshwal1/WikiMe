@@ -6,7 +6,7 @@ This document defines the architectural principles, data access patterns, storag
 
 ## 1. Architectural Boundaries & System Role
 
-`wikime-db` is an installable shared Python library (`wikime_db` via `pyproject.toml`) plus a one-shot migration runner (`wikime-db-migrate`) providing unified access to **PostgreSQL 16** (canonical state, weighted FTS, job queue, and audit ledger) and **Qdrant** (2,048-dim Cosine HNSW vector index `wikime_memories_v1_2048`).
+`wikime-db` is an installable shared Python library (`wikime_db` via `pyproject.toml`) plus a one-shot migration runner (`wikime-db-migrate`) providing unified access to **PostgreSQL** (`16.16` local -> `18` on Neon `alpha-postgres-01` / `divine-mud-82226556`, canonical state, weighted FTS, job queue, and audit ledger) and **Qdrant** (2,048-dim Cosine HNSW vector index `wikime_memories_v1_2048`).
 
 ```text
 +---------------------------------------------------------------------------------------------------+
@@ -25,9 +25,9 @@ This document defines the architectural principles, data access patterns, storag
 |  |  └── vector/:   QdrantStore HTTP adapter (2,048-dim schema guard, UUIDv5 point IDs,         |  |
 |  |                 tenant/version payload filters)                                             |  |
 |  +---------------------------------------------------------------------------------------------+  |
-|                 | (asyncpg TCP :5432)                         | (HTTP :6333 + QDRANT_API_KEY)     |
+|                 | (asyncpg TCP / TLS :5432)                   | (HTTP :6333 + QDRANT_API_KEY)     |
 |                 v                                             v                                   |
-|  [PostgreSQL 16]                                       [Qdrant]                                   |
+|  [PostgreSQL (16.16 Local -> 18 Neon)]                  [Qdrant (Local -> Cloud Gate)]           |
 |  - Canonical Relational State & Auth                   - 2,048-dim Cosine HNSW Vector Store       |
 |  - Weighted simple+english FTS (memory_chunks)         - Collection: wikime_memories_v1_2048      |
 |  - Durable Job Queue (knowledge_jobs)                  - Strict Pre-Filtered Tenant/Version ACLs  |
@@ -46,8 +46,9 @@ This document defines the architectural principles, data access patterns, storag
    - Vector embeddings (2,048 floats from `nvidia/nemotron-3.5-embed-1b`) and structured summaries are computed upstream by `wikime-ai` and passed into `wikime_db` repositories/`QdrantStore`.
 3. **No Gateway Routing or Business Protocol Logic**:
    - Authentication token validation (JWT decoding) and API route dispatching belong strictly to `wikime-backend`. `wikime_db` receives already-authenticated context claims (`org_id`, `workspace_id`, `user_id`, `roles`).
-4. **Deferred Stores**:
-   - Redis (`idx:semantic_cache`, Redis job lists, sliding chat cache) and HyDE vectors are **deferred for later evaluation** and are not required in v1.
+4. **Deferred & Disposable Store Governance**:
+   - **Redis Stack (`idx:semantic_cache`, `ebrain:cache:dep:*`, sliding chat cache)** and HyDE vectors are **deferred for later evaluation** and are not required in v1. If Redis is ever introduced later, it must run strictly as a single **disposable, non-canonical per-application in-memory instance** (never durable `--appendonly yes` or `vault:pii:*` vault; durable jobs live in PostgreSQL/Neon `knowledge_jobs`, and encrypted reversible PII mappings must live in canonical Neon PostgreSQL or future MongoDB Atlas).
+   - **MongoDB Atlas** is deferred and inactive until an owning feature starts, governed by [`docs/database/atlas-contract.md`](../../../docs/database/atlas-contract.md).
 
 ---
 
@@ -117,8 +118,9 @@ To prevent concurrent confirmation/publication races within the same tenant whil
 
 ### 4.1 PostgreSQL Connection Pooling (`asyncpg`)
 
-- **Driver**: `asyncpg` utilizing PostgreSQL's native binary protocol.
-- **Pool Sizing**: `min_size=5`, `max_size=20` per process instance, `command_timeout=10.0`s, `statement_cache_size=100`.
+- **Driver**: `asyncpg` utilizing PostgreSQL's native binary protocol with TLS `sslmode=verify-full` support for Neon.
+- **API & Shared Pool Defaults**: `wikime_db.pool.create_pool` defaults to `min_size=2`, `max_size=10`, `command_timeout=60.0`s (caller-configurable per service).
+- **Background Worker Auto-Suspend Tuning (`wikime-outbox-worker` & `wikime-knowledge-worker`)**: Both background workers configure `min_size=0`, `max_inactive_connection_lifetime=60s`, and adaptive idle polling backoff (`360s` max on Neon) so idle connections close promptly and allow Neon Free compute auto-suspend cleanly.
 
 ### 4.2 Qdrant HTTP Client (`QdrantStore`)
 
@@ -129,11 +131,13 @@ To prevent concurrent confirmation/publication races within the same tenant whil
 ## 5. Polyglot Persistence, Crash Safety & Deployment Strategy
 
 ### 5.1 Single Source of Truth & Derived Stores
-- **PostgreSQL 16 (System of Record)**: Owns `organizations`, `workspaces`, `users`, `workspace_members`, `items`, `item_versions`, `ingest_drafts`, `upload_sources`, `memory_chunks`, `knowledge_jobs`, `conflicts`, `conversations`, `conversation_messages`, `api_idempotency_keys`, and `audit_logs`.
-- **Qdrant (Derived Vector Index)**: Stores 2,048-dim `summary` and `chunk` embeddings in `wikime_memories_v1_2048`. If Qdrant data is dropped or corrupted, vectors can be deterministically rebuilt from PostgreSQL via `REBUILD_VECTORS`.
+- **PostgreSQL (System of Record — `wikime-postgres` 16.16 live until `V1_033` Phase 3 cutover -> Neon `alpha-postgres-01` / `divine-mud-82226556` PG 18)**: Owns `organizations`, `workspaces`, `users`, `workspace_members`, `items`, `item_versions`, `ingest_drafts`, `upload_sources`, `memory_chunks`, `knowledge_jobs`, `conflicts`, `conversations`, `conversation_messages`, `api_idempotency_keys`, and `audit_logs`. Target Neon runs **PostgreSQL 18** in `aws-ap-southeast-1` (`wikime` database, migrated from PG 16.16 via pinned ARM64 `pgcopydb` / PG 18 client tools, direct TLS `sslmode=verify-full`, least-privilege roles `wikime_app`, `wikime_migrate`, `wikime_backup`). Any future encrypted (`AES-256-GCM`) reversible PII token mappings must likewise live in canonical Neon PostgreSQL or future MongoDB Atlas ([`docs/database/atlas-contract.md`](../../../docs/database/atlas-contract.md)).
+- **Qdrant (Derived Vector Index — Local Quadlet -> Qdrant Cloud Gated)**: Stores 2,048-dim `summary` and `chunk` embeddings in `wikime_memories_v1_2048` (`wikime-qdrant.service` locally in `V1_032` with `QDRANT_API_KEY`; target cloud vector store is **Qdrant Cloud** free single-node tier over TLS + API key, gated on DataOps snapshot/restore verification before holding non-rebuildable production state). Until then, if Qdrant data is dropped or corrupted, vectors are deterministically rebuildable from PostgreSQL via `REBUILD_VECTORS`.
 - **Private Upload Volume (`wikime_uploads_data`)**: Stores raw validated upload binaries for `PROCESS_UPLOAD` extraction and authenticated `/api/v1/memories/{item_id}/sources/{source_id}` downloads, cleaned up on discard/expiration (`CLEANUP_EXPIRED_DRAFTS` after 7 days) or memory deletion.
+- **Deferred Disposable Local Redis**: Not deployed in v1; if ever enabled for semantic/session caching, it carries zero durability guarantees (no `--appendonly yes` / RDB reliance) and is excluded from backups.
 
-### 5.2 Container Isolation & Safe Rollouts
-- `wikime-postgres` (`wikime-postgres.service`, `wikime_postgres_data`) and `wikime-qdrant` (`wikime-qdrant.service`, `wikime_qdrant_data`) run as independent rootless Podman Quadlets on `wikime-net` with no published host ports.
-- Migrations (`0001`–`0004`) are strictly forward-only (`ADD COLUMN IF NOT EXISTS`, additive tables/indexes) so application rollbacks require zero down-migrations.
+### 5.2 Container Isolation, Safe Rollouts & Off-Host DR (`DataOps + Pulse`)
+- `wikime-postgres` (`wikime-postgres.service`, `wikime_postgres_data`, PostgreSQL 16.16) remains the live local Podman Quadlet until `V1_033` Phase 3 cutover to Neon PostgreSQL 18 completes (and is held untouched for 14 days post-cutover per [`docs/database/neon-migration-runbook.md`](../../../docs/database/neon-migration-runbook.md)). `wikime-qdrant` (`wikime-qdrant.service`, `wikime_qdrant_data`) runs as an independent rootless Podman Quadlet on `wikime-net` with no published host ports.
+- Migrations (`0001`–`0004`) are strictly forward-only (`ADD COLUMN IF NOT EXISTS`, additive tables/indexes), compatible with both PostgreSQL 16.16 and Neon PostgreSQL 18 as well as least-privilege Neon roles (`wikime_migrate` DDL owner, `wikime_app` DML runtime, `wikime_backup` read-only export), so application rollbacks require zero down-migrations.
+- **Off-Host Disaster Recovery (`DataOps + Pulse`)**: Independent DataOps backups on `alpha-home-01` run 24h client-side encrypted exports of registered cloud databases (`wikime_backup` on Neon PG 18 over direct TLS `sslmode=verify-full` using matching PG 18 `pg_dump`/`pg_restore` client tools) to OCI Object Storage `alpha-database-backups` (5 retained generations) and prove isolated clean restores before Pulse marks a target protected. Pulse consumes only DataOps's local read-only status contract with zero credentials or backup/restore authority.
 - **Local Testing Rule**: Never clone raw production databases onto developer laptops; use `docker compose up -d` and deterministic test fixtures.

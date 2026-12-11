@@ -1,7 +1,7 @@
 # Managed by Ansible - WikiMe auto-deploy oneshot service
 [Unit]
 Description=WikiMe Pull-Based GHCR Auto-Deploy
-After=network-online.target wikime-postgres.service
+After=network-online.target{% if wikime_postgres_provider == 'local' %} {{ wikime_postgres_container }}.service{% endif %}
 Wants=network-online.target
 
 [Service]

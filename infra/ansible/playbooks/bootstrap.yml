@@ -168,6 +168,22 @@
         - not (wikime_oci_vault_enabled | bool)
       no_log: true
 
+    - name: Validate PostgreSQL provider configuration
+      ansible.builtin.assert:
+        that:
+          - wikime_postgres_provider in ['local', 'neon']
+          - >-
+            wikime_postgres_provider != 'neon' or (
+              (wikime_postgres_host | default('') | trim | length > 0) and
+              (wikime_postgres_host | trim != 'wikime-postgres') and
+              (wikime_postgres_sslmode | default('') | trim in ['require', 'verify-ca', 'verify-full'])
+            )
+        fail_msg: >-
+          Invalid PostgreSQL provider configuration. wikime_postgres_provider must be
+          'local' or 'neon'; when 'neon', wikime_postgres_host must be a non-empty
+          remote hostname (not 'wikime-postgres') and wikime_postgres_sslmode must be
+          one of require, verify-ca, verify-full.
+
     # -----------------------------------------------------------------------
     # 2. Podman & Rootless Host Prerequisites
     # -----------------------------------------------------------------------
@@ -541,13 +557,16 @@
           ansible.builtin.command:
             cmd: "podman volume exists {{ wikime_postgres_volume }}"
           register: wikime_pg_vol_exists
+          when: wikime_postgres_provider == 'local'
           changed_when: false
           failed_when: false
 
         - name: Create PostgreSQL Podman volume
           ansible.builtin.command:
             cmd: "podman volume create {{ wikime_postgres_volume }}"
-          when: wikime_pg_vol_exists.rc != 0
+          when:
+            - wikime_postgres_provider == 'local'
+            - wikime_pg_vol_exists.rc != 0
           changed_when: true
 
         - name: Check if Qdrant Podman volume exists
@@ -593,6 +612,7 @@
           ansible.builtin.command:  # noqa: command-instead-of-module
             cmd: "systemctl --user is-enabled {{ wikime_postgres_container }}.service"
           register: wikime_pg_unit_enabled
+          when: wikime_postgres_provider == 'local'
           changed_when: false
           failed_when: false
 
@@ -600,6 +620,7 @@
           ansible.builtin.command:
             cmd: "podman container exists {{ wikime_postgres_container }}"
           register: wikime_pg_ctr_exists
+          when: wikime_postgres_provider == 'local'
           changed_when: false
           failed_when: false
 
@@ -607,6 +628,7 @@
           ansible.builtin.command:
             cmd: "podman stop {{ wikime_postgres_container }}"
           when:
+            - wikime_postgres_provider == 'local'
             - wikime_pg_unit_enabled.rc != 0
             - wikime_pg_ctr_exists.rc == 0
           changed_when: true
@@ -615,6 +637,7 @@
           ansible.builtin.command:
             cmd: "podman rm {{ wikime_postgres_container }}"
           when:
+            - wikime_postgres_provider == 'local'
             - wikime_pg_unit_enabled.rc != 0
             - wikime_pg_ctr_exists.rc == 0
           changed_when: true
@@ -661,6 +684,7 @@
             owner: "{{ wikime_deploy_user }}"
             group: "{{ wikime_deploy_group }}"
             mode: "0640"
+          when: wikime_postgres_provider == 'local'
 
         - name: Deploy Qdrant Quadlet unit
           ansible.builtin.template:
@@ -740,6 +764,7 @@
             scope: user
             enabled: true
             state: "{{ 'restarted' if (wikime_postgres_restart_requested | bool) else 'started' }}"
+          when: wikime_postgres_provider == 'local'
 
         - name: Ensure Quadlet Qdrant service is enabled and running
           ansible.builtin.systemd:

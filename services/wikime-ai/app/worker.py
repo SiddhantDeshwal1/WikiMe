@@ -138,6 +138,7 @@ class KnowledgeWorkerRunner:
         claim_owner: str | None = None,
         heartbeat_path: Path | str = DEFAULT_HEARTBEAT_PATH,
         poll_seconds: float = DEFAULT_POLL_SECONDS,
+        idle_poll_seconds: float | None = None,
         lease_seconds: int = DEFAULT_LEASE_SECONDS,
         heartbeat_interval_seconds: float = DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
         now_fn: Callable[[], datetime] = _utc_now,
@@ -159,6 +160,12 @@ class KnowledgeWorkerRunner:
         self._claim_owner = claim_owner or default_claim_owner()
         self._heartbeat_path = Path(heartbeat_path)
         self._poll_seconds = max(0.05, float(poll_seconds))
+        self._idle_poll_seconds = (
+            self._poll_seconds
+            if idle_poll_seconds is None
+            else max(self._poll_seconds, float(idle_poll_seconds))
+        )
+        self._idle_streak = 0
         self._lease_seconds = max(5, int(lease_seconds))
         self._heartbeat_interval_seconds = max(0.5, float(heartbeat_interval_seconds))
         self._now_fn = now_fn
@@ -1021,6 +1028,15 @@ class KnowledgeWorkerRunner:
             with contextlib.suppress(asyncio.CancelledError):
                 await hb_task
 
+    def _next_idle_delay(self) -> float:
+        """Compute exponential backoff delay when no knowledge jobs are queued."""
+        delay = min(
+            self._idle_poll_seconds,
+            self._poll_seconds * (2 ** min(self._idle_streak, 30)),
+        )
+        self._idle_streak += 1
+        return delay
+
     async def run_once(self) -> dict[str, Any] | None:
         """Reap exhausted leases, claim at most one job, and execute it."""
         self.touch_heartbeat()
@@ -1034,6 +1050,7 @@ class KnowledgeWorkerRunner:
         if job is None:
             return None
 
+        self._idle_streak = 0
         outcome = await self.process_job(job)
         return {"job_id": str(job["id"]), "job_type": job["job_type"], "outcome": outcome}
 
@@ -1041,9 +1058,10 @@ class KnowledgeWorkerRunner:
         """Poll knowledge_jobs continuously until stop is requested."""
         iterations = 0
         logger.info(
-            "Starting knowledge worker loop (claim_owner=%s, poll_seconds=%.2f)",
+            "Starting knowledge worker loop (claim_owner=%s, poll_seconds=%.2f, idle_poll_seconds=%.2f)",
             self._claim_owner,
             self._poll_seconds,
+            self._idle_poll_seconds,
         )
         self.touch_heartbeat()
         while not self._stop_event.is_set():
@@ -1064,11 +1082,13 @@ class KnowledgeWorkerRunner:
             if max_iterations is not None and iterations >= max_iterations:
                 break
 
-            if result is None:
+            if result is not None:
+                self._idle_streak = 0
+            else:
                 try:
                     await asyncio.wait_for(
                         self._stop_event.wait(),
-                        timeout=self._poll_seconds,
+                        timeout=self._next_idle_delay(),
                     )
                 except TimeoutError:
                     continue
@@ -1093,7 +1113,12 @@ async def main_async(cfg: Settings | None = None) -> None:
     if not resolved_cfg.POSTGRES_URL:
         raise RuntimeError("POSTGRES_URL must be configured for wikime-knowledge-worker.")
 
-    pool = await create_pool(resolved_cfg.POSTGRES_URL)
+    pool = await create_pool(
+        resolved_cfg.POSTGRES_URL,
+        min_size=0,
+        max_size=5,
+        max_inactive_connection_lifetime=60.0,
+    )
     vector_store = QdrantVectorStore(
         url=resolved_cfg.QDRANT_URL,
         api_key=resolved_cfg.QDRANT_API_KEY or None,
@@ -1106,6 +1131,8 @@ async def main_async(cfg: Settings | None = None) -> None:
         pool=pool,
         vector_store=vector_store,
         model_provider=provider,
+        poll_seconds=resolved_cfg.KNOWLEDGE_WORKER_POLL_SECONDS,
+        idle_poll_seconds=resolved_cfg.KNOWLEDGE_WORKER_IDLE_POLL_SECONDS,
     )
     _install_signal_handlers(asyncio.get_running_loop(), runner)
     try:

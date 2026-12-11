@@ -1,0 +1,34 @@
+# Execution Plan: V1_033 — WikiMe Cloud Database Migration (Neon PostgreSQL)
+
+## Phase 0: Register and Establish Evidence
+- [x] Register `V1_033` in `docs/PROGRESS.md`, load `SPRINT.md`, and create `plan_v1_033_cloud_db_migration.md`
+- [x] Align `/home/opc/services/dataops/PLAN.md` (add approved Qdrant Cloud adapter, exempt disposable local Redis from cloud-hosted requirement, reflect `alpha-postgres-01` `wikime` target)
+- [x] Run read-only live inventory on `alpha-home-01` (`wikime-postgres` 16.16, `~9.4 MiB`, 23 tables / `0001`–`0004` applied, 76 indexes, `wal_level=replica`, free disk `82G`, RAM `10Gi`, running image digests, writer audit)
+- [x] Verify Neon `alpha-postgres-01` (`divine-mud-82226556`, PostgreSQL 18) capacity (1 GiB storage, 5 GiB/mo egress, 100 CU-hours/mo shared quota vs. measured workload + worker idle backoff; upgrade plan PG 16.16 -> PG 18)
+
+## Phase 1: Make Deployment Independent of Local PostgreSQL
+- [x] Extend `fetch-oci-secrets.py` & `validate-oci-secrets-map.py` (and unit tests) with `POSTGRES_PROVIDER=local|neon`, target-scoped `POSTGRES_URL` derivation (`wikime_app` for `backend`/`worker`/`ai`/`knowledge_worker` vs `wikime_migrate` for `migrate`), and TLS `sslmode` handling (keeping `oci-secrets.json` active-only on `local` until Phase 3)
+- [x] Extend `deploy.sh` & `pull-deploy.sh` (and `test_deploy_oci_vault.sh` / `test_pull_deploy.sh`) to support `POSTGRES_PROVIDER=local|neon`, skipping local container wait/role rotation/rollback when `neon`, and guarding against silent provider rollback across cutover
+- [x] Update Ansible (`main.yml`, `bootstrap.yml`, `prod.env.j2`, `wikime-auto-deploy.service.j2`) for `POSTGRES_PROVIDER=local|neon` and worker idle poll intervals (`360s` max on Neon) while keeping `wikime_postgres_provider: "local"` in production
+- [x] Verify `wikime-db-migrate`, `wikime_db` (`pool.py`), `wikime-backend`, and `wikime-ai` TLS (`ca-certificates` + `asyncpg` DSN/SSL handling), adaptive idle polling + `min_size=0`/`max_inactive_connection_lifetime=60s` for Neon scale-to-zero, and least-privilege role compatibility (`wikime_migrate`, `wikime_app`, `wikime_backup` + default privileges), with automated tests
+- [x] Sync architecture and roadmap docs (`docs/database/README.md`, `docs/database/neon-migration-runbook.md`, `docs/database/atlas-contract.md`, `docs/architecture/overview.md`, `docs/authentication/vault.md`, `docs/deployment/README.md`, `infra/README.md`, `services/wikime-db/docs/*`, `services/wikime-ai/docs/*`, `docs/PROGRESS.md` Redis durability notes) for PG 16.16 -> PG 18 migration and worker auto-suspend
+
+## Phase 2: Provision and Rehearse Neon Migration
+- [ ] Provision `wikime` database, `pgcrypto`, `wikime_migrate`/`wikime_app`/`wikime_backup` roles, and disposable rehearsal branch in `alpha-postgres-01`
+- [ ] Verify outbound DNS/TLS (`sslmode=verify-full`), `pgcrypto`, schema compatibility (`0001`–`0004` on Neon PG18), and `asyncpg` latency from `alpha-home-01`
+- [ ] Take and verify independent local `pg_dump` backup; enable `wal_level=logical` and replication settings with WAL retention cap
+- [ ] Rehearse pinned ARM64 `pgcopydb clone --follow` on `wikime-net` with RAM-backed `PGPASSFILE`, verify full parity + resume + timing, and document fallback `pg_dump`/`pg_restore` timing
+
+## Phase 3: Execute PostgreSQL Cutover (Requires Explicit Operator Window Approval)
+- [ ] Confirm laptop-provisioned `alpha-home-01-wikime-neon-app-password` and `alpha-home-01-wikime-neon-migrate-password` in `alpha-vault-01`, verified source backup, and cutover approval
+- [ ] Run `pgcopydb --follow` catch-up, execute short write freeze, capture end position, verify zero lag & parity
+- [ ] Switch `main.yml` (`wikime_postgres_provider: "neon"`) + `oci-secrets.json` + Vault snapshot, run `migrate` checksums and live health/auth/OAuth/outbox probes
+- [ ] Reopen writes, monitor day-1 metrics, and hold `wikime_postgres_data` untouched for 14 days
+
+## Phase 4: Establish Independent Recovery (DataOps + Pulse)
+- [ ] Register WikiMe Neon in DataOps (`wikime_backup`, direct TLS, 24h encrypted exports, 5 retained generations)
+- [ ] Pass remote hash verification and isolated clean Neon restore drill with independently held recovery key before Pulse marks protected
+
+## Phase 5: Final Verification & Archival
+- [ ] Verify all CI/local test suites, security checks, and runbooks match live state
+- [ ] Archive `plan_v1_033_cloud_db_migration.md` to `docs/history/` upon completion

@@ -28,6 +28,11 @@ wikime_postgres_volume: "wikime_postgres_data"
 wikime_postgres_memory_limit: "512m"
 wikime_postgres_db: "wikime"
 wikime_postgres_user: "wikime"
+wikime_postgres_provider: "local"
+wikime_postgres_host: "{{ wikime_postgres_container }}"
+wikime_postgres_port: 5432
+wikime_postgres_sslmode: "disable"
+wikime_postgres_migrate_user: "{{ wikime_postgres_user }}"
 
 # Qdrant vector store & shared uploads storage
 wikime_qdrant_enabled: "true"
@@ -60,9 +65,11 @@ wikime_resend_enabled: "true"
 wikime_resend_from_email: "WikiMe <no-reply@{{ wikime_domain }}>"
 wikime_resend_welcome_from_email: "WikiMe <welcome-no-reply@{{ wikime_domain }}>"
 wikime_outbox_worker_poll_seconds: 5
+wikime_outbox_worker_idle_poll_seconds: "{{ 360 if wikime_postgres_provider == 'neon' else 5 }}"
 wikime_outbox_worker_batch_size: 10
 wikime_outbox_worker_lease_seconds: 60
 wikime_outbox_max_attempts: 5
+wikime_knowledge_worker_idle_poll_seconds: "{{ 360 if wikime_postgres_provider == 'neon' else 2 }}"
 wikime_google_oauth_enabled: "true"
 wikime_google_redirect_uri: "https://{{ wikime_domain }}/api/v1/auth/oauth/google/callback"
 wikime_github_oauth_enabled: "false"

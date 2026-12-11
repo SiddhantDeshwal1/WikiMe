@@ -307,11 +307,15 @@ printf 'WEB_IMAGE=%s BACKEND_IMAGE=%s MIGRATE_IMAGE=%s AI_IMAGE=%s\n' "$web_img"
 } > "$LAST_DEPLOY"
 
 mkdir -p "$(dirname "$CURRENT_ENV")"
+prov_line="$(grep -E '^POSTGRES_PROVIDER=' "${ENV_FILE}" | tail -n 1 || true)"
+prov_val="${prov_line#*=}"
+prov_val="${prov_val:-local}"
 {
   printf 'WEB_IMAGE=%s\n' "$web_img"
   printf 'BACKEND_IMAGE=%s\n' "$backend_img"
   printf 'MIGRATE_IMAGE=%s\n' "$migrate_img"
   printf 'AI_IMAGE=%s\n' "$ai_img"
+  printf 'POSTGRES_PROVIDER=%s\n' "$prov_val"
   printf 'OCI_VAULT_ENABLED=%s\n' "${MOCK_VAULT_ENABLED:-false}"
   printf 'DEPLOYED_AT=2026-12-01T00:00:00Z\n'
 } > "$CURRENT_ENV"
@@ -449,6 +453,17 @@ main() {
   "$PULL_DEPLOY_SCRIPT"
   assert_eq "Scenario 5b mixed AI commit skipped" "3" "$(deploy_call_count "$deploy_calls_log")"
   pass "Scenario 5 (mixed production image commits across all 4 images are skipped)"
+
+  # Scenario 6: POSTGRES_PROVIDER change in prod.env triggers deploy, then stabilizes as no-op
+  unset MOCK_MIXED_REVISION MOCK_MIXED_AI_REVISION
+  export MOCK_SECRET_VERSION=2
+  printf 'POSTGRES_PROVIDER=neon\n' >> "$env_file"
+  "$PULL_DEPLOY_SCRIPT"
+  assert_eq "Scenario 6 provider change triggers deploy" "4" "$(deploy_call_count "$deploy_calls_log")"
+  assert_eq "Scenario 6 current.env records neon" "neon" "$(read_kv "$current_env_file" "POSTGRES_PROVIDER")"
+  "$PULL_DEPLOY_SCRIPT"
+  assert_eq "Scenario 6 steady-state neon skips deploy" "4" "$(deploy_call_count "$deploy_calls_log")"
+  pass "Scenario 6 (POSTGRES_PROVIDER change in prod.env triggers deploy then stabilizes)"
 }
 
 main "$@"

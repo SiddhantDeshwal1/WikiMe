@@ -711,6 +711,516 @@ class FetchOciSecretsTests(unittest.TestCase):
         self.assertNotIn("POSTGRES_PASSWORD", parsed_ai)
         self.assertEqual(parsed_ai["NVIDIA_API_KEY"], "nvapi-target-key")
 
+    def _write_neon_map(self, *, cutover: bool = False, include_ai: bool = False) -> Path:
+        required_rule = "when:POSTGRES_PROVIDER=neon" if cutover else "always"
+        secrets_cfg: dict[str, object] = {
+            "NEON_APP_PASSWORD": {
+                "secret_name": "alpha-home-01-wikime-neon-app-password",
+                "required": required_rule,
+                "targets": ["backend", "worker"],
+            },
+            "NEON_MIGRATE_PASSWORD": {
+                "secret_name": "alpha-home-01-wikime-neon-migrate-password",
+                "required": required_rule,
+                "targets": ["migrate"],
+            },
+            "JWT_SECRET": {
+                "secret_name": "alpha-home-01-wikime-jwt-secret",
+                "required": "always",
+                "targets": ["backend", "worker"],
+            },
+            "OWNER_PASSWORD_HASH": {
+                "secret_name": "alpha-home-01-wikime-owner-password-hash",
+                "required": "when_nonempty:OWNER_EMAIL",
+                "targets": ["migrate"],
+            },
+            "RESEND_API_KEY": {
+                "secret_name": "alpha-home-01-wikime-resend-api-key",
+                "required": "when:RESEND_ENABLED=true",
+                "targets": ["backend", "worker"],
+            },
+        }
+        secret_keys = [
+            "NEON_APP_PASSWORD",
+            "NEON_MIGRATE_PASSWORD",
+            "POSTGRES_URL",
+            "JWT_SECRET",
+            "OWNER_PASSWORD_HASH",
+            "RESEND_API_KEY",
+        ]
+        if cutover:
+            secrets_cfg["POSTGRES_PASSWORD"] = {
+                "secret_name": "alpha-home-01-wikime-postgres-password",
+                "required": "when:POSTGRES_PROVIDER=local",
+                "targets": ["migrate", "backend", "worker", "postgres"],
+            }
+            secret_keys.append("POSTGRES_PASSWORD")
+
+        derived_targets = ["migrate", "backend", "worker"]
+        if include_ai:
+            derived_targets.extend(["ai", "knowledge_worker"])
+            secrets_cfg["NVIDIA_API_KEY"] = {
+                "secret_name": "alpha-home-01-wikime-nvidia-api-key",
+                "required": "when:AI_ENABLED=true",
+                "targets": ["ai", "knowledge_worker"],
+            }
+            secrets_cfg["AI_INTERNAL_TOKEN"] = {
+                "secret_name": "alpha-home-01-wikime-ai-internal-token",
+                "required": "when:AI_ENABLED=true",
+                "targets": ["backend", "ai"],
+            }
+            secrets_cfg["QDRANT_API_KEY"] = {
+                "secret_name": "alpha-home-01-wikime-qdrant-api-key",
+                "required": "when:QDRANT_ENABLED=true",
+                "targets": ["qdrant", "ai", "knowledge_worker", "migrate"],
+            }
+            secret_keys.extend(["NVIDIA_API_KEY", "AI_INTERNAL_TOKEN", "QDRANT_API_KEY"])
+
+        neon_map = {
+            "schema_version": 1,
+            "vault_id_env": "OCI_VAULT_OCID",
+            "region_env": "OCI_REGION",
+            "secrets": secrets_cfg,
+            "derived": {
+                "POSTGRES_URL": {
+                    "type": "postgres_url",
+                    "host_default": "wikime-postgres",
+                    "port_default": 5432,
+                    "app_password_key": "NEON_APP_PASSWORD",
+                    "migrate_password_key": "NEON_MIGRATE_PASSWORD",
+                    "sslmode_default": "verify-full",
+                    "targets": derived_targets,
+                }
+            },
+            "secret_keys": secret_keys,
+            "web_allowed_keys": [
+                "PORT",
+                "NODE_ENV",
+                "PUBLIC_WEB_URL",
+                "BACKEND_INTERNAL_URL",
+                "DOMAIN",
+                "WEB_HOST_PORT",
+            ],
+        }
+        map_file = self.root / "oci-secrets-neon.json"
+        map_file.write_text(json.dumps(neon_map), encoding="utf-8")
+        return map_file
+
+    def _write_neon_base_env(self, extra_lines: list[str] | None = None) -> Path:
+        lines = [
+            "POSTGRES_PROVIDER=neon",
+            "POSTGRES_DB=wikime",
+            "POSTGRES_USER=wikime_app",
+            "POSTGRES_MIGRATE_USER=wikime_migrate",
+            "POSTGRES_HOST=ep-cool-rain-123456.ap-southeast-1.aws.neon.tech",
+            "POSTGRES_PORT=5432",
+            "PUBLIC_WEB_URL=https://wikime.dev",
+            "RESEND_ENABLED=true",
+            "RESEND_FROM_EMAIL=WikiMe <no-reply@wikime.dev>",
+            "GOOGLE_OAUTH_ENABLED=false",
+            "GITHUB_OAUTH_ENABLED=false",
+            "OWNER_EMAIL=owner@wikime.dev",
+            "MAX_RETRIES=5",
+            "RETRY_DELAY_SECONDS=3",
+            "DOMAIN=wikime.dev",
+            "WEB_HOST_PORT=3001",
+            "BACKEND_HOST_PORT=8100",
+        ]
+        if extra_lines:
+            lines.extend(extra_lines)
+        neon_env = self.root / "prod-neon.env"
+        neon_env.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return neon_env
+
+    def _neon_vault_secrets(self) -> dict[str, str]:
+        secrets = dict(self.valid_secrets)
+        secrets["alpha-home-01-wikime-neon-app-password"] = _b64("app/p@ss:1+2\n")
+        secrets["alpha-home-01-wikime-neon-migrate-password"] = _b64("mig/p@ss:3+4\n")
+        return secrets
+
+    def test_neon_provider_derives_role_scoped_urls_and_prevents_leakage(self) -> None:
+        neon_env = self._write_neon_base_env()
+        neon_map = self._write_neon_map(cutover=True)
+        fake_oci, calls = _make_fake_oci(self._neon_vault_secrets())
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+
+        with mock.patch.dict(sys.modules, {"oci": fake_oci}):
+            with redirect_stdout(stdout_buf), redirect_stderr(stderr_buf):
+                rc = fetcher.main(
+                    [
+                        "--base-env", str(neon_env),
+                        "--map", str(neon_map),
+                        "--vault-env", str(self.vault_env),
+                        "--write-dir", str(self.out_dir),
+                    ]
+                )
+
+        self.assertEqual(rc, 0, stderr_buf.getvalue())
+        fetched_names = [name for name, _ in calls["gets"]]
+        self.assertIn("alpha-home-01-wikime-neon-app-password", fetched_names)
+        self.assertIn("alpha-home-01-wikime-neon-migrate-password", fetched_names)
+        self.assertNotIn("alpha-home-01-wikime-postgres-password", fetched_names)
+
+        out_text = stdout_buf.getvalue() + stderr_buf.getvalue()
+        for sensitive in ("app/p@ss:1+2", "mig/p@ss:3+4", "a" * 48, "re_test_key_value_999"):
+            self.assertNotIn(sensitive, out_text)
+
+        self.assertFalse((self.out_dir / "postgres.env").exists())
+        backend_env = fetcher.parse_env_file(self.out_dir / "backend.env")
+        worker_env = fetcher.parse_env_file(self.out_dir / "worker.env")
+        migrate_env = fetcher.parse_env_file(self.out_dir / "migrate.env")
+        web_env = fetcher.parse_env_file(self.out_dir / "web.env")
+
+        expected_app_dsn = (
+            "postgresql://wikime_app:app%2Fp%40ss%3A1%2B2"
+            "@ep-cool-rain-123456.ap-southeast-1.aws.neon.tech:5432/wikime?sslmode=verify-full"
+        )
+        expected_migrate_dsn = (
+            "postgresql://wikime_migrate:mig%2Fp%40ss%3A3%2B4"
+            "@ep-cool-rain-123456.ap-southeast-1.aws.neon.tech:5432/wikime?sslmode=verify-full"
+        )
+
+        self.assertEqual(backend_env["POSTGRES_URL"], expected_app_dsn)
+        self.assertEqual(worker_env["POSTGRES_URL"], expected_app_dsn)
+        self.assertEqual(migrate_env["POSTGRES_URL"], expected_migrate_dsn)
+
+        self.assertEqual(backend_env["NEON_APP_PASSWORD"], "app/p@ss:1+2")
+        self.assertEqual(worker_env["NEON_APP_PASSWORD"], "app/p@ss:1+2")
+        self.assertNotIn("NEON_MIGRATE_PASSWORD", backend_env)
+        self.assertNotIn("NEON_MIGRATE_PASSWORD", worker_env)
+        self.assertNotIn("mig/p@ss:3+4", (self.out_dir / "backend.env").read_text(encoding="utf-8"))
+        self.assertNotIn("mig/p@ss:3+4", (self.out_dir / "worker.env").read_text(encoding="utf-8"))
+
+        self.assertEqual(migrate_env["NEON_MIGRATE_PASSWORD"], "mig/p@ss:3+4")
+        self.assertNotIn("NEON_APP_PASSWORD", migrate_env)
+        self.assertNotIn("app/p@ss:1+2", (self.out_dir / "migrate.env").read_text(encoding="utf-8"))
+        self.assertEqual(migrate_env["POSTGRES_MIGRATE_USER"], "wikime_migrate")
+        self.assertEqual(migrate_env["POSTGRES_HOST"], "ep-cool-rain-123456.ap-southeast-1.aws.neon.tech")
+        self.assertEqual(migrate_env["POSTGRES_PORT"], "5432")
+        self.assertEqual(migrate_env["POSTGRES_PROVIDER"], "neon")
+
+        web_raw = (self.out_dir / "web.env").read_text(encoding="utf-8")
+        for forbidden in (
+            "POSTGRES_URL",
+            "NEON_APP_PASSWORD",
+            "NEON_MIGRATE_PASSWORD",
+            "JWT_SECRET",
+            "RESEND_API_KEY",
+            "OWNER_PASSWORD_HASH",
+        ):
+            self.assertNotIn(forbidden, web_env)
+        for secret_val in ("app/p@ss:1+2", "mig/p@ss:3+4", "a" * 48, "re_test_key_value_999"):
+            self.assertNotIn(secret_val, web_raw)
+
+    def test_neon_ai_and_knowledge_worker_receive_app_url_and_dynamic_needed_for_derived(self) -> None:
+        neon_env = self._write_neon_base_env(
+            [
+                "AI_ENABLED=true",
+                "QDRANT_ENABLED=true",
+                "KNOWLEDGE_RAG_ENABLED=false",
+                "AI_HOST_PORT=8080",
+                "AI_SERVICE_URL=http://wikime-ai:8080",
+                "QDRANT_URL=http://wikime-qdrant:6333",
+                "QDRANT_COLLECTION_NAME=wikime_memories_v1_2048",
+                "EMBEDDING_DIMENSION=2048",
+                "UPLOADS_DIR=/var/lib/wikime/uploads",
+                "NVIDIA_BASE_URL=https://integrate.api.nvidia.com/v1",
+                "STRUCTURE_MODEL=nvidia/llama-3.3-nemotron-super-49b-v1.5",
+            ]
+        )
+        neon_map = self._write_neon_map(cutover=True, include_ai=True)
+        secrets = self._neon_vault_secrets()
+        secrets.update(
+            {
+                "alpha-home-01-wikime-nvidia-api-key": _b64("nvapi-neon-key-01"),
+                "alpha-home-01-wikime-ai-internal-token": _b64("ai-internal-neon-01"),
+                "alpha-home-01-wikime-qdrant-api-key": _b64("qdrant-neon-key-01"),
+            }
+        )
+        fake_oci, _ = _make_fake_oci(secrets)
+
+        with mock.patch.dict(sys.modules, {"oci": fake_oci}), redirect_stdout(io.StringIO()):
+            rc = fetcher.main(
+                [
+                    "--base-env", str(neon_env),
+                    "--map", str(neon_map),
+                    "--vault-env", str(self.vault_env),
+                    "--write-dir", str(self.out_dir),
+                ]
+            )
+        self.assertEqual(rc, 0)
+
+        expected_app_dsn = (
+            "postgresql://wikime_app:app%2Fp%40ss%3A1%2B2"
+            "@ep-cool-rain-123456.ap-southeast-1.aws.neon.tech:5432/wikime?sslmode=verify-full"
+        )
+        ai_env = fetcher.parse_env_file(self.out_dir / "ai.env")
+        kw_env = fetcher.parse_env_file(self.out_dir / "knowledge_worker.env")
+        qdrant_env = fetcher.parse_env_file(self.out_dir / "qdrant.env")
+
+        self.assertEqual(ai_env["POSTGRES_URL"], expected_app_dsn)
+        self.assertEqual(kw_env["POSTGRES_URL"], expected_app_dsn)
+        self.assertNotIn("NEON_MIGRATE_PASSWORD", ai_env)
+        self.assertNotIn("NEON_MIGRATE_PASSWORD", kw_env)
+        self.assertNotIn("mig/p@ss:3+4", (self.out_dir / "ai.env").read_text(encoding="utf-8"))
+        self.assertNotIn("mig/p@ss:3+4", (self.out_dir / "knowledge_worker.env").read_text(encoding="utf-8"))
+        self.assertEqual(qdrant_env["QDRANT__SERVICE__API_KEY"], "qdrant-neon-key-01")
+        self.assertNotIn("POSTGRES_URL", qdrant_env)
+
+        # --target ai dynamically resolves NEON_APP_PASSWORD via needed_for_derived
+        ai_only_secrets = {
+            "alpha-home-01-wikime-neon-app-password": _b64("app/p@ss:1+2\n"),
+            "alpha-home-01-wikime-nvidia-api-key": _b64("nvapi-neon-key-01"),
+            "alpha-home-01-wikime-ai-internal-token": _b64("ai-internal-neon-01"),
+            "alpha-home-01-wikime-qdrant-api-key": _b64("qdrant-neon-key-01"),
+        }
+        ai_out = self.root / "neon-ai-out"
+        fake_oci_ai, calls_ai = _make_fake_oci(ai_only_secrets)
+        with mock.patch.dict(sys.modules, {"oci": fake_oci_ai}), redirect_stdout(io.StringIO()):
+            rc_ai = fetcher.main(
+                [
+                    "--base-env", str(neon_env),
+                    "--map", str(neon_map),
+                    "--vault-env", str(self.vault_env),
+                    "--target", "ai",
+                    "--write-dir", str(ai_out),
+                ]
+            )
+        self.assertEqual(rc_ai, 0)
+        ai_fetched = [name for name, _ in calls_ai["gets"]]
+        self.assertIn("alpha-home-01-wikime-neon-app-password", ai_fetched)
+        self.assertNotIn("alpha-home-01-wikime-neon-migrate-password", ai_fetched)
+        self.assertNotIn("alpha-home-01-wikime-postgres-password", ai_fetched)
+        self.assertEqual(
+            fetcher.parse_env_file(ai_out / "ai.env")["POSTGRES_URL"], expected_app_dsn
+        )
+
+        # --target knowledge_worker dynamically resolves NEON_APP_PASSWORD via needed_for_derived
+        kw_only_secrets = {
+            "alpha-home-01-wikime-neon-app-password": _b64("app/p@ss:1+2\n"),
+            "alpha-home-01-wikime-nvidia-api-key": _b64("nvapi-neon-key-01"),
+            "alpha-home-01-wikime-qdrant-api-key": _b64("qdrant-neon-key-01"),
+        }
+        kw_out = self.root / "neon-kw-out"
+        fake_oci_kw, calls_kw = _make_fake_oci(kw_only_secrets)
+        with mock.patch.dict(sys.modules, {"oci": fake_oci_kw}), redirect_stdout(io.StringIO()):
+            rc_kw = fetcher.main(
+                [
+                    "--base-env", str(neon_env),
+                    "--map", str(neon_map),
+                    "--vault-env", str(self.vault_env),
+                    "--target", "knowledge_worker",
+                    "--write-dir", str(kw_out),
+                ]
+            )
+        self.assertEqual(rc_kw, 0)
+        kw_fetched = [name for name, _ in calls_kw["gets"]]
+        self.assertIn("alpha-home-01-wikime-neon-app-password", kw_fetched)
+        self.assertNotIn("alpha-home-01-wikime-neon-migrate-password", kw_fetched)
+        self.assertEqual(
+            fetcher.parse_env_file(kw_out / "knowledge_worker.env")["POSTGRES_URL"],
+            expected_app_dsn,
+        )
+
+        # --target qdrant in neon mode fetches only QDRANT_API_KEY
+        qdrant_out = self.root / "neon-qdrant-out"
+        fake_oci_q, calls_q = _make_fake_oci(
+            {"alpha-home-01-wikime-qdrant-api-key": _b64("qdrant-neon-key-01")}
+        )
+        with mock.patch.dict(sys.modules, {"oci": fake_oci_q}), redirect_stdout(io.StringIO()):
+            rc_q = fetcher.main(
+                [
+                    "--base-env", str(neon_env),
+                    "--map", str(neon_map),
+                    "--vault-env", str(self.vault_env),
+                    "--target", "qdrant",
+                    "--write-dir", str(qdrant_out),
+                ]
+            )
+        self.assertEqual(rc_q, 0)
+        self.assertEqual(
+            [name for name, _ in calls_q["gets"]],
+            ["alpha-home-01-wikime-qdrant-api-key"],
+        )
+
+    def test_neon_target_scoping_and_migrate_user_fallback(self) -> None:
+        neon_env = self.root / "prod-neon-nomiguser.env"
+        neon_env.write_text(
+            "\n".join(
+                [
+                    "POSTGRES_PROVIDER=neon",
+                    "POSTGRES_DB=wikime",
+                    "POSTGRES_USER=wikime_app",
+                    "POSTGRES_HOST=ep-test.aws.neon.tech",
+                    "POSTGRES_SSLMODE=require",
+                    "PUBLIC_WEB_URL=https://wikime.dev",
+                    "RESEND_ENABLED=false",
+                    "OWNER_EMAIL=owner@wikime.dev",
+                ]
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        neon_map = self._write_neon_map(cutover=False)
+        only_migrate_secrets = {
+            "alpha-home-01-wikime-neon-migrate-password": _b64("mig_only_pw"),
+            "alpha-home-01-wikime-owner-password-hash": self.valid_secrets[
+                "alpha-home-01-wikime-owner-password-hash"
+            ],
+        }
+        fake_oci, calls = _make_fake_oci(only_migrate_secrets)
+
+        with mock.patch.dict(sys.modules, {"oci": fake_oci}), redirect_stdout(io.StringIO()):
+            rc = fetcher.main(
+                [
+                    "--base-env", str(neon_env),
+                    "--map", str(neon_map),
+                    "--vault-env", str(self.vault_env),
+                    "--target", "migrate",
+                    "--write-dir", str(self.out_dir),
+                ]
+            )
+
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            [name for name, _ in calls["gets"]],
+            [
+                "alpha-home-01-wikime-neon-migrate-password",
+                "alpha-home-01-wikime-owner-password-hash",
+            ],
+        )
+        self.assertEqual(sorted(p.name for p in self.out_dir.iterdir()), ["migrate.env"])
+        migrate_env = fetcher.parse_env_file(self.out_dir / "migrate.env")
+        self.assertEqual(
+            migrate_env["POSTGRES_URL"],
+            "postgresql://wikime_app:mig_only_pw@ep-test.aws.neon.tech:5432/wikime?sslmode=require",
+        )
+        self.assertEqual(migrate_env["POSTGRES_SSLMODE"], "require")
+
+    def test_neon_rejects_postgres_target_and_insecure_sslmodes_and_invalid_provider(self) -> None:
+        neon_map = self._write_neon_map(cutover=False)
+        fake_oci, calls = _make_fake_oci(self._neon_vault_secrets())
+
+        # --target postgres rejected when POSTGRES_PROVIDER=neon
+        neon_env = self._write_neon_base_env()
+        stderr_buf = io.StringIO()
+        with mock.patch.dict(sys.modules, {"oci": fake_oci}), redirect_stderr(stderr_buf):
+            rc = fetcher.main(
+                [
+                    "--base-env", str(neon_env),
+                    "--map", str(neon_map),
+                    "--vault-env", str(self.vault_env),
+                    "--target", "postgres",
+                    "--write-dir", str(self.out_dir),
+                ]
+            )
+        self.assertEqual(rc, 1)
+        self.assertIn("postgres", stderr_buf.getvalue())
+        self.assertEqual(calls["gets"], [])
+        self.assertFalse(self.out_dir.exists())
+
+        # Insecure or empty POSTGRES_SSLMODE rejected when POSTGRES_PROVIDER=neon
+        for bad_sslmode in ("disable", "allow", "prefer", ""):
+            with self.subTest(sslmode=bad_sslmode):
+                bad_env = self._write_neon_base_env([f"POSTGRES_SSLMODE={bad_sslmode}"])
+                err = io.StringIO()
+                with mock.patch.dict(sys.modules, {"oci": fake_oci}), redirect_stderr(err):
+                    rc_bad = fetcher.main(
+                        [
+                            "--base-env", str(bad_env),
+                            "--map", str(neon_map),
+                            "--vault-env", str(self.vault_env),
+                            "--write-dir", str(self.root / f"bad-{bad_sslmode or 'empty'}"),
+                        ]
+                    )
+                self.assertEqual(rc_bad, 1)
+                self.assertIn("POSTGRES_SSLMODE", err.getvalue())
+
+        # Invalid POSTGRES_PROVIDER rejected
+        invalid_prov_env = self.root / "bad-provider.env"
+        invalid_prov_env.write_text("POSTGRES_PROVIDER=rds\n", encoding="utf-8")
+        err_prov = io.StringIO()
+        with mock.patch.dict(sys.modules, {"oci": fake_oci}), redirect_stderr(err_prov):
+            rc_prov = fetcher.main(
+                [
+                    "--base-env", str(invalid_prov_env),
+                    "--map", str(neon_map),
+                    "--vault-env", str(self.vault_env),
+                    "--check-only",
+                ]
+            )
+        self.assertEqual(rc_prov, 1)
+        self.assertIn("POSTGRES_PROVIDER", err_prov.getvalue())
+
+    def test_neon_check_only_and_pin_versions(self) -> None:
+        neon_env = self._write_neon_base_env()
+        neon_map = self._write_neon_map(cutover=True)
+        fake_oci, calls = _make_fake_oci(self._neon_vault_secrets())
+        versions_file = self.root / "neon-versions.json"
+
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+        with mock.patch.dict(sys.modules, {"oci": fake_oci}):
+            with redirect_stdout(stdout_buf), redirect_stderr(stderr_buf):
+                rc_check = fetcher.main(
+                    [
+                        "--base-env", str(neon_env),
+                        "--map", str(neon_map),
+                        "--vault-env", str(self.vault_env),
+                        "--check-only",
+                        "--versions-file", str(versions_file),
+                    ]
+                )
+
+        self.assertEqual(rc_check, 0, stderr_buf.getvalue())
+        self.assertIn("VERIFIED 5 mandatory secret(s) and 1 derived variable(s)", stdout_buf.getvalue())
+        self.assertIn("SKIPPED POSTGRES_PASSWORD", stdout_buf.getvalue())
+
+        versions_data = json.loads(versions_file.read_text(encoding="utf-8"))
+        self.assertIn("NEON_APP_PASSWORD", versions_data)
+        self.assertIn("NEON_MIGRATE_PASSWORD", versions_data)
+        self.assertNotIn("POSTGRES_PASSWORD", versions_data)
+        versions_text = versions_file.read_text(encoding="utf-8")
+        self.assertNotIn("app/p@ss:1+2", versions_text)
+        self.assertNotIn("mig/p@ss:3+4", versions_text)
+
+        with mock.patch.dict(sys.modules, {"oci": fake_oci}), redirect_stdout(io.StringIO()):
+            rc_pin = fetcher.main(
+                [
+                    "--base-env", str(neon_env),
+                    "--map", str(neon_map),
+                    "--vault-env", str(self.vault_env),
+                    "--pin-versions", str(versions_file),
+                    "--write-dir", str(self.out_dir),
+                ]
+            )
+        self.assertEqual(rc_pin, 0)
+        self.assertEqual(len(calls["gets"]), 10)
+
+    def test_local_provider_supports_optional_sslmode_and_port(self) -> None:
+        local_env = self.root / "prod-local-ssl.env"
+        local_env.write_text(
+            self.base_env.read_text(encoding="utf-8")
+            + "POSTGRES_PORT=5433\nPOSTGRES_SSLMODE=require\n",
+            encoding="utf-8",
+        )
+        fake_oci, _ = _make_fake_oci(self.valid_secrets)
+        with mock.patch.dict(sys.modules, {"oci": fake_oci}), redirect_stdout(io.StringIO()):
+            rc = fetcher.main(
+                [
+                    "--base-env", str(local_env),
+                    "--map", str(MAP_PATH),
+                    "--vault-env", str(self.vault_env),
+                    "--write-dir", str(self.out_dir),
+                ]
+            )
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            fetcher.parse_env_file(self.out_dir / "backend.env")["POSTGRES_URL"],
+            "postgresql://wikime:p%40ss%2Fw%3Aord%2B123@wikime-postgres:5433/wikime?sslmode=require",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

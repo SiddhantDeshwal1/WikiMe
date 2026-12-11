@@ -21,10 +21,11 @@ Establishes the installable `wikime_db` package (`pyproject.toml`), forward-only
 - [ ] **Migration `0004_knowledge_ingestion_and_recall.sql` & `schemas/schema.sql`**:
   - Extend `items` (`workspace_id`, `source_kind`, `lifecycle_status`, `current_version_id`, `normalized_content_hash`, `deleted_at`) and `audit_logs` cleanly via `ADD COLUMN IF NOT EXISTS`.
   - Create `item_versions`, `ingest_drafts`, `upload_sources`, `memory_chunks` (generated weighted `simple` + `english` `TSVECTOR` + GIN index), `knowledge_jobs` (`FOR UPDATE SKIP LOCKED` + lease + heartbeat), `conflicts`, `conversations`, `conversation_messages`, and `api_idempotency_keys`.
+  - Maintain forward-only SQL compatibility (`0001`–`0004`, `pgcrypto`, `memory_chunks` generated `tsvector` + GIN indexes) across local PostgreSQL 16.16 and target Neon **PostgreSQL 18** (`alpha-postgres-01` / `divine-mud-82226556`), with least-privilege Neon roles (`wikime_migrate` DDL owner, `wikime_app` runtime DML, `wikime_backup` read-only export; `wikime-postgres` remains live until `V1_033` Phase 3 cutover).
 - [ ] **Installable `wikime_db` Package (`pyproject.toml`)**:
   - Define narrow `Protocol` interfaces (`VectorIndex`, `JobStore`) following Dependency Inversion & Interface Segregation.
   - Implement PostgreSQL Repository Pattern DAOs (`items`, `item_versions`, `ingest_drafts`, `upload_sources`, `memory_chunks`, `knowledge_jobs`, `conflicts`, `conversations`, `conversation_messages`, `api_idempotency_keys`).
-  - Implement `QdrantStore` supporting `wikime_memories_v1_2048` (`size=2048`, Cosine distance), startup dimension guard, deterministic UUIDv5 point IDs (`summary` + `chunk`), and strict `workspace_id`/`user_id`/`status=INDEXED` payload filters.
+  - Implement `QdrantStore` supporting `wikime_memories_v1_2048` (`size=2048`, Cosine distance), startup dimension guard, deterministic UUIDv5 point IDs (`summary` + `chunk`), and strict `workspace_id`/`user_id`/`status=INDEXED` payload filters. *(Note: target Qdrant Cloud production cutover is subject to free single-node tier capacity limits and passing DataOps snapshot/restore verification; until then, local `wikime-qdrant` / derived vectors remain deterministically rebuildable via `REBUILD_VECTORS`.)*
   - Implement `pg_advisory_xact_lock(hashtextextended(workspace_id || ':' || user_id, 0))` helper for serialized workspace/user publication.
 - [ ] **One-Shot Migrator & Qdrant Init (`wikime-db-migrate`)**:
   - Apply `0001`–`0004` idempotently, provision `wikime_memories_v1_2048` and payload indexes when Qdrant is configured, preserve existing users/seeded owner, and exit `0`.
@@ -33,12 +34,15 @@ Establishes the installable `wikime_db` package (`pyproject.toml`), forward-only
 
 ---
 
-## 3. Deferred for Later Evaluation
+## 3. Deferred for Later Evaluation & Store Governance
 
 The following items from earlier drafts are **deferred** and out of scope for v1:
-- Redis RediSearch semantic query cache (`idx:semantic_cache`) and `ebrain:cache:dep:*` invalidation.
+- Redis RediSearch semantic query cache (`idx:semantic_cache`) and `ebrain:cache:dep:*` invalidation (if evaluated later, runs strictly in a disposable, non-canonical per-application local Redis instance where restarts/cold-misses safely fall back to Qdrant/Neon).
 - Synthetic HyDE (`vector_role: "hyde"`) vectors.
 - Automated URL scraping (`canonical_url` URL-idempotency scraping stubs / `SCRAPE_FAILED`).
+- MongoDB Atlas document storage (deferred and inactive until an owning feature starts; governed by [`docs/database/atlas-contract.md`](../../../docs/database/atlas-contract.md)).
+
+> **Cloud Cutover & DataOps Gate (`V1_033`):** Production PostgreSQL migration from local PostgreSQL 16.16 to Neon **PostgreSQL 18** (`alpha-postgres-01`, `divine-mud-82226556`, `aws-ap-southeast-1`, `sslmode=verify-full`, pinned ARM64 `pgcopydb` + matching PG 18 client tools; `wikime-outbox-worker` + `wikime-knowledge-worker` using `min_size=0`, `max_inactive_connection_lifetime=60s`, and adaptive idle polling backoff up to `360s` max on Neon for Free auto-suspend) and DataOps + Pulse encrypted backup/restore verification are governed by [`docs/database/neon-migration-runbook.md`](../../../docs/database/neon-migration-runbook.md).
 
 ---
 
