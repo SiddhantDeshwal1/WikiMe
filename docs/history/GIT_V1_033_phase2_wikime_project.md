@@ -1,0 +1,27 @@
+# Git Commit Summary — [V1_033] Phase 2b (`alpha-home-01-wikime` PG 18)
+
+- **Task ID & Title:** `[V1_033]` Cloud Database Migration (Neon PostgreSQL) & Store Governance
+- **Changes Summary:**
+  - Switched WikiMe's target Neon project from shared `alpha-postgres-01` (`divine-mud-82226556`) to dedicated PostgreSQL 18.7 project `alpha-home-01-wikime` (`flat-brook-78326106`, `aws-ap-southeast-1`, default branch `main` / `br-lingering-base-bidlqex7`, direct endpoint `ep-square-dust-bilvm8pa.c-5.ap-southeast-1.aws.neon.tech`).
+  - Enabled password login authentication on least-privilege roles (`wikime_migrate`, `wikime_app`, `wikime_backup`) alongside `wikime_owner` so laptop-only `neon roles reset-password` / Console password resets and OCI Vault provisioning work seamlessly.
+  - Re-ran full Phase 2 rehearsal on disposable `rehearsal-migration` branch in `alpha-home-01-wikime`: `pg_dump` (`0.32s`, `84,798` bytes) -> PG 18 `pg_restore` (`16.11s`) -> `wikime-db-migrate` (`0001`–`0004` checksums + `wikime_app` default privileges) -> 23 tables / 76 indexes / 292 PG 18 constraints (matching 111 source non-`NOT NULL` constraints) -> `asyncpg` TLS `verify-full` & least-privilege blocks (`ddl_blocked=True`, `bak_dml_blocked=True`), then deleted the rehearsal branch.
+  - Synchronized all WikiMe architecture, database, deployment, Vault, sprint/plan docs (plus external `/home/opc/services/dataops/PLAN.md`) to reference `alpha-home-01-wikime` (`flat-brook-78326106`) without flipping production (`POSTGRES_PROVIDER` stays `"local"` at Phase 3 gate).
+- **Files Touched / Created:**
+  - `SPRINT.md`
+  - `plan_v1_033_cloud_db_migration.md`
+  - `docs/PROGRESS.md`
+  - `docs/architecture/overview.md`
+  - `docs/authentication/vault.md`
+  - `docs/database/README.md`
+  - `docs/database/neon-migration-runbook.md`
+  - `docs/deployment/README.md`
+  - `infra/README.md`
+  - `services/wikime-db/docs/ARCHITECTURE.md`
+  - `services/wikime-db/docs/ROADMAP.md`
+  - External (outside WikiMe git): `/home/opc/services/dataops/PLAN.md`
+- **Verification:**
+  - `validate-oci-secrets-map.py --map infra/config/oci-secrets.json` (`8` active secrets validated)
+  - `python3 -m unittest scripts.authentication.test_oci_naming infra.scripts.test_fetch_oci_secrets` (27 tests `OK`)
+  - Markdown relative link checker across all updated docs (`Broken relative links: []`)
+  - `rg` check confirming zero remaining stale `alpha-postgres-01` / `divine-mud-82226556` references outside `docs/history/`
+  - `neon branches list --project-id flat-brook-78326106` confirmed only `[default] main` remains

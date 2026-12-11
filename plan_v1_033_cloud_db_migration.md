@@ -2,9 +2,9 @@
 
 ## Phase 0: Register and Establish Evidence
 - [x] Register `V1_033` in `docs/PROGRESS.md`, load `SPRINT.md`, and create `plan_v1_033_cloud_db_migration.md`
-- [x] Align `/home/opc/services/dataops/PLAN.md` (add approved Qdrant Cloud adapter, exempt disposable local Redis from cloud-hosted requirement, reflect `alpha-postgres-01` `wikime` target)
+- [x] Align `/home/opc/services/dataops/PLAN.md` (add approved Qdrant Cloud adapter, exempt disposable local Redis from cloud-hosted requirement, reflect `alpha-home-01-wikime` `wikime` target)
 - [x] Run read-only live inventory on `alpha-home-01` (`wikime-postgres` 16.16, `~9.4 MiB`, 23 tables / `0001`–`0004` applied, 76 indexes, `wal_level=replica`, free disk `82G`, RAM `10Gi`, running image digests, writer audit)
-- [x] Verify Neon `alpha-postgres-01` (`divine-mud-82226556`, PostgreSQL 18) capacity (1 GiB storage, 5 GiB/mo egress, 100 CU-hours/mo shared quota vs. measured workload + worker idle backoff; upgrade plan PG 16.16 -> PG 18)
+- [x] Verify Neon `alpha-home-01-wikime` (`flat-brook-78326106`, PostgreSQL 18) capacity (1 GiB storage, 5 GiB/mo egress, 100 CU-hours/mo quota vs. measured workload + worker idle backoff; upgrade plan PG 16.16 -> PG 18)
 
 ## Phase 1: Make Deployment Independent of Local PostgreSQL
 - [x] Extend `fetch-oci-secrets.py` & `validate-oci-secrets-map.py` (and unit tests) with `POSTGRES_PROVIDER=local|neon`, target-scoped `POSTGRES_URL` derivation (`wikime_app` for `backend`/`worker`/`ai`/`knowledge_worker` vs `wikime_migrate` for `migrate`), and TLS `sslmode` handling (keeping `oci-secrets.json` active-only on `local` until Phase 3)
@@ -14,14 +14,14 @@
 - [x] Sync architecture and roadmap docs (`docs/database/README.md`, `docs/database/neon-migration-runbook.md`, `docs/database/atlas-contract.md`, `docs/architecture/overview.md`, `docs/authentication/vault.md`, `docs/deployment/README.md`, `infra/README.md`, `services/wikime-db/docs/*`, `services/wikime-ai/docs/*`, `docs/PROGRESS.md` Redis durability notes) for PG 16.16 -> PG 18 migration and worker auto-suspend
 
 ## Phase 2: Provision and Rehearse Neon Migration
-- [x] Provision `wikime` database, `pgcrypto`, `wikime_migrate`/`wikime_app`/`wikime_backup` roles, and disposable rehearsal branch in `alpha-postgres-01`
+- [x] Provision `wikime` database, `pgcrypto 1.4`, `wikime_owner`/`wikime_migrate`/`wikime_app`/`wikime_backup` roles (with password auth enabled), and disposable rehearsal branch in dedicated project `alpha-home-01-wikime` (`flat-brook-78326106`)
 - [x] Verify outbound DNS/TLS (`sslmode=verify-full`), `pgcrypto`, schema compatibility (`0001`–`0004` on Neon PG18), and `asyncpg` latency from `alpha-home-01`
 - [x] Take and verify independent local `pg_dump` backup (`/opt/wikime/backups/pre-neon-rehearsal-20261211.dump`); enable `wal_level=logical` and replication settings with `max_slot_wal_keep_size=1024MB`
-- [x] Rehearse pinned ARM64 `pgcopydb clone --follow` on `wikime-net` (hit Neon `pg_replication_origin_oid` permission boundary per Step 2.5, cleaned up source slot/role), and complete full parity + timing rehearsal via `pg_dump` (`0.30s`) + `pg_restore` (`14.72s`) on `rehearsal-migration` (`23` tables, `76` indexes, `292` constraints, `0001`–`0004`, `wikime_app`/`wikime_backup` TLS checks)
+- [x] Rehearse pinned ARM64 `pgcopydb clone --follow` on `wikime-net` (hit Neon `pg_replication_origin_oid` permission boundary per Step 2.5, cleaned up source slot/role), and complete full parity + timing rehearsal via `pg_dump` (`0.32s`) + `pg_restore` (`16.11s`) on `rehearsal-migration` in `alpha-home-01-wikime` (`23` tables, `76` indexes, `292` PG 18 constraints vs `111` PG 16 non-`NOT NULL` constraints, `0001`–`0004`, `wikime_app`/`wikime_backup` TLS checks)
 
 ## Phase 3: Execute PostgreSQL Cutover (Requires Explicit Operator Window Approval)
 - [ ] Confirm laptop-provisioned `alpha-home-01-wikime-neon-app-password` and `alpha-home-01-wikime-neon-migrate-password` in `alpha-vault-01`, verified source backup, and cutover approval
-- [ ] Run `pgcopydb --follow` catch-up, execute short write freeze, capture end position, verify zero lag & parity
+- [ ] Execute approved ~15–30s write freeze, run final `pg_dump` / PG 18 `pg_restore` to `alpha-home-01-wikime` (`main` branch, `ep-square-dust-bilvm8pa.c-5.ap-southeast-1.aws.neon.tech`), grant `wikime_backup` read-only privileges, and verify 100% parity
 - [ ] Switch `main.yml` (`wikime_postgres_provider: "neon"`) + `oci-secrets.json` + Vault snapshot, run `migrate` checksums and live health/auth/OAuth/outbox probes
 - [ ] Reopen writes, monitor day-1 metrics, and hold `wikime_postgres_data` untouched for 14 days
 

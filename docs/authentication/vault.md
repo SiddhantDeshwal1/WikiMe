@@ -149,6 +149,7 @@ Provision in `alpha-vault-01` and add to `infra/config/oci-secrets.json` **only*
 | Neon Cutover (`V1_033`) | `alpha-home-01-wikime-neon-app-password` | `wikime_app` password (`backend`, `worker`, `knowledge_worker`, `ai`) | Provision at Phase 2/3; map in `oci-secrets.json` only at Phase 3 cutover (`POSTGRES_PROVIDER=neon`) |
 | Neon Cutover (`V1_033`) | `alpha-home-01-wikime-neon-migrate-password` | `wikime_migrate` password (`migrate`) | Provision at Phase 2/3; map in `oci-secrets.json` only at Phase 3 cutover (`POSTGRES_PROVIDER=neon`) |
 | Neon Backup (DataOps) | `alpha-home-01-wikime-neon-backup-password` | `wikime_backup` read-only role | Consumed by DataOps worker only; excluded from WikiMe `oci-secrets.json` |
+| Neon Admin (Break-Glass) | `alpha-home-01-wikime-neon-owner-password` | `wikime_owner` project owner (`alpha-home-01-wikime`) | Optional operator break-glass secret in `alpha-vault-01`; excluded from `oci-secrets.json` |
 | OAuth | `alpha-home-01-wikime-github-client-secret` | `GITHUB_CLIENT_SECRET` | Enable only when `wikime_github_oauth_enabled: "true"` |
 | Databases (Deferred) | `alpha-home-01-wikime-mongodb-password` | `MONGODB_PASSWORD` | Deferred; requires [`docs/database/atlas-contract.md`](../database/atlas-contract.md) & owning feature |
 | Databases | `alpha-home-01-wikime-cassandra-password` | `CASSANDRA_PASSWORD` | Future only |
@@ -176,10 +177,12 @@ oci-secret-add alpha-vault-01 alpha-home-01 wikime-nvidia-api-key
 oci-secret-add alpha-vault-01 alpha-home-01 wikime-ai-internal-token
 oci-secret-add alpha-vault-01 alpha-home-01 wikime-qdrant-api-key
 
-# Neon cutover & backup secrets (provision on laptop at Phase 2/3; map in oci-secrets.json only at cutover)
+# Neon cutover & backup secrets (alpha-home-01-wikime; map app/migrate in oci-secrets.json only at cutover)
 oci-secret-add alpha-vault-01 alpha-home-01 wikime-neon-app-password
 oci-secret-add alpha-vault-01 alpha-home-01 wikime-neon-migrate-password
 oci-secret-add alpha-vault-01 alpha-home-01 wikime-neon-backup-password
+# Optional break-glass project owner password:
+# oci-secret-add alpha-vault-01 alpha-home-01 wikime-neon-owner-password
 
 # Approved future service secrets (provision only when enabling the service)
 oci-secret-add alpha-vault-01 alpha-home-01 wikime-github-client-secret
