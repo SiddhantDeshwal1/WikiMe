@@ -1,4 +1,21 @@
 import '@testing-library/jest-dom/vitest';
+import { vi } from 'vitest';
+
+type GoogleFontOptions = {
+  variable?: string;
+};
+
+const createGoogleFontMock = () => (options?: GoogleFontOptions) => ({
+  className: 'font-mock',
+  variable: options?.variable ?? '--font-mock',
+});
+
+vi.mock('next/font/google', () => ({
+  Signika: createGoogleFontMock(),
+  DM_Sans: createGoogleFontMock(),
+  IBM_Plex_Sans: createGoogleFontMock(),
+  IBM_Plex_Mono: createGoogleFontMock(),
+}));
 
 if (typeof window !== 'undefined') {
   if (typeof window.ResizeObserver === 'undefined') {

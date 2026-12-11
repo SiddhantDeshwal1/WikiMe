@@ -31,4 +31,35 @@ describe('motion accessibility', () => {
     );
     expect(screen.queryByText('Hidden action')).not.toBeInTheDocument();
   });
+  it('omits aria-describedby when descriptionId is omitted and sets it when provided', () => {
+    const { rerender } = render(
+      <MotionDialog open onOpenChange={() => {}} title="Settings">
+        <div>
+          <p id="settings-description">Manage preferences</p>
+          <button type="button">Done</button>
+        </div>
+      </MotionDialog>,
+    );
+
+    const dialogWithoutDesc = screen.getByRole('dialog', { name: 'Settings' });
+    expect(dialogWithoutDesc).not.toHaveAttribute('aria-describedby');
+
+    rerender(
+      <MotionDialog
+        open
+        onOpenChange={() => {}}
+        title="Settings"
+        descriptionId="settings-description"
+      >
+        <div>
+          <p id="settings-description">Manage preferences</p>
+          <button type="button">Done</button>
+        </div>
+      </MotionDialog>,
+    );
+
+    const dialogWithDesc = screen.getByRole('dialog', { name: 'Settings' });
+    expect(dialogWithDesc).toHaveAttribute('aria-describedby', 'settings-description');
+    expect(dialogWithDesc).toHaveAccessibleDescription('Manage preferences');
+  });
 });

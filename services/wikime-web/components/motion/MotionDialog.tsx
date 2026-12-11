@@ -8,12 +8,14 @@ export function MotionDialog({
   open,
   onOpenChange,
   title,
+  descriptionId,
   children,
   side = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   title: string;
+  descriptionId?: string;
   children: ReactElement<{ children?: ReactNode; className?: string }>;
   side?: boolean;
 }) {
@@ -24,7 +26,7 @@ export function MotionDialog({
         <Dialog.Overlay className="wm-backdrop fixed inset-0 z-40 bg-black/60" />
         <Dialog.Content
           asChild
-          aria-describedby={undefined}
+          aria-describedby={descriptionId}
           onOpenAutoFocus={() => {
             trigger.current = document.activeElement as HTMLElement;
           }}

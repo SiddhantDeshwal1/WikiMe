@@ -42,3 +42,17 @@
 - [x] Phase 2: Enlarge attachment thumbnails (`96px`), build independent `z-0` sliding-behind `120px` tray with retained closing animation & URL cleanup, full `opening -> open -> closing -> unmounted` FLIP gallery lifecycle, document tile presentation, and unaccepted-attachment preservation
 - [x] Phase 3: Build CSS-animated `ThoughtChain` primitives (`Collapsible`, `Badge`, `ShimmerText`), emit optional SSE `stage` (`retrieving`, `generating`) in `wikime-ai`, and connect transient progress to `useChatStream` -> `StreamingMessage`
 - [x] Phase 4: Update `FRONTEND_DESIGN.md`, unit tests (`vitest`), Python tests (`pytest`), and Playwright motion/layout tests, inspect desktop/mobile screenshots, and verify all CI gates pass
+
+---
+
+- **Author/Assignee:** @siddhantdeshwal1
+- **Task:** V1_036 - Ghost 404 Page & Reusable ModalCard Standard
+- **Started:** 2026-12-11 23:34:42
+- **Finished:** 2026-12-11 23:43:15
+
+## Sprint Checklist (`V1_036`)
+
+- [x] Phase 0: Register `V1_036` in `docs/PROGRESS.md`, add alongside `V1_033` in `SPRINT.md`, create `plan_v1_036_ghost_404_modal_card.md`, and establish baseline 404 & dialog behavior
+- [x] Phase 1: Add local `ghost-404.png`, scoped `Signika`/`DM_Sans` fonts, layered CSS keyframes & reduced-motion support (`globals.css`), `components/ui/ghost-404-page.tsx`, and `app/not-found.tsx`
+- [x] Phase 2: Enhance `MotionDialog` with optional `descriptionId` and create `components/ui/modal-card.tsx` (`ModalCard`, `ModalCardFeature`, footer action helpers)
+- [x] Phase 3: Update `docs/FRONTEND_DESIGN.md`, write unit + Playwright tests, inspect desktop/mobile screenshots, and verify all checks, commit, push, and CI pass

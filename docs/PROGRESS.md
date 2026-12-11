@@ -1919,3 +1919,9 @@ A secure, collaborative enterprise second brain where organizations can create t
   - [x] Phase 2: Enlarge attachment thumbnails (`96px`), build independent `z-0` sliding-behind `120px` tray with retained closing animation & URL cleanup, full `opening -> open -> closing -> unmounted` FLIP gallery lifecycle, document tile presentation, and unaccepted-attachment preservation
   - [x] Phase 3: Build CSS-animated `ThoughtChain` primitives (`Collapsible`, `Badge`, `ShimmerText`), emit optional SSE `stage` (`retrieving`, `generating`) in `wikime-ai`, and connect transient progress to `useChatStream` -> `StreamingMessage`
   - [x] Phase 4: Update `FRONTEND_DESIGN.md`, unit tests (`vitest`), Python tests (`pytest`), and Playwright motion/layout tests, inspect desktop/mobile screenshots, and verify all CI gates pass
+
+- [x] **V1_036: Ghost 404 Page & Reusable ModalCard Standard**
+  - [x] Phase 0: Register `V1_036` in `docs/PROGRESS.md`, add alongside `V1_033` in `SPRINT.md`, create `plan_v1_036_ghost_404_modal_card.md`, and establish baseline 404 & dialog checks
+  - [x] Phase 1: Download local ghost PNG (`public/images/ghost-404.png`), add layered CSS animations + reduced-motion rules (`app/globals.css`), create `components/ui/ghost-404-page.tsx` with scoped `Signika`/`DM_Sans` fonts and accessible disclosure, and wire `app/not-found.tsx`
+  - [x] Phase 2: Add optional `descriptionId` to `components/motion/MotionDialog.tsx`, create `components/ui/modal-card.tsx` (`ModalCard`, `ModalCardFeature`, footer action helpers), and keep existing dialogs unchanged
+  - [x] Phase 3: Update `docs/FRONTEND_DESIGN.md`, add Vitest & Playwright coverage (`ghost-404`, `modal-card`, `motion`, reduced-motion, no-JS, responsive/HTTP 404 checks), verify visual parity screenshots, and pass all CI gates

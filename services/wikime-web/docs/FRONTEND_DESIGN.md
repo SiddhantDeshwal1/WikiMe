@@ -114,7 +114,7 @@ wikime-web/
 ├── app/                               # Next.js 15 App Router
 │   ├── layout.tsx                     # Root layout (ThemeProvider, QueryProvider, AuthGuard)
 │   ├── page.tsx                       # Public home page (/) visible to guests & signed-in users
-│   ├── not-found.tsx                  # Custom 404 page
+│   ├── not-found.tsx                  # Root public 404 wrapper around NotFound (outside AuthGuard)
 │   ├── globals.css                    # Tailwind v4 @theme inline, tw-animate-css, Archival Graphite, --gx-*, & shadcn tokens
 │   ├── api/healthz/route.ts           # Runtime healthcheck endpoint
 │   ├── (auth)/
@@ -132,7 +132,9 @@ wikime-web/
 │   │   ├── ai-chat-input.tsx          # PromptInput: 640px->960px spring composer, sibling z-0 120px tray, 96px previews + document tiles, FLIP modal
 │   │   ├── badge.tsx                  # Status badge primitive (outline/secondary/destructive variants)
 │   │   ├── collapsible.tsx            # Controlled/uncontrolled disclosure backed by .wm-collapse + inert
+│   │   ├── ghost-404-page.tsx         # NotFound using local public/images/ghost-404.png, scoped Signika/DM_Sans, CSS-only layered motion, / shelter CTA, native <details> disclosure
 │   │   ├── glyph-mound-voice-input.tsx # GlyphMoundVoiceInput: canvas glyph/dots mound, particle streams, Web Speech + AnalyserNode
+│   │   ├── modal-card.tsx             # ModalCard, ModalCardFeature, ModalCardPrimaryButton, ModalCardSecondaryButton (composed over MotionDialog)
 │   │   ├── text-shimmer.tsx           # ShimmerText: CSS gradient shimmer with prefers-reduced-motion fallback
 │   │   └── thought-chain.tsx          # ThoughtChain step timeline (pending/active/done/error, connector lines, disclosure)
 │   ├── layout/
@@ -142,7 +144,7 @@ wikime-web/
 │   │   ├── UserAvatar.tsx             # Profile & workspace menu trigger
 │   │   └── index.ts
 │   ├── motion/
-│   │   ├── MotionDialog.tsx           # Portal presence, scroll locking, focus containment, & exit animations
+│   │   ├── MotionDialog.tsx           # Portal presence, scroll locking, focus containment, exit animations, & optional descriptionId?: string
 │   │   └── Collapse.tsx               # Bounded grid-row collapse with inert closed state
 │   ├── panels/
 │   │   ├── HistoryDrawer.tsx          # Conversation history slide-over
@@ -201,11 +203,15 @@ wikime-web/
 │   ├── dtos.ts                        # TypeScript DTO schemas (IngestDraftDTO, ChatRequestDTO, etc.)
 │   └── utils.ts                       # Input classifier (URL vs. text), cn() class merger
 │
-└── providers/
-    ├── QueryProvider.tsx              # TanStack QueryClientProvider + Devtools
-    ├── ThemeProvider.tsx              # next-themes Dark/Light mode wrapper
-    ├── AuthGuard.tsx                  # Client route guard protecting authenticated routes
-    └── index.ts
+├── providers/
+│   ├── QueryProvider.tsx              # TanStack QueryClientProvider + Devtools
+│   ├── ThemeProvider.tsx              # next-themes Dark/Light mode wrapper
+│   ├── AuthGuard.tsx                  # Client route guard protecting authenticated routes
+│   └── index.ts
+│
+└── public/
+    └── images/
+        └── ghost-404.png              # Local raster ghost emblem rendered at 120x120 on /not-found
 ```
 
 ---
@@ -358,6 +364,164 @@ sequenceDiagram
         Chat->>API: Retries GET /api/v1/conflicts (Success)
     end
 ```
+
+---
+
+### 5.8 Root Ghost 404 Page (`V1_036`)
+
+* **Export & Route Wiring**: `components/ui/ghost-404-page.tsx` exports the named `NotFound` component. Root `app/not-found.tsx` wraps `<NotFound />` outside `AuthGuard`, so unmatched routes remain accessible to both signed-in and signed-out visitors while Next.js App Router returns a real HTTP `404` status.
+* **Local Asset, Accessibility & Scoped Fonts**:
+  * Renders local static asset `/images/ghost-404.png` (`public/images/ghost-404.png`, zero external asset fetches) via `next/image` with explicit `width={120}`, `height={120}`, `priority`, `draggable={false}`, and `alt=""`.
+  * The decorative `4 [ghost] 4` composition is wrapped in `aria-hidden="true"`, paired with `<span className="sr-only">404 — Page not found</span>` for assistive technologies.
+  * Loads `Signika` (`700`, `--font-signika`) for the `4` numerals and `DM_Sans` (`400`, `500`, `700`, `--font-dm-sans`) for UI copy via `next/font/google`, scoped exclusively to the 404 container without altering the workspace `IBM Plex Sans`/`Mono` typography.
+* **Navigation & Native Disclosure**:
+  * Primary CTA is `Find shelter` (`<Link href="/">`) returning visitors to the public `/` home page.
+  * Progressive disclosure uses native HTML `<details>` and `<summary>` (`"What means 404?"`) so explanation toggling works with zero client JavaScript.
+* **Multi-Wrapper CSS Motion & Reduced Motion**:
+  * Entrance, ambient float, pointer hover scale/lift, and wobble animations use `.wm-404-*` classes in `app/globals.css` (`.wm-404-container`, `.wm-404-item`, `.wm-404-num-left`, `.wm-404-num-right`, `.wm-404-ghost-enter`, `.wm-404-ghost-float`, `.wm-404-ghost-hover`, `.wm-404-ghost-wobble`, `.wm-404-cta`) with `--wm-404-ease: cubic-bezier(0.43, 0.13, 0.23, 0.96)`.
+  * Layering each transform on a separate wrapper element prevents keyframe `transform` collisions and requires zero JS runtime.
+  * Hover lift/wobble (`.wm-404-ghost-hover:hover`) and CTA scale (`.wm-404-cta:hover`) are gated behind `@media (hover: hover) and (pointer: fine)` to avoid sticky hover states on touch screens.
+  * `@media (prefers-reduced-motion: reduce)` cancels all `.wm-404-*` animations and hover transitions, settling the container/items/ghost at `opacity: 1` (`0.72` for the `4` numerals) and `transform: none`.
+
+---
+
+### 5.9 Reusable Modal Card Standard (`ModalCard`, `V1_036`)
+
+#### Exports & TypeScript Contracts (`components/ui/modal-card.tsx`):
+Named exports: `ModalCard`, `ModalCardFeature`, `ModalCardPrimaryButton`, `ModalCardSecondaryButton`, `ModalCardProps`, and `ModalCardFeatureProps`.
+
+```ts
+import type { ButtonHTMLAttributes, ReactNode } from 'react';
+
+export interface ModalCardProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  title: string;
+  descriptionId?: string;
+  closeLabel?: string;
+  closeDisabled?: boolean;
+  notice?: ReactNode;
+  footer?: ReactNode;
+  children: ReactNode;
+  className?: string;
+}
+
+export interface ModalCardFeatureProps {
+  icon: ReactNode;
+  title: string;
+  description: ReactNode;
+  className?: string;
+}
+
+export type ModalCardButtonProps = ButtonHTMLAttributes<HTMLButtonElement>;
+```
+
+#### Visual & Layout Contract:
+* **Card Shell**: Centered container constrained to `448px` max width and `calc(100vw - 32px)` horizontal viewport fit (`w-[min(448px,calc(100vw-2rem))]`), `bg-neutral-900` surface, `rounded-[40px]` (`40px` corner radius), and `border border-neutral-800`.
+* **Viewport Height & Scrollable Body**: Capped at `max-h-[calc(100dvh-2rem)]` (`flex flex-col overflow-hidden`) so the balanced header and stacked footer stay pinned while the body region (`overflow-y-auto`) scrolls cleanly on compact viewports.
+* **Balanced Header & Close Button**: Header pairs a `36px` balancing spacer opposite the `36px` close `<button>` so the visual `<h2>` title centers cleanly without colliding with the dismiss button.
+* **Feature Rows, Dividers & Footer**: `ModalCardFeature` pairs a `56px x 56px` (`h-14 w-14 shrink-0`) `bg-blue-600` rounded icon tile with title/description copy, separated by `1px` `neutral-800` dividers. Optional `notice` content sits above a `gap-3` (`12px`) vertically stacked footer for `ModalCardPrimaryButton` and `ModalCardSecondaryButton`.
+
+#### Relationship to `MotionDialog`, State Ownership & Non-Auto-Dismissal:
+* **Direct `MotionDialog` Composition**: `ModalCard` composes directly over `MotionDialog` (`components/motion/MotionDialog.tsx`), inheriting Radix UI `<Dialog.Root>` + `<Dialog.Portal>`, backdrop overlay, focus trap, trigger focus restoration on close, scroll locking, and shared `240ms` enter / `160ms` exit CSS animations.
+* **Accessible Naming & Optional `descriptionId`**: `MotionDialog` accepts an optional backward-compatible `descriptionId?: string` prop forwarded to `<Dialog.Content aria-describedby={descriptionId}>` (defaulting to `undefined` for existing callers). `ModalCard` passes `title` to `MotionDialog` for `<Dialog.Title className="sr-only">` while rendering the visual card heading as `<h2>`.
+* **Caller-Owned Pending States & Non-Auto-Dismissal Rule**: `ModalCard` is strictly controlled (`open` + `onOpenChange`) and **never auto-dismisses** when `ModalCardPrimaryButton` or `ModalCardSecondaryButton` is clicked. Callers own async `pending` state, pass `disabled={pending}` (and `closeDisabled={pending}` when mid-flight dismissal must be blocked) to prevent double submits, surface errors via `notice`, and invoke `onOpenChange(false)` explicitly upon completion.
+
+#### Controlled Usage Example:
+
+```tsx
+'use client';
+
+import { useState } from 'react';
+import { ShieldCheck, Sparkles } from 'lucide-react';
+import {
+  ModalCard,
+  ModalCardFeature,
+  ModalCardPrimaryButton,
+  ModalCardSecondaryButton,
+} from '@/components/ui/modal-card';
+
+export function IndexingConsentDialog({
+  open,
+  onOpenChange,
+  onConfirm,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onConfirm: () => Promise<void>;
+}) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function handleConfirm() {
+    if (pending) return;
+    setPending(true);
+    setError(null);
+    try {
+      await onConfirm();
+      onOpenChange(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save workspace setting.');
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <ModalCard
+      open={open}
+      onOpenChange={onOpenChange}
+      title="Enable workspace indexing"
+      descriptionId="indexing-consent-desc"
+      closeDisabled={pending}
+      notice={error ? <p className="text-sm text-[var(--semantic-negative-text)]">{error}</p> : null}
+      footer={
+        <>
+          <ModalCardPrimaryButton type="button" disabled={pending} onClick={handleConfirm}>
+            {pending ? 'Enabling...' : 'Enable indexing'}
+          </ModalCardPrimaryButton>
+          <ModalCardSecondaryButton
+            type="button"
+            disabled={pending}
+            onClick={() => onOpenChange(false)}
+          >
+            Not now
+          </ModalCardSecondaryButton>
+        </>
+      }
+    >
+      <p id="indexing-consent-desc" className="sr-only">
+        Review workspace indexing permissions before enabling background extraction.
+      </p>
+      <ModalCardFeature
+        icon={<Sparkles className="h-6 w-6" />}
+        title="Semantic vector recall"
+        description="Extracts chunks and embeddings for verified citations in chat."
+      />
+      <ModalCardFeature
+        icon={<ShieldCheck className="h-6 w-6" />}
+        title="Workspace-isolated storage"
+        description="Memories remain scoped to your active workspace and org."
+      />
+    </ModalCard>
+  );
+}
+```
+
+#### Mandatory Adoption Policy & Exceptions:
+* **Rule**: All **future general-purpose card-style dialogs MUST use `ModalCard`**. Do not introduce new raw Radix `<Dialog.Root>` shells or bespoke card modals.
+
+| Dialog / Drawer | File Path | Status (`V1_036`) | Rationale / Handling |
+| :--- | :--- | :--- | :--- |
+| `ConnectedAccountsModal` | `components/auth/ConnectedAccountsModal.tsx` | **Legacy (retained unchanged)** | Uses raw Radix `Dialog`; kept untouched in `V1_036` |
+| `ManualPasteModal` | `components/triage/ManualPasteModal.tsx` | **Legacy (retained unchanged)** | Uses `MotionDialog`; kept untouched in `V1_036` |
+| `SearchModal` | `components/panels/SearchModal.tsx` | **Specialized exception** | Command-palette search overlay; do not replace with `ModalCard` |
+| `QuickCaptureBar` | `components/capture/QuickCaptureBar.tsx` | **Specialized exception** | Global `Cmd/Ctrl + Shift + K` omnibar; do not replace with `ModalCard` |
+| `LibraryDrawer` | `components/panels/LibraryDrawer.tsx` | **Specialized exception** | Slide-over saved memories drawer; do not replace with `ModalCard` |
+| `HistoryDrawer` | `components/panels/HistoryDrawer.tsx` | **Specialized exception** | Slide-over conversation history drawer; do not replace with `ModalCard` |
+| Mobile Nav Drawer | `components/layout/Sidebar.tsx` | **Specialized exception** | Responsive `< md` navigation drawer; do not replace with `ModalCard` |
+| `ConflictResolutionDrawer` | `components/conflict/ConflictResolutionDrawer.tsx` | **Specialized exception** | Side-by-side reconciliation pane; do not replace with `ModalCard` |
+| `AttachmentGalleryModal` | `components/ui/ai-chat-input.tsx` | **Specialized exception** | FLIP attachment preview lightbox; do not replace with `ModalCard` |
 
 ---
 
