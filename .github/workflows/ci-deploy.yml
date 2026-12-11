@@ -402,6 +402,7 @@ jobs:
 
       - name: Attest wikime-web provenance
         uses: actions/attest-build-provenance@v4
+        continue-on-error: true
         with:
           subject-name: ghcr.io/${{ steps.repo.outputs.owner }}/wikime-web
           subject-digest: ${{ steps.merge.outputs.web_digest }}
@@ -409,6 +410,7 @@ jobs:
 
       - name: Attest wikime-backend provenance
         uses: actions/attest-build-provenance@v4
+        continue-on-error: true
         with:
           subject-name: ghcr.io/${{ steps.repo.outputs.owner }}/wikime-backend
           subject-digest: ${{ steps.merge.outputs.backend_digest }}
@@ -416,6 +418,7 @@ jobs:
 
       - name: Attest wikime-ai provenance
         uses: actions/attest-build-provenance@v4
+        continue-on-error: true
         with:
           subject-name: ghcr.io/${{ steps.repo.outputs.owner }}/wikime-ai
           subject-digest: ${{ steps.merge.outputs.ai_digest }}
@@ -423,6 +426,7 @@ jobs:
 
       - name: Attest wikime-db-migrate provenance
         uses: actions/attest-build-provenance@v4
+        continue-on-error: true
         with:
           subject-name: ghcr.io/${{ steps.repo.outputs.owner }}/wikime-db-migrate
           subject-digest: ${{ steps.merge.outputs.db_migrate_digest }}
