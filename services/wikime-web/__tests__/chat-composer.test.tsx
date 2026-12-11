@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -19,6 +19,61 @@ vi.mock('sonner', () => ({
     info: vi.fn(),
   },
 }));
+
+interface MockSpeechRecognitionResult {
+  readonly isFinal: boolean;
+  readonly length: number;
+  item(index: number): { readonly transcript: string; readonly confidence: number };
+  [index: number]: { readonly transcript: string; readonly confidence: number };
+}
+
+interface MockSpeechRecognitionEvent extends Event {
+  readonly resultIndex: number;
+  readonly results: {
+    readonly length: number;
+    item(index: number): MockSpeechRecognitionResult;
+    [index: number]: MockSpeechRecognitionResult;
+  };
+}
+
+class MockSpeechRecognition extends EventTarget {
+  static latest: MockSpeechRecognition | null = null;
+  continuous = false;
+  interimResults = false;
+  lang = 'en-US';
+  onresult: ((event: MockSpeechRecognitionEvent) => void) | null = null;
+  onerror: ((event: Event & { readonly error: string }) => void) | null = null;
+  onend: (() => void) | null = null;
+
+  constructor() {
+    super();
+    MockSpeechRecognition.latest = this;
+  }
+
+  start = vi.fn();
+  stop = vi.fn(() => {
+    this.onend?.();
+  });
+  abort = vi.fn();
+
+  emitFinalTranscript(transcript: string): void {
+    const result: MockSpeechRecognitionResult = {
+      isFinal: true,
+      length: 1,
+      item: () => ({ transcript, confidence: 0.98 }),
+      0: { transcript, confidence: 0.98 },
+    };
+    const event = Object.assign(new Event('result'), {
+      resultIndex: 0,
+      results: {
+        length: 1,
+        item: () => result,
+        0: result,
+      },
+    }) as MockSpeechRecognitionEvent;
+    this.onresult?.(event);
+  }
+}
 
 function renderComposer(props?: Partial<React.ComponentProps<typeof ChatComposer>>) {
   const onSubmit = props?.onSubmit ?? vi.fn();
@@ -51,6 +106,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  delete (window as { SpeechRecognition?: unknown }).SpeechRecognition;
+  MockSpeechRecognition.latest = null;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -90,193 +147,254 @@ describe('parseComposerCommand', () => {
 });
 
 describe('ChatComposer & ModeSwitcher', () => {
-  it('starts as a compact pill with the submit button disabled', () => {
+  it('starts compact with voice button and expands on focus or typing', async () => {
+    const user = userEvent.setup();
     renderComposer();
-    expect(screen.getByRole('textbox')).toBeInTheDocument();
-    expect(document.querySelector('form')).toHaveAttribute('data-state', 'compact');
-    expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
+
+    const promptRoot = document.querySelector('[data-state]');
+    const input = screen.getByRole('textbox', { name: 'Prompt' });
+
+    expect(promptRoot).toHaveAttribute('data-state', 'compact');
+    expect(promptRoot).toHaveStyle({ maxWidth: '320px' });
+    expect(screen.getByRole('button', { name: 'Use voice input' })).toBeInTheDocument();
+
+    // Expands on focus
+    await user.click(input);
+    expect(promptRoot).toHaveAttribute('data-state', 'expanded');
+    expect(promptRoot).toHaveStyle({ maxWidth: '480px' });
+
+    // Collapses back when blurred empty, then expands on typing
+    fireEvent.blur(input, { relatedTarget: null });
+    expect(promptRoot).toHaveAttribute('data-state', 'compact');
+
+    await user.type(input, 'PgBouncer notes');
+    expect(promptRoot).toHaveAttribute('data-state', 'expanded');
+    expect(promptRoot).toHaveStyle({ maxWidth: '480px' });
   });
 
-  it('enables submit with text, submits on Enter and clears the draft', async () => {
+  it('morphs action button to Send prompt when typing and submits trimmed text via Enter or click', async () => {
     const user = userEvent.setup();
     const onSubmit = renderComposer();
-    const input = screen.getByRole('textbox');
-    await user.type(input, 'What did I save about pgvector?');
-    expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
+    const input = screen.getByRole('textbox', { name: 'Prompt' });
+
+    await user.type(input, '  What did I save about pgvector?  ');
+    const sendBtn = screen.getByRole('button', { name: 'Send prompt' });
+    expect(sendBtn).toBeEnabled();
+
     await user.keyboard('{Enter}');
-    expect(onSubmit).toHaveBeenCalledWith('What did I save about pgvector?');
+    expect(onSubmit).toHaveBeenNthCalledWith(1, 'What did I save about pgvector?');
+    expect(input).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Use voice input' })).toBeInTheDocument();
+
+    await user.type(input, '  Explain transaction pooling  ');
+    await user.click(screen.getByRole('button', { name: 'Send prompt' }));
+    expect(onSubmit).toHaveBeenNthCalledWith(2, 'Explain transaction pooling');
     expect(input).toHaveValue('');
   });
 
-  it('treats /uploading as ordinary chat text rather than /upload', async () => {
-    const user = userEvent.setup();
-    const onSubmit = renderComposer();
-    const input = screen.getByRole('textbox');
-    await user.type(input, '/uploading docs to test');
-    await user.keyboard('{Enter}');
-    expect(onSubmit).toHaveBeenCalledWith('/uploading docs to test');
-    expect(global.fetch).not.toHaveBeenCalled();
-  });
-
-  it('shows inline command help for unknown leading /cmd and never submits', async () => {
-    const user = userEvent.setup();
-    const onSubmit = renderComposer();
-    const input = screen.getByRole('textbox');
-    await user.type(input, '/search pgvector');
-    await user.keyboard('{Enter}');
-    expect(onSubmit).not.toHaveBeenCalled();
-    expect(global.fetch).not.toHaveBeenCalled();
-    expect(screen.getByRole('alert')).toHaveTextContent(/unknown command "\/search"/i);
-    expect(input).toHaveValue('/search pgvector');
-  });
-
-  it('grows into a card on Shift+Enter and keeps the newline', async () => {
-    const user = userEvent.setup();
-    const onSubmit = renderComposer();
-    await user.type(screen.getByRole('textbox'), 'line one{Shift>}{Enter}{/Shift}line two');
-    expect(document.querySelector('form')).toHaveAttribute('data-state', 'expanded');
-    expect(onSubmit).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Expand composer' })).toBeInTheDocument();
-  });
-
-  it('switches to Upload mode via keyboard and normalizes legacy capture mode', async () => {
+  it('opens model dropdown listbox, selects Opus 4.8 and Gemini 3.5 Flash, and closes on selection or Escape', async () => {
     const user = userEvent.setup();
     renderComposer();
+
+    await user.click(screen.getByRole('textbox', { name: 'Prompt' }));
+
+    const trigger = screen.getByRole('button', { name: 'Select model (GPT 5.5)' });
+    expect(trigger).toHaveAttribute('aria-expanded', 'false');
+
+    await user.click(trigger);
+    expect(trigger).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('listbox', { name: 'Select model' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('option', { name: 'Opus 4.8' }));
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Select model (Opus 4.8)' })).toHaveAttribute(
+      'aria-expanded',
+      'false',
+    );
+
+    await user.click(screen.getByRole('button', { name: 'Select model (Opus 4.8)' }));
+    await user.click(screen.getByRole('option', { name: 'Gemini 3.5 Flash' }));
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Select model (Gemini 3.5 Flash)' }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Select model (Gemini 3.5 Flash)' }));
+    expect(screen.getByRole('listbox', { name: 'Select model' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: 'Select model (Gemini 3.5 Flash)' }),
+    ).toBeInTheDocument();
+  });
+
+  it('cycles effort level Medium -> Max Effort -> Low -> Medium', async () => {
+    const user = userEvent.setup();
+    renderComposer();
+
+    await user.click(screen.getByRole('textbox', { name: 'Prompt' }));
+
+    await user.click(screen.getByRole('button', { name: 'Cycle effort level (Medium)' }));
+    expect(
+      screen.getByRole('button', { name: 'Cycle effort level (Max Effort)' }),
+    ).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Cycle effort level (Max Effort)' }));
+    expect(screen.getByRole('button', { name: 'Cycle effort level (Low)' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Cycle effort level (Low)' }));
+    expect(screen.getByRole('button', { name: 'Cycle effort level (Medium)' })).toBeInTheDocument();
+  });
+
+  it('supports image attachments preview modal and removal while ignoring non-image files', async () => {
+    const user = userEvent.setup({ applyAccept: false });
+    renderComposer();
+
+    const fileInput = screen.getByLabelText('Upload image attachments');
+    expect(fileInput).toHaveAttribute('accept', 'image/*');
+
+    // Non-image files are ignored
+    const textFile = new File(['hello'], 'notes.txt', { type: 'text/plain' });
+    await user.upload(fileInput, textFile);
+    expect(screen.queryByRole('button', { name: 'Preview notes.txt' })).not.toBeInTheDocument();
+
+    // Image file shows preview thumbnail
+    const imageFile = new File(['png-bytes'], 'diagram.png', { type: 'image/png' });
+    await user.upload(fileInput, imageFile);
+
+    const previewBtn = screen.getByRole('button', { name: 'Preview diagram.png' });
+    expect(previewBtn).toBeInTheDocument();
+
+    // Opening thumbnail opens AttachmentGalleryModal and Escape closes it
+    await user.click(previewBtn);
+    const modal = screen.getByRole('dialog', { name: 'Image preview: diagram.png' });
+    expect(modal).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    // Removing removes the thumbnail
+    await user.click(screen.getByRole('button', { name: 'Remove diagram.png' }));
+    expect(screen.queryByRole('button', { name: 'Preview diagram.png' })).not.toBeInTheDocument();
+  });
+
+  it('morphs inline into GlyphMoundVoiceInput, cancels back to PromptInput, and populates transcript via SpeechRecognition', async () => {
+    const user = userEvent.setup();
+    Object.defineProperty(window, 'SpeechRecognition', {
+      writable: true,
+      configurable: true,
+      value: MockSpeechRecognition,
+    });
+
+    renderComposer();
+
+    // Morph to inline GlyphMoundVoiceInput
+    await user.click(screen.getByRole('button', { name: 'Use voice input' }));
+    expect(document.querySelector('[data-variant="glyph"]')).toBeInTheDocument();
+    const cancelBtn = screen.getByRole('button', { name: 'Cancel voice input' });
+    expect(cancelBtn).toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Prompt' })).not.toBeInTheDocument();
+
+    // Cancel closes back to PromptInput
+    await user.click(cancelBtn);
+    expect(screen.queryByRole('button', { name: 'Cancel voice input' })).not.toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: 'Prompt' })).toBeInTheDocument();
+
+    // Trigger SpeechRecognition transcript and finish voice session
+    await user.click(screen.getByRole('button', { name: 'Use voice input' }));
+    expect(MockSpeechRecognition.latest).not.toBeNull();
+    expect(MockSpeechRecognition.latest?.start).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      MockSpeechRecognition.latest?.emitFinalTranscript('Summarize my pgvector notes');
+    });
+
+    await user.click(screen.getByRole('button', { name: 'Stop voice input' }));
+
+    await waitFor(
+      () => {
+        expect(screen.getByRole('textbox', { name: 'Prompt' })).toHaveValue(
+          'Summarize my pgvector notes',
+        );
+      },
+      { timeout: 2000 },
+    );
+  });
+
+  it('renders Stop generation button while streaming and invokes onStopGeneration on click', async () => {
+    const user = userEvent.setup();
+    const onStop = vi.fn();
+    renderComposer({ isStreaming: true, onStopGeneration: onStop });
+
+    const stopBtn = screen.getByRole('button', { name: 'Stop generation' });
+    await user.click(stopBtn);
+    expect(onStop).toHaveBeenCalledTimes(1);
+  });
+
+  it('switches to Upload mode via ModeSwitcher keyboard navigation, calls /api/v1/ingest, and retains draft on 503 failure', async () => {
+    const user = userEvent.setup();
+    const fetchMock = vi
+      .mocked(global.fetch)
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ingest_id: 'ing_1',
+            job_id: 'job_1',
+            status: 'QUEUED',
+            review_revision: 1,
+            message: 'Upload received—processing.',
+          }),
+          { status: 202, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ detail: 'Storage temporarily unavailable' }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      );
+
+    renderComposer();
+
     const chatTab = screen.getByRole('tab', { name: 'Chat' });
     chatTab.focus();
     await user.keyboard('{ArrowRight}');
+
     expect(useUIStore.getState().composerMode).toBe('upload');
     expect(screen.getByRole('tab', { name: 'Upload' })).toHaveFocus();
-    expect(
-      screen.getByPlaceholderText(
-        'Paste a link, jot a note, or attach files (.txt, .md, .pdf, .docx)',
-      ),
-    ).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Upload to knowledge base' })).toBeInTheDocument();
 
-    useUIStore.getState().setComposerMode('capture');
-    expect(useUIStore.getState().composerMode).toBe('upload');
-  });
+    const uploadInput = screen.getByPlaceholderText('Save a note or thought...');
+    expect(uploadInput).toBeInTheDocument();
 
-  it('switches into Upload mode when bare /upload is submitted with no text or files', async () => {
-    const user = userEvent.setup();
-    const onSubmit = renderComposer();
-    const input = screen.getByRole('textbox');
-    await user.type(input, '/upload');
+    // 202 Accepted clears draft after upload
+    await user.type(uploadInput, 'PgBouncer transaction pooling note');
     await user.keyboard('{Enter}');
-    expect(useUIStore.getState().composerMode).toBe('upload');
-    expect(onSubmit).not.toHaveBeenCalled();
-    expect(input).toHaveValue('');
-  });
-
-  it('supports file-only upload via FormData and clears draft only after 202 Accepted', async () => {
-    const user = userEvent.setup();
-    const fetchMock = vi.mocked(global.fetch).mockResolvedValueOnce(
-      new Response(
-        JSON.stringify({
-          ingest_id: 'ing_1',
-          job_id: 'job_1',
-          status: 'QUEUED',
-          review_revision: 1,
-          message: 'Upload received—processing.',
-        }),
-        { status: 202, headers: { 'Content-Type': 'application/json' } },
-      ),
-    );
-
-    renderComposer();
-    const pdf = new File(['%PDF-1.4 content'], 'architecture.pdf', { type: 'application/pdf' });
-    await user.upload(screen.getByTestId('composer-file-input'), pdf);
-
-    expect(screen.getByText('architecture.pdf')).toBeInTheDocument();
-    expect(document.querySelector('form')).toHaveAttribute('data-state', 'expanded');
-
-    await user.click(screen.getByRole('button', { name: 'Upload to knowledge base' }));
 
     await waitFor(() => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });
-
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe('/api/v1/ingest');
     expect(init?.method).toBe('POST');
     expect(init?.body).toBeInstanceOf(FormData);
-    const formData = init?.body as FormData;
-    expect(formData.getAll('files')).toHaveLength(1);
-    expect((init?.headers as Headers).get('Idempotency-Key')).toBeTruthy();
+    expect((init?.body as FormData).get('text')).toBe('PgBouncer transaction pooling note');
 
     await waitFor(() => {
-      expect(screen.queryByText('architecture.pdf')).not.toBeInTheDocument();
+      expect(uploadInput).toHaveValue('');
     });
     expect(toast.success).toHaveBeenCalledWith('Upload received—processing.');
-  });
 
-  it('retains text and file drafts when upload submission fails', async () => {
-    const user = userEvent.setup();
-    vi.mocked(global.fetch).mockResolvedValueOnce(
-      new Response(JSON.stringify({ detail: 'Storage temporarily unavailable' }), {
-        status: 503,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    );
+    // 503 failure retains draft text
+    await user.type(uploadInput, 'Unsaved note draft');
+    await user.keyboard('{Enter}');
 
-    renderComposer();
-    const input = screen.getByRole('textbox');
-    await user.type(input, '/upload Important architecture notes');
-    const md = new File(['# Notes'], 'notes.md', { type: 'text/markdown' });
-    await user.upload(screen.getByTestId('composer-file-input'), md);
-
-    await user.click(screen.getByRole('button', { name: 'Upload to knowledge base' }));
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('Storage temporarily unavailable');
-    expect(input).toHaveValue('/upload Important architecture notes');
-    expect(screen.getByText('notes.md')).toBeInTheDocument();
-    expect(toast.success).not.toHaveBeenCalled();
-  });
-
-  it('enforces max 5 files, 10 MiB per-file, 25 MiB total, and allowed extensions', async () => {
-    const user = userEvent.setup({ applyAccept: false });
-    renderComposer();
-
-    // Unsupported extension
-    const badFile = new File(['x'], 'image.png', { type: 'image/png' });
-    await user.upload(screen.getByTestId('composer-file-input'), badFile);
-    expect(screen.getByRole('alert')).toHaveTextContent(/unsupported file "image.png"/i);
-
-    // > 5 files
-    const sixFiles = Array.from(
-      { length: 6 },
-      (_, i) => new File(['hi'], `doc${i}.txt`, { type: 'text/plain' }),
-    );
-    await user.upload(screen.getByTestId('composer-file-input'), sixFiles);
-    expect(screen.getByRole('alert')).toHaveTextContent(/at most 5 files/i);
-
-    // > 10 MiB single file
-    const bigFile = new File(['a'], 'huge.pdf', { type: 'application/pdf' });
-    Object.defineProperty(bigFile, 'size', { value: 11 * 1024 * 1024 });
-    await user.upload(screen.getByTestId('composer-file-input'), bigFile);
-    expect(screen.getByRole('alert')).toHaveTextContent(/exceeds the 10 MiB per-file limit/i);
-
-    // > 25 MiB combined (three 9 MiB files = 27 MiB)
-    const combinedOversize = [1, 2, 3].map((idx) => {
-      const f = new File(['x'], `part${idx}.txt`, { type: 'text/plain' });
-      Object.defineProperty(f, 'size', { value: 9 * 1024 * 1024 });
-      return f;
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     });
-    await user.upload(screen.getByTestId('composer-file-input'), combinedOversize);
-    expect(screen.getByRole('alert')).toHaveTextContent(/exceeds the 25 MiB total upload limit/i);
-  });
-
-  it('renders Stop generation button while streaming and reflects Think mode', async () => {
-    const user = userEvent.setup();
-    const onStop = vi.fn();
-    useUIStore.setState({ isThinkModeActive: true });
-    renderComposer({ isStreaming: true, onStopGeneration: onStop });
-
-    expect(screen.getByRole('button', { name: 'Reasoning mode: Think' })).toBeInTheDocument();
-    const stopBtn = screen.getByRole('button', { name: 'Stop generation' });
-    await user.click(stopBtn);
-    expect(onStop).toHaveBeenCalledTimes(1);
+    await waitFor(() => {
+      expect(toast.error).toHaveBeenCalledWith('Storage temporarily unavailable');
+    });
+    expect(uploadInput).toHaveValue('Unsaved note draft');
   });
 });
 

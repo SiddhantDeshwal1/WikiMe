@@ -1,8 +1,29 @@
 @import 'tailwindcss';
+@import 'tw-animate-css';
 
 @theme inline {
   --font-sans: var(--font-ibm-plex-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
   --font-mono: var(--font-ibm-plex-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--ui-accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
 }
 
 :root {
@@ -73,6 +94,27 @@
   --duration-fast: 150ms;
   --duration-menu: 180ms;
   --duration-panel: 300ms;
+
+  /* Shadcn UI Tokens */
+  --background: #0b0b0b;
+  --foreground: #f4f4f4;
+  --card: #0b0b0b;
+  --card-foreground: #f4f4f4;
+  --popover: #0b0b0b;
+  --popover-foreground: #f4f4f4;
+  --primary: #f4f4f4;
+  --primary-foreground: #0b0b0b;
+  --secondary: #171717;
+  --secondary-foreground: #f4f4f4;
+  --muted: #171717;
+  --muted-foreground: #8a8a8a;
+  --ui-accent: #171717;
+  --accent-foreground: #f4f4f4;
+  --destructive: #e5484d;
+  --destructive-foreground: hsl(0 0% 100%);
+  --border: #262626;
+  --input: #262626;
+  --ring: #525252;
 }
 
 *,
@@ -216,8 +258,7 @@ body {
   grid-template-rows: 1fr;
   opacity: 1;
 }
-.wm-feedback,
-.animate-in {
+.wm-feedback {
   animation: wm-fade-in var(--duration-fast) var(--motion-ease);
 }
 .wm-sidebar-content {
@@ -233,8 +274,7 @@ body {
   .wm-menu,
   .wm-backdrop,
   .wm-feedback,
-  .wm-sidebar-content,
-  .animate-in {
+  .wm-sidebar-content {
     animation: none !important;
   }
 }

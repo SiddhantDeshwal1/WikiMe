@@ -12,3 +12,18 @@
 - [x] Phase 3: Execute approved production PostgreSQL cutover to Neon (`alpha-home-01-wikime-postgres`, `2026-12-11T12:29:03Z`) with write freeze, 100% parity verification, live probes, and 14-day local volume hold (`2026-12-25`)
 - [ ] Phase 4: Establish independent DataOps encrypted backup & isolated restore verification for WikiMe Neon
 - [ ] Phase 5: Sync architecture/roadmap docs (disposable local Redis, Qdrant Cloud gating, Atlas integration contract) and verify all gates
+
+---
+
+- **Author/Assignee:** @siddhantdeshwal1
+- **Task:** V1_034 - Spring-Animated PromptInput & Inline GlyphMound Voice-to-Text UI
+- **Started:** 2026-12-11 18:47:37
+- **Finished:** 2026-12-11 19:05:06
+
+## Sprint Checklist (`V1_034`)
+
+- [x] Phase 0: Register `V1_034` in `docs/PROGRESS.md`, add alongside `V1_033` in `SPRINT.md`, and create `plan_v1_034_ui_input_voice.md`
+- [x] Phase 1: Parallel subagents for styling/dependencies (`globals.css`, `package.json`, `vitest.setup.ts`), `components/ui/ai-chat-input.tsx`, and `components/ui/glyph-mound-voice-input.tsx`
+- [x] Phase 2: Integrate `ChatComposer.tsx` + `/chat` workspace, update `FRONTEND_DESIGN.md`, and align unit & Playwright E2E tests
+- [x] Phase 3: Run full verification gates (`format:check`, `lint`, `typecheck`, `test`, `build`, `test:e2e`, root governance checks)
+- [x] Phase 4: Run `git-commit` workflow, push to `origin main`, and monitor CI workflows until passing

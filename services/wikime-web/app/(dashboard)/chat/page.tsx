@@ -158,7 +158,6 @@ export default function ChatPage() {
                 onSubmit={handleSubmit}
                 isStreaming={isStreaming}
                 onStopGeneration={stopGeneration}
-                autoFocus
               />
             </div>
             <ModeSwitcher className="mt-4" />
@@ -203,7 +202,6 @@ export default function ChatPage() {
               onSubmit={handleSubmit}
               isStreaming={isStreaming}
               onStopGeneration={stopGeneration}
-              autoFocus
             />
             <ModeSwitcher className="mt-3 justify-center" />
           </div>

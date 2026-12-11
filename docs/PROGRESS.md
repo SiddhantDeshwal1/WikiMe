@@ -1906,3 +1906,9 @@ A secure, collaborative enterprise second brain where organizations can create t
   - [x] Phase 3: Execute approved PostgreSQL cutover to Neon with write freeze (`0.35s` dump / `13.65s` restore), parity gate (`23` tables / `76` indexes / `111` non-`NOT NULL` constraints / `4` migrations), live HTTPS & worker probes, and 14-day local `wikime_postgres_data` hold (`2026-12-25`)
   - [ ] Phase 4: Register WikiMe Neon in DataOps for encrypted 24h OCI Object Storage backups and isolated restore drill before Pulse marks protected
   - [ ] Phase 5: Sync architecture/roadmap docs (disposable local Redis, Qdrant Cloud gating, MongoDB Atlas contract) and verify all gates
+
+- [x] **V1_034: Spring-Animated PromptInput & Inline GlyphMound Voice-to-Text UI**
+  - [x] Configure Tailwind v4 `tw-animate-css`, `#0b0b0b` / `#f4f4f4` shadcn theme tokens in `services/wikime-web/app/globals.css`, and jsdom observer/canvas polyfills in `vitest.setup.ts`
+  - [x] Create `services/wikime-web/components/ui/ai-chat-input.tsx` (`PromptInput`, `320px -> 480px` spring resize, model dropdown, effort bars, image attachments & FLIP gallery modal, streaming stop & voice slot)
+  - [x] Create `services/wikime-web/components/ui/glyph-mound-voice-input.tsx` (`GlyphMoundVoiceInput` canvas glyph/dot mound + real Web Speech API & `AnalyserNode` mic levels + inline embedded mode)
+  - [x] Integrate `PromptInput` + inline `GlyphMoundVoiceInput` morph into `ChatComposer.tsx` and `/chat` workspace, update `FRONTEND_DESIGN.md` & unit/E2E tests, verify all checks pass, and push to `origin main`

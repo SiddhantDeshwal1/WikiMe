@@ -197,19 +197,20 @@ test.describe('WikiMe Knowledge Loop E2E (Mocked)', () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/chat');
 
-    // 1. Switch to Upload mode and submit a .md file
-    await page.getByRole('tab', { name: 'Upload' }).click();
-    const fileInput = page.getByTestId('composer-file-input');
-    await fileInput.setInputFiles({
-      name: 'pgbouncer-notes.md',
-      mimeType: 'text/markdown',
-      buffer: Buffer.from(
-        'Transaction pooling multiplexes client sessions over fixed server sockets.',
-      ),
-    });
-    await page.getByRole('button', { name: 'Upload to knowledge base' }).click();
+    // Wait for initial chat composer hydration before triggering global shortcut
+    const promptInput = page.getByLabel('Prompt');
+    await expect(promptInput).toBeVisible();
 
-    // 2. Wait for polling transition QUEUED -> AWAITING_REVIEW
+    // 1. Trigger Quick Capture Bar via Control+Shift+K, upload note, review, and save to memory
+    await page.keyboard.press('Control+Shift+K');
+    const quickCaptureInput = page.getByLabel('Paste link or note');
+    await expect(quickCaptureInput).toBeVisible();
+    await quickCaptureInput.fill(
+      'Transaction pooling multiplexes client sessions over fixed server sockets.',
+    );
+    await page.getByRole('button', { name: 'Upload', exact: true }).click();
+
+    // Wait for polling transition QUEUED -> AWAITING_REVIEW
     const titleInput = page.getByLabel('Title', { exact: true });
     await expect(titleInput).toBeVisible({ timeout: 10000 });
     await titleInput.fill('PgBouncer Architecture Revised');
@@ -220,7 +221,7 @@ test.describe('WikiMe Knowledge Loop E2E (Mocked)', () => {
     ).toBeVisible();
     await page.getByRole('button', { name: 'Dismiss completed upload' }).click();
 
-    // 3. Verify newly indexed memory appears in Library drawer
+    // 2. Verify newly indexed memory appears in Knowledge Library drawer and closes with Escape
     await page.getByRole('button', { name: 'Library' }).click();
     const libraryDialog = page.getByRole('dialog', { name: 'Knowledge Library' });
     await expect(libraryDialog).toBeVisible();
@@ -228,11 +229,22 @@ test.describe('WikiMe Knowledge Loop E2E (Mocked)', () => {
     await page.keyboard.press('Escape');
     await expect(libraryDialog).toHaveCount(0);
 
-    // 4. Switch to Chat mode and ask paraphrased question -> streamed answer + citation card
-    await page.getByRole('tab', { name: 'Chat' }).click();
-    const composerInput = page.getByLabel('Ask your saved memories (or type /upload)');
-    await composerInput.fill('How does PgBouncer share server sockets?');
-    await page.getByRole('button', { name: 'Send message' }).click();
+    // 3. Interact with PromptInput: expand, cycle effort, select model, and submit query
+    await promptInput.click();
+    await expect(promptInput.locator('..').locator('..')).toHaveAttribute('data-state', 'expanded');
+
+    await page.getByRole('button', { name: /Cycle effort level/i }).click();
+    await expect(
+      page.getByRole('button', { name: 'Cycle effort level (Max Effort)' }),
+    ).toBeVisible();
+
+    await page.getByRole('button', { name: /Select model/i }).click();
+    await expect(page.getByRole('listbox', { name: 'Select model' })).toBeVisible();
+    await page.getByRole('option', { name: 'Opus 4.8' }).click();
+    await expect(page.getByRole('button', { name: 'Select model (Opus 4.8)' })).toBeVisible();
+
+    await promptInput.fill('How does PgBouncer share server sockets?');
+    await page.getByRole('button', { name: 'Send prompt' }).click();
 
     const chatLog = page.getByRole('log');
     await expect(
@@ -256,11 +268,20 @@ test.describe('WikiMe Knowledge Loop E2E (Mocked)', () => {
     ).toBeVisible();
     await expect(chatLog.getByText('pgbouncer-notes.md · p. 1 · mem_e2e_1')).toBeVisible();
 
-    // 5. Ask unanswerable question -> honest fallback without error alert
-    await composerInput.fill('What is the unanswerable Mars password?');
-    await page.getByRole('button', { name: 'Send message' }).click();
+    // 4. Ask unanswerable question -> honest fallback without error alert
+    await promptInput.fill('What is the unanswerable Mars password?');
+    await page.getByRole('button', { name: 'Send prompt' }).click();
 
     await expect(chatLog.getByText('Nothing found in your saved knowledge.')).toBeVisible();
+
+    // 5. Verify inline GlyphMoundVoiceInput renders smoothly and cancels cleanly
+    await page.getByRole('button', { name: 'Use voice input' }).click();
+    const cancelVoiceBtn = page.getByRole('button', { name: 'Cancel voice input' });
+    await expect(cancelVoiceBtn).toBeVisible();
+    await expect(page.locator('[data-variant="glyph"] canvas')).toBeVisible();
+    await cancelVoiceBtn.click();
+    await expect(cancelVoiceBtn).toHaveCount(0);
+    await expect(promptInput).toBeVisible();
 
     // 6. Logout clears caches and redirects to /login
     await page.getByRole('button', { name: 'User profile menu' }).click();
