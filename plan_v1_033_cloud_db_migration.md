@@ -19,11 +19,11 @@
 - [x] Take and verify independent local `pg_dump` backup (`/opt/wikime/backups/pre-neon-rehearsal-20261211.dump`); enable `wal_level=logical` and replication settings with `max_slot_wal_keep_size=1024MB`
 - [x] Rehearse pinned ARM64 `pgcopydb clone --follow` on `wikime-net` (hit Neon `pg_replication_origin_oid` permission boundary per Step 2.5, cleaned up source slot/role), and complete full parity + timing rehearsal via `pg_dump` (`0.32s`) + `pg_restore` (`16.11s`) on `rehearsal-migration` in `alpha-home-01-wikime-postgres` (`23` tables, `76` indexes, `292` PG 18 constraints vs `111` PG 16 non-`NOT NULL` constraints, `0001`–`0004`, `wikime_app`/`wikime_backup` TLS checks)
 
-## Phase 3: Execute PostgreSQL Cutover (Requires Explicit Operator Window Approval)
-- [ ] Confirm laptop-provisioned `alpha-home-01-wikime-neon-app-password` and `alpha-home-01-wikime-neon-migrate-password` in `alpha-vault-01`, verified source backup, and cutover approval
-- [ ] Execute approved ~15–30s write freeze, run final `pg_dump` / PG 18 `pg_restore` to `alpha-home-01-wikime-postgres` (`main` branch, `ep-square-dust-bilvm8pa.c-5.ap-southeast-1.aws.neon.tech`), grant `wikime_backup` read-only privileges, and verify 100% parity
-- [ ] Switch `main.yml` (`wikime_postgres_provider: "neon"`) + `oci-secrets.json` + Vault snapshot, run `migrate` checksums and live health/auth/OAuth/outbox probes
-- [ ] Reopen writes, monitor day-1 metrics, and hold `wikime_postgres_data` untouched for 14 days
+## Phase 3: Execute PostgreSQL Cutover (`2026-12-11T12:29:03Z` — Completed)
+- [x] Confirm laptop-provisioned `alpha-home-01-wikime-neon-app-password`, `alpha-home-01-wikime-neon-migrate-password`, and `alpha-home-01-wikime-neon-backup-password` in `alpha-vault-01`, verified source backup (`/opt/wikime/backups/pre-neon-cutover-20261211.dump`), disabled inactive `AI_ENABLED`/`QDRANT_ENABLED` flags for cutover, built `:production` images (`f960c67`), and obtained cutover approval
+- [x] Execute write freeze (`0` active writers), final frozen `pg_dump` (`0.35s`, `84,798` bytes) + PG 18 `pg_restore` (`13.65s`) to `alpha-home-01-wikime-postgres` (`main` branch, `ep-square-dust-bilvm8pa.c-5.ap-southeast-1.aws.neon.tech`), grant `wikime_backup` read-only privileges, and verify 100% parity (`23` tables, `76` indexes, `111` non-`NOT NULL` constraints, `seq=1:false`, `0001`–`0004` checksums)
+- [x] Switch `main.yml` (`wikime_postgres_provider: "neon"`) + `oci-secrets.json` + Ansible bootstrap + Vault `--check-only` (`6` mandatory secrets), run `pull-deploy.sh`/`deploy.sh` (`migrate` checksums + `seed-owner` + candidate probes + live HTTPS routes on `https://wikime.dev/`)
+- [x] Stop & disable `wikime-postgres.service` while holding `wikime_postgres_data` and `/opt/wikime/backups/cutover-frozen-20261211.dump` untouched for 14 days (until `2026-12-25`); re-enable `wikime-auto-deploy.timer` (Note: 2 pre-existing `2026-12-09` `accepted` rows in `email_outbox` receive `401` on Resend read-back, tracked for idle backoff follow-up)
 
 ## Phase 4: Establish Independent Recovery (DataOps + Pulse)
 - [ ] Register WikiMe Neon in DataOps (`wikime_backup`, direct TLS, 24h encrypted exports, 5 retained generations)

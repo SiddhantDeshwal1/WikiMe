@@ -2,7 +2,7 @@
 
 This runbook governs the migration of WikiMe's canonical PostgreSQL database from the local `wikime-postgres` Podman Quadlet (**PostgreSQL 16.16**) on `alpha-home-01` to **Neon PostgreSQL 18** (`alpha-home-01-wikime-postgres`, project ID `flat-brook-78326106`, `V1_033`).
 
-> **Live vs. Target Status:** `wikime-postgres` (`wikime-postgres.service`, volume `wikime_postgres_data`) **remains the live production database until Phase 3 cutover completes**. Do not switch `wikime_postgres_provider` to `"neon"` in production without explicit cutover window approval, verified backups, and completed Phase 2 rehearsal evidence.
+> **Live vs. Target Status:** **Neon PostgreSQL 18 (`alpha-home-01-wikime-postgres` / `flat-brook-78326106`) is now the active live production database (`POSTGRES_PROVIDER=neon`, cut over on `2026-12-11T12:29:03Z`)**. Local `wikime-postgres.service` is stopped and disabled, and `wikime_postgres_data` plus `/opt/wikime/backups/cutover-frozen-20261211.dump` are preserved untouched for the **14-day hold (until `2026-12-25`)**. Do not switch back to `local` without following the irreversible post-write boundary procedure below.
 
 ---
 
@@ -40,7 +40,7 @@ Before touching replication or provisioning:
 ### 2.2 Neon Provisioning & Network Verification
 1. Provision database `wikime`, extension `pgcrypto`, roles (`wikime_owner`, `wikime_migrate`, `wikime_app`, `wikime_backup` with password authentication enabled), default privileges, and a **disposable rehearsal branch** in `alpha-home-01-wikime-postgres` (`flat-brook-78326106`, default branch `main`, **PostgreSQL 18.7**).
 2. From `alpha-home-01`, verify outbound DNS resolution, TLS verification (`sslmode=verify-full` with system CA bundle), `pgcrypto` availability, `0001`–`0004` + `memory_chunks` generated `tsvector` + GIN index compatibility on **PostgreSQL 18**, `asyncpg` DSN compatibility, and baseline round-trip query latency.
-3. On the operator laptop only, provision `alpha-home-01-wikime-neon-app-password` and `alpha-home-01-wikime-neon-migrate-password` in `alpha-vault-01` (and `alpha-home-01-wikime-neon-backup-password` for DataOps). **Keep `infra/config/oci-secrets.json` active-only on `local` until Phase 3 cutover.**
+3. On the operator laptop only, provision `alpha-home-01-wikime-neon-app-password` and `alpha-home-01-wikime-neon-migrate-password` in `alpha-vault-01` (and `alpha-home-01-wikime-neon-backup-password` for DataOps). **Kept `infra/config/oci-secrets.json` active-only on `local` until Phase 3 cutover.**
 
 ### 2.3 Independent Local Backup & Logical Replication Setup
 1. Take an independent compressed custom-format backup from `wikime-postgres` (**PostgreSQL 16.16**) before altering WAL settings and verify its restore/table-of-contents integrity (note: restoring to or exporting from Neon **PostgreSQL 18** requires **matching PG 18 `pg_dump`/`pg_restore` client tools**, since PG 16 client binaries cannot connect to a PG 18 server):
@@ -106,28 +106,14 @@ Because Neon denies `pg_replication_origin_oid`, Phase 3 uses the rehearsed writ
    - Identical `schema_migrations` versions and SHA-256 checksums (`0001`–`0004`), `76` indexes, `292` constraints, and `audit_logs_sequence_num_seq` `last_value`.
    - Ownership and grants verified for `wikime_migrate`, `wikime_app`, and `wikime_backup`.
 
-### Step 4: Provider Switch & Live Verification
-1. Update `infra/ansible/group_vars/all/main.yml` and `infra/config/oci-secrets.json` for `neon`:
-   - `wikime_postgres_provider: "neon"`
-   - `wikime_postgres_host`: `ep-square-dust-bilvm8pa.c-5.ap-southeast-1.aws.neon.tech`
-   - `wikime_postgres_port: 5432`
-   - `wikime_postgres_sslmode: "verify-full"`
-   - `wikime_postgres_user: "wikime_app"`
-   - `wikime_postgres_migrate_user: "wikime_migrate"`
-   - `oci-secrets.json` mapped to `alpha-home-01-wikime-neon-app-password` (`backend`, `worker`, `knowledge_worker`, `ai`) and `alpha-home-01-wikime-neon-migrate-password` (`migrate`), removing the local `postgres` container target while preserving active `NVIDIA_API_KEY`, `AI_INTERNAL_TOKEN`, and `QDRANT_API_KEY` (`wikime-qdrant`) entries.
-2. Run Ansible bootstrap (`wikime_auto_deploy_enabled=false` initially) to render updated `/opt/wikime/env/prod.env` and `/opt/wikime/config/oci-secrets.json`.
-3. Run `scripts/authentication/check-host-secrets.sh` (`--check-only`) and verify Neon Vault secrets resolve cleanly.
-4. Execute controlled `/opt/wikime/bin/deploy.sh` with pinned current digests:
-   - `wikime-db-migrate` connects as `wikime_migrate` over `sslmode=verify-full`, verifies `schema_migrations` checksums (`0001`–`0004`), verifies Qdrant collection `wikime_memories_v1_2048` when enabled, and confirms idempotent `seed-owner` (without overwriting existing owner credentials).
-   - `wikime-backend`, `wikime-outbox-worker`, `wikime-knowledge-worker`, and `wikime-ai` connect as `wikime_app` over `sslmode=verify-full`.
-5. Run live probes:
-   - `GET /healthz` (`"database": "ok"`)
-   - `GET /api/v1/auth/capabilities`
-   - Login / refresh / logout / Google OAuth readiness
-   - Outbox worker lease & healthcheck (`podman healthcheck run wikime-outbox-worker`)
-   - Knowledge worker & `wikime-ai` healthchecks when `KNOWLEDGE_RAG_ENABLED=true`
-   - Confirm `wikime-outbox-worker` and `wikime-knowledge-worker` release idle connections (`min_size=0`, `max_inactive_connection_lifetime=60s`) and back off idle polling up to `360s` max on Neon so Neon Free compute auto-suspends cleanly during idle periods
-6. Re-enable `wikime-auto-deploy.timer` (`wikime_auto_deploy_enabled=true`) and monitor day-1 metrics (error logs, `asyncpg` TLS latency, Neon auto-suspend behavior, CU-hours, and egress).
+### Step 4: Provider Switch & Live Verification (`Executed 2026-12-11T12:29:03Z`)
+1. Updated [`infra/ansible/group_vars/all/main.yml`](../../infra/ansible/group_vars/all/main.yml) and [`infra/config/oci-secrets.json`](../../infra/config/oci-secrets.json) for `neon` (`wikime_postgres_provider: "neon"`, `wikime_postgres_host: "ep-square-dust-bilvm8pa.c-5.ap-southeast-1.aws.neon.tech"`, `wikime_postgres_sslmode: "verify-full"`, `wikime_postgres_user: "wikime_app"`, `wikime_postgres_migrate_user: "wikime_migrate"`, `wikime_ai_enabled: "false"`, `wikime_qdrant_enabled: "false"` pending `V1_032` secrets).
+2. Bootstrapped host config via Ansible, verified `fetch-oci-secrets.py --check-only` (`6` mandatory secrets), and ran controlled `pull-deploy.sh` -> `deploy.sh`:
+   - `wikime-db-migrate` connected as `wikime_migrate` (`sslmode=verify-full`), verified `0001`–`0004` checksums, granted `wikime_app` runtime permissions, and preserved `admin@wikime.dev`.
+   - Write freeze dump (`0.35s`, `84,798` bytes) + PG 18 `pg_restore` (`13.65s`) passed 100% parity (`23` tables, `76` indexes, `111` non-`NOT NULL` constraints, `seq=1:false`).
+   - All live probes passed (`127.0.0.1:8100/healthz`, `127.0.0.1:8080/healthz`, `https://wikime.dev/`, `/login`, `/api/v1/auth/capabilities`, `wikime-outbox-worker`, `wikime-knowledge-worker`).
+   - Stopped and disabled `wikime-postgres.service` while preserving `wikime_postgres_data` and `/opt/wikime/backups/cutover-frozen-20261211.dump` through **2026-12-25**; re-enabled `wikime-auto-deploy.timer`.
+   - **Follow-up noted during live monitoring:** 2 pre-existing `2026-12-09` `email_outbox` rows (`delivery_status='accepted'`) receive `401 Unauthorized` on Resend `GET /emails/{id}`, preventing `wikime-outbox-worker` idle backoff (`reconciled_checked=2` every 5s). Resolve or update those rows / Resend key read scope so Neon Free compute auto-suspends cleanly.
 
 ---
 

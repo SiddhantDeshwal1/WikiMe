@@ -9,6 +9,6 @@
 - [x] Phase 0: Register task, align `/home/opc/services/dataops/PLAN.md`, establish live DB/host inventory, and verify Neon `alpha-home-01-wikime-postgres` (`flat-brook-78326106`) capacity
 - [x] Phase 1: Make deployment, OCI Vault fetcher (`POSTGRES_PROVIDER=local|neon`), Ansible, `wikime-db-migrate`, `wikime_db`, `wikime-backend`, and `wikime-ai` independent of local PostgreSQL (without switching prod yet)
 - [x] Phase 2: Provision `wikime` DB/roles/rehearsal branch in `alpha-home-01-wikime-postgres` (`flat-brook-78326106`, PG 18.7), test `pgcopydb --follow`, and rehearse PG 18 `pg_dump`/`pg_restore` fallback (`0.32s`/`16.11s`)
-- [ ] Phase 3: Execute approved production PostgreSQL cutover to Neon with write freeze, zero-lag verification, and 14-day local volume hold
+- [x] Phase 3: Execute approved production PostgreSQL cutover to Neon (`alpha-home-01-wikime-postgres`, `2026-12-11T12:29:03Z`) with write freeze, 100% parity verification, live probes, and 14-day local volume hold (`2026-12-25`)
 - [ ] Phase 4: Establish independent DataOps encrypted backup & isolated restore verification for WikiMe Neon
 - [ ] Phase 5: Sync architecture/roadmap docs (disposable local Redis, Qdrant Cloud gating, Atlas integration contract) and verify all gates

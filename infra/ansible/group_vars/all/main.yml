@@ -27,12 +27,12 @@ wikime_postgres_image: "docker.io/library/postgres:16-alpine"
 wikime_postgres_volume: "wikime_postgres_data"
 wikime_postgres_memory_limit: "512m"
 wikime_postgres_db: "wikime"
-wikime_postgres_user: "wikime"
-wikime_postgres_provider: "local"
-wikime_postgres_host: "{{ wikime_postgres_container }}"
+wikime_postgres_user: "wikime_app"
+wikime_postgres_provider: "neon"
+wikime_postgres_host: "ep-square-dust-bilvm8pa.c-5.ap-southeast-1.aws.neon.tech"
 wikime_postgres_port: 5432
-wikime_postgres_sslmode: "disable"
-wikime_postgres_migrate_user: "{{ wikime_postgres_user }}"
+wikime_postgres_sslmode: "verify-full"
+wikime_postgres_migrate_user: "wikime_migrate"
 
 # Qdrant vector store & shared uploads storage
 wikime_qdrant_enabled: "false"
