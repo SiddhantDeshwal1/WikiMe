@@ -73,7 +73,7 @@ Provisioned by `infra/ansible/playbooks/bootstrap.yml` with base ownership `wiki
   - `.config/containers/systemd/wikime-postgres.container` (`0640`): Podman Quadlet generating `wikime-postgres.service` (`MemoryMax=512M`, `Restart=always`, pre-start `fetch-oci-secrets.py --target postgres` into `%t/wikime-pg/postgres.env`).
   - `.config/containers/systemd/wikime-qdrant.container` (`0640`): Podman Quadlet generating `wikime-qdrant.service` (`Restart=always`, volume `wikime_qdrant_data`, pre-start `fetch-oci-secrets.py --target qdrant` into `%t/wikime-qdrant/qdrant.env` for `QDRANT_API_KEY`).
   - `.config/systemd/user/wikime-auto-deploy.service` (`0640`): Oneshot unit invoking `/opt/wikime/bin/pull-deploy.sh`.
-  - `.config/systemd/user/wikime-auto-deploy.timer` (`0640`): Polls every `2min` (`OnBootSec=45s`, `OnUnitActiveSec=2min`, `AccuracySec=15s`, `Persistent=true`).
+  - `.config/systemd/user/wikime-auto-deploy.timer` (`0640`): Polls every `2min` (`OnBootSec=45s`, `OnActiveSec=2min`, `OnUnitActiveSec=2min`, `AccuracySec=15s`, `Persistent=true`).
   - `/usr/lib/systemd/user/podman-restart.service`: Enabled so containers marked `--restart=unless-stopped` (`wikime-backend`, `wikime-web`, `wikime-outbox-worker`, `wikime-knowledge-worker`, `wikime-ai`) start automatically on boot.
 - **SSH Hardening & Optional Deploy Key**:
   - `/etc/ssh/sshd_config.d/99-wikime-hardening.conf` enforces `PasswordAuthentication no`, `PermitRootLogin no`, `PubkeyAuthentication yes`, and `KbdInteractiveAuthentication no`.

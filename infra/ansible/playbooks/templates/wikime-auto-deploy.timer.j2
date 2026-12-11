@@ -4,6 +4,7 @@ Description=Poll GHCR every {{ wikime_auto_deploy_interval }} for WikiMe product
 
 [Timer]
 OnBootSec=45s
+OnActiveSec={{ wikime_auto_deploy_interval }}
 OnUnitActiveSec={{ wikime_auto_deploy_interval }}
 AccuracySec=15s
 Persistent=true
