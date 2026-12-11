@@ -50,6 +50,28 @@ function createSseStream(chunks: string[]): ReadableStream<Uint8Array> {
   });
 }
 
+function createControlledSseStream() {
+  const encoder = new TextEncoder();
+  let streamController: ReadableStreamDefaultController<Uint8Array> | null = null;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      streamController = controller;
+    },
+  });
+  return {
+    stream,
+    push(chunk: string) {
+      streamController?.enqueue(encoder.encode(chunk));
+    },
+    close() {
+      streamController?.close();
+    },
+    error(err: unknown) {
+      streamController?.error(err);
+    },
+  };
+}
+
 function seedAuthenticatedUser() {
   useAuthStore.getState().setSession({
     access_token: 'jwt-test-token',
@@ -370,6 +392,453 @@ describe('useChatStream & Chat RAG UI', () => {
   it('renders streamingStatus in lightweight StreamingMessage without markdown AST re-parse', () => {
     render(<StreamingMessage content="" streamingStatus="Searching saved knowledge..." />);
     expect(screen.getByText('Searching saved knowledge...')).toBeInTheDocument();
+  });
+
+  it('immediately transitions thinkingStage to preparing before fetch resolves', async () => {
+    const { wrapper } = createWrapper();
+    let resolveFetch!: (response: Response) => void;
+    const fetchPromise = new Promise<Response>((resolve) => {
+      resolveFetch = resolve;
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => fetchPromise),
+    );
+
+    const { result } = renderHook(() => useChatStream(), { wrapper });
+
+    let sendPromise!: Promise<void>;
+    act(() => {
+      sendPromise = result.current.sendMessage('What did I save about HNSW?');
+    });
+
+    expect(result.current.thinkingStage).toBe('preparing');
+    expect(result.current.streamingStatus).toBe('Preparing your request');
+    expect(useChatStore.getState().isStreaming).toBe(true);
+
+    const { container } = render(
+      <StreamingMessage
+        content=""
+        thinkingStage={result.current.thinkingStage}
+        streamingStatus={result.current.streamingStatus}
+      />,
+    );
+
+    expect(
+      screen.getByText('Preparing your request').closest('[data-slot="thought-chain-step"]'),
+    ).toHaveAttribute('data-status', 'active');
+    expect(
+      screen.getByText('Searching saved knowledge').closest('[data-slot="thought-chain-step"]'),
+    ).toHaveAttribute('data-status', 'pending');
+    expect(
+      screen.getByText('Preparing your answer').closest('[data-slot="thought-chain-step"]'),
+    ).toHaveAttribute('data-status', 'pending');
+    expect(container.querySelector('.wm-spin-750')).toBeInTheDocument();
+
+    const sseBody = createSseStream(['event: done\ndata: {"conversation_id":"conv_prep"}\n\n']);
+    await act(async () => {
+      resolveFetch(new Response(sseBody, { status: 200 }));
+      await sendPromise;
+    });
+
+    expect(result.current.thinkingStage).toBeNull();
+    expect(useChatStore.getState().isStreaming).toBe(false);
+  });
+
+  it('progresses structured SSE stages monotonically and ignores duplicate or regressive status events', async () => {
+    const { wrapper } = createWrapper();
+    const controlled = createControlledSseStream();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(controlled.stream, { status: 200 })),
+    );
+
+    const { result } = renderHook(() => useChatStream(), { wrapper });
+
+    let sendPromise!: Promise<void>;
+    act(() => {
+      sendPromise = result.current.sendMessage('Explain Qdrant quantization');
+    });
+
+    await waitFor(() => {
+      expect(result.current.thinkingStage).toBe('preparing');
+    });
+
+    const { rerender } = render(
+      <StreamingMessage
+        content=""
+        thinkingStage={result.current.thinkingStage}
+        streamingStatus={result.current.streamingStatus}
+      />,
+    );
+
+    // retrieving stage
+    await act(async () => {
+      controlled.push(
+        'event: status\ndata: {"stage":"retrieving","message":"Searching saved knowledge..."}\n\n',
+      );
+    });
+    await waitFor(() => {
+      expect(result.current.thinkingStage).toBe('retrieving');
+    });
+
+    rerender(
+      <StreamingMessage
+        content=""
+        thinkingStage={result.current.thinkingStage}
+        streamingStatus={result.current.streamingStatus}
+      />,
+    );
+    expect(
+      screen.getByText('Preparing your request').closest('[data-slot="thought-chain-step"]'),
+    ).toHaveAttribute('data-status', 'done');
+    expect(
+      screen.getByText('Searching saved knowledge').closest('[data-slot="thought-chain-step"]'),
+    ).toHaveAttribute('data-status', 'active');
+    expect(
+      screen.getByText('Preparing your answer').closest('[data-slot="thought-chain-step"]'),
+    ).toHaveAttribute('data-status', 'pending');
+
+    // Duplicate retrieving event does not regress
+    await act(async () => {
+      controlled.push(
+        'event: status\ndata: {"stage":"retrieving","message":"Searching saved knowledge..."}\n\n',
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(result.current.thinkingStage).toBe('retrieving');
+
+    // generating stage
+    await act(async () => {
+      controlled.push(
+        'event: status\ndata: {"stage":"generating","message":"Synthesizing grounded response..."}\n\n',
+      );
+    });
+    await waitFor(() => {
+      expect(result.current.thinkingStage).toBe('generating');
+    });
+
+    rerender(
+      <StreamingMessage
+        content=""
+        thinkingStage={result.current.thinkingStage}
+        streamingStatus={result.current.streamingStatus}
+      />,
+    );
+    expect(
+      screen.getByText('Preparing your request').closest('[data-slot="thought-chain-step"]'),
+    ).toHaveAttribute('data-status', 'done');
+    expect(
+      screen.getByText('Searching saved knowledge').closest('[data-slot="thought-chain-step"]'),
+    ).toHaveAttribute('data-status', 'done');
+    expect(
+      screen.getByText('Preparing your answer').closest('[data-slot="thought-chain-step"]'),
+    ).toHaveAttribute('data-status', 'active');
+    expect(screen.getByText('Synthesizing grounded response...')).toBeInTheDocument();
+
+    // Duplicate generating and out-of-order retrieving events must not regress stage
+    await act(async () => {
+      controlled.push(
+        'event: status\ndata: {"stage":"generating","message":"Synthesizing grounded response..."}\n\n',
+      );
+      controlled.push(
+        'event: status\ndata: {"stage":"retrieving","message":"Late retrieving event"}\n\n',
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(result.current.thinkingStage).toBe('generating');
+    expect(result.current.streamingStatus).toBe('Synthesizing grounded response...');
+
+    await act(async () => {
+      controlled.push('event: done\ndata: {"conversation_id":"conv_mono"}\n\n');
+      controlled.close();
+      await sendPromise;
+    });
+  });
+
+  it('maps message-only status fallback cleanly and sets unrecognized status to unknown without marking prior stages done', async () => {
+    const { wrapper } = createWrapper();
+    const controlled = createControlledSseStream();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(controlled.stream, { status: 200 })),
+    );
+
+    const { result } = renderHook(() => useChatStream(), { wrapper });
+
+    let sendPromise!: Promise<void>;
+    act(() => {
+      sendPromise = result.current.sendMessage('Check message-only status mapping');
+    });
+
+    await act(async () => {
+      controlled.push('event: status\ndata: {"message":"Retrieving saved knowledge..."}\n\n');
+    });
+    await waitFor(() => {
+      expect(result.current.thinkingStage).toBe('retrieving');
+    });
+    expect(result.current.streamingStatus).toBe('Retrieving saved knowledge...');
+
+    await act(async () => {
+      controlled.push('event: status\ndata: {"message":"Generating grounded answer..."}\n\n');
+    });
+    await waitFor(() => {
+      expect(result.current.thinkingStage).toBe('generating');
+    });
+    expect(result.current.streamingStatus).toBe('Generating grounded answer...');
+
+    // Unrecognized status falls back to unknown ("Working on your request") with no stages marked done
+    await act(async () => {
+      controlled.push('event: status\ndata: {}\n\n');
+    });
+    await waitFor(() => {
+      expect(result.current.thinkingStage).toBe('unknown');
+    });
+    expect(result.current.streamingStatus).toBe('Working on your request');
+
+    const { container } = render(
+      <StreamingMessage
+        content=""
+        thinkingStage={result.current.thinkingStage}
+        streamingStatus={result.current.streamingStatus}
+      />,
+    );
+    expect(screen.getByText('Working on your request')).toBeInTheDocument();
+    expect(
+      container.querySelectorAll('[data-slot="thought-chain-step"][data-status="done"]'),
+    ).toHaveLength(0);
+    expect(
+      container.querySelectorAll('[data-slot="thought-chain-step"][data-status="active"]'),
+    ).toHaveLength(1);
+
+    await act(async () => {
+      controlled.push('event: done\ndata: {"conversation_id":"conv_fallback"}\n\n');
+      controlled.close();
+      await sendPromise;
+    });
+  });
+
+  it('renders first non-empty token immediately while exiting ThoughtChain, and clears thinkingStage with no spinner on no_answer, error, stopGeneration(), and loadConversation()', async () => {
+    // 1. First non-empty token renders immediately without blocking while ThoughtChain exits
+    const { container: streamContainer, rerender } = render(
+      <StreamingMessage
+        content=""
+        thinkingStage="retrieving"
+        streamingStatus="Searching saved knowledge..."
+      />,
+    );
+    expect(streamContainer.querySelector('.wm-spin-750')).toBeInTheDocument();
+
+    rerender(
+      <StreamingMessage
+        content="PgBouncer"
+        thinkingStage="retrieving"
+        streamingStatus="Searching saved knowledge..."
+      />,
+    );
+    expect(screen.getByText('PgBouncer')).toBeInTheDocument();
+    expect(screen.getByLabelText('streaming cursor')).toBeInTheDocument();
+    const exitingWrapper = streamContainer.querySelector('.wm-thought-exit');
+    expect(exitingWrapper).toBeInTheDocument();
+    expect(exitingWrapper).toHaveAttribute('aria-hidden', 'true');
+    expect(exitingWrapper).toHaveClass('opacity-0');
+
+    await waitFor(() => {
+      expect(streamContainer.querySelector('.wm-thought-exit')).not.toBeInTheDocument();
+    });
+
+    // 2. no_answer clears thinkingStage and leaves no spinning progress
+    const { client, wrapper } = createWrapper();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            createSseStream([
+              'event: status\ndata: {"stage":"retrieving","message":"Searching saved knowledge..."}\n\n',
+              'event: no_answer\ndata: {"message":"Nothing found in your saved knowledge."}\n\n',
+              'event: done\ndata: {"conversation_id":"conv_no_ans"}\n\n',
+            ]),
+            { status: 200 },
+          ),
+      ),
+    );
+
+    const { result } = renderHook(() => useChatStream(), { wrapper });
+    await act(async () => {
+      await result.current.sendMessage('Unknown topic');
+    });
+
+    expect(result.current.thinkingStage).toBeNull();
+    expect(result.current.streamingStatus).toBeNull();
+    expect(useChatStore.getState().isStreaming).toBe(false);
+
+    const { container: listContainer, rerender: rerenderList } = render(
+      <QueryClientProvider client={client}>
+        <ChatMessageList
+          streamingStatus={result.current.streamingStatus}
+          thinkingStage={result.current.thinkingStage}
+          streamError={result.current.streamError}
+        />
+      </QueryClientProvider>,
+    );
+    expect(listContainer.querySelector('.wm-spin-750')).not.toBeInTheDocument();
+
+    // 3. SSE error clears thinkingStage and leaves no spinning progress
+    useChatStore.getState().resetChat();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(
+            createSseStream([
+              'event: status\ndata: {"stage":"retrieving","message":"Searching saved knowledge..."}\n\n',
+              'event: error\ndata: {"code":"LLM_UNAVAILABLE","message":"Stream failed."}\n\n',
+            ]),
+            { status: 200 },
+          ),
+      ),
+    );
+
+    await act(async () => {
+      await result.current.sendMessage('Trigger error');
+    });
+
+    expect(result.current.thinkingStage).toBeNull();
+    expect(result.current.streamingStatus).toBeNull();
+    expect(useChatStore.getState().isStreaming).toBe(false);
+
+    rerenderList(
+      <QueryClientProvider client={client}>
+        <ChatMessageList
+          streamingStatus={result.current.streamingStatus}
+          thinkingStage={result.current.thinkingStage}
+          streamError={result.current.streamError}
+        />
+      </QueryClientProvider>,
+    );
+    expect(listContainer.querySelector('.wm-spin-750')).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Stream failed.');
+
+    // 4. stopGeneration() clears thinkingStage and leaves no spinning progress
+    useChatStore.getState().resetChat();
+    const stopEncoder = new TextEncoder();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(
+              stopEncoder.encode(
+                'event: status\ndata: {"stage":"retrieving","message":"Searching saved knowledge..."}\n\n',
+              ),
+            );
+            init?.signal?.addEventListener('abort', () => {
+              try {
+                controller.error(new DOMException('Aborted', 'AbortError'));
+              } catch {
+                // Ignore if already closed
+              }
+            });
+          },
+        });
+        return new Response(stream, { status: 200 });
+      }),
+    );
+
+    let stopPromise!: Promise<void>;
+    await act(async () => {
+      stopPromise = result.current.sendMessage('Stop mid-thinking');
+    });
+    await waitFor(() => {
+      expect(result.current.thinkingStage).toBe('retrieving');
+    });
+
+    await act(async () => {
+      result.current.stopGeneration();
+      await stopPromise;
+    });
+
+    expect(result.current.thinkingStage).toBeNull();
+    expect(result.current.streamingStatus).toBeNull();
+    expect(useChatStore.getState().isStreaming).toBe(false);
+
+    rerenderList(
+      <QueryClientProvider client={client}>
+        <ChatMessageList
+          streamingStatus={result.current.streamingStatus}
+          thinkingStage={result.current.thinkingStage}
+          streamError={result.current.streamError}
+        />
+      </QueryClientProvider>,
+    );
+    expect(listContainer.querySelector('.wm-spin-750')).not.toBeInTheDocument();
+
+    // 5. loadConversation() clears thinkingStage and leaves no spinning progress
+    useChatStore.getState().resetChat();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url.includes('/api/v1/conversations/conv_loaded')) {
+          return new Response(
+            JSON.stringify({
+              id: 'conv_loaded',
+              title: 'Loaded Conversation',
+              messages: [],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        const stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(
+              stopEncoder.encode(
+                'event: status\ndata: {"stage":"retrieving","message":"Searching saved knowledge..."}\n\n',
+              ),
+            );
+            init?.signal?.addEventListener('abort', () => {
+              try {
+                controller.error(new DOMException('Aborted', 'AbortError'));
+              } catch {
+                // Ignore if already closed
+              }
+            });
+          },
+        });
+        return new Response(stream, { status: 200 });
+      }),
+    );
+
+    let loadInterruptPromise!: Promise<void>;
+    await act(async () => {
+      loadInterruptPromise = result.current.sendMessage('Interrupted by loadConversation');
+    });
+    await waitFor(() => {
+      expect(result.current.thinkingStage).toBe('retrieving');
+    });
+
+    await act(async () => {
+      await result.current.loadConversation('conv_loaded');
+      await loadInterruptPromise;
+    });
+
+    expect(result.current.thinkingStage).toBeNull();
+    expect(result.current.streamingStatus).toBeNull();
+    expect(useChatStore.getState().isStreaming).toBe(false);
+
+    rerenderList(
+      <QueryClientProvider client={client}>
+        <ChatMessageList
+          streamingStatus={result.current.streamingStatus}
+          thinkingStage={result.current.thinkingStage}
+          streamError={result.current.streamError}
+        />
+      </QueryClientProvider>,
+    );
+    expect(listContainer.querySelector('.wm-spin-750')).not.toBeInTheDocument();
   });
 });
 

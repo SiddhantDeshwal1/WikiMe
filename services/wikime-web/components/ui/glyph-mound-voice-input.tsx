@@ -996,7 +996,7 @@ export function GlyphMoundVoiceInput({
       ref={cardRef}
       style={{
         backgroundColor: '#0b0b0b',
-        maxWidth: 480,
+        maxWidth: embedded ? 960 : 480,
         width: '100%',
         minHeight: embedded ? 136 : 164,
         borderRadius: 24,

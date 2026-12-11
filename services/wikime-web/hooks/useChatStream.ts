@@ -135,9 +135,42 @@ async function extractHttpErrorMessage(response: Response): Promise<string> {
   return `Chat request failed with status ${response.status}.`;
 }
 
+export type ThinkingStage = 'preparing' | 'retrieving' | 'generating' | 'unknown';
+
+const STAGE_ORDER: Record<Exclude<ThinkingStage, 'unknown'>, number> = {
+  preparing: 0,
+  retrieving: 1,
+  generating: 2,
+};
+
+function resolveStatusStage(parsed: Record<string, unknown> | null): ThinkingStage {
+  const rawStage = typeof parsed?.stage === 'string' ? parsed.stage.trim().toLowerCase() : '';
+  if (rawStage === 'retrieving' || rawStage === 'generating') {
+    return rawStage;
+  }
+  if (rawStage) {
+    return 'unknown';
+  }
+
+  const rawMessage = typeof parsed?.message === 'string' ? parsed.message.trim().toLowerCase() : '';
+  if (rawMessage === 'retrieving saved knowledge...' || rawMessage.startsWith('retrieving')) {
+    return 'retrieving';
+  }
+  if (
+    rawMessage === 'generating grounded answer...' ||
+    rawMessage === 'generating answer...' ||
+    rawMessage.startsWith('generating')
+  ) {
+    return 'generating';
+  }
+
+  return 'unknown';
+}
+
 export interface UseChatStreamResult {
   isStreaming: boolean;
   streamingStatus: string | null;
+  thinkingStage: ThinkingStage | null;
   streamError: string | null;
   sendMessage: (query: string) => Promise<void>;
   stopGeneration: () => void;
@@ -147,6 +180,7 @@ export interface UseChatStreamResult {
 
 export function useChatStream(): UseChatStreamResult {
   const isStreaming = useChatStore((s) => s.isStreaming);
+  const storeConversationId = useChatStore((s) => s.conversationId);
   const setConversationId = useChatStore((s) => s.setConversationId);
   const appendUserMessage = useChatStore((s) => s.appendUserMessage);
   const appendTokenChunk = useChatStore((s) => s.appendTokenChunk);
@@ -157,9 +191,11 @@ export function useChatStream(): UseChatStreamResult {
   const setMessages = useChatStore((s) => s.setMessages);
 
   const [streamingStatus, setStreamingStatus] = useState<string | null>(null);
+  const [thinkingStage, setThinkingStage] = useState<ThinkingStage | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
 
   const isStreamingRef = useRef(false);
+  const thinkingStageRef = useRef<ThinkingStage | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const abortedByUserRef = useRef(false);
   const pendingTokensRef = useRef('');
@@ -215,6 +251,18 @@ export function useChatStream(): UseChatStreamResult {
     [appendTokenChunk],
   );
 
+  const clearThinkingState = useCallback(() => {
+    thinkingStageRef.current = null;
+    setThinkingStage(null);
+    setStreamingStatus(null);
+  }, []);
+
+  useEffect(() => {
+    if (!isStreaming && !isStreamingRef.current) {
+      clearThinkingState();
+    }
+  }, [clearThinkingState, isStreaming, storeConversationId]);
+
   useEffect(() => {
     return () => {
       abortedByUserRef.current = true;
@@ -233,8 +281,8 @@ export function useChatStream(): UseChatStreamResult {
     isStreamingRef.current = false;
     flushPendingTokens();
     commitTurn();
-    setStreamingStatus(null);
-  }, [commitTurn, flushPendingTokens]);
+    clearThinkingState();
+  }, [clearThinkingState, commitTurn, flushPendingTokens]);
 
   const clearError = useCallback(() => {
     setStreamError(null);
@@ -251,7 +299,7 @@ export function useChatStream(): UseChatStreamResult {
       pendingTokensRef.current = '';
       isStreamingRef.current = false;
       setStreaming(false);
-      setStreamingStatus(null);
+      clearThinkingState();
       setStreamError(null);
       clearStreamBuffer();
 
@@ -260,7 +308,14 @@ export function useChatStream(): UseChatStreamResult {
       setMessages(Array.isArray(detail.messages) ? detail.messages : []);
       return detail;
     },
-    [cancelScheduledFlush, clearStreamBuffer, setConversationId, setMessages, setStreaming],
+    [
+      cancelScheduledFlush,
+      clearStreamBuffer,
+      clearThinkingState,
+      setConversationId,
+      setMessages,
+      setStreaming,
+    ],
   );
 
   const sendMessage = useCallback(
@@ -277,7 +332,9 @@ export function useChatStream(): UseChatStreamResult {
       pendingTokensRef.current = '';
       cancelScheduledFlush();
       setStreamError(null);
-      setStreamingStatus(null);
+      thinkingStageRef.current = 'preparing';
+      setThinkingStage('preparing');
+      setStreamingStatus('Preparing your request');
 
       const controller = new AbortController();
       abortControllerRef.current = controller;
@@ -305,7 +362,25 @@ export function useChatStream(): UseChatStreamResult {
               (typeof parsed?.message === 'string' && parsed.message.trim()) ||
               (typeof parsed?.stage === 'string' && parsed.stage.trim()) ||
               null;
-            setStreamingStatus(msg);
+            const nextStage = resolveStatusStage(parsed);
+
+            if (nextStage === 'unknown') {
+              thinkingStageRef.current = 'unknown';
+              setThinkingStage('unknown');
+              setStreamingStatus(msg || 'Working on your request');
+              break;
+            }
+
+            const currentStage = thinkingStageRef.current;
+            if (
+              currentStage === null ||
+              currentStage === 'unknown' ||
+              STAGE_ORDER[nextStage] >= STAGE_ORDER[currentStage]
+            ) {
+              thinkingStageRef.current = nextStage;
+              setThinkingStage(nextStage);
+              setStreamingStatus(msg);
+            }
             break;
           }
           case 'token': {
@@ -337,7 +412,7 @@ export function useChatStream(): UseChatStreamResult {
             appendTokenChunk(msg);
             commitTurn();
             turnCommitted = true;
-            setStreamingStatus(null);
+            clearThinkingState();
             break;
           }
           case 'error': {
@@ -350,7 +425,7 @@ export function useChatStream(): UseChatStreamResult {
             toast.error(errMsg);
             commitTurn();
             turnCommitted = true;
-            setStreamingStatus(null);
+            clearThinkingState();
             break;
           }
           case 'done': {
@@ -366,7 +441,7 @@ export function useChatStream(): UseChatStreamResult {
               commitTurn();
               turnCommitted = true;
             }
-            setStreamingStatus(null);
+            clearThinkingState();
             void getRegisteredQueryClient()?.invalidateQueries({
               queryKey: ['conversations'],
             });
@@ -395,7 +470,7 @@ export function useChatStream(): UseChatStreamResult {
           toast.error(errMsg);
           clearStreamBuffer();
           setStreaming(false);
-          setStreamingStatus(null);
+          clearThinkingState();
           turnCommitted = true;
           return;
         }
@@ -437,7 +512,7 @@ export function useChatStream(): UseChatStreamResult {
           flushPendingTokens();
           commitTurn();
           turnCommitted = true;
-          setStreamingStatus(null);
+          clearThinkingState();
         }
       } catch (err) {
         const isAbort =
@@ -448,7 +523,7 @@ export function useChatStream(): UseChatStreamResult {
             commitTurn();
             turnCommitted = true;
           }
-          setStreamingStatus(null);
+          clearThinkingState();
         } else {
           flushPendingTokens();
           const errMsg =
@@ -459,7 +534,7 @@ export function useChatStream(): UseChatStreamResult {
             commitTurn();
             turnCommitted = true;
           }
-          setStreamingStatus(null);
+          clearThinkingState();
         }
       } finally {
         isStreamingRef.current = false;
@@ -473,6 +548,7 @@ export function useChatStream(): UseChatStreamResult {
       appendUserMessage,
       cancelScheduledFlush,
       clearStreamBuffer,
+      clearThinkingState,
       commitTurn,
       flushPendingTokens,
       scheduleTokenAppend,
@@ -484,6 +560,7 @@ export function useChatStream(): UseChatStreamResult {
   return {
     isStreaming,
     streamingStatus,
+    thinkingStage,
     streamError,
     sendMessage,
     stopGeneration,

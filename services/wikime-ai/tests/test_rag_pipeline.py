@@ -335,6 +335,8 @@ async def test_pipeline_no_answer_makes_zero_generation_calls() -> None:
 
     names = [e.event for e in events]
     assert names == ["status", "no_answer", "done"]
+    assert events[0].data["stage"] == "retrieving"
+    assert events[0].data["message"] == "Retrieving saved knowledge..."
     assert events[1].data["message"] == NO_ANSWER_MESSAGE
     assert len(provider.stream_calls) == 0
 
@@ -407,6 +409,11 @@ async def test_pipeline_partial_evidence_and_strict_citations() -> None:
         )
     ]
 
+    statuses = [e.data for e in events if e.event == "status"]
+    assert statuses == [
+        {"stage": "retrieving", "message": "Retrieving saved knowledge..."},
+        {"stage": "generating", "message": "Generating grounded answer..."},
+    ]
     citations = [e.data for e in events if e.event == "citation"]
     assert len(citations) == 1
     assert citations[0]["item_id"] == str(pub["item"]["id"])
@@ -554,6 +561,11 @@ async def test_fastapi_rag_stream_healthz_semantic_search_and_disconnect_cancel(
         assert sse_resp.status_code == 200
         parsed = _parse_sse_events(sse_resp.text)
         assert parsed[0][0] == "status"
+        status_events = [data for name, data in parsed if name == "status"]
+        assert status_events == [
+            {"stage": "retrieving", "message": "Retrieving saved knowledge..."},
+            {"stage": "generating", "message": "Generating grounded answer..."},
+        ]
         assert any(name == "citation" for name, _ in parsed)
         assert parsed[-1][0] == "done"
 

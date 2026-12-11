@@ -1,9 +1,11 @@
 'use client';
 
 import React, { useCallback, useState } from 'react';
+import { toast } from 'sonner';
 import { PromptInput, type PromptSubmitData } from '@/components/ui/ai-chat-input';
 import { GlyphMoundVoiceInput } from '@/components/ui/glyph-mound-voice-input';
 import { useIngest } from '@/hooks/useIngest';
+import { parseComposerCommand } from '@/lib/commands';
 import { useUIStore } from '@/stores/uiStore';
 import { cn } from '@/lib/utils';
 
@@ -25,32 +27,57 @@ export function ChatComposer({
   const [query, setQuery] = useState('');
   const [isVoiceActive, setIsVoiceActive] = useState(false);
 
-  const composerMode = useUIStore((s) => s.composerMode);
   const { submitIngest } = useIngest({ autoHydrate: false });
 
-  const isUploadMode = composerMode === 'upload' || (composerMode as string) === 'capture';
-
   const handlePromptSubmit = useCallback(
-    (data: PromptSubmitData) => {
-      const trimmed = data.text.trim();
-      if (!trimmed && data.attachments.length === 0) return;
+    async (data: PromptSubmitData): Promise<boolean> => {
+      const parsed = parseComposerCommand(data.text);
 
-      if (isUploadMode && trimmed) {
-        void submitIngest({ text: trimmed })
-          .then(() => {
-            setQuery('');
-          })
-          .catch(() => {
-            // Preserve draft text so the user can retry.
-          });
-        return;
+      if (parsed.kind === 'unknown_command') {
+        toast.info(parsed.helpText);
+        return false;
       }
 
-      if (!trimmed) return;
-      onSubmit?.(trimmed);
+      if (parsed.kind === 'upload') {
+        if (data.attachments.length > 0) {
+          toast.info(
+            'Use Quick Capture or /triage for file uploads; attachments were kept in your composer.',
+          );
+          return false;
+        }
+
+        if (!parsed.text) {
+          useUIStore.getState().setQuickCaptureOpen(true);
+          setQuery('');
+          return true;
+        }
+
+        try {
+          await submitIngest({ text: parsed.text });
+          setQuery('');
+          return true;
+        } catch {
+          // Preserve draft text so the user can retry.
+          return false;
+        }
+      }
+
+      if (data.attachments.length > 0) {
+        toast.info(
+          'Image attachments are not supported in chat requests yet and were kept in your composer.',
+        );
+        return false;
+      }
+
+      if (!parsed.text) {
+        return false;
+      }
+
+      onSubmit?.(parsed.text);
       setQuery('');
+      return true;
     },
-    [isUploadMode, onSubmit, submitIngest],
+    [onSubmit, submitIngest],
   );
 
   const handleVoiceTranscript = useCallback((transcript: string) => {
@@ -67,7 +94,7 @@ export function ChatComposer({
         value={query}
         onChange={setQuery}
         onSubmit={handlePromptSubmit}
-        placeholder={isUploadMode ? 'Save a note or thought...' : 'Ask anything...'}
+        placeholder="Ask anything..."
         autoFocus={autoFocus}
         isStreaming={isStreaming}
         onStopGeneration={onStopGeneration}

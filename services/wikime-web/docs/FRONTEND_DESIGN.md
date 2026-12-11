@@ -14,7 +14,7 @@
 The web client operates strictly as an ergonomic, responsive user layer. It delegates all compute-intensive operations (scraping, transcriptions, LLM inference, embedding generation, vector indexing) to backend services through the central WikiMe API Gateway.
 
 ### Core Functional Capabilities:
-1. **Bounded Upload & Review-Before-Index (`Upload` Mode, `/upload`, `QuickCaptureBar`, `IngestReviewCard`)**: Multi-file upload (`.txt`, `.md`, `.pdf`, `.docx`; up to 5 files, 10 MiB/file, 25 MiB total) and pasted text returning `202 Accepted` (`"Upload received—processing."`), tracking `QUEUED -> EXTRACTING -> ANALYZING -> AWAITING_REVIEW -> INDEXING -> INDEXED` (`"Saved and searchable"`), and retaining draft input on upload failure.
+1. **Bounded Upload & Review-Before-Index (`/upload`, `QuickCaptureBar`, `IngestReviewCard`)**: Multi-file upload (`.txt`, `.md`, `.pdf`, `.docx`; up to 5 files, 10 MiB/file, 25 MiB total) and pasted text returning `202 Accepted` (`"Upload received—processing."`), tracking `QUEUED -> EXTRACTING -> ANALYZING -> AWAITING_REVIEW -> INDEXING -> INDEXED` (`"Saved and searchable"`), and retaining draft input on upload failure.
 2. **Grounded Conversational Recall (`ChatStreamView` & `useChatStream`)**: Server-Sent Events (SSE) streaming (`status`, `token`, `citation`, `no_answer`, `error`, `done`) with `requestAnimationFrame` token batching, Stop generation (`AbortController`), no duplicate auto-retries, expandable verified citations, and strict negative grounding (`"Nothing found in your saved knowledge."`).
 3. **Rich Typography & Mathematical Formula Rendering**: High-fidelity CommonMark/GFM markdown rendering, LaTeX mathematical expressions (inline and display matrices via KaTeX), and syntax-highlighted code fences with dual-theme support and 1-click copy.
 4. **Overlap Warnings & Conflict Reconciliation (`IngestReviewCard`, `ConflictResolutionDrawer`, `/conflicts`)**: Surfaces non-blocking similarity warnings (`0.80..0.90`) and mandatory conflict comparisons (`>=0.90` or exact normalized hash duplicate) with 4 resolution actions (`KEEP_BOTH`, `REPLACE_EXISTING`, `MERGE`, `DISCARD_NEW`). *(v1 limitation: semantic contradictions below `0.90` embedding similarity may be missed.)*
@@ -32,7 +32,7 @@ The web client operates strictly as an ergonomic, responsive user layer. It dele
 | **Framework** | **Next.js (App Router)** | 15.x / React 19 | Industry-standard React ecosystem, superior Server-Side Rendering (SSR) for static/typography shells, built-in standalone Docker output, excellent route group isolation. *Rejected SvelteKit/Remix due to narrower community ecosystem and third-party library availability.* |
 | **Styling Engine** | **Tailwind CSS + `tw-animate-css`** | v4.x | CSS-first configuration using `@theme inline`, native color tokens, `tw-animate-css` entry utilities (`.animate-in`), zero build-step overhead, and no `tailwind.config.js`. |
 | **UI Primitives** | **Radix UI** | Latest | Unstyled, fully accessible (WAI-ARIA compliant) headless primitives for dialogs, sheets, tooltips, and dropdowns. |
-| **Component System**| **Shadcn/UI Tokens & Custom UI Primitives** | Latest | Owned interactive UI primitives in `components/ui/` (`PromptInput`, `GlyphMoundVoiceInput`) backed by `#0b0b0b`/`#f4f4f4` shadcn CSS variables in `app/globals.css`. |
+| **Component System**| **Shadcn/UI Tokens & Custom UI Primitives** | Latest | Owned interactive UI primitives in `components/ui/` (`PromptInput`, `GlyphMoundVoiceInput`, `ThoughtChain`, `Collapsible`, `Badge`, `ShimmerText`) backed by `#0b0b0b`/`#f4f4f4` shadcn CSS variables in `app/globals.css`. |
 | **Theming** | **next-themes** | Latest | Zero-flash (no FOUC) dark/light mode switching via class attribute toggling on `<html>`. Dark-first default. |
 | **Icons** | **Lucide React** | Latest | Lightweight, tree-shakeable SVG icons. |
 | **Server State** | **TanStack Query** | v5.x | Automatic caching, background refetching, query deduplication, and optimistic updates for REST endpoints. |
@@ -123,14 +123,18 @@ wikime-web/
 │   │   └── signup/page.tsx            # Two-step email signup & 6-slot OTP verification view
 │   └── (dashboard)/
 │       ├── layout.tsx                 # Authenticated layout with AppShell & Sidebar
-│       ├── chat/page.tsx              # Authenticated workspace entry (Hero, ChatMessageList, ChatComposer, ModeSwitcher)
+│       ├── chat/page.tsx              # Authenticated workspace entry (PlanetaryHorizonBg, Hero, ChatMessageList, ChatComposer)
 │       ├── triage/page.tsx            # TriageDashboard view for dead-letter scrapes
 │       └── conflicts/page.tsx         # Dedicated full-page conflict reconciliation
 │
 ├── components/
 │   ├── ui/                            # Owned interactive UI primitives (shadcn token surface)
-│   │   ├── ai-chat-input.tsx          # PromptInput: 320px->480px spring composer, model/effort selectors, image tray + FLIP modal
-│   │   └── glyph-mound-voice-input.tsx # GlyphMoundVoiceInput: canvas glyph/dots mound, particle streams, Web Speech + AnalyserNode
+│   │   ├── ai-chat-input.tsx          # PromptInput: 640px->960px spring composer, sibling z-0 120px tray, 96px previews + document tiles, FLIP modal
+│   │   ├── badge.tsx                  # Status badge primitive (outline/secondary/destructive variants)
+│   │   ├── collapsible.tsx            # Controlled/uncontrolled disclosure backed by .wm-collapse + inert
+│   │   ├── glyph-mound-voice-input.tsx # GlyphMoundVoiceInput: canvas glyph/dots mound, particle streams, Web Speech + AnalyserNode
+│   │   ├── text-shimmer.tsx           # ShimmerText: CSS gradient shimmer with prefers-reduced-motion fallback
+│   │   └── thought-chain.tsx          # ThoughtChain step timeline (pending/active/done/error, connector lines, disclosure)
 │   ├── layout/
 │   │   ├── AppShell.tsx               # Primary layout container
 │   │   ├── Sidebar.tsx                # Collapsible navigation rail / drawer
@@ -160,13 +164,13 @@ wikime-web/
 │   ├── ingest/
 │   │   └── IngestReviewCard.tsx       # Bounded upload status poll & AWAITING_REVIEW editor
 │   ├── chat/
-│   │   ├── ChatComposer.tsx           # Composes PromptInput + embedded GlyphMoundVoiceInput + ModeSwitcher upload fallback
-│   │   ├── ChatMessageList.tsx        # Scrollable SSE message list container
+│   │   ├── ChatComposer.tsx           # Composes PromptInput + embedded GlyphMoundVoiceInput, /upload command & upload-mode guard
+│   │   ├── ChatMessageList.tsx        # Scrollable SSE message list container (forwards streamingStatus & thinkingStage)
 │   │   ├── ChatMessage.tsx            # Formatted user and assistant message bubbles
 │   │   ├── CitationCardsTray.tsx      # Collapsible source provenance footer cards
-│   │   ├── Hero.tsx                   # Empty-state hero heading
-│   │   ├── ModeSwitcher.tsx           # Chat vs. Upload composer mode tabs
-│   │   ├── StreamingMessage.tsx       # Live token assembler with typing cursor
+│   │   ├── Hero.tsx                   # Minimal empty-state hero heading (no Explore button)
+│   │   ├── PlanetaryHorizonBg.tsx     # Obsidian #030308 + Gaussian planetary dome SVG background for empty & active /chat
+│   │   ├── StreamingMessage.tsx       # Thinking-phase ThoughtChain + live token assembler with 180ms exit collapse
 │   │   └── ThinkMenu.tsx              # Fast / Think mode selector
 │   ├── conflict/
 │   │   └── ConflictResolutionDrawer.tsx # Side-by-side reconciliation comparison pane
@@ -208,10 +212,10 @@ wikime-web/
 
 ## 5. Component Deep-Dives & Behavioral Sequences
 
-### 5.1 Bounded Upload, Draft Retention & Review (`Upload` Mode, `/upload`, `QuickCaptureBar`, `IngestReviewCard`)
+### 5.1 Bounded Upload, Draft Retention & Review (`/upload`, `QuickCaptureBar`, `IngestReviewCard`)
 
 #### Interaction & Execution Sequence:
-1. User enters text, triggers `/upload` (with strict leading-command boundary check; unknown `/cmd` shows help), switches to **Upload** mode, or opens `QuickCaptureBar` (`Cmd/Ctrl + Shift + K`) and attaches up to 5 files (`.txt`, `.md`, `.pdf`, `.docx`; `<= 10 MiB`/file, `<= 25 MiB` total).
+1. User enters `/upload` (with strict leading-command boundary check; unknown `/cmd` shows help) or opens `QuickCaptureBar` (`Cmd/Ctrl + Shift + K`) and attaches up to 5 files (`.txt`, `.md`, `.pdf`, `.docx`; `<= 10 MiB`/file, `<= 25 MiB` total).
 2. Submits `POST /api/v1/ingest` (`multipart/form-data` or `{ text }`).
 3. **`202 Accepted`**: Shows `"Upload received—processing."`, clears composer draft, and renders persistent `IngestReviewCard` polling `GET /api/v1/ingest/{ingest_id}` every 2s (visibility-aware) through `QUEUED -> EXTRACTING -> ANALYZING -> AWAITING_REVIEW`.
 4. **`4xx` / `5xx` Error**: Draft text and attached files are **retained** so the user can fix or retry without losing input.
@@ -219,7 +223,7 @@ wikime-web/
 
 ```mermaid
 flowchart TD
-    A["User triggers /upload, Upload Mode, or QuickCaptureBar"] --> B["Attach .txt/.md/.pdf/.docx (<=5 files, <=10 MiB/file, <=25 MiB total) and/or text"]
+    A["User triggers /upload or QuickCaptureBar"] --> B["Attach .txt/.md/.pdf/.docx (<=5 files, <=10 MiB/file, <=25 MiB total) and/or text"]
     B --> C["POST /api/v1/ingest"]
     C --> D{"Gateway Response"}
     D -->|"202 Accepted (QUEUED)"| E["Toast: 'Upload received—processing.' + IngestReviewCard (2s poll)"]
@@ -232,15 +236,20 @@ flowchart TD
 
 ---
 
-### 5.2 Real-Time Conversational Chat View (`ChatStreamView` & `useChatStream`)
+### 5.2 Real-Time Conversational Chat View (`ChatStreamView`, `useChatStream`, & `ThoughtChain`)
 
 #### Event Stream Channels (`POST /api/v1/chat`):
-* `event: status`: Emits pipeline progress (`"Retrieving saved knowledge..."`, `"Reranking passages..."`, `"Generating answer..."`).
+* `event: status`: Emits pipeline progress with an optional machine-readable `stage` (`"retrieving"`, `"generating"`) alongside backward-compatible human `message` text (`"Retrieving saved knowledge..."`, `"Reranking passages..."`, `"Generating grounded answer..."`).
 * `event: token`: Emits incremental answer tokens, batched via `requestAnimationFrame` (`rAF`) into `chatStore.streamBuffer`.
 * `event: citation`: Emits verified source provenance (`item_id`, `title`, `source_filename`, `source_id`, `chunk_index`, `excerpt`, `score`).
 * `event: no_answer`: Emits strict negative-grounding message (`"Nothing found in your saved knowledge."`) when unsupported.
 * `event: error`: Emits real provider/backend error without silent duplicate auto-retries.
 * `event: done`: Closes the stream and persists finalized turn (`conversation_id`, `message_id`). Supports immediate **Stop generation** via `AbortController`.
+
+#### Thinking-Phase Progression & `ThoughtChain` UI (`components/ui/thought-chain.tsx`, `StreamingMessage.tsx`):
+* **Monotonic Stage Tracking (`useChatStream`)**: `sendMessage` initializes `thinkingStage` to `'preparing'` (`"Preparing your request"`), advances monotonically (`preparing` $\rightarrow$ `retrieving` $\rightarrow$ `generating`) via `resolveStatusStage` (preferring `stage`, falling back to `message` prefix matching), maps unrecognized statuses to `'unknown'`, and resets cleanly on `no_answer`, `error`, `done`, `stopGeneration`, or `loadConversation`.
+* **`ThoughtChain` Primitives**: Composes `ThoughtChain`, `ThoughtChainStep` (omitting the vertical `w-px` connector on the final step via `!isLast` and `group-last/step:hidden`), `ThoughtChainTrigger` (`pending` hollow circle, `active` `.wm-spin-750` spinner + `ShimmerText` + `"In progress"` `Badge`, `done` check icon, `error` alert icon), `ThoughtChainContent` (`.wm-collapse` `CollapsibleContent` with `inert` and `aria-hidden` when collapsed), and `ThoughtChainItem`.
+* **Disclosure & First-Token Exit**: Before tokens arrive, `StreamingMessage` renders `ThoughtChain` with the active step auto-expanded while honoring user disclosure toggle overrides (`userExpandedSteps`). On the first token, `ThoughtChain` collapses smoothly over `180ms` (`.wm-thought-exit`, instant under `prefers-reduced-motion`) without delaying streaming answer tokens.
 
 ---
 
@@ -282,23 +291,26 @@ Queries `GET /api/v1/dead-reports` (which returns failed ingest extractions if a
 ### 5.6 Interactive Prompt Composer & Voice Input (`ChatComposer`, `PromptInput`, `GlyphMoundVoiceInput`)
 
 #### 1. `PromptInput` (`components/ui/ai-chat-input.tsx`):
-* **Spring Expansion & Surface**: Expands smoothly with `SPRING_EASE = cubic-bezier(0.175, 0.885, 0.32, 1.275)` from a compact pill (`maxWidth: 320px`, `minHeight: 48px`) to an active composer card (`maxWidth: 480px`, `minHeight: 116px`, `borderRadius: 24px`) whenever focused, non-empty, holding attachments, opening the model menu, streaming, or recording (`data-state="compact|expanded"`). Styled with the `#0b0b0b` / `#f4f4f4` shadcn surface (`bg-[var(--color-card,#0b0b0b)] text-[#f4f4f4]`, subtle `#f4f4f4/12`–`/20` borders).
+* **Spring Expansion & Surface**: Expands smoothly with `SPRING_EASE = cubic-bezier(0.175, 0.885, 0.32, 1.275)` from a compact pill (`maxWidth: 640px`, `minHeight: 48px`) to an active desktop composer card (`maxWidth: 960px`, `minHeight: 116px`, `borderRadius: 24px`, clamped cleanly on mobile and narrowed sidebar viewports) whenever focused, non-empty, holding attachments, opening the model menu, streaming, or recording (`data-state="compact|expanded"`). Styled with the `#0b0b0b` / `#f4f4f4` shadcn surface (`bg-[var(--color-card,#0b0b0b)] text-[#f4f4f4]`, subtle `#f4f4f4/12`–`/20` borders) on a `z-10` layer above the sibling attachment tray.
 * **Model Selector & Effort Cycler**:
   * **Model Selector**: Controlled/uncontrolled `model`/`defaultModel` (`'GPT 5.5'`, `'Opus 4.8'`, `'Gemini 3.5 Flash'`, `'Composer 2.5'`, `'GLM 5.2'`), opening a `role="listbox"` popover with a sliding hover highlight (`hoverStyle`), SVG model icons (`RemoteModelImg` with `Sparkles` fallback), and `MorphingText` width/scale transition on change.
   * **Effort Cycler**: Controlled/uncontrolled `effort`/`defaultEffort` (`'Low'`, `'Medium'`, `'Max Effort'`), cycling on click with an animated 3-bar `DynamicBarsIcon` and `MorphingText` label.
-* **Image Attachment Tray & FLIP `AttachmentGalleryModal`**: Accepts `image/*` via hidden `<input type="file">` or clipboard paste (`handleTextareaPaste`) up to `maxAttachments` (`6`). Attached images slide open a `68px` top drawer of `AttachmentThumb` previews backed by object URLs (revoked on remove/submit/unmount). Clicking any thumbnail opens `AttachmentGalleryModal` (portaled to `document.body`) using a FLIP (`getBoundingClientRect` origin $\rightarrow$ centered frame) spring transition, supporting `Escape` close and `ArrowLeft` / `ArrowRight` multi-image navigation.
+* **Sibling `z-0` Sliding Attachment Tray, Document Tiles & FLIP `AttachmentGalleryModal`**:
+  * **Tray Geometry & Retained Exit**: Accepts attachments (images and documents) via hidden `<input type="file">` or clipboard paste (`handleTextareaPaste`) up to `maxAttachments` (`6`). Attachments render inside an independent `z-0` sibling tray (`120px` height, tucked `8px` behind the `z-10` composer card via `bottom: -8px`, `left/right: 20px`) with `35ms` per-item stagger and `400ms` spring slide. Thumbnails measure `96 x 96px` (`size-24`, `12px` radius, `8px` gap) with separate sibling preview and remove buttons (`24px` desktop / `32px` coarse touch). Removing the final attachment retains the tray DOM for its closing transition and defers `URL.revokeObjectURL` cleanup until transition completion.
+  * **Document Tiles & Unaccepted Attachment Preservation**: Non-image files render as `DocumentAttachmentTile` cards aligned with `IngestReviewCard` extracted source tiles (`FileText` + extension badge, truncated filename, size/metadata). If `onSubmit` returns `false` (for example, chat requests that cannot consume attachments yet), `PromptInput` preserves both attachments and draft text in the composer.
+  * **FLIP `AttachmentGalleryModal` Lifecycle**: Clicking an image thumbnail opens `AttachmentGalleryModal` (portaled to `document.body`) across a full `opening -> open -> closing -> unmounted` FLIP lifecycle preserving natural image aspect ratio, re-measuring the live thumbnail rect on close (with fade fallback if the thumbnail was removed/scrolled away), supporting `ArrowLeft`/`ArrowRight` navigation with active index tracking, viewport resize recalculation, `Escape`/backdrop close, focus trap/restoration, and `prefers-reduced-motion` instant transitions.
 * **Scroll Fades & Morphing Action Button**: Auto-resizing `<textarea>` (`46px` compact; `68px..160px` expanded) toggles top/bottom gradient scroll fades (`topFadeRef`, `bottomFadeRef`) on scroll/layout. The bottom-right circular action button morphs with rotate/scale/opacity springs across `send` (`ArrowUpIcon`), `stop-streaming` (`StopIcon`), `stop-recording` (`StopIcon`), and `voice` (`MicIcon`). When `isVoiceActive && voiceOverlay` is true, it renders `voiceOverlay` inside an `.animate-in` container; otherwise, clicking `voice` without `onVoiceToggle` falls back to single-shot `SpeechRecognition`.
 
 #### 2. `GlyphMoundVoiceInput` (`components/ui/glyph-mound-voice-input.tsx`):
 * **Canvas Glyph / Dot Mound**: Renders a DPR-capped (`<= 2`), `ResizeObserver`-driven `<canvas>` multi-shoulder mound (`shape()` combining a central dune and left/right shoulders). Supports `variant="glyph"` (4 ASCII density tiers: `TIER_FAINT`, `TIER_LOW`, `TIER_MID`, `TIER_HIGH`) and `variant="dots"` (radial circles), plus an additive `'lighter'` `blur(6px)` glow pass when `prefers-reduced-motion` is off.
 * **Particle Streams & Word Resolution**: As words appear, `spawnParticlesForWord` launches `7` quadratic-bezier particles from the active mound crest toward each word's measured DOM coordinates (`wordRefs`), leaving `3` lingering specks (`T.lingeringSpeck`) while words animate in via `gm-word-resolve`.
 * **Real Web Speech API + `AnalyserNode` with Fallback Simulation**: In `liveMode` (defaulting to `embedded`), runs `SpeechRecognition` / `webkitSpeechRecognition` (`continuous = true`, `interimResults = true`) paired with `navigator.mediaDevices.getUserMedia({ audio: true })` into a Web Audio `AudioContext` + `AnalyserNode` (`fftSize = 64`, `smoothingTimeConstant = 0.72`) to drive live microphone energy (`liveLevelRef`) and per-word `speechImpulseRef` bursts. If Speech Recognition is unavailable, `start()` throws, or fatal errors (`not-allowed`, `service-not-allowed`, `audio-capture`, `not-found`) occur before any transcript arrives, it falls back seamlessly to deterministic timeline simulation (`makeTimeline` / `phaseAt`).
-* **Inline `embedded` Card Mode**: When `embedded` is `true`, renders the standalone card (`#0b0b0b` background, `maxWidth: 480px`, `minHeight: 136px`, `borderRadius: 24px`, `1px solid var(--color-border, #262626)`) directly rather than a `100svh` centered wrapper, exposing `autoStart`, `onLiveTranscript`, `onTranscript`, `onCancel`, a live `m:ss` / `thinking` (`350ms` `LIVE_THINK_DURATION_MS`) status pill, and a morphing mic/stop/thinking button.
+* **Inline `embedded` Card Mode**: When `embedded` is `true`, renders the standalone card (`#0b0b0b` background, `maxWidth: 960px`, `minHeight: 136px`, `borderRadius: 24px`, `1px solid var(--color-border, #262626)`) directly rather than a `100svh` centered wrapper, exposing `autoStart`, `onLiveTranscript`, `onTranscript`, `onCancel`, a live `m:ss` / `thinking` (`350ms` `LIVE_THINK_DURATION_MS`) status pill, and a morphing mic/stop/thinking button.
 
-#### 3. `ChatComposer`, `ModeSwitcher`, & `QuickCaptureBar` Composition:
+#### 3. `ChatComposer`, Slash `/upload` Guard, & `QuickCaptureBar` Composition:
 * **`ChatComposer` (`components/chat/ChatComposer.tsx`)**: Composes `PromptInput` with an inline `GlyphMoundVoiceInput` passed through `voiceOverlay` (`embedded`, `autoStart`, `liveMode`, `variant="glyph"`, `className="border-0"`). Toggling voice morphs the prompt surface into the live glyph mound; finalizing a transcript appends it to the composer draft (`query`) and exits voice mode, while cancel restores the text surface.
-* **`ModeSwitcher` Upload Note Fallback (`components/chat/ModeSwitcher.tsx`)**: Toggles `uiStore.composerMode` between `'chat'` and `'upload'` (normalizing legacy `'capture'`). In `'upload'` mode, `ChatComposer` switches its placeholder to `'Save a note or thought...'` and submits text directly via `useIngest({ autoHydrate: false }).submitIngest({ text })` (clearing on success and preserving draft text on failure). In `'chat'` mode, it dispatches `onSubmit(trimmed)` to stream a grounded reply via `useChatStream`.
-* **`QuickCaptureBar` (`components/capture/QuickCaptureBar.tsx`)**: Global `MotionDialog` omnibar (`Cmd/Ctrl + Shift + K`) for quick URL or note ingestion, classifying links vs. notes (`isValidUrl`) and submitting through `useQuickCapture` -> `useIngest` with draft retention on failure.
+* **Removed `ModeSwitcher` & `Hero` `Explore` + Persisted Upload Mode Guard**: `ModeSwitcher` rows and the `Hero` `Explore` button are removed so `/chat` stays uncluttered. `ChatComposer` intentionally ignores any persisted `uiStore.composerMode` (`'upload'` or legacy `'capture'`) so stale client state cannot hijack normal chat prompts, while preserving the leading `/upload` slash command (`parseComposerCommand`): bare `/upload` opens `QuickCaptureBar`, `/upload <text>` ingests via `useIngest({ autoHydrate: false }).submitIngest({ text })` (retaining draft on failure), and any submission with unaccepted attachments returns `false` with an informative toast so attachments remain in the composer.
+* **`QuickCaptureBar` (`components/capture/QuickCaptureBar.tsx`)**: Global `MotionDialog` omnibar (`Cmd/Ctrl + Shift + K`) for quick URL, file, or note ingestion, classifying links vs. notes (`isValidUrl`) and submitting through `useQuickCapture` -> `useIngest` with draft retention on failure.
 
 ---
 
@@ -411,7 +423,7 @@ The interface follows a unified **Archival Graphite** visual system across the p
 
 * **Sidebar Dimensions**: `width: 240px` (`w-60`, collapsible drawer on mobile `< md`), surface `#0F0F10`, `36px` (`h-9`) nav rows with `4px` (`gap-1`) gaps and `16px` (`strokeWidth={1.5}`) icons.
 * **Composer Geometry**:
-  * **Primary Chat Composer (`ChatComposer` -> `PromptInput`)**: Compact `320px` pill (`min-height: 48px`, `border-radius: 24px`) spring-expanding to `480px` (`min-height: 116px`) on `#0b0b0b` / `#f4f4f4` shadcn surfaces (`var(--color-card)`).
+  * **Primary Chat Composer (`ChatComposer` -> `PromptInput`)**: Compact `640px` pill (`min-height: 48px`, `border-radius: 24px`) spring-expanding to `960px` (`min-height: 116px`) on `#0b0b0b` / `#f4f4f4` shadcn surfaces (`var(--color-card)`), clamped on mobile and narrowed sidebar widths, paired with a sibling `z-0` `120px` attachment tray overlapping `8px` behind the `z-10` composer card (`96 x 96px` thumbnails).
   * **Global Capture & Graphite Modals (`QuickCaptureBar`, Auth, Review)**: Up to `620px`–`720px` (`rounded-2xl`), surface `#19191B` (`--bg-card`), border `1px solid rgba(237, 237, 237, 0.08)` (`--border-hairline`), strong `rgba(237, 237, 237, 0.14)` (`--border-strong`).
 * **Typography Stack & Scale**:
   - Sans: `IBM Plex Sans`, system sans (`400` and `500` weights); Mono: `IBM Plex Mono`, `"SFMono-Regular", Consolas, Menlo, monospace` (`tabular-nums`). Minimum UI text size is `12px` (`text-xs`).
@@ -538,25 +550,26 @@ body {
 
 ---
 
-### 8.5 Dashboard Shell Tokens & States (`--gx-*`, V1_022)
+### 8.5 Dashboard Shell Tokens, Planetary Backdrop & Thinking States (`--gx-*`, V1_022–V1_035)
 
 The signed-in dashboard shell (sidebar, `/chat`, composer, floating controls) uses a scoped `--gx-*` token set so login, landing, triage and conflict surfaces keep the Graphite tokens above. Depth comes from layered matte surfaces, never drop shadows.
 
 | Token | Value | Use |
 | :--- | :--- | :--- |
-| `--gx-canvas` | `#0B0C0E` | Main canvas and collapsed rail |
+| `--gx-canvas` | `#0B0C0E` | Main canvas fallback and collapsed rail |
 | `--gx-sidebar` | `#17181A` | Expanded sidebar |
 | `--gx-composer` | `#1E1F22` | Composer and menu surfaces (1px `--gx-border` `#2E3036`) |
-| `--gx-pill` / `--gx-pill-border` | `#26282D` / `#42454E` | Explore pill, active mode pill, New chat badge, hover fills |
+| `--gx-pill` / `--gx-pill-border` | `#26282D` / `#42454E` | New chat badge and hover pill fills |
 | `--gx-active-row` | `#121315` | Recessed active nav row |
 | `--gx-submit` / `--gx-submit-hover` | `#3258D6` / `#3B62F6` | Circular submit button |
 | `--gx-rail-w` / `--gx-sidebar-w` | `64px` / `272px` | Collapsed / expanded sidebar widths |
 
-- **Hero glow:** `.gx-glow` radial navy gradient (`#162152` -> `#0F1530` -> canvas) rendered behind the `/chat` empty state only.
+- **Planetary Horizon Backdrop (`PlanetaryHorizonBg`):** Replaces the flat `.gx-glow` / `--gx-canvas` surface behind `/chat` across both empty and active conversations with an obsidian `#030308` base void and a bottom-center symmetrical dome (`cx="720" cy="1525"` in a `1440x900` SVG) peaking just above viewport midpoint: `#2E1F82` $\rightarrow$ `#857DFF` Gaussian atmospheric rim (`wm-planetary-halo` `stdDeviation="44"`, `wm-planetary-crest` `stdDeviation="20"`) $\rightarrow$ `#0A081C` shadow core (`wm-planetary-core`).
 - **Sidebar:** `Sidebar` is one `<aside data-state="expanded|collapsed">` whose width animates and pushes the canvas. `uiStore.isSidebarExpanded` is persisted (`wikime-ui` in localStorage, rehydrated in `AppShell` after mount). Collapsed shows the icon rail; expanded adds the Workspace group, the live filterable conversation list from `GET /api/v1/conversations` (zero production mock fixtures), and the footer identity row. Below `md` it is a drawer.
-- **Composer:** `ChatComposer` renders `PromptInput` (`320px` compact pill $\rightarrow$ `480px` spring-expanded `#0b0b0b`/`#f4f4f4` card with `24px` radius, model selector, effort cycler, image attachment tray + FLIP gallery modal, scroll fades, and morphing send/stop/voice button) composed with an inline `GlyphMoundVoiceInput` (`voiceOverlay`, `embedded` card mode).
-- **Modes & Quick Ingestion:** `ModeSwitcher` toggles `uiStore.composerMode` (`chat` streams a grounded reply via `useChatStream`; `upload` turns `ChatComposer` into a `'Save a note or thought...'` fallback routed to `useIngest`). `ThinkMenu` (Fast / Think) is bound to `isThinkModeActive`, and `QuickCaptureBar` (`Cmd/Ctrl+Shift+K`) provides global URL/note ingestion.
-- **Top-right control:** a single dashed circle toggles `isIncognitoMode` (temporary chat). Quick capture / upload remains available via `/upload`, Upload mode, and `Cmd/Ctrl+Shift+K`.
+- **Composer & Attachment Tray:** `ChatComposer` renders `PromptInput` (`640px` compact pill $\rightarrow$ `960px` spring-expanded `#0b0b0b`/`#f4f4f4` card with `24px` radius, `z-10` layer above a sibling `z-0` `120px` sliding attachment tray overlapping `8px` behind the card, `96 x 96px` thumbnails + document tiles, retained close animation & delayed URL revocation, `opening -> open -> closing -> unmounted` FLIP gallery modal, unaccepted attachment preservation, scroll fades, and morphing send/stop/voice button) composed with an inline `GlyphMoundVoiceInput` (`voiceOverlay`, `embedded` card mode at `960px`).
+- **Thinking-Phase `ThoughtChain`:** `StreamingMessage` displays `ThoughtChain` (`preparing` $\rightarrow$ `retrieving` $\rightarrow$ `generating`, `Badge` `"In progress"`, `ShimmerText`, `.wm-collapse` disclosure with `inert` / `aria-hidden` when collapsed) driven by `useChatStream.thinkingStage`, collapsing over `180ms` on the first answer token.
+- **Modes, Hero & Quick Ingestion:** `ModeSwitcher` and the `Hero` `Explore` button are removed; `ChatComposer` guards against persisted `upload` / `capture` mode hijacking chat prompts while preserving `/upload` (`parseComposerCommand`), `ThinkMenu` (Fast / Think) bound to `isThinkModeActive`, and `QuickCaptureBar` (`Cmd/Ctrl+Shift+K`) for global URL/file/note ingestion.
+- **Top-right control:** a single dashed circle toggles `isIncognitoMode` (temporary chat). Quick capture / upload remains available via `/upload` and `Cmd/Ctrl+Shift+K`.
 
 ---
 

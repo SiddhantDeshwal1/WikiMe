@@ -1912,3 +1912,10 @@ A secure, collaborative enterprise second brain where organizations can create t
   - [x] Create `services/wikime-web/components/ui/ai-chat-input.tsx` (`PromptInput`, `320px -> 480px` spring resize, model dropdown, effort bars, image attachments & FLIP gallery modal, streaming stop & voice slot)
   - [x] Create `services/wikime-web/components/ui/glyph-mound-voice-input.tsx` (`GlyphMoundVoiceInput` canvas glyph/dot mound + real Web Speech API & `AnalyserNode` mic levels + inline embedded mode)
   - [x] Integrate `PromptInput` + inline `GlyphMoundVoiceInput` morph into `ChatComposer.tsx` and `/chat` workspace, update `FRONTEND_DESIGN.md` & unit/E2E tests, verify all checks pass, and push to `origin main`
+
+- [x] **V1_035: Chat Composer Width, Attachment Tray & FLIP Gallery, Planetary BG, and Thinking-Phase ThoughtChain UI**
+  - [x] Phase 0: Register `V1_035` in `docs/PROGRESS.md`, add alongside `V1_033` in `SPRINT.md`, create `plan_v1_035_chat_composer_thought_chain.md`, and capture baseline screenshots
+  - [x] Phase 1: Widen `PromptInput` (`640px -> 960px`) & `GlyphMoundVoiceInput`, remove `ModeSwitcher` & `Hero` Explore buttons (guarding persisted upload mode and preserving `/upload`), and add obsidian `#030308` planetary horizon background (`PlanetaryHorizonBg`)
+  - [x] Phase 2: Enlarge attachment thumbnails (`96px`), build independent `z-0` sliding-behind `120px` tray with retained closing animation & URL cleanup, full `opening -> open -> closing -> unmounted` FLIP gallery lifecycle, document tile presentation, and unaccepted-attachment preservation
+  - [x] Phase 3: Build CSS-animated `ThoughtChain` primitives (`Collapsible`, `Badge`, `ShimmerText`), emit optional SSE `stage` (`retrieving`, `generating`) in `wikime-ai`, and connect transient progress to `useChatStream` -> `StreamingMessage`
+  - [x] Phase 4: Update `FRONTEND_DESIGN.md`, unit tests (`vitest`), Python tests (`pytest`), and Playwright motion/layout tests, inspect desktop/mobile screenshots, and verify all CI gates pass

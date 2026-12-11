@@ -5,9 +5,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { toast } from 'sonner';
 import { ChatComposer } from '@/components/chat/ChatComposer';
-import { ModeSwitcher } from '@/components/chat/ModeSwitcher';
 import { QuickCaptureBar } from '@/components/capture/QuickCaptureBar';
-import { parseComposerCommand } from '@/lib/commands';
+import { DocumentAttachmentTile } from '@/components/ui/ai-chat-input';
+import { COMPOSER_COMMAND_HELP, parseComposerCommand } from '@/lib/commands';
 import { useAuthStore } from '@/stores/authStore';
 import { useIngestStore } from '@/stores/ingestStore';
 import { useUIStore } from '@/stores/uiStore';
@@ -81,7 +81,6 @@ function renderComposer(props?: Partial<React.ComponentProps<typeof ChatComposer
   render(
     <QueryClientProvider client={client}>
       <ChatComposer {...props} onSubmit={onSubmit} />
-      <ModeSwitcher />
     </QueryClientProvider>,
   );
   return onSubmit;
@@ -146,7 +145,7 @@ describe('parseComposerCommand', () => {
   });
 });
 
-describe('ChatComposer & ModeSwitcher', () => {
+describe('ChatComposer', () => {
   it('starts compact with voice button and expands on focus or typing', async () => {
     const user = userEvent.setup();
     renderComposer();
@@ -155,13 +154,13 @@ describe('ChatComposer & ModeSwitcher', () => {
     const input = screen.getByRole('textbox', { name: 'Prompt' });
 
     expect(promptRoot).toHaveAttribute('data-state', 'compact');
-    expect(promptRoot).toHaveStyle({ maxWidth: '320px' });
+    expect(promptRoot).toHaveStyle({ maxWidth: '640px' });
     expect(screen.getByRole('button', { name: 'Use voice input' })).toBeInTheDocument();
 
     // Expands on focus
     await user.click(input);
     expect(promptRoot).toHaveAttribute('data-state', 'expanded');
-    expect(promptRoot).toHaveStyle({ maxWidth: '480px' });
+    expect(promptRoot).toHaveStyle({ maxWidth: '960px' });
 
     // Collapses back when blurred empty, then expands on typing
     fireEvent.blur(input, { relatedTarget: null });
@@ -169,7 +168,7 @@ describe('ChatComposer & ModeSwitcher', () => {
 
     await user.type(input, 'PgBouncer notes');
     expect(promptRoot).toHaveAttribute('data-state', 'expanded');
-    expect(promptRoot).toHaveStyle({ maxWidth: '480px' });
+    expect(promptRoot).toHaveStyle({ maxWidth: '960px' });
   });
 
   it('morphs action button to Send prompt when typing and submits trimmed text via Enter or click', async () => {
@@ -271,7 +270,9 @@ describe('ChatComposer & ModeSwitcher', () => {
     expect(modal).toBeInTheDocument();
 
     await user.keyboard('{Escape}');
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
 
     // Removing removes the thumbnail
     await user.click(screen.getByRole('button', { name: 'Remove diagram.png' }));
@@ -331,7 +332,25 @@ describe('ChatComposer & ModeSwitcher', () => {
     expect(onStop).toHaveBeenCalledTimes(1);
   });
 
-  it('switches to Upload mode via ModeSwitcher keyboard navigation, calls /api/v1/ingest, and retains draft on 503 failure', async () => {
+  it('ignores persisted upload composerMode, keeps Ask anything... placeholder, and submits chat queries via onSubmit', async () => {
+    const user = userEvent.setup();
+    useUIStore.setState({ composerMode: 'upload' });
+    const fetchMock = vi.mocked(global.fetch);
+    const onSubmit = renderComposer();
+
+    const input = screen.getByPlaceholderText('Ask anything...');
+    expect(input).toBeInTheDocument();
+
+    await user.type(input, 'Summarize my saved notes');
+    await user.keyboard('{Enter}');
+
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(onSubmit).toHaveBeenCalledWith('Summarize my saved notes');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(input).toHaveValue('');
+  });
+
+  it('handles /upload <text> via /api/v1/ingest with draft retention on 503, opens Quick Capture on empty /upload, and shows help toast on /unknown', async () => {
     const user = userEvent.setup();
     const fetchMock = vi
       .mocked(global.fetch)
@@ -354,20 +373,11 @@ describe('ChatComposer & ModeSwitcher', () => {
         }),
       );
 
-    renderComposer();
+    const onSubmit = renderComposer();
+    const input = screen.getByRole('textbox', { name: 'Prompt' });
 
-    const chatTab = screen.getByRole('tab', { name: 'Chat' });
-    chatTab.focus();
-    await user.keyboard('{ArrowRight}');
-
-    expect(useUIStore.getState().composerMode).toBe('upload');
-    expect(screen.getByRole('tab', { name: 'Upload' })).toHaveFocus();
-
-    const uploadInput = screen.getByPlaceholderText('Save a note or thought...');
-    expect(uploadInput).toBeInTheDocument();
-
-    // 202 Accepted clears draft after upload
-    await user.type(uploadInput, 'PgBouncer transaction pooling note');
+    // 202 Accepted clears draft after /upload <text>
+    await user.type(input, '/upload PgBouncer transaction pooling note');
     await user.keyboard('{Enter}');
 
     await waitFor(() => {
@@ -380,12 +390,13 @@ describe('ChatComposer & ModeSwitcher', () => {
     expect((init?.body as FormData).get('text')).toBe('PgBouncer transaction pooling note');
 
     await waitFor(() => {
-      expect(uploadInput).toHaveValue('');
+      expect(input).toHaveValue('');
     });
     expect(toast.success).toHaveBeenCalledWith('Upload received—processing.');
+    expect(onSubmit).not.toHaveBeenCalled();
 
     // 503 failure retains draft text
-    await user.type(uploadInput, 'Unsaved note draft');
+    await user.type(input, '/upload Unsaved note draft');
     await user.keyboard('{Enter}');
 
     await waitFor(() => {
@@ -394,7 +405,226 @@ describe('ChatComposer & ModeSwitcher', () => {
     await waitFor(() => {
       expect(toast.error).toHaveBeenCalledWith('Storage temporarily unavailable');
     });
-    expect(uploadInput).toHaveValue('Unsaved note draft');
+    expect(input).toHaveValue('/upload Unsaved note draft');
+
+    // Empty /upload opens Quick Capture
+    await user.clear(input);
+    await user.type(input, '/upload');
+    await user.keyboard('{Enter}');
+
+    expect(useUIStore.getState().isQuickCaptureOpen).toBe(true);
+    expect(input).toHaveValue('');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(onSubmit).not.toHaveBeenCalled();
+
+    // Unrecognized slash command shows toast.info help and preserves input
+    await user.type(input, '/unknown foo');
+    await user.keyboard('{Enter}');
+
+    expect(toast.info).toHaveBeenCalledWith(COMPOSER_COMMAND_HELP);
+    expect(input).toHaveValue('/unknown foo');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it('shows toast.info notice, preserves text and thumbnails, and does not revoke object URLs when submitting chat with attached images', async () => {
+    const user = userEvent.setup({ applyAccept: false });
+    const createSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-chat-image');
+    const revokeSpy = vi.spyOn(URL, 'revokeObjectURL');
+    const onSubmit = renderComposer();
+
+    const fileInput = screen.getByLabelText('Upload image attachments');
+    const imageFile = new File(['png-bytes'], 'diagram.png', { type: 'image/png' });
+    await user.upload(fileInput, imageFile);
+    expect(createSpy).toHaveBeenCalledTimes(1);
+
+    const input = screen.getByRole('textbox', { name: 'Prompt' });
+    await user.type(input, 'Explain this diagram');
+    await user.click(screen.getByRole('button', { name: 'Send prompt' }));
+
+    expect(toast.info).toHaveBeenCalledWith(
+      'Image attachments are not supported in chat requests yet and were kept in your composer.',
+    );
+    expect(onSubmit).not.toHaveBeenCalled();
+    expect(input).toHaveValue('Explain this diagram');
+    expect(screen.getByRole('button', { name: 'Preview diagram.png' })).toBeInTheDocument();
+    expect(revokeSpy).not.toHaveBeenCalled();
+  });
+
+  it('renders sibling AttachmentThumb buttons, delays URL.revokeObjectURL on final removal, and runs AttachmentGalleryModal lifecycle', async () => {
+    vi.useFakeTimers();
+    const origInnerWidth = window.innerWidth;
+    const origInnerHeight = window.innerHeight;
+    let urlSeq = 0;
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
+      urlSeq += 1;
+      return `blob:mock-img-${urlSeq}`;
+    });
+    const revokeSpy = vi.spyOn(URL, 'revokeObjectURL');
+
+    try {
+      Object.defineProperty(window, 'innerWidth', {
+        writable: true,
+        configurable: true,
+        value: 1280,
+      });
+      Object.defineProperty(window, 'innerHeight', {
+        writable: true,
+        configurable: true,
+        value: 720,
+      });
+
+      renderComposer();
+
+      const fileInput = screen.getByLabelText('Upload image attachments');
+      const firstFile = new File(['img-1'], 'first.png', { type: 'image/png' });
+      const secondFile = new File(['img-2'], 'second.png', { type: 'image/png' });
+
+      act(() => {
+        fireEvent.change(fileInput, { target: { files: [firstFile, secondFile] } });
+      });
+
+      const firstPreviewBtn = screen.getByRole('button', { name: 'Preview first.png' });
+      const firstRemoveBtn = screen.getByRole('button', { name: 'Remove first.png' });
+      const secondPreviewBtn = screen.getByRole('button', { name: 'Preview second.png' });
+
+      // Sibling preview and remove buttons inside 96x96px (h-24 w-24) thumb container
+      expect(firstPreviewBtn.parentElement).toBe(firstRemoveBtn.parentElement);
+      expect(firstPreviewBtn.contains(firstRemoveBtn)).toBe(false);
+      expect(firstRemoveBtn.contains(firstPreviewBtn)).toBe(false);
+      expect(firstPreviewBtn.parentElement).toHaveClass('h-24', 'w-24');
+
+      vi.spyOn(firstPreviewBtn, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(40, 300, 96, 96),
+      );
+      vi.spyOn(secondPreviewBtn, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(144, 300, 96, 96),
+      );
+
+      // Opening phase
+      act(() => {
+        fireEvent.click(firstPreviewBtn);
+      });
+
+      const dialog = screen.getByRole('dialog', { name: 'Image preview: first.png' });
+      const backdrop = dialog.firstElementChild as HTMLElement;
+      const frame = dialog.querySelector('img')?.parentElement as HTMLElement;
+      const closeBtn = screen.getByRole('button', { name: 'Close image preview' });
+
+      expect(backdrop).toHaveStyle({ opacity: '0' });
+      expect(closeBtn).toHaveStyle({ opacity: '0' });
+      expect(frame).toHaveStyle({ left: '40px', top: '300px', width: '96px', height: '96px' });
+
+      // Open phase after next animation frame
+      await act(async () => {
+        vi.advanceTimersByTime(20);
+      });
+
+      expect(backdrop).toHaveStyle({ opacity: '1' });
+      expect(closeBtn).toHaveStyle({ opacity: '1' });
+      expect(frame).toHaveStyle({ left: '360px', top: '150px', width: '560px', height: '420px' });
+
+      // window.resize recalculates targetRect
+      Object.defineProperty(window, 'innerWidth', {
+        writable: true,
+        configurable: true,
+        value: 640,
+      });
+      Object.defineProperty(window, 'innerHeight', {
+        writable: true,
+        configurable: true,
+        value: 480,
+      });
+      act(() => {
+        window.dispatchEvent(new Event('resize'));
+      });
+
+      expect(frame).toHaveStyle({ left: '71px', top: '53px', width: '499px', height: '374px' });
+
+      // Next button and ArrowRight update active closing target
+      act(() => {
+        fireEvent.click(screen.getByRole('button', { name: 'Next image' }));
+      });
+      expect(screen.getByRole('dialog', { name: 'Image preview: second.png' })).toBeInTheDocument();
+      expect(screen.getByText('2 / 2')).toBeInTheDocument();
+
+      act(() => {
+        fireEvent.keyDown(window, { key: 'ArrowLeft' });
+      });
+      expect(screen.getByRole('dialog', { name: 'Image preview: first.png' })).toBeInTheDocument();
+
+      act(() => {
+        fireEvent.keyDown(window, { key: 'ArrowRight' });
+      });
+      expect(screen.getByRole('dialog', { name: 'Image preview: second.png' })).toBeInTheDocument();
+
+      // Escape transitions to closing phase targeting secondPreviewBtn rect
+      act(() => {
+        fireEvent.keyDown(window, { key: 'Escape' });
+      });
+      expect(screen.getByRole('dialog', { name: 'Image preview: second.png' })).toBeInTheDocument();
+      expect(backdrop).toHaveStyle({ opacity: '0' });
+      expect(frame).toHaveStyle({ left: '144px', top: '300px', width: '96px', height: '96px' });
+
+      // Unmounts after closing animation timer and restores focus to secondPreviewBtn
+      await act(async () => {
+        vi.advanceTimersByTime(350);
+      });
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(secondPreviewBtn).toHaveFocus();
+
+      // Non-final removal revokes immediately
+      act(() => {
+        fireEvent.click(screen.getByRole('button', { name: 'Remove first.png' }));
+      });
+      expect(revokeSpy).toHaveBeenCalledWith('blob:mock-img-1');
+
+      // Final removal delays URL.revokeObjectURL until after closing animation
+      act(() => {
+        fireEvent.click(screen.getByRole('button', { name: 'Remove second.png' }));
+      });
+      expect(revokeSpy).not.toHaveBeenCalledWith('blob:mock-img-2');
+
+      await act(async () => {
+        vi.advanceTimersByTime(200);
+      });
+      expect(revokeSpy).not.toHaveBeenCalledWith('blob:mock-img-2');
+
+      await act(async () => {
+        vi.advanceTimersByTime(250);
+      });
+      expect(revokeSpy).toHaveBeenCalledWith('blob:mock-img-2');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {
+        writable: true,
+        configurable: true,
+        value: origInnerWidth,
+      });
+      Object.defineProperty(window, 'innerHeight', {
+        writable: true,
+        configurable: true,
+        value: origInnerHeight,
+      });
+      vi.useRealTimers();
+    }
+  });
+
+  it('DocumentAttachmentTile renders filename, extension, and formatted size without inventing img previews', async () => {
+    const user = userEvent.setup();
+    const onRemove = vi.fn();
+    const docFile = new File([new Uint8Array(2048)], 'architecture-spec.pdf', {
+      type: 'application/pdf',
+    });
+
+    const { container } = render(<DocumentAttachmentTile file={docFile} onRemove={onRemove} />);
+
+    expect(screen.getByText('architecture-spec.pdf')).toBeInTheDocument();
+    expect(screen.getByText('PDF')).toBeInTheDocument();
+    expect(screen.getByText('2.0 KB')).toBeInTheDocument();
+    expect(container.querySelectorAll('img')).toHaveLength(0);
+
+    await user.click(screen.getByRole('button', { name: 'Remove architecture-spec.pdf' }));
+    expect(onRemove).toHaveBeenCalledTimes(1);
   });
 });
 

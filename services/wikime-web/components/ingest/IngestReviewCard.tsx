@@ -18,6 +18,7 @@ import type {
   IngestConflictAction,
   IngestConflictDTO,
   IngestDraftDTO,
+  IngestSourceDTO,
   IngestStatus,
 } from '@/lib/dtos';
 import { POLLABLE_INGEST_STATUSES, useIngestStore } from '@/stores/ingestStore';
@@ -72,6 +73,30 @@ function formatMatchKind(matchKind: string): string {
     default:
       return matchKind.replace(/_/g, ' ').toLowerCase();
   }
+}
+
+function getSourceFileTypeBadge(src: IngestSourceDTO): string {
+  if (src.source_kind === 'pasted_text' && !src.original_filename) {
+    return 'NOTE';
+  }
+  const filename = src.original_filename?.trim();
+  if (filename) {
+    const dotIndex = filename.lastIndexOf('.');
+    if (dotIndex > 0 && dotIndex < filename.length - 1) {
+      const ext = filename.slice(dotIndex + 1).toLowerCase();
+      if (ext === 'pdf') return 'PDF';
+      if (ext === 'docx' || ext === 'doc') return 'DOCX';
+      if (ext === 'md' || ext === 'markdown') return 'MD';
+      if (ext === 'txt' || ext === 'text') return 'TXT';
+      if (/^[a-z0-9]{1,6}$/.test(ext)) return ext.toUpperCase();
+    }
+  }
+  const mime = (src.detected_mime || src.declared_mime || '').toLowerCase();
+  if (mime.includes('pdf')) return 'PDF';
+  if (mime.includes('wordprocessingml') || mime.includes('msword')) return 'DOCX';
+  if (mime.includes('markdown')) return 'MD';
+  if (mime.includes('text/plain')) return 'TXT';
+  return src.source_kind === 'pasted_text' ? 'NOTE' : 'FILE';
 }
 
 export interface IngestReviewCardProps {
@@ -374,30 +399,63 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
           <h4 className="text-xs font-medium text-[var(--text-secondary,#A1A1A6)]">
             Extracted sources
           </h4>
-          <ul className="space-y-1">
-            {draft.sources.map((src) => (
-              <li
-                key={src.source_id || src.id || src.original_filename || 'pasted'}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-hairline,rgba(237,237,237,0.08))] bg-[var(--bg-raised,#232325)] px-3 py-2 text-xs"
-              >
-                <span className="inline-flex items-center gap-2 min-w-0 font-medium">
-                  <FileText className="w-3.5 h-3.5 shrink-0 text-[var(--text-muted,#85858B)]" />
-                  <span className="truncate">{src.original_filename || 'Pasted text'}</span>
-                </span>
-                <span className="font-mono text-[var(--text-muted,#85858B)] shrink-0">
-                  {[
-                    src.page_count !== null && src.page_count !== undefined
-                      ? `${src.page_count} ${src.page_count === 1 ? 'page' : 'pages'}`
-                      : null,
-                    src.char_count !== null && src.char_count !== undefined
-                      ? `${src.char_count.toLocaleString()} chars`
-                      : null,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ') || src.extraction_status}
-                </span>
-              </li>
-            ))}
+          <ul className="flex flex-wrap gap-2">
+            {draft.sources.map((src) => {
+              const displayName = src.original_filename || 'Pasted text';
+              const fileTypeBadge = getSourceFileTypeBadge(src);
+              const metadataSummary =
+                [
+                  src.page_count !== null && src.page_count !== undefined
+                    ? `${src.page_count} ${src.page_count === 1 ? 'page' : 'pages'}`
+                    : null,
+                  src.char_count !== null && src.char_count !== undefined
+                    ? `${src.char_count.toLocaleString()} chars`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || src.extraction_status;
+
+              return (
+                <li
+                  key={src.source_id || src.id || src.original_filename || 'pasted'}
+                  className="flex flex-col justify-between gap-2.5 min-w-[200px] flex-1 basis-[200px] max-w-full sm:max-w-[260px] rounded-xl border border-[var(--border-hairline,rgba(237,237,237,0.08))] bg-[var(--bg-raised,#232325)] p-3 text-xs"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline,rgba(237,237,237,0.1))] bg-[var(--bg-card,#19191B)] px-2 py-1 text-[11px] font-mono font-medium tracking-wide text-[var(--text-secondary,#A1A1A6)]">
+                      <FileText
+                        className="w-3.5 h-3.5 shrink-0 text-[var(--text-muted,#85858B)]"
+                        strokeWidth={1.5}
+                        aria-hidden="true"
+                      />
+                      <span>{fileTypeBadge}</span>
+                    </span>
+                    {src.extraction_status && metadataSummary !== src.extraction_status && (
+                      <span
+                        className={cn(
+                          'text-[10px] font-mono uppercase tracking-wider truncate',
+                          src.extraction_status === 'FAILED'
+                            ? 'text-[var(--semantic-negative,#E5484D)]'
+                            : 'text-[var(--text-muted,#85858B)]',
+                        )}
+                      >
+                        {src.extraction_status}
+                      </span>
+                    )}
+                  </div>
+                  <div className="min-w-0 space-y-0.5">
+                    <span
+                      className="block truncate font-medium text-[var(--text-primary,#EDEDED)]"
+                      title={displayName}
+                    >
+                      {displayName}
+                    </span>
+                    <span className="block truncate font-mono text-[11px] text-[var(--text-muted,#85858B)]">
+                      {metadataSummary}
+                    </span>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         </div>
       )}

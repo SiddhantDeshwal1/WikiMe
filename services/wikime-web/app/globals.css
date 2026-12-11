@@ -67,8 +67,8 @@
   --semantic-negative-soft: rgba(229, 72, 77, 0.12);
   --semantic-negative-border: rgba(229, 72, 77, 0.28);
 
-  /* Dashboard shell (Gemini-style): layered matte charcoals, one navy glow, one cobalt action */
-  --gx-canvas: #0b0c0e;
+  /* Dashboard shell (Gemini-style): obsidian canvas, matte charcoals, one cobalt action */
+  --gx-canvas: #030308;
   --gx-sidebar: #17181a;
   --gx-composer: #1e1f22;
   --gx-pill: #26282d;
@@ -152,7 +152,7 @@ body {
     ellipse 46% 42% at 50% 46%,
     #162152 0%,
     #0f1530 48%,
-    rgba(11, 12, 14, 0) 100%
+    rgba(3, 3, 8, 0) 100%
   );
 }
 
@@ -217,6 +217,39 @@ body {
     transform: translateX(-100%);
   }
 }
+@keyframes wm-spin-750 {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes wm-text-shimmer {
+  0% {
+    background-position: 120% 0;
+  }
+  100% {
+    background-position: -120% 0;
+  }
+}
+@keyframes wm-thought-item-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes wm-thought-collapse {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
 
 .wm-backdrop[data-state='open'] {
   animation: wm-fade-in var(--motion-enter) var(--motion-ease);
@@ -264,9 +297,28 @@ body {
 .wm-sidebar-content {
   animation: wm-fade-in var(--motion-enter) var(--motion-ease);
 }
+.wm-spin-750 {
+  animation: wm-spin-750 750ms linear infinite;
+}
+.wm-text-shimmer {
+  background-size: 220% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: wm-text-shimmer 2.1s linear infinite;
+}
+.wm-thought-item {
+  animation: wm-thought-item-in 300ms var(--motion-ease) both;
+}
+.wm-thought-exit {
+  transition:
+    opacity 180ms ease-out,
+    transform 180ms ease-out;
+}
 
 @media (prefers-reduced-motion: reduce) {
-  .wm-collapse {
+  .wm-collapse,
+  .wm-thought-exit {
     transition: none;
   }
   .wm-dialog,
@@ -274,7 +326,14 @@ body {
   .wm-menu,
   .wm-backdrop,
   .wm-feedback,
-  .wm-sidebar-content {
+  .wm-sidebar-content,
+  .wm-spin-750,
+  .wm-thought-item {
+    animation: none !important;
+  }
+  .wm-text-shimmer {
+    color: inherit;
+    background-image: none;
     animation: none !important;
   }
 }

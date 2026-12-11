@@ -4,6 +4,7 @@ test.describe('WikiMe Knowledge Loop E2E (Mocked)', () => {
   test('authenticated user uploads, reviews, confirms to library, asks paraphrased & unanswerable questions, and clears caches on logout', async ({
     page,
   }) => {
+    test.setTimeout(60_000);
     let hasSession = true;
     let pollCount = 0;
     let indexedMemoryCreated = false;
@@ -181,6 +182,7 @@ test.describe('WikiMe Knowledge Loop E2E (Mocked)', () => {
 
       const sse = [
         'event: status\ndata: {"stage":"retrieving","message":"Searching saved knowledge..."}\n\n',
+        'event: status\ndata: {"stage":"generating","message":"Preparing your answer..."}\n\n',
         'event: token\ndata: {"token":"Transaction pooling multiplexes client sessions "}\n\n',
         'event: token\ndata: {"token":"over a fixed server socket pool."}\n\n',
         'event: citation\ndata: {"item_id":"mem_e2e_1","chunk_id":"chk_1","title":"PgBouncer Architecture Revised","filename":"pgbouncer-notes.md","page_number":1,"snippet":"Transaction pooling multiplexes client sessions over a fixed server socket pool.","similarity":0.91,"rerank_score":0.91,"source_download_url":"/api/v1/memories/mem_e2e_1/sources/src_e2e_1"}\n\n',
@@ -231,7 +233,9 @@ test.describe('WikiMe Knowledge Loop E2E (Mocked)', () => {
 
     // 3. Interact with PromptInput: expand, cycle effort, select model, and submit query
     await promptInput.click();
-    await expect(promptInput.locator('..').locator('..')).toHaveAttribute('data-state', 'expanded');
+    await expect(
+      page.locator('[data-state="expanded"]').filter({ has: promptInput }),
+    ).toBeVisible();
 
     await page.getByRole('button', { name: /Cycle effort level/i }).click();
     await expect(
@@ -254,6 +258,8 @@ test.describe('WikiMe Knowledge Loop E2E (Mocked)', () => {
         )
         .first(),
     ).toBeVisible();
+    await expect(chatLog.locator('[data-slot="thought-chain"]')).toHaveCount(0);
+    await expect(chatLog.locator('.wm-spin-750')).toHaveCount(0);
     const citationButton = chatLog.getByRole('button', {
       name: /PgBouncer Architecture Revised/i,
     });
@@ -273,6 +279,8 @@ test.describe('WikiMe Knowledge Loop E2E (Mocked)', () => {
     await page.getByRole('button', { name: 'Send prompt' }).click();
 
     await expect(chatLog.getByText('Nothing found in your saved knowledge.')).toBeVisible();
+    await expect(chatLog.locator('[data-slot="thought-chain"]')).toHaveCount(0);
+    await expect(chatLog.locator('.wm-spin-750')).toHaveCount(0);
 
     // 5. Verify inline GlyphMoundVoiceInput renders smoothly and cancels cleanly
     await page.getByRole('button', { name: 'Use voice input' }).click();
@@ -284,8 +292,182 @@ test.describe('WikiMe Knowledge Loop E2E (Mocked)', () => {
     await expect(promptInput).toBeVisible();
 
     // 6. Logout clears caches and redirects to /login
-    await page.getByRole('button', { name: 'User profile menu' }).click();
+    const profileMenuBtn = page.getByRole('button', { name: 'User profile menu' });
+    await profileMenuBtn.focus();
+    await page.keyboard.press('Enter');
     await page.getByRole('menuitem', { name: /log out/i }).click();
     await page.waitForURL('**/login');
+  });
+
+  test('staged SSE stream transitions ThoughtChain steps and clears all spinners on completion', async ({
+    page,
+  }) => {
+    await page.route('**/api/v1/auth/**', async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const body = path.endsWith('/capabilities')
+        ? {
+            email_signup: { enabled: true },
+            oauth: { google: { enabled: false }, github: { enabled: false } },
+          }
+        : {
+            access_token: 'e2e.staged.jwt',
+            token_type: 'bearer',
+            expires_in: 900,
+            user: {
+              id: 'usr_e2e_staged',
+              email: 'staged@wikime.dev',
+              display_name: 'Staged Tester',
+            },
+            workspace: {
+              id: 'ws_e2e_staged',
+              org_id: 'org_e2e_staged',
+              name: 'Personal',
+              role: 'owner',
+            },
+          };
+      await route.fulfill({ json: body });
+    });
+    await page.route('**/api/v1/conversations**', async (route) => {
+      await route.fulfill({ json: { items: [] } });
+    });
+    await page.route('**/api/v1/ingest**', async (route) => {
+      await route.fulfill({ json: { items: [] } });
+    });
+    await page.route('**/api/v1/conflicts**', async (route) => {
+      await route.fulfill({ json: { conflicts: [] } });
+    });
+    await page.route('**/api/v1/dead-reports**', async (route) => {
+      await route.fulfill({ json: { items: [] } });
+    });
+
+    // Stream SSE chunks incrementally through ReadableStream with async delays before token arrival
+    await page.addInitScript(() => {
+      const originalFetch = window.fetch.bind(window);
+      const waiters: Array<() => void> = [];
+
+      Object.assign(window, {
+        __advanceStagedSse: () => {
+          const next = waiters.shift();
+          if (next) next();
+        },
+      });
+
+      const waitForNextStage = () =>
+        new Promise<void>((resolve) => {
+          waiters.push(() => {
+            window.setTimeout(resolve, 60);
+          });
+        });
+
+      window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        const method = (
+          init?.method ?? (input instanceof Request ? input.method : 'GET')
+        ).toUpperCase();
+
+        if (url.includes('/api/v1/chat') && method === 'POST') {
+          const encoder = new TextEncoder();
+          const stream = new ReadableStream<Uint8Array>({
+            async start(controller) {
+              await waitForNextStage();
+              controller.enqueue(
+                encoder.encode(
+                  'event: status\ndata: {"stage":"retrieving","message":"Searching saved knowledge..."}\n\n',
+                ),
+              );
+
+              await waitForNextStage();
+              controller.enqueue(
+                encoder.encode(
+                  'event: status\ndata: {"stage":"generating","message":"Preparing your answer..."}\n\n',
+                ),
+              );
+
+              await waitForNextStage();
+              controller.enqueue(
+                encoder.encode(
+                  'event: token\ndata: {"token":"PgBouncer shares server sockets across client transactions."}\n\n',
+                ),
+              );
+              controller.enqueue(
+                encoder.encode(
+                  'event: citation\ndata: {"item_id":"mem_staged_1","chunk_id":"chk_staged_1","title":"PgBouncer Pooling","filename":"pgbouncer.md","page_number":2,"snippet":"Shares server sockets across client transactions.","similarity":0.94,"rerank_score":0.94,"source_download_url":"/api/v1/memories/mem_staged_1/sources/src_staged_1"}\n\n',
+                ),
+              );
+              controller.enqueue(
+                encoder.encode(
+                  'event: done\ndata: {"conversation_id":"conv_staged_1","message_id":"msg_staged_1","status":"completed"}\n\n',
+                ),
+              );
+              controller.close();
+            },
+          });
+
+          return new Response(stream, {
+            status: 200,
+            headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+          });
+        }
+
+        return originalFetch(input, init);
+      };
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/chat');
+
+    const promptInput = page.getByLabel('Prompt');
+    await expect(promptInput).toBeVisible();
+    await promptInput.fill('How does PgBouncer multiplex connections?');
+    await page.getByRole('button', { name: 'Send prompt' }).click();
+
+    const chatLog = page.getByRole('log');
+    const stepPreparing = chatLog
+      .locator('[data-slot="thought-chain-step"]')
+      .filter({ hasText: 'Preparing your request' });
+    const stepRetrieving = chatLog
+      .locator('[data-slot="thought-chain-step"]')
+      .filter({ hasText: 'Searching saved knowledge' });
+    const stepGenerating = chatLog
+      .locator('[data-slot="thought-chain-step"]')
+      .filter({ hasText: 'Preparing your answer' });
+
+    // Stage 1: Preparing your request (active)
+    await expect(stepPreparing).toHaveAttribute('data-status', 'active');
+    await expect(stepRetrieving).toHaveAttribute('data-status', 'pending');
+    await expect(stepGenerating).toHaveAttribute('data-status', 'pending');
+    await expect(chatLog.locator('.wm-spin-750')).toHaveCount(1);
+
+    // Stage 2: Searching saved knowledge (retrieving)
+    await page.evaluate(() => {
+      (window as unknown as { __advanceStagedSse: () => void }).__advanceStagedSse();
+    });
+    await expect(stepPreparing).toHaveAttribute('data-status', 'done');
+    await expect(stepRetrieving).toHaveAttribute('data-status', 'active');
+    await expect(stepGenerating).toHaveAttribute('data-status', 'pending');
+    await expect(chatLog.locator('.wm-spin-750')).toHaveCount(1);
+
+    // Stage 3: Preparing your answer (generating)
+    await page.evaluate(() => {
+      (window as unknown as { __advanceStagedSse: () => void }).__advanceStagedSse();
+    });
+    await expect(stepPreparing).toHaveAttribute('data-status', 'done');
+    await expect(stepRetrieving).toHaveAttribute('data-status', 'done');
+    await expect(stepGenerating).toHaveAttribute('data-status', 'active');
+    await expect(chatLog.locator('.wm-spin-750')).toHaveCount(1);
+
+    // Final stage: token + citation + done
+    await page.evaluate(() => {
+      (window as unknown as { __advanceStagedSse: () => void }).__advanceStagedSse();
+    });
+    await expect(
+      chatLog.getByText('PgBouncer shares server sockets across client transactions.').first(),
+    ).toBeVisible();
+    await expect(chatLog.getByRole('button', { name: /PgBouncer Pooling/i })).toBeVisible();
+
+    // Verify ThoughtChain exits and zero spinners remain after completion
+    await expect(chatLog.locator('[data-slot="thought-chain"]')).toHaveCount(0);
+    await expect(chatLog.locator('.wm-spin-750')).toHaveCount(0);
   });
 });

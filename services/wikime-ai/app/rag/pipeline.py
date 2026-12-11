@@ -120,7 +120,10 @@ class RagPipeline:
             )
             return
 
-        yield RagEvent("status", {"message": "Retrieving saved knowledge..."})
+        yield RagEvent(
+            "status",
+            {"stage": "retrieving", "message": "Retrieving saved knowledge..."},
+        )
 
         condensed_query = await self._condenser.condense(raw_query, history)
 
@@ -153,7 +156,10 @@ class RagPipeline:
             )
             return
 
-        yield RagEvent("status", {"message": "Generating grounded answer..."})
+        yield RagEvent(
+            "status",
+            {"stage": "generating", "message": "Generating grounded answer..."},
+        )
 
         evidence_block = format_evidence_passages(retrieval.passages)
         messages: list[dict[str, Any]] = [

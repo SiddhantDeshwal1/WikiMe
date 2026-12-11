@@ -27,3 +27,18 @@
 - [x] Phase 2: Integrate `ChatComposer.tsx` + `/chat` workspace, update `FRONTEND_DESIGN.md`, and align unit & Playwright E2E tests
 - [x] Phase 3: Run full verification gates (`format:check`, `lint`, `typecheck`, `test`, `build`, `test:e2e`, root governance checks)
 - [x] Phase 4: Run `git-commit` workflow, push to `origin main`, and monitor CI workflows until passing
+
+---
+
+- **Author/Assignee:** @siddhantdeshwal1
+- **Task:** V1_035 - Chat Composer Width, Attachment Tray & FLIP Gallery, Planetary BG, and Thinking-Phase ThoughtChain UI
+- **Started:** 2026-12-11 22:07:30
+- **Finished:** 2026-12-11 22:28:39
+
+## Sprint Checklist (`V1_035`)
+
+- [x] Phase 0: Register `V1_035` in `docs/PROGRESS.md`, add alongside `V1_033` in `SPRINT.md`, create `plan_v1_035_chat_composer_thought_chain.md`, and capture baseline screenshots
+- [x] Phase 1: Widen `PromptInput` (`640px -> 960px`) & `GlyphMoundVoiceInput`, remove `ModeSwitcher` & `Hero` Explore buttons (guarding persisted upload mode and preserving `/upload`), and add obsidian `#030308` planetary horizon background (`PlanetaryHorizonBg`)
+- [x] Phase 2: Enlarge attachment thumbnails (`96px`), build independent `z-0` sliding-behind `120px` tray with retained closing animation & URL cleanup, full `opening -> open -> closing -> unmounted` FLIP gallery lifecycle, document tile presentation, and unaccepted-attachment preservation
+- [x] Phase 3: Build CSS-animated `ThoughtChain` primitives (`Collapsible`, `Badge`, `ShimmerText`), emit optional SSE `stage` (`retrieving`, `generating`) in `wikime-ai`, and connect transient progress to `useChatStream` -> `StreamingMessage`
+- [x] Phase 4: Update `FRONTEND_DESIGN.md`, unit tests (`vitest`), Python tests (`pytest`), and Playwright motion/layout tests, inspect desktop/mobile screenshots, and verify all CI gates pass

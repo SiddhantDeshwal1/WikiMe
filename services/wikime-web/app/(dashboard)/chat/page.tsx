@@ -7,7 +7,7 @@ import { useUIStore } from '@/stores/uiStore';
 import { useChatStream } from '@/hooks/useChatStream';
 import { useIngest } from '@/hooks/useIngest';
 import { Hero } from '@/components/chat/Hero';
-import { ModeSwitcher } from '@/components/chat/ModeSwitcher';
+import { PlanetaryHorizonBg } from '@/components/chat/PlanetaryHorizonBg';
 import { ChatComposer } from '@/components/chat/ChatComposer';
 import { ChatMessageList } from '@/components/chat/ChatMessageList';
 import { IngestReviewCard } from '@/components/ingest/IngestReviewCard';
@@ -103,7 +103,7 @@ export default function ChatPage() {
   const messages = useChatStore((state) => state.messages);
   const isIncognitoMode = useUIStore((state) => state.isIncognitoMode);
 
-  const { isStreaming, streamingStatus, streamError, sendMessage, stopGeneration } =
+  const { isStreaming, streamingStatus, thinkingStage, streamError, sendMessage, stopGeneration } =
     useChatStream();
 
   const { activeDrafts, activeDraftId, setActiveDraftId } = useIngest({ autoHydrate: true });
@@ -139,13 +139,11 @@ export default function ChatPage() {
 
   return (
     <div className="relative flex flex-col h-full w-full overflow-hidden text-[var(--gx-text)]">
-      {isEmptyConversation && (
-        <div className="gx-glow pointer-events-none absolute inset-0" aria-hidden="true" />
-      )}
+      <PlanetaryHorizonBg className="z-0" />
 
       {isEmptyConversation ? (
-        /* Landing View: centered hero + composer + mode switcher + active upload review */
-        <div className="relative flex-1 min-h-0 w-full overflow-y-auto">
+        /* Landing View: centered hero + composer + active upload review */
+        <div className="relative z-10 flex-1 min-h-0 w-full overflow-y-auto">
           <div className="min-h-full flex flex-col items-center justify-center px-6 py-12 pb-[12vh] w-full">
             {isIncognitoMode && (
               <div className="mb-4">
@@ -160,7 +158,6 @@ export default function ChatPage() {
                 onStopGeneration={stopGeneration}
               />
             </div>
-            <ModeSwitcher className="mt-4" />
             {selectedDraft && (
               <ActiveIngestBanner
                 className="mt-6"
@@ -174,7 +171,7 @@ export default function ChatPage() {
         </div>
       ) : (
         /* Active Chat View: Scrollable Message Stream + Optional Active Upload Card + Docked Composer */
-        <div className="relative flex flex-col h-full w-full justify-between overflow-hidden bg-[var(--gx-canvas)]">
+        <div className="relative z-10 flex flex-col h-full w-full justify-between overflow-hidden bg-transparent">
           {isIncognitoMode && (
             <div className="px-4 sm:px-6 pt-2 flex justify-center shrink-0">
               <TemporaryChatBadge />
@@ -182,11 +179,15 @@ export default function ChatPage() {
           )}
 
           <div className="flex-1 min-h-0 w-full overflow-y-auto">
-            <ChatMessageList streamingStatus={streamingStatus} streamError={streamError} />
+            <ChatMessageList
+              streamingStatus={streamingStatus}
+              thinkingStage={thinkingStage}
+              streamError={streamError}
+            />
           </div>
 
           {selectedDraft && (
-            <div className="w-full shrink-0 max-h-[45vh] overflow-y-auto px-4 sm:px-6 pt-2 pb-1 border-t border-[var(--border-hairline)] bg-[var(--gx-canvas)]">
+            <div className="w-full shrink-0 max-h-[45vh] overflow-y-auto px-4 sm:px-6 pt-2 pb-1 border-t border-[var(--border-hairline)] bg-transparent">
               <ActiveIngestBanner
                 drafts={visibleDrafts}
                 selectedDraft={selectedDraft}
@@ -197,13 +198,12 @@ export default function ChatPage() {
           )}
 
           {/* Bottom docked composer container */}
-          <div className="w-full shrink-0 px-4 sm:px-6 pb-4 pt-2 bg-[var(--gx-canvas)] z-20">
+          <div className="relative z-20 w-full shrink-0 px-4 sm:px-6 pb-4 pt-2 bg-transparent">
             <ChatComposer
               onSubmit={handleSubmit}
               isStreaming={isStreaming}
               onStopGeneration={stopGeneration}
             />
-            <ModeSwitcher className="mt-3 justify-center" />
           </div>
         </div>
       )}

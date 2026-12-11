@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  FileText,
   Paperclip,
   Sparkles,
   X,
@@ -21,6 +22,9 @@ export interface PromptAttachment {
   id: string;
   file: File;
   previewUrl: string;
+  width?: number;
+  height?: number;
+  kind?: 'image' | 'document';
 }
 
 export interface PromptSubmitData {
@@ -37,7 +41,7 @@ export interface PromptInputProps extends Omit<
   value?: string;
   defaultValue?: string;
   onChange?: (value: string) => void;
-  onSubmit?: (data: PromptSubmitData) => void;
+  onSubmit?: (data: PromptSubmitData) => boolean | void | Promise<boolean | void>;
   placeholder?: string;
   disabled?: boolean;
   autoFocus?: boolean;
@@ -53,6 +57,14 @@ export interface PromptInputProps extends Omit<
   isVoiceActive?: boolean;
   onVoiceToggle?: () => void;
   voiceOverlay?: React.ReactNode;
+}
+
+export interface DocumentAttachmentTileProps {
+  file: File;
+  onRemove?: () => void;
+  index?: number;
+  interactive?: boolean;
+  className?: string;
 }
 
 interface SpeechRecognitionAlternativeLike {
@@ -101,10 +113,14 @@ interface WindowWithSpeechRecognition extends Window {
   webkitSpeechRecognition?: SpeechRecognitionConstructor;
 }
 
-interface GalleryState {
-  index: number;
-  originRect: DOMRect;
+interface FrameRect {
+  left: number;
+  top: number;
+  width: number;
+  height: number;
 }
+
+type GalleryPhase = 'opening' | 'open' | 'closing';
 
 const SPRING_EASE = 'cubic-bezier(0.175, 0.885, 0.32, 1.275)';
 
@@ -147,11 +163,101 @@ function getSpeechRecognitionConstructor(): SpeechRecognitionConstructor | null 
   return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
 }
 
+function getPrefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+function usePrefersReducedMotion(): boolean {
+  const [reduced, setReduced] = useState<boolean>(() => getPrefersReducedMotion());
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return undefined;
+    }
+    const mediaQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+    setReduced(mediaQuery.matches);
+
+    const handleChange = (event: MediaQueryListEvent) => {
+      setReduced(event.matches);
+    };
+    mediaQuery.addEventListener('change', handleChange);
+    return () => mediaQuery.removeEventListener('change', handleChange);
+  }, []);
+
+  return reduced;
+}
+
 function createAttachmentId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return crypto.randomUUID();
   }
   return `att-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
+function getFileExtension(filename: string): string {
+  const dotIndex = filename.lastIndexOf('.');
+  if (dotIndex <= 0 || dotIndex === filename.length - 1) {
+    return 'FILE';
+  }
+  return filename.slice(dotIndex + 1, dotIndex + 9).toUpperCase();
+}
+
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) {
+    return `${bytes} B`;
+  }
+  if (bytes < 1024 * 1024) {
+    const kb = bytes / 1024;
+    return `${kb < 10 ? kb.toFixed(1) : Math.round(kb)} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function toFrameRect(rect: DOMRect): FrameRect {
+  return {
+    left: rect.left,
+    top: rect.top,
+    width: rect.width,
+    height: rect.height,
+  };
+}
+
+function isRectInViewport(rect: DOMRect | null | undefined): rect is DOMRect {
+  if (!rect || typeof window === 'undefined') return false;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  return (
+    rect.width > 0 &&
+    rect.height > 0 &&
+    rect.right > 0 &&
+    rect.left < vw &&
+    rect.bottom > 0 &&
+    rect.top < vh
+  );
+}
+
+function computeTargetRect(
+  naturalW: number,
+  naturalH: number,
+  viewportW: number,
+  viewportH: number,
+): FrameRect {
+  const safeW = naturalW > 0 ? naturalW : 800;
+  const safeH = naturalH > 0 ? naturalH : 600;
+  const maxW = Math.min(viewportW * 0.86, 560);
+  const maxH = Math.min(viewportH * 0.78, 720);
+  const scale = Math.min(maxW / safeW, maxH / safeH, 1.6);
+  const width = Math.max(1, Math.round(safeW * scale));
+  const height = Math.max(1, Math.round(safeH * scale));
+  return {
+    left: Math.round((viewportW - width) / 2),
+    top: Math.round((viewportH - height) / 2),
+    width,
+    height,
+  };
 }
 
 function ArrowUpIcon({ className }: { className?: string }) {
@@ -203,7 +309,15 @@ function StopIcon({ className }: { className?: string }) {
   );
 }
 
-function DynamicBarsIcon({ effort, className }: { effort: EffortLevel; className?: string }) {
+function DynamicBarsIcon({
+  effort,
+  prefersReducedMotion,
+  className,
+}: {
+  effort: EffortLevel;
+  prefersReducedMotion: boolean;
+  className?: string;
+}) {
   const activeCount = effort === 'Low' ? 1 : effort === 'Medium' ? 2 : 3;
   const bars = [
     { x: 2, y: 8.5, height: 5.5, active: activeCount >= 1 },
@@ -228,7 +342,9 @@ function DynamicBarsIcon({ effort, className }: { effort: EffortLevel; className
           rx="1.125"
           style={{
             opacity: bar.active ? 1 : 0.25,
-            transition: `opacity 240ms ${SPRING_EASE}, transform 240ms ${SPRING_EASE}`,
+            transition: prefersReducedMotion
+              ? 'none'
+              : `opacity 240ms ${SPRING_EASE}, transform 240ms ${SPRING_EASE}`,
             transformOrigin: `${bar.x + 1.125}px 14px`,
             transform: bar.active ? 'scaleY(1)' : 'scaleY(0.82)',
           }}
@@ -290,7 +406,15 @@ function ModelIcon({ model, className }: { model: ModelName; className?: string 
   );
 }
 
-function MorphingText({ text, className }: { text: string; className?: string }) {
+function MorphingText({
+  text,
+  prefersReducedMotion,
+  className,
+}: {
+  text: string;
+  prefersReducedMotion: boolean;
+  className?: string;
+}) {
   const measureRef = useRef<HTMLSpanElement | null>(null);
   const [measuredWidth, setMeasuredWidth] = useState<number | null>(null);
   const [entering, setEntering] = useState(false);
@@ -305,6 +429,10 @@ function MorphingText({ text, className }: { text: string; className?: string })
 
     if (previousTextRef.current !== text) {
       previousTextRef.current = text;
+      if (prefersReducedMotion) {
+        setEntering(false);
+        return undefined;
+      }
       setEntering(true);
       const raf = window.requestAnimationFrame(() => {
         setEntering(false);
@@ -312,14 +440,14 @@ function MorphingText({ text, className }: { text: string; className?: string })
       return () => window.cancelAnimationFrame(raf);
     }
     return undefined;
-  }, [text]);
+  }, [prefersReducedMotion, text]);
 
   return (
     <span
       className={cn('relative inline-flex items-center overflow-hidden align-middle', className)}
       style={{
         width: measuredWidth !== null ? `${measuredWidth}px` : 'auto',
-        transition: `width 280ms ${SPRING_EASE}`,
+        transition: prefersReducedMotion ? 'none' : `width 280ms ${SPRING_EASE}`,
       }}
     >
       <span
@@ -334,7 +462,9 @@ function MorphingText({ text, className }: { text: string; className?: string })
         style={{
           opacity: entering ? 0.35 : 1,
           transform: entering ? 'scale(0.88) translateY(2px)' : 'scale(1) translateY(0)',
-          transition: `opacity 240ms ease, transform 300ms ${SPRING_EASE}`,
+          transition: prefersReducedMotion
+            ? 'none'
+            : `opacity 240ms ease, transform 300ms ${SPRING_EASE}`,
         }}
       >
         {text}
@@ -343,40 +473,104 @@ function MorphingText({ text, className }: { text: string; className?: string })
   );
 }
 
+export function DocumentAttachmentTile({
+  file,
+  onRemove,
+  index = 0,
+  interactive = true,
+  className,
+}: DocumentAttachmentTileProps) {
+  const extension = getFileExtension(file.name);
+  const formattedSize = formatFileSize(file.size);
+
+  return (
+    <div
+      style={{ animationDelay: `${index * 35}ms` }}
+      className={cn(
+        'group relative flex h-24 w-48 shrink-0 flex-col justify-between overflow-hidden rounded-[12px] border border-border bg-[#141414] p-2.5 text-[#f4f4f4] animate-in fade-in slide-in-from-top-3 zoom-in-90 duration-400 motion-reduce:animate-none',
+        className,
+      )}
+    >
+      <div className="flex items-center justify-between gap-2 pr-6">
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border bg-[#1c1c1e] text-[#f4f4f4]/80">
+          <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+        </span>
+        <span className="rounded-md bg-[#f4f4f4]/8 px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wide text-[#f4f4f4]/70">
+          {extension}
+        </span>
+      </div>
+
+      <div className="min-w-0">
+        <p className="truncate text-xs font-medium text-[#f4f4f4]" title={file.name}>
+          {file.name}
+        </p>
+        <span className="text-[11px] text-[#f4f4f4]/55">{formattedSize}</span>
+      </div>
+
+      {onRemove ? (
+        <button
+          type="button"
+          tabIndex={interactive ? 0 : -1}
+          onClick={(event) => {
+            event.stopPropagation();
+            onRemove();
+          }}
+          aria-label={`Remove ${file.name}`}
+          className="absolute right-1 top-1 flex min-h-6 min-w-6 cursor-pointer items-center justify-center rounded-full border border-[#f4f4f4]/20 bg-[#0b0b0b]/85 text-[#f4f4f4] opacity-0 shadow-sm backdrop-blur-sm transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/40 [@media(pointer:coarse)]:min-h-8 [@media(pointer:coarse)]:min-w-8 [@media(pointer:coarse)]:opacity-100"
+        >
+          <X className="h-3 w-3" aria-hidden="true" />
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 function AttachmentThumb({
   attachment,
+  index,
+  interactive,
+  buttonRef,
   onRemove,
   onOpen,
 }: {
   attachment: PromptAttachment;
+  index: number;
+  interactive: boolean;
+  buttonRef: (node: HTMLButtonElement | null) => void;
   onRemove: () => void;
-  onOpen: (originRect: DOMRect) => void;
+  onOpen: (id: string) => void;
 }) {
   return (
-    <div className="group relative h-12 w-12 shrink-0 rounded-xl border border-[#f4f4f4]/12 bg-[#141414]">
+    <div
+      style={{ animationDelay: `${index * 35}ms` }}
+      className="group relative h-24 w-24 shrink-0 overflow-hidden rounded-[12px] border border-border bg-[#141414] animate-in fade-in slide-in-from-top-3 zoom-in-90 duration-400 motion-reduce:animate-none"
+    >
       <button
+        ref={buttonRef}
         type="button"
-        onClick={(event) => onOpen(event.currentTarget.getBoundingClientRect())}
+        tabIndex={interactive ? 0 : -1}
+        onClick={() => onOpen(attachment.id)}
         aria-label={`Preview ${attachment.file.name}`}
-        className="h-full w-full cursor-zoom-in overflow-hidden rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/40"
+        className="h-full w-full cursor-zoom-in overflow-hidden rounded-[12px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/40"
       >
         {/* eslint-disable-next-line @next/next/no-img-element -- blob URLs for local image previews are rendered directly */}
         <img
           src={attachment.previewUrl}
           alt={attachment.file.name}
-          className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105"
+          className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-105 motion-reduce:transition-none"
         />
       </button>
       <button
         type="button"
+        tabIndex={interactive ? 0 : -1}
         onClick={(event) => {
           event.stopPropagation();
           onRemove();
         }}
         aria-label={`Remove ${attachment.file.name}`}
-        className="absolute -right-1.5 -top-1.5 flex h-4 w-4 cursor-pointer items-center justify-center rounded-full border border-[#f4f4f4]/20 bg-[#0b0b0b] text-[#f4f4f4] opacity-0 shadow-sm transition-opacity duration-150 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/40"
+        className="absolute right-1 top-1 flex min-h-6 min-w-6 cursor-pointer items-center justify-center rounded-full border border-[#f4f4f4]/20 bg-[#0b0b0b]/85 text-[#f4f4f4] opacity-0 shadow-sm backdrop-blur-sm transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/40 [@media(pointer:coarse)]:min-h-8 [@media(pointer:coarse)]:min-w-8 [@media(pointer:coarse)]:opacity-100"
       >
-        <X className="h-2.5 w-2.5" aria-hidden="true" />
+        <X className="h-3 w-3" aria-hidden="true" />
       </button>
     </div>
   );
@@ -384,136 +578,375 @@ function AttachmentThumb({
 
 function AttachmentGalleryModal({
   attachments,
-  galleryState,
-  onSelectIndex,
-  onClose,
+  initialActiveId,
+  thumbRefs,
+  prefersReducedMotion,
+  onCloseComplete,
 }: {
   attachments: PromptAttachment[];
-  galleryState: GalleryState;
-  onSelectIndex: (index: number) => void;
-  onClose: () => void;
+  initialActiveId: string;
+  thumbRefs: React.RefObject<Map<string, HTMLButtonElement | null>>;
+  prefersReducedMotion: boolean;
+  onCloseComplete: () => void;
 }) {
-  const frameRef = useRef<HTMLDivElement | null>(null);
-  const [flipTransform, setFlipTransform] = useState<string>('translate(0px, 0px) scale(1)');
-  const [isReady, setIsReady] = useState(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const closeTimerRef = useRef<number | null>(null);
+  const hasCompletedCloseRef = useRef(false);
 
-  const currentAttachment = attachments[galleryState.index];
+  const [activeId, setActiveId] = useState<string>(initialActiveId);
+  const [phase, setPhase] = useState<GalleryPhase>('opening');
+  const [originRect] = useState<FrameRect | null>(() => {
+    const rect = thumbRefs.current.get(initialActiveId)?.getBoundingClientRect();
+    return isRectInViewport(rect) ? toFrameRect(rect) : null;
+  });
+  const [closeRect, setCloseRect] = useState<FrameRect | null>(null);
+  const [viewport, setViewport] = useState<{ width: number; height: number }>(() => ({
+    width: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    height: typeof window !== 'undefined' ? window.innerHeight : 720,
+  }));
 
-  useLayoutEffect(() => {
-    const frame = frameRef.current;
-    if (!frame) return;
+  const activeIndex = useMemo(() => {
+    const idx = attachments.findIndex((item) => item.id === activeId);
+    return idx >= 0 ? idx : 0;
+  }, [activeId, attachments]);
 
-    const targetRect = frame.getBoundingClientRect();
-    if (targetRect.width > 0 && targetRect.height > 0 && galleryState.originRect.width > 0) {
-      const originCenterX = galleryState.originRect.left + galleryState.originRect.width / 2;
-      const originCenterY = galleryState.originRect.top + galleryState.originRect.height / 2;
-      const targetCenterX = targetRect.left + targetRect.width / 2;
-      const targetCenterY = targetRect.top + targetRect.height / 2;
-      const dx = originCenterX - targetCenterX;
-      const dy = originCenterY - targetCenterY;
-      const scaleX = galleryState.originRect.width / targetRect.width;
-      const scaleY = galleryState.originRect.height / targetRect.height;
-      const scale = Math.min(scaleX, scaleY);
+  const currentAttachment = attachments[activeIndex];
 
-      setFlipTransform(`translate(${dx}px, ${dy}px) scale(${scale})`);
-      setIsReady(false);
-
-      const raf = window.requestAnimationFrame(() => {
-        setIsReady(true);
-        setFlipTransform('translate(0px, 0px) scale(1)');
-      });
-      return () => window.cancelAnimationFrame(raf);
+  const targetRect = useMemo(() => {
+    if (!currentAttachment) {
+      return computeTargetRect(800, 600, viewport.width, viewport.height);
     }
+    return computeTargetRect(
+      currentAttachment.width ?? 800,
+      currentAttachment.height ?? 600,
+      viewport.width,
+      viewport.height,
+    );
+  }, [currentAttachment, viewport.height, viewport.width]);
 
-    setIsReady(true);
-    setFlipTransform('translate(0px, 0px) scale(1)');
-    return undefined;
-  }, [galleryState.originRect]);
+  const finalizeClose = useCallback(() => {
+    if (hasCompletedCloseRef.current) return;
+    hasCompletedCloseRef.current = true;
+    if (closeTimerRef.current !== null) {
+      window.clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    const thumbBtn = thumbRefs.current.get(activeId);
+    if (thumbBtn && thumbBtn.isConnected) {
+      thumbBtn.focus({ preventScroll: true });
+    }
+    onCloseComplete();
+  }, [activeId, onCloseComplete, thumbRefs]);
 
+  const triggerClose = useCallback(() => {
+    if (phase === 'closing') return;
+    if (prefersReducedMotion) {
+      setCloseRect(null);
+      setPhase('closing');
+      return;
+    }
+    const liveRect = thumbRefs.current.get(activeId)?.getBoundingClientRect();
+    setCloseRect(isRectInViewport(liveRect) ? toFrameRect(liveRect) : null);
+    setPhase('closing');
+  }, [activeId, phase, prefersReducedMotion, thumbRefs]);
+
+  const goPrev = useCallback(() => {
+    if (attachments.length <= 1 || phase === 'closing') return;
+    const prevIdx = (activeIndex - 1 + attachments.length) % attachments.length;
+    const prevItem = attachments[prevIdx];
+    if (prevItem) {
+      setActiveId(prevItem.id);
+    }
+  }, [activeIndex, attachments, phase]);
+
+  const goNext = useCallback(() => {
+    if (attachments.length <= 1 || phase === 'closing') return;
+    const nextIdx = (activeIndex + 1) % attachments.length;
+    const nextItem = attachments[nextIdx];
+    if (nextItem) {
+      setActiveId(nextItem.id);
+    }
+  }, [activeIndex, attachments, phase]);
+
+  // Lock body scroll and clean up close timer on unmount
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  // Opening phase: paint originRect first, then transition to open on next frame
+  useEffect(() => {
+    if (phase !== 'opening') return undefined;
+    const raf = window.requestAnimationFrame(() => {
+      setPhase('open');
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [phase]);
+
+  // Closing fallback timer if onTransitionEnd does not fire
+  useEffect(() => {
+    if (phase !== 'closing') return undefined;
+    const delay = prefersReducedMotion ? 140 : 340;
+    closeTimerRef.current = window.setTimeout(finalizeClose, delay);
+    return () => {
+      if (closeTimerRef.current !== null) {
+        window.clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+    };
+  }, [finalizeClose, phase, prefersReducedMotion]);
+
+  // Focus close button on mount
+  useEffect(() => {
+    closeButtonRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  // Keep targetRect responsive on window resize
+  useEffect(() => {
+    const handleResize = () => {
+      setViewport({
+        width: window.innerWidth,
+        height: window.innerHeight,
+      });
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  // Keyboard navigation & focus trap
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      if (phase === 'closing') return;
+
       if (event.key === 'Escape') {
         event.preventDefault();
-        onClose();
-      } else if (event.key === 'ArrowLeft' && attachments.length > 1) {
+        triggerClose();
+        return;
+      }
+
+      if (event.key === 'ArrowLeft' && attachments.length > 1) {
         event.preventDefault();
-        onSelectIndex((galleryState.index - 1 + attachments.length) % attachments.length);
-      } else if (event.key === 'ArrowRight' && attachments.length > 1) {
+        goPrev();
+        return;
+      }
+
+      if (event.key === 'ArrowRight' && attachments.length > 1) {
         event.preventDefault();
-        onSelectIndex((galleryState.index + 1) % attachments.length);
+        goNext();
+        return;
+      }
+
+      if (event.key === 'Tab') {
+        const dialogEl = dialogRef.current;
+        if (!dialogEl) return;
+        const focusables = Array.from(
+          dialogEl.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+          ),
+        ).filter((el) => el.getAttribute('aria-hidden') !== 'true');
+
+        if (focusables.length === 0) {
+          event.preventDefault();
+          return;
+        }
+
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        const activeEl = document.activeElement as HTMLElement | null;
+
+        if (!dialogEl.contains(activeEl)) {
+          event.preventDefault();
+          (event.shiftKey ? last : first).focus();
+          return;
+        }
+
+        if (event.shiftKey && activeEl === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && activeEl === last) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     };
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [attachments.length, galleryState.index, onClose, onSelectIndex]);
+  }, [attachments.length, goNext, goPrev, phase, triggerClose]);
 
   if (!currentAttachment || typeof document === 'undefined') {
     return null;
   }
 
+  let frameStyle: React.CSSProperties;
+  if (prefersReducedMotion) {
+    frameStyle = {
+      left: targetRect.left,
+      top: targetRect.top,
+      width: targetRect.width,
+      height: targetRect.height,
+      borderRadius: 20,
+      opacity: phase === 'open' ? 1 : 0,
+      transform: 'scale(1)',
+      transition: 'opacity 120ms ease-out',
+    };
+  } else if (phase === 'opening') {
+    frameStyle = originRect
+      ? {
+          left: originRect.left,
+          top: originRect.top,
+          width: originRect.width,
+          height: originRect.height,
+          borderRadius: 12,
+          opacity: 1,
+          transform: 'scale(1)',
+          transition: 'none',
+        }
+      : {
+          left: targetRect.left,
+          top: targetRect.top,
+          width: targetRect.width,
+          height: targetRect.height,
+          borderRadius: 20,
+          opacity: 0,
+          transform: 'scale(0.94)',
+          transition: 'none',
+        };
+  } else if (phase === 'open') {
+    frameStyle = {
+      left: targetRect.left,
+      top: targetRect.top,
+      width: targetRect.width,
+      height: targetRect.height,
+      borderRadius: 20,
+      opacity: 1,
+      transform: 'scale(1)',
+      transition: `left 450ms ${SPRING_EASE}, top 450ms ${SPRING_EASE}, width 450ms ${SPRING_EASE}, height 450ms ${SPRING_EASE}, border-radius 450ms ${SPRING_EASE}, opacity 250ms ease-out, transform 450ms ${SPRING_EASE}`,
+    };
+  } else if (closeRect) {
+    frameStyle = {
+      left: closeRect.left,
+      top: closeRect.top,
+      width: closeRect.width,
+      height: closeRect.height,
+      borderRadius: 12,
+      opacity: 1,
+      transform: 'scale(1)',
+      transition:
+        'left 300ms ease-out, top 300ms ease-out, width 300ms ease-out, height 300ms ease-out, border-radius 300ms ease-out',
+    };
+  } else {
+    frameStyle = {
+      left: targetRect.left,
+      top: targetRect.top,
+      width: targetRect.width,
+      height: targetRect.height,
+      borderRadius: 20,
+      opacity: 0,
+      transform: 'scale(0.92)',
+      transition: 'opacity 300ms ease-out, transform 300ms ease-out',
+    };
+  }
+
+  const controlsOpacity = phase === 'open' ? 1 : 0;
+  const controlsTransition = prefersReducedMotion
+    ? 'opacity 120ms ease-out'
+    : 'opacity 250ms ease-out';
+
   return createPortal(
     <div
+      ref={dialogRef}
       role="dialog"
       aria-modal="true"
       aria-label={`Image preview: ${currentAttachment.file.name}`}
-      onClick={onClose}
-      className={cn(
-        'fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-6 backdrop-blur-md transition-opacity duration-200',
-        isReady ? 'opacity-100' : 'opacity-90',
-      )}
+      tabIndex={-1}
+      onClick={triggerClose}
+      className="fixed inset-0 z-50 focus:outline-none"
     >
       <div
-        ref={frameRef}
-        onClick={(event) => event.stopPropagation()}
+        aria-hidden="true"
         style={{
-          transform: flipTransform,
-          transition: isReady ? `transform 340ms ${SPRING_EASE}, opacity 200ms ease` : 'none',
+          opacity: phase === 'open' ? 1 : 0,
+          transition: prefersReducedMotion ? 'opacity 120ms ease-out' : 'opacity 300ms ease-out',
         }}
-        className="relative flex max-h-[82vh] max-w-[88vw] flex-col items-center overflow-hidden rounded-3xl border border-[#f4f4f4]/15 bg-[#0b0b0b] p-2 shadow-2xl"
-      >
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close image preview"
-          className="absolute right-4 top-4 z-10 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-[#f4f4f4]/15 bg-[#0b0b0b]/85 text-[#f4f4f4] backdrop-blur-sm transition-colors hover:bg-[#1a1a1a] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/40"
-        >
-          <X className="h-4 w-4" aria-hidden="true" />
-        </button>
+        className="pointer-events-none fixed inset-0 bg-black/80 backdrop-blur-md"
+      />
 
+      <div
+        onClick={(event) => event.stopPropagation()}
+        onTransitionEnd={(event) => {
+          if (event.target === event.currentTarget && phase === 'closing') {
+            finalizeClose();
+          }
+        }}
+        style={frameStyle}
+        className="fixed z-10 overflow-hidden border border-[#f4f4f4]/15 bg-[#0b0b0b] shadow-2xl"
+      >
         {/* eslint-disable-next-line @next/next/no-img-element -- blob URL for attached image modal preview */}
         <img
           src={currentAttachment.previewUrl}
           alt={currentAttachment.file.name}
-          className="max-h-[74vh] max-w-[82vw] rounded-2xl object-contain"
+          className="h-full w-full object-cover"
         />
-
-        {attachments.length > 1 ? (
-          <div className="mt-2 flex items-center gap-3 pb-1 text-xs text-[#f4f4f4]/70">
-            <button
-              type="button"
-              onClick={() =>
-                onSelectIndex((galleryState.index - 1 + attachments.length) % attachments.length)
-              }
-              aria-label="Previous image"
-              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-[#f4f4f4]/12 bg-[#141414] text-[#f4f4f4] hover:bg-[#1f1f1f]"
-            >
-              <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-            <span>
-              {galleryState.index + 1} / {attachments.length}
-            </span>
-            <button
-              type="button"
-              onClick={() => onSelectIndex((galleryState.index + 1) % attachments.length)}
-              aria-label="Next image"
-              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-[#f4f4f4]/12 bg-[#141414] text-[#f4f4f4] hover:bg-[#1f1f1f]"
-            >
-              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-          </div>
-        ) : null}
       </div>
+
+      <button
+        ref={closeButtonRef}
+        type="button"
+        onClick={(event) => {
+          event.stopPropagation();
+          triggerClose();
+        }}
+        aria-label="Close image preview"
+        style={{
+          opacity: controlsOpacity,
+          pointerEvents: phase === 'open' ? 'auto' : 'none',
+          transition: controlsTransition,
+        }}
+        className="fixed right-5 top-5 z-20 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-[#f4f4f4]/15 bg-[#0b0b0b]/85 text-[#f4f4f4] backdrop-blur-sm transition-colors hover:bg-[#1a1a1a] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/40"
+      >
+        <X className="h-4 w-4" aria-hidden="true" />
+      </button>
+
+      {attachments.length > 1 ? (
+        <div
+          onClick={(event) => event.stopPropagation()}
+          style={{
+            opacity: controlsOpacity,
+            pointerEvents: phase === 'open' ? 'auto' : 'none',
+            transition: controlsTransition,
+          }}
+          className="fixed bottom-6 left-1/2 z-20 flex -translate-x-1/2 items-center gap-3 rounded-full border border-[#f4f4f4]/15 bg-[#0b0b0b]/85 px-3 py-1.5 text-xs text-[#f4f4f4]/80 backdrop-blur-sm"
+        >
+          <button
+            type="button"
+            onClick={goPrev}
+            aria-label="Previous image"
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-[#f4f4f4]/12 bg-[#141414] text-[#f4f4f4] hover:bg-[#1f1f1f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/40"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+          <span>
+            {activeIndex + 1} / {attachments.length}
+          </span>
+          <button
+            type="button"
+            onClick={goNext}
+            aria-label="Next image"
+            className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-[#f4f4f4]/12 bg-[#141414] text-[#f4f4f4] hover:bg-[#1f1f1f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/40"
+          >
+            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
     </div>,
     document.body,
   );
@@ -546,6 +979,8 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
   },
   ref,
 ) {
+  const prefersReducedMotion = usePrefersReducedMotion();
+
   const isValueControlled = value !== undefined;
   const isModelControlled = model !== undefined;
   const isEffortControlled = effort !== undefined;
@@ -554,6 +989,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
   const [internalModel, setInternalModel] = useState<ModelName>(defaultModel);
   const [internalEffort, setInternalEffort] = useState<EffortLevel>(defaultEffort);
   const [attachments, setAttachments] = useState<PromptAttachment[]>([]);
+  const [closingAttachments, setClosingAttachments] = useState<PromptAttachment[]>([]);
   const [isFocused, setIsFocused] = useState(false);
   const [isModelMenuOpen, setIsModelMenuOpen] = useState(false);
   const [hoverStyle, setHoverStyle] = useState<{ top: number; height: number; opacity: number }>({
@@ -562,7 +998,9 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
     opacity: 0,
   });
   const [isRecording, setIsRecording] = useState(false);
-  const [galleryState, setGalleryState] = useState<GalleryState | null>(null);
+  const [galleryActiveId, setGalleryActiveId] = useState<string | null>(null);
+  const [textareaHeight, setTextareaHeight] = useState<number>(46);
+  const [isSmoothResize, setIsSmoothResize] = useState(false);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -572,7 +1010,12 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
   const topFadeRef = useRef<HTMLDivElement | null>(null);
   const bottomFadeRef = useRef<HTMLDivElement | null>(null);
   const attachmentsRef = useRef<PromptAttachment[]>([]);
+  const closingAttachmentsRef = useRef<PromptAttachment[]>([]);
+  const thumbRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const trayExitTimerRef = useRef<number | null>(null);
+  const smoothResizeTimerRef = useRef<number | null>(null);
+  const isSubmittingRef = useRef(false);
 
   const currentValue = isValueControlled ? value : internalValue;
   const currentModel = isModelControlled ? model : internalModel;
@@ -593,13 +1036,51 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
     [ref],
   );
 
+  const registerThumbRef = useCallback((id: string, node: HTMLButtonElement | null) => {
+    if (node) {
+      thumbRefs.current.set(id, node);
+    } else {
+      thumbRefs.current.delete(id);
+    }
+  }, []);
+
   useEffect(() => {
     attachmentsRef.current = attachments;
   }, [attachments]);
 
   useEffect(() => {
+    closingAttachmentsRef.current = closingAttachments;
+  }, [closingAttachments]);
+
+  const finalizeTrayExit = useCallback(() => {
+    if (trayExitTimerRef.current !== null) {
+      window.clearTimeout(trayExitTimerRef.current);
+      trayExitTimerRef.current = null;
+    }
+    const exiting = closingAttachmentsRef.current;
+    if (exiting.length > 0) {
+      for (const item of exiting) {
+        URL.revokeObjectURL(item.previewUrl);
+      }
+      closingAttachmentsRef.current = [];
+      setClosingAttachments([]);
+    }
+  }, []);
+
+  useEffect(() => {
     return () => {
+      if (trayExitTimerRef.current !== null) {
+        window.clearTimeout(trayExitTimerRef.current);
+        trayExitTimerRef.current = null;
+      }
+      if (smoothResizeTimerRef.current !== null) {
+        window.clearTimeout(smoothResizeTimerRef.current);
+        smoothResizeTimerRef.current = null;
+      }
       for (const item of attachmentsRef.current) {
+        URL.revokeObjectURL(item.previewUrl);
+      }
+      for (const item of closingAttachmentsRef.current) {
         URL.revokeObjectURL(item.previewUrl);
       }
       recognitionRef.current?.abort();
@@ -610,6 +1091,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
   const showVoiceOverlay = Boolean(isVoiceActive && voiceOverlay);
   const hasText = currentValue.trim().length > 0;
   const hasAttachments = attachments.length > 0;
+  const trayOpen = hasAttachments && !showVoiceOverlay;
   const hasUnsentContent = hasText || hasAttachments;
 
   const expanded =
@@ -620,6 +1102,20 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
     isStreaming ||
     isVoiceActive ||
     isRecording;
+
+  const prevExpandedRef = useRef(expanded);
+  const prevTrayOpenRef = useRef(trayOpen);
+
+  const triggerSmoothResize = useCallback(() => {
+    setIsSmoothResize(true);
+    if (smoothResizeTimerRef.current !== null) {
+      window.clearTimeout(smoothResizeTimerRef.current);
+    }
+    smoothResizeTimerRef.current = window.setTimeout(() => {
+      setIsSmoothResize(false);
+      smoothResizeTimerRef.current = null;
+    }, 180);
+  }, []);
 
   const setValue = useCallback(
     (next: string) => {
@@ -645,19 +1141,63 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
   }, []);
 
   useLayoutEffect(() => {
+    const structuralChanged =
+      prevExpandedRef.current !== expanded || prevTrayOpenRef.current !== trayOpen;
+
+    if (structuralChanged) {
+      prevExpandedRef.current = expanded;
+      prevTrayOpenRef.current = trayOpen;
+      if (smoothResizeTimerRef.current !== null) {
+        window.clearTimeout(smoothResizeTimerRef.current);
+        smoothResizeTimerRef.current = null;
+      }
+      setIsSmoothResize(false);
+    }
+
     if (showVoiceOverlay) return;
     const el = textareaRef.current;
     if (!el) return;
+
+    let nextHeight: number;
     if (!expanded) {
       el.style.height = '46px';
-      updateScrollFades();
-      return;
+      nextHeight = 46;
+    } else {
+      el.style.height = 'auto';
+      nextHeight = Math.min(Math.max(el.scrollHeight, 68), 160);
+      el.style.height = `${nextHeight}px`;
     }
-    el.style.height = 'auto';
-    const nextHeight = Math.min(Math.max(el.scrollHeight, 68), 160);
-    el.style.height = `${nextHeight}px`;
+
     updateScrollFades();
-  }, [currentValue, expanded, showVoiceOverlay, updateScrollFades]);
+
+    if (nextHeight !== textareaHeight) {
+      if (!structuralChanged) {
+        triggerSmoothResize();
+      }
+      setTextareaHeight(nextHeight);
+    }
+  }, [
+    currentValue,
+    expanded,
+    showVoiceOverlay,
+    textareaHeight,
+    trayOpen,
+    triggerSmoothResize,
+    updateScrollFades,
+  ]);
+
+  // Fallback timer for tray exit animation
+  useEffect(() => {
+    if (trayOpen || closingAttachments.length === 0) return undefined;
+    const delay = prefersReducedMotion ? 16 : 420;
+    trayExitTimerRef.current = window.setTimeout(finalizeTrayExit, delay);
+    return () => {
+      if (trayExitTimerRef.current !== null) {
+        window.clearTimeout(trayExitTimerRef.current);
+        trayExitTimerRef.current = null;
+      }
+    };
+  }, [closingAttachments.length, finalizeTrayExit, prefersReducedMotion, trayOpen]);
 
   useEffect(() => {
     if (!isModelMenuOpen) return;
@@ -690,18 +1230,58 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
       const incoming = Array.from(fileList).filter((file) => file.type.startsWith('image/'));
       if (incoming.length === 0) return;
 
-      setAttachments((prev) => {
-        const remaining = Math.max(0, maxAttachments - prev.length);
-        if (remaining === 0) return prev;
-        const nextItems: PromptAttachment[] = incoming.slice(0, remaining).map((file) => ({
-          id: createAttachmentId(),
+      // Cancel mid-exit tray cleanup if a new attachment arrives during closing animation
+      if (closingAttachmentsRef.current.length > 0) {
+        finalizeTrayExit();
+      }
+
+      const currentCount = attachmentsRef.current.length;
+      const remaining = Math.max(0, maxAttachments - currentCount);
+      if (remaining === 0) return;
+
+      const nextItems: PromptAttachment[] = incoming.slice(0, remaining).map((file) => {
+        const id = createAttachmentId();
+        const previewUrl = URL.createObjectURL(file);
+        return {
+          id,
           file,
-          previewUrl: URL.createObjectURL(file),
-        }));
-        return [...prev, ...nextItems];
+          previewUrl,
+          kind: 'image',
+          width: 800,
+          height: 600,
+        };
       });
+
+      if (currentCount > 0) {
+        triggerSmoothResize();
+      }
+
+      setAttachments((prev) => [...prev, ...nextItems]);
+
+      for (const item of nextItems) {
+        const probe = new Image();
+        probe.onload = () => {
+          const naturalW = probe.naturalWidth > 0 ? probe.naturalWidth : 800;
+          const naturalH = probe.naturalHeight > 0 ? probe.naturalHeight : 600;
+          setAttachments((prev) =>
+            prev.map((att) =>
+              att.id === item.id ? { ...att, width: naturalW, height: naturalH } : att,
+            ),
+          );
+        };
+        probe.onerror = () => {
+          setAttachments((prev) =>
+            prev.map((att) =>
+              att.id === item.id
+                ? { ...att, width: att.width ?? 800, height: att.height ?? 600 }
+                : att,
+            ),
+          );
+        };
+        probe.src = item.previewUrl;
+      }
     },
-    [maxAttachments],
+    [finalizeTrayExit, maxAttachments, triggerSmoothResize],
   );
 
   const handleFileInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -711,19 +1291,41 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
     event.target.value = '';
   };
 
-  const handleRemoveAttachment = useCallback((id: string) => {
-    setAttachments((prev) => {
-      const target = prev.find((item) => item.id === id);
-      if (target) {
+  const handleRemoveAttachment = useCallback(
+    (id: string) => {
+      const current = attachmentsRef.current;
+      const target = current.find((item) => item.id === id);
+      if (!target) return;
+
+      if (current.length === 1) {
+        // Final attachment removed: retain visual shell until tray exit finishes
+        if (closingAttachmentsRef.current.length > 0) {
+          finalizeTrayExit();
+        }
+        closingAttachmentsRef.current = current;
+        setClosingAttachments(current);
+        setAttachments([]);
+      } else {
+        triggerSmoothResize();
         URL.revokeObjectURL(target.previewUrl);
+        setAttachments((prev) => prev.filter((item) => item.id !== id));
       }
-      return prev.filter((item) => item.id !== id);
-    });
-    setGalleryState((prev) => {
-      if (!prev) return null;
-      return null;
-    });
-  }, []);
+
+      setGalleryActiveId((prev) => (prev === id ? null : prev));
+    },
+    [finalizeTrayExit, triggerSmoothResize],
+  );
+
+  const clearAllAttachmentsWithExit = useCallback(() => {
+    const current = attachmentsRef.current;
+    if (current.length === 0) return;
+    if (closingAttachmentsRef.current.length > 0) {
+      finalizeTrayExit();
+    }
+    closingAttachmentsRef.current = current;
+    setClosingAttachments(current);
+    setAttachments([]);
+  }, [finalizeTrayExit]);
 
   const handleSelectModel = (nextModel: ModelName) => {
     if (!isModelControlled) {
@@ -743,31 +1345,40 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
     onEffortChange?.(nextEffort);
   };
 
-  const handleSubmit = useCallback(() => {
-    if (disabled || !hasUnsentContent) return;
+  const handleSubmit = useCallback(async () => {
+    if (disabled || !hasUnsentContent || isSubmittingRef.current) return;
 
-    const files = attachments.map((item) => item.file);
-    const urlsToRevoke = attachments.map((item) => item.previewUrl);
+    isSubmittingRef.current = true;
+    const files = attachmentsRef.current.map((item) => item.file);
 
-    onSubmit?.({
-      text: currentValue.trim(),
-      model: currentModel,
-      effort: currentEffort,
-      attachments: files,
-    });
+    try {
+      const result = await Promise.resolve(
+        onSubmit?.({
+          text: currentValue.trim(),
+          model: currentModel,
+          effort: currentEffort,
+          attachments: files,
+        }),
+      );
 
-    if (!isValueControlled) {
-      setInternalValue('');
-    }
-    if (urlsToRevoke.length > 0) {
-      for (const url of urlsToRevoke) {
-        URL.revokeObjectURL(url);
+      if (result === false) {
+        return;
       }
-      setAttachments([]);
+
+      if (!isValueControlled) {
+        setInternalValue('');
+      }
+      if (attachmentsRef.current.length > 0) {
+        clearAllAttachmentsWithExit();
+      }
+      setGalleryActiveId(null);
+    } catch {
+      // Preserve draft text and attachments when submission rejects.
+    } finally {
+      isSubmittingRef.current = false;
     }
-    setGalleryState(null);
   }, [
-    attachments,
+    clearAllAttachmentsWithExit,
     currentEffort,
     currentModel,
     currentValue,
@@ -848,7 +1459,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
 
   const handleActionClick = () => {
     if (actionMode === 'send') {
-      handleSubmit();
+      void handleSubmit();
       return;
     }
     if (actionMode === 'stop-streaming') {
@@ -866,7 +1477,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
       if (hasUnsentContent && !disabled) {
         event.preventDefault();
-        handleSubmit();
+        void handleSubmit();
       }
     }
   };
@@ -882,6 +1493,36 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
     }
   };
 
+  const renderedAttachments = hasAttachments ? attachments : closingAttachments;
+  const imageAttachments = useMemo(
+    () => attachments.filter((item) => item.kind !== 'document'),
+    [attachments],
+  );
+
+  const outerWidthTransition = prefersReducedMotion
+    ? 'none'
+    : isSmoothResize
+      ? 'max-width 150ms ease-out'
+      : `max-width 400ms ${SPRING_EASE}`;
+
+  const trayHeightTransition = prefersReducedMotion
+    ? 'none'
+    : isSmoothResize
+      ? 'height 150ms ease-out'
+      : `height 400ms ${SPRING_EASE}`;
+
+  const trayPanelTransition = prefersReducedMotion
+    ? 'none'
+    : isSmoothResize
+      ? 'transform 150ms ease-out, opacity 150ms ease-out'
+      : `transform 400ms ${SPRING_EASE}, opacity 400ms ease-out`;
+
+  const cardTransition = prefersReducedMotion
+    ? 'none'
+    : isSmoothResize
+      ? 'min-height 150ms ease-out, border-color 150ms ease-out, box-shadow 150ms ease-out'
+      : `min-height 400ms ${SPRING_EASE}, border-color 400ms ${SPRING_EASE}, box-shadow 400ms ${SPRING_EASE}`;
+
   return (
     <div
       ref={assignContainerRef}
@@ -893,25 +1534,13 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
           setIsFocused(false);
         }
       }}
-      onClick={(event) => {
-        if (showVoiceOverlay) return;
-        const target = event.target as HTMLElement;
-        if (target.closest('button, a, input, [role="listbox"]')) return;
-        textareaRef.current?.focus();
-      }}
       style={{
-        maxWidth: expanded ? 480 : 320,
-        minHeight: expanded ? 116 : 48,
-        borderRadius: 24,
-        transitionTimingFunction: SPRING_EASE,
+        maxWidth: expanded ? 960 : 640,
+        width: '100%',
+        transition: outerWidthTransition,
         ...style,
       }}
-      className={cn(
-        'relative w-full border border-[#f4f4f4]/12 bg-[var(--color-card,#0b0b0b)] text-[#f4f4f4] shadow-[0_12px_40px_rgba(0,0,0,0.45)] transition-[max-width,min-height,border-color,box-shadow] duration-400',
-        expanded && 'border-[#f4f4f4]/20 shadow-[0_18px_50px_rgba(0,0,0,0.6)]',
-        disabled && 'opacity-70',
-        className,
-      )}
+      className={cn('relative flex w-full flex-col', className)}
       {...rest}
     >
       <input
@@ -925,254 +1554,335 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
         className="hidden"
       />
 
-      {showVoiceOverlay ? (
-        <div className="animate-in w-full overflow-hidden rounded-[24px]">{voiceOverlay}</div>
-      ) : (
-        <>
-          {/* Top sliding attachment drawer */}
+      {/* Sibling z-0 independent attachment tray (slides behind z-10 input card) */}
+      <div
+        aria-hidden={!trayOpen}
+        onTransitionEnd={(event) => {
+          if (
+            event.target === event.currentTarget &&
+            event.propertyName === 'height' &&
+            !trayOpen &&
+            closingAttachmentsRef.current.length > 0
+          ) {
+            finalizeTrayExit();
+          }
+        }}
+        style={{
+          height: trayOpen ? 120 : 0,
+          transition: trayHeightTransition,
+        }}
+        className={cn('relative z-0 overflow-hidden', !trayOpen && 'pointer-events-none')}
+      >
+        {renderedAttachments.length > 0 ? (
           <div
-            aria-hidden={!hasAttachments}
             style={{
-              height: hasAttachments ? 68 : 0,
-              opacity: hasAttachments ? 1 : 0,
-              transition: `height 320ms ${SPRING_EASE}, opacity 200ms ease`,
+              position: 'absolute',
+              bottom: -8,
+              left: 20,
+              right: 20,
+              height: 120,
+              transform: trayOpen ? 'translateY(0)' : 'translateY(100%)',
+              opacity: trayOpen ? 1 : 0,
+              transition: trayPanelTransition,
             }}
-            className="overflow-hidden"
+            className="flex items-start gap-2 overflow-x-auto rounded-t-2xl border border-b-0 border-border bg-muted px-3 pb-3 pt-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
-            <div className="flex h-[68px] items-center gap-2 overflow-x-auto px-3.5 pb-1 pt-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-              {attachments.map((attachment, index) => (
+            {renderedAttachments.map((attachment, index) =>
+              attachment.kind === 'document' ? (
+                <DocumentAttachmentTile
+                  key={attachment.id}
+                  file={attachment.file}
+                  index={index}
+                  interactive={trayOpen}
+                  onRemove={() => handleRemoveAttachment(attachment.id)}
+                />
+              ) : (
                 <AttachmentThumb
                   key={attachment.id}
                   attachment={attachment}
+                  index={index}
+                  interactive={trayOpen}
+                  buttonRef={(node) => registerThumbRef(attachment.id, node)}
                   onRemove={() => handleRemoveAttachment(attachment.id)}
-                  onOpen={(originRect) => setGalleryState({ index, originRect })}
+                  onOpen={(id) => setGalleryActiveId(id)}
                 />
-              ))}
-            </div>
+              ),
+            )}
           </div>
+        ) : null}
+      </div>
 
-          {/* Auto-resizing textarea with top/bottom scroll fades */}
-          <div className="relative w-full">
+      {/* Main input card (z-10, height independent of attachments) */}
+      <div
+        onClick={(event) => {
+          if (showVoiceOverlay) return;
+          const target = event.target as HTMLElement;
+          if (target.closest('button, a, input, [role="listbox"]')) return;
+          textareaRef.current?.focus();
+        }}
+        style={{
+          minHeight: expanded ? Math.max(116, textareaHeight + 48) : 48,
+          borderRadius: 24,
+          overflow: expanded ? 'visible' : 'hidden',
+          transition: cardTransition,
+        }}
+        className={cn(
+          'relative z-10 w-full rounded-[24px] border border-[#f4f4f4]/12 bg-[var(--color-card,#0b0b0b)] text-[#f4f4f4] shadow-[0_12px_40px_rgba(0,0,0,0.45)]',
+          expanded && 'border-[#f4f4f4]/20 shadow-[0_18px_50px_rgba(0,0,0,0.6)]',
+          disabled && 'opacity-70',
+        )}
+      >
+        {showVoiceOverlay ? (
+          <div className="animate-in w-full overflow-hidden rounded-[24px] motion-reduce:animate-none">
+            {voiceOverlay}
+          </div>
+        ) : (
+          <>
+            {/* Auto-resizing textarea with top/bottom scroll fades */}
+            <div className="relative w-full">
+              <div
+                ref={topFadeRef}
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 top-0 z-10 h-4 rounded-t-[24px] bg-gradient-to-b from-[var(--color-card,#0b0b0b)] to-transparent opacity-0 transition-opacity duration-150"
+              />
+              <textarea
+                ref={textareaRef}
+                value={currentValue}
+                onChange={(event) => setValue(event.target.value)}
+                onKeyDown={handleTextareaKeyDown}
+                onPaste={handleTextareaPaste}
+                onScroll={updateScrollFades}
+                placeholder={placeholder}
+                aria-label="Prompt"
+                autoFocus={autoFocus}
+                disabled={disabled}
+                rows={1}
+                style={{
+                  minHeight: expanded ? 68 : 46,
+                  maxHeight: 160,
+                  transition: prefersReducedMotion
+                    ? 'none'
+                    : isSmoothResize
+                      ? 'min-height 150ms ease-out'
+                      : `min-height 400ms ${SPRING_EASE}`,
+                }}
+                className={cn(
+                  'block w-full resize-none overflow-y-auto bg-transparent pl-4 text-sm text-[#f4f4f4] placeholder:text-[#f4f4f4]/45 focus:outline-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
+                  expanded ? 'pb-2 pt-3.5 pr-4 leading-relaxed' : 'py-3 pr-12 leading-[22px]',
+                )}
+              />
+              <div
+                ref={bottomFadeRef}
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-4 bg-gradient-to-t from-[var(--color-card,#0b0b0b)] to-transparent opacity-0 transition-opacity duration-150"
+              />
+            </div>
+
+            {/* Bottom actions toolbar (slides/fades in when expanded) */}
             <div
-              ref={topFadeRef}
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-0 z-10 h-4 rounded-t-[24px] bg-gradient-to-b from-[var(--color-card,#0b0b0b)] to-transparent opacity-0 transition-opacity duration-150"
-            />
-            <textarea
-              ref={textareaRef}
-              value={currentValue}
-              onChange={(event) => setValue(event.target.value)}
-              onKeyDown={handleTextareaKeyDown}
-              onPaste={handleTextareaPaste}
-              onScroll={updateScrollFades}
-              placeholder={placeholder}
-              aria-label="Prompt"
-              autoFocus={autoFocus}
-              disabled={disabled}
-              rows={1}
               style={{
-                minHeight: expanded ? 68 : 46,
-                maxHeight: 160,
-                transition: `min-height 320ms ${SPRING_EASE}`,
+                transitionTimingFunction: prefersReducedMotion ? undefined : SPRING_EASE,
               }}
               className={cn(
-                'block w-full resize-none overflow-y-auto bg-transparent pl-4 text-sm text-[#f4f4f4] placeholder:text-[#f4f4f4]/45 focus:outline-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
-                expanded ? 'pb-2 pt-3.5 pr-4 leading-relaxed' : 'py-3 pr-12 leading-[22px]',
+                'flex items-center justify-between gap-2 transition-[height,opacity,padding,transform] duration-300 motion-reduce:transition-none',
+                expanded
+                  ? 'h-10 translate-y-0 px-3 pb-2 pt-0.5 opacity-100 pointer-events-auto'
+                  : 'h-0 -translate-y-1 overflow-hidden px-3 py-0 opacity-0 pointer-events-none',
               )}
-            />
-            <div
-              ref={bottomFadeRef}
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-4 bg-gradient-to-t from-[var(--color-card,#0b0b0b)] to-transparent opacity-0 transition-opacity duration-150"
-            />
-          </div>
-
-          {/* Bottom actions toolbar (slides/fades in when expanded) */}
-          <div
-            style={{ transitionTimingFunction: SPRING_EASE }}
-            className={cn(
-              'flex items-center justify-between gap-2 transition-[height,opacity,padding,transform] duration-300',
-              expanded
-                ? 'h-10 translate-y-0 px-3 pb-2 pt-0.5 opacity-100 pointer-events-auto'
-                : 'h-0 -translate-y-1 overflow-hidden px-3 py-0 opacity-0 pointer-events-none',
-            )}
-          >
-            <div className="relative flex min-w-0 items-center gap-1">
-              {/* Attach images button */}
-              <button
-                type="button"
-                disabled={disabled || attachments.length >= maxAttachments}
-                onClick={() => fileInputRef.current?.click()}
-                aria-label="Attach images"
-                title={
-                  attachments.length >= maxAttachments
-                    ? `Maximum ${maxAttachments} images reached`
-                    : 'Attach images'
-                }
-                className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#f4f4f4]/65 transition-colors duration-150 hover:bg-[#f4f4f4]/10 hover:text-[#f4f4f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/35 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <Paperclip className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-
-              {/* Model selector trigger + popover */}
-              <div className="relative">
+            >
+              <div className="relative flex min-w-0 items-center gap-1">
+                {/* Attach images button */}
                 <button
-                  ref={modelTriggerRef}
                   type="button"
-                  disabled={disabled}
-                  aria-haspopup="listbox"
-                  aria-expanded={isModelMenuOpen}
-                  aria-label={`Select model (${currentModel})`}
-                  onClick={() => {
-                    setIsModelMenuOpen((prev) => !prev);
-                    setHoverStyle((prev) => ({ ...prev, opacity: 0 }));
-                  }}
-                  className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-[#f4f4f4]/80 transition-colors duration-150 hover:bg-[#f4f4f4]/10 hover:text-[#f4f4f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/35 disabled:cursor-not-allowed disabled:opacity-40"
+                  disabled={disabled || attachments.length >= maxAttachments}
+                  onClick={() => fileInputRef.current?.click()}
+                  aria-label="Attach images"
+                  title={
+                    attachments.length >= maxAttachments
+                      ? `Maximum ${maxAttachments} images reached`
+                      : 'Attach images'
+                  }
+                  className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#f4f4f4]/65 transition-colors duration-150 hover:bg-[#f4f4f4]/10 hover:text-[#f4f4f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/35 disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  <ModelIcon model={currentModel} />
-                  <MorphingText text={currentModel} />
-                  <ChevronDown
-                    className={cn(
-                      'h-3 w-3 shrink-0 text-[#f4f4f4]/50 transition-transform duration-200',
-                      isModelMenuOpen && 'rotate-180',
-                    )}
-                    aria-hidden="true"
-                  />
+                  <Paperclip className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
 
-                {isModelMenuOpen ? (
-                  <div
-                    ref={modelPopoverRef}
-                    role="listbox"
-                    aria-label="Select model"
-                    onMouseLeave={() => setHoverStyle((prev) => ({ ...prev, opacity: 0 }))}
-                    style={{
-                      transition: `opacity 180ms ease, transform 240ms ${SPRING_EASE}`,
+                {/* Model selector trigger + popover */}
+                <div className="relative">
+                  <button
+                    ref={modelTriggerRef}
+                    type="button"
+                    disabled={disabled}
+                    aria-haspopup="listbox"
+                    aria-expanded={isModelMenuOpen}
+                    aria-label={`Select model (${currentModel})`}
+                    onClick={() => {
+                      setIsModelMenuOpen((prev) => !prev);
+                      setHoverStyle((prev) => ({ ...prev, opacity: 0 }));
                     }}
-                    className="animate-in absolute bottom-full left-0 z-40 mb-2 w-52 origin-bottom-left rounded-2xl border border-[#f4f4f4]/14 bg-[#0b0b0b] p-1 shadow-[0_16px_40px_rgba(0,0,0,0.65)]"
+                    className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-[#f4f4f4]/80 transition-colors duration-150 hover:bg-[#f4f4f4]/10 hover:text-[#f4f4f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/35 disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    <div className="relative flex flex-col">
-                      <div
-                        aria-hidden="true"
-                        style={{
-                          top: hoverStyle.top,
-                          height: hoverStyle.height,
-                          opacity: hoverStyle.opacity,
-                          transition: `top 200ms ${SPRING_EASE}, height 200ms ${SPRING_EASE}, opacity 140ms ease`,
-                        }}
-                        className="pointer-events-none absolute inset-x-0 rounded-xl bg-[#f4f4f4]/10"
-                      />
-                      {MODELS.map((option) => {
-                        const selected = option === currentModel;
-                        const updateHighlight = (el: HTMLButtonElement) => {
-                          setHoverStyle({
-                            top: el.offsetTop,
-                            height: el.offsetHeight,
-                            opacity: 1,
-                          });
-                        };
+                    <ModelIcon model={currentModel} />
+                    <MorphingText text={currentModel} prefersReducedMotion={prefersReducedMotion} />
+                    <ChevronDown
+                      className={cn(
+                        'h-3 w-3 shrink-0 text-[#f4f4f4]/50 transition-transform duration-200 motion-reduce:transition-none',
+                        isModelMenuOpen && 'rotate-180',
+                      )}
+                      aria-hidden="true"
+                    />
+                  </button>
 
-                        return (
-                          <button
-                            key={option}
-                            type="button"
-                            role="option"
-                            aria-selected={selected}
-                            onMouseEnter={(event) => updateHighlight(event.currentTarget)}
-                            onFocus={(event) => updateHighlight(event.currentTarget)}
-                            onClick={() => handleSelectModel(option)}
-                            className={cn(
-                              'relative z-10 flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs transition-colors duration-150 focus:outline-none',
-                              selected ? 'font-medium text-[#f4f4f4]' : 'text-[#f4f4f4]/75',
-                            )}
-                          >
-                            <span className="flex items-center gap-2">
-                              <ModelIcon model={option} />
-                              <span>{option}</span>
-                            </span>
-                            {selected ? (
-                              <Check className="h-3.5 w-3.5 text-[#f4f4f4]" aria-hidden="true" />
-                            ) : null}
-                          </button>
-                        );
-                      })}
+                  {isModelMenuOpen ? (
+                    <div
+                      ref={modelPopoverRef}
+                      role="listbox"
+                      aria-label="Select model"
+                      onMouseLeave={() => setHoverStyle((prev) => ({ ...prev, opacity: 0 }))}
+                      style={{
+                        transition: prefersReducedMotion
+                          ? 'none'
+                          : `opacity 180ms ease, transform 240ms ${SPRING_EASE}`,
+                      }}
+                      className="animate-in absolute bottom-full left-0 z-40 mb-2 w-52 origin-bottom-left rounded-2xl border border-[#f4f4f4]/14 bg-[#0b0b0b] p-1 shadow-[0_16px_40px_rgba(0,0,0,0.65)] motion-reduce:animate-none"
+                    >
+                      <div className="relative flex flex-col">
+                        <div
+                          aria-hidden="true"
+                          style={{
+                            top: hoverStyle.top,
+                            height: hoverStyle.height,
+                            opacity: hoverStyle.opacity,
+                            transition: prefersReducedMotion
+                              ? 'none'
+                              : `top 200ms ${SPRING_EASE}, height 200ms ${SPRING_EASE}, opacity 140ms ease`,
+                          }}
+                          className="pointer-events-none absolute inset-x-0 rounded-xl bg-[#f4f4f4]/10"
+                        />
+                        {MODELS.map((option) => {
+                          const selected = option === currentModel;
+                          const updateHighlight = (el: HTMLButtonElement) => {
+                            setHoverStyle({
+                              top: el.offsetTop,
+                              height: el.offsetHeight,
+                              opacity: 1,
+                            });
+                          };
+
+                          return (
+                            <button
+                              key={option}
+                              type="button"
+                              role="option"
+                              aria-selected={selected}
+                              onMouseEnter={(event) => updateHighlight(event.currentTarget)}
+                              onFocus={(event) => updateHighlight(event.currentTarget)}
+                              onClick={() => handleSelectModel(option)}
+                              className={cn(
+                                'relative z-10 flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs transition-colors duration-150 focus:outline-none',
+                                selected ? 'font-medium text-[#f4f4f4]' : 'text-[#f4f4f4]/75',
+                              )}
+                            >
+                              <span className="flex items-center gap-2">
+                                <ModelIcon model={option} />
+                                <span>{option}</span>
+                              </span>
+                              {selected ? (
+                                <Check className="h-3.5 w-3.5 text-[#f4f4f4]" aria-hidden="true" />
+                              ) : null}
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
-                  </div>
-                ) : null}
+                  ) : null}
+                </div>
+
+                {/* Effort cycler */}
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={handleCycleEffort}
+                  aria-label={`Cycle effort level (${currentEffort})`}
+                  title="Cycle effort level"
+                  className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-[#f4f4f4]/75 transition-colors duration-150 hover:bg-[#f4f4f4]/10 hover:text-[#f4f4f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/35 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <DynamicBarsIcon
+                    effort={currentEffort}
+                    prefersReducedMotion={prefersReducedMotion}
+                  />
+                  <MorphingText text={currentEffort} prefersReducedMotion={prefersReducedMotion} />
+                </button>
               </div>
-
-              {/* Effort cycler */}
-              <button
-                type="button"
-                disabled={disabled}
-                onClick={handleCycleEffort}
-                aria-label={`Cycle effort level (${currentEffort})`}
-                title="Cycle effort level"
-                className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-[#f4f4f4]/75 transition-colors duration-150 hover:bg-[#f4f4f4]/10 hover:text-[#f4f4f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/35 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <DynamicBarsIcon effort={currentEffort} />
-                <MorphingText text={currentEffort} />
-              </button>
             </div>
-          </div>
 
-          {/* Morphing Send / Voice / Stop action button (pinned bottom-right in both compact & expanded states) */}
-          <button
-            type="button"
-            disabled={disabled && actionMode !== 'stop-streaming'}
-            onClick={handleActionClick}
-            aria-label={actionAriaLabel}
-            style={{ transitionTimingFunction: SPRING_EASE }}
-            className={cn(
-              'absolute bottom-2 right-2 z-20 flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/40 disabled:cursor-not-allowed disabled:opacity-40',
-              actionMode === 'voice'
-                ? 'bg-[#f4f4f4]/10 text-[#f4f4f4] hover:bg-[#f4f4f4]/20'
-                : 'bg-[#f4f4f4] text-[#0b0b0b] hover:bg-white',
-            )}
-          >
-            <span
-              style={{ transitionTimingFunction: SPRING_EASE }}
+            {/* Morphing Send / Voice / Stop action button (pinned bottom-right in both compact & expanded states) */}
+            <button
+              type="button"
+              disabled={disabled && actionMode !== 'stop-streaming'}
+              onClick={handleActionClick}
+              aria-label={actionAriaLabel}
+              style={{
+                transitionTimingFunction: prefersReducedMotion ? undefined : SPRING_EASE,
+              }}
               className={cn(
-                'absolute inset-0 flex items-center justify-center transition-all duration-300',
-                actionMode === 'send'
-                  ? 'rotate-0 scale-100 opacity-100'
-                  : 'pointer-events-none -rotate-45 scale-50 opacity-0',
-              )}
-            >
-              <ArrowUpIcon />
-            </span>
-            <span
-              style={{ transitionTimingFunction: SPRING_EASE }}
-              className={cn(
-                'absolute inset-0 flex items-center justify-center transition-all duration-300',
-                actionMode === 'stop-streaming' || actionMode === 'stop-recording'
-                  ? 'rotate-0 scale-100 opacity-100'
-                  : 'pointer-events-none rotate-45 scale-50 opacity-0',
-              )}
-            >
-              <StopIcon />
-            </span>
-            <span
-              style={{ transitionTimingFunction: SPRING_EASE }}
-              className={cn(
-                'absolute inset-0 flex items-center justify-center transition-all duration-300',
+                'absolute bottom-2 right-2 z-20 flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/40 disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:transition-none',
                 actionMode === 'voice'
-                  ? 'rotate-0 scale-100 opacity-100'
-                  : 'pointer-events-none rotate-45 scale-50 opacity-0',
+                  ? 'bg-[#f4f4f4]/10 text-[#f4f4f4] hover:bg-[#f4f4f4]/20'
+                  : 'bg-[#f4f4f4] text-[#0b0b0b] hover:bg-white',
               )}
             >
-              <MicIcon />
-            </span>
-          </button>
-        </>
-      )}
+              <span
+                style={{
+                  transitionTimingFunction: prefersReducedMotion ? undefined : SPRING_EASE,
+                }}
+                className={cn(
+                  'absolute inset-0 flex items-center justify-center transition-all duration-300 motion-reduce:transition-none',
+                  actionMode === 'send'
+                    ? 'rotate-0 scale-100 opacity-100'
+                    : 'pointer-events-none -rotate-45 scale-50 opacity-0',
+                )}
+              >
+                <ArrowUpIcon />
+              </span>
+              <span
+                style={{
+                  transitionTimingFunction: prefersReducedMotion ? undefined : SPRING_EASE,
+                }}
+                className={cn(
+                  'absolute inset-0 flex items-center justify-center transition-all duration-300 motion-reduce:transition-none',
+                  actionMode === 'stop-streaming' || actionMode === 'stop-recording'
+                    ? 'rotate-0 scale-100 opacity-100'
+                    : 'pointer-events-none rotate-45 scale-50 opacity-0',
+                )}
+              >
+                <StopIcon />
+              </span>
+              <span
+                style={{
+                  transitionTimingFunction: prefersReducedMotion ? undefined : SPRING_EASE,
+                }}
+                className={cn(
+                  'absolute inset-0 flex items-center justify-center transition-all duration-300 motion-reduce:transition-none',
+                  actionMode === 'voice'
+                    ? 'rotate-0 scale-100 opacity-100'
+                    : 'pointer-events-none rotate-45 scale-50 opacity-0',
+                )}
+              >
+                <MicIcon />
+              </span>
+            </button>
+          </>
+        )}
+      </div>
 
-      {galleryState ? (
+      {galleryActiveId && imageAttachments.some((item) => item.id === galleryActiveId) ? (
         <AttachmentGalleryModal
-          attachments={attachments}
-          galleryState={galleryState}
-          onSelectIndex={(index) => setGalleryState((prev) => (prev ? { ...prev, index } : null))}
-          onClose={() => setGalleryState(null)}
+          attachments={imageAttachments}
+          initialActiveId={galleryActiveId}
+          thumbRefs={thumbRefs}
+          prefersReducedMotion={prefersReducedMotion}
+          onCloseComplete={() => setGalleryActiveId(null)}
         />
       ) : null}
     </div>

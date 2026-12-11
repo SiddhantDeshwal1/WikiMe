@@ -3,6 +3,7 @@
 import React, { useEffect, useRef } from 'react';
 import { AlertCircle } from 'lucide-react';
 import { ChatMessageDTO, CitationItemDTO } from '@/lib/dtos';
+import type { ThinkingStage } from '@/hooks/useChatStream';
 import { useChatStore } from '@/stores/chatStore';
 import { ChatMessage } from './ChatMessage';
 import { StreamingMessage } from './StreamingMessage';
@@ -13,6 +14,7 @@ export interface ChatMessageListProps {
   streamBuffer?: string;
   citations?: CitationItemDTO[];
   streamingStatus?: string | null;
+  thinkingStage?: ThinkingStage | null;
   streamError?: string | null;
   className?: string;
 }
@@ -23,6 +25,7 @@ export function ChatMessageList({
   streamBuffer,
   citations,
   streamingStatus = null,
+  thinkingStage = null,
   streamError = null,
   className = '',
 }: ChatMessageListProps) {
@@ -63,6 +66,7 @@ export function ChatMessageList({
             content={activeStreamBuffer}
             citations={activeCitations}
             streamingStatus={streamingStatus}
+            thinkingStage={thinkingStage}
           />
         )}
 
