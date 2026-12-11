@@ -401,28 +401,28 @@ jobs:
           merge_service "wikime-db-migrate" "db_migrate_digest"
 
       - name: Attest wikime-web provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-name: ghcr.io/${{ steps.repo.outputs.owner }}/wikime-web
           subject-digest: ${{ steps.merge.outputs.web_digest }}
           push-to-registry: true
 
       - name: Attest wikime-backend provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-name: ghcr.io/${{ steps.repo.outputs.owner }}/wikime-backend
           subject-digest: ${{ steps.merge.outputs.backend_digest }}
           push-to-registry: true
 
       - name: Attest wikime-ai provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-name: ghcr.io/${{ steps.repo.outputs.owner }}/wikime-ai
           subject-digest: ${{ steps.merge.outputs.ai_digest }}
           push-to-registry: true
 
       - name: Attest wikime-db-migrate provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@v4
         with:
           subject-name: ghcr.io/${{ steps.repo.outputs.owner }}/wikime-db-migrate
           subject-digest: ${{ steps.merge.outputs.db_migrate_digest }}
