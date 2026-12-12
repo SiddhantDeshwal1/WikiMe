@@ -19,6 +19,10 @@ vi.mock('next/font/google', () => ({
   IBM_Plex_Mono: createGoogleFontMock(),
 }));
 
+vi.mock('next/font/local', () => ({
+  default: createGoogleFontMock(),
+}));
+
 if (typeof window !== 'undefined') {
   if (typeof window.ResizeObserver === 'undefined') {
     class ResizeObserverMock implements ResizeObserver {

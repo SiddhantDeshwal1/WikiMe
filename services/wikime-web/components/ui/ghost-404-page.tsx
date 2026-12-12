@@ -1,19 +1,23 @@
-import { DM_Sans, Signika } from 'next/font/google';
+import localFont from 'next/font/local';
 import Image from 'next/image';
 import Link from 'next/link';
 
-const signika = Signika({
-  subsets: ['latin'],
-  weight: ['700'],
+const signika = localFont({
+  src: '../../app/fonts/signika-700-latin.woff2',
+  weight: '700',
+  style: 'normal',
   variable: '--font-signika',
   display: 'swap',
+  fallback: ['ui-sans-serif', 'system-ui', 'sans-serif'],
 });
 
-const dmSans = DM_Sans({
-  subsets: ['latin'],
-  weight: ['400', '500', '700'],
+const dmSans = localFont({
+  src: '../../app/fonts/dm-sans-latin.woff2',
+  weight: '400 700',
+  style: 'normal',
   variable: '--font-dm-sans',
   display: 'swap',
+  fallback: ['ui-sans-serif', 'system-ui', '-apple-system', 'sans-serif'],
 });
 
 export function NotFound() {

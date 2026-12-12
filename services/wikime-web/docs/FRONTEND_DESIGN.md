@@ -382,7 +382,7 @@ sequenceDiagram
 * **Local Asset, Accessibility & Scoped Fonts**:
   * Renders local static asset `/images/ghost-404.png` (`public/images/ghost-404.png`, zero external asset fetches) via `next/image` with explicit `width={120}`, `height={120}`, `priority`, `draggable={false}`, and `alt=""`.
   * The decorative `4 [ghost] 4` composition is wrapped in `aria-hidden="true"`, paired with `<span className="sr-only">404 — Page not found</span>` for assistive technologies.
-  * Loads `Signika` (`700`, `--font-signika`) for the `4` numerals and `DM_Sans` (`400`, `500`, `700`, `--font-dm-sans`) for UI copy via `next/font/google`, scoped exclusively to the 404 container without altering the workspace `IBM Plex Sans`/`Mono` typography.
+  * Loads `Signika` (`700`, `--font-signika`) for the `4` numerals and `DM_Sans` (`400`–`700`, `--font-dm-sans`) for UI copy via `next/font/local` (`app/fonts/`), scoped exclusively to the 404 container without build-time or runtime Google Fonts requests and without altering the workspace `IBM Plex Sans`/`Mono` typography.
 * **Navigation & Native Disclosure**:
   * Primary CTA is `Find shelter` (`<Link href="/">`) returning visitors to the public `/` home page.
   * Progressive disclosure uses native HTML `<details>` and `<summary>` (`"What means 404?"`) so explanation toggling works with zero client JavaScript.
@@ -843,7 +843,7 @@ Use explicit transition properties, avoid permanent `will-change`, and keep back
 
 ### 11.1 Scoped Design System & Assets
 
-- **Warm Ivory Palette & Scoped Typography**: Marketing surfaces render inside `.wm-home` on `/` with warm ivory canvas (`#fbfaf7`), near-black headings (`#121212`), muted warm gray body copy (`#5c5b57`), hairline borders (`rgba(18, 18, 18, 0.1)`), soft shadows, and pill CTAs. `Newsreader` (roman `400`/`500` + italic `400`) and `Inter` (`400`/`500`/`600`) are loaded via `components/home/fonts.ts` (`next/font/google`) and scoped strictly to `.wm-home`, leaving dark dashboard (`#030308` / `#141415`) and auth styling untouched.
+- **Warm Ivory Palette & Scoped Typography**: Marketing surfaces render inside `.wm-home` on `/` with warm ivory canvas (`#fbfaf7`), near-black headings (`#121212`), muted warm gray body copy (`#5c5b57`), hairline borders (`rgba(18, 18, 18, 0.1)`), soft shadows, and pill CTAs. `Newsreader` (roman `400`–`500` + italic `400`–`500`) and `Inter` (`400`–`600`) are loaded locally via `components/home/fonts.ts` (`next/font/local` from `app/fonts/`) and scoped strictly to `.wm-home`, leaving dark dashboard (`#030308` / `#141415`) and auth styling untouched.
 - **Local Optimized Assets (`public/images/home/`)**: All artwork and illustrative previews are served as separate static WebP files without inline base64 data URIs or external runtime CDN requests: `orbit-figure.webp`, `tile-document.webp`, `tile-summary.webp`, `tile-citation.webp`, and the five 16:9 workspace previews (`preview-upload.webp`, `preview-summary.webp`, `preview-library.webp`, `preview-citations.webp`, `preview-conflicts.webp`).
 
 ### 11.2 Components & Motion Budgets

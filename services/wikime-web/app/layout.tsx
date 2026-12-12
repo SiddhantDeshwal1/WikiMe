@@ -1,21 +1,34 @@
 import type { Metadata } from 'next';
-import { IBM_Plex_Sans, IBM_Plex_Mono } from 'next/font/google';
+import localFont from 'next/font/local';
 import './globals.css';
 import { ThemeProvider } from '@/providers/ThemeProvider';
 import { QueryProvider } from '@/providers/QueryProvider';
 
-const ibmPlexSans = IBM_Plex_Sans({
-  subsets: ['latin'],
-  weight: ['300', '400', '500', '600'],
+const ibmPlexSans = localFont({
+  src: './fonts/ibm-plex-sans-latin.woff2',
+  weight: '300 600',
+  style: 'normal',
   variable: '--font-ibm-plex-sans',
   display: 'swap',
+  fallback: ['ui-sans-serif', 'system-ui', '-apple-system', 'sans-serif'],
 });
 
-const ibmPlexMono = IBM_Plex_Mono({
-  subsets: ['latin'],
-  weight: ['400', '500'],
+const ibmPlexMono = localFont({
+  src: [
+    {
+      path: './fonts/ibm-plex-mono-400-latin.woff2',
+      weight: '400',
+      style: 'normal',
+    },
+    {
+      path: './fonts/ibm-plex-mono-500-latin.woff2',
+      weight: '500',
+      style: 'normal',
+    },
+  ],
   variable: '--font-ibm-plex-mono',
   display: 'swap',
+  fallback: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
 });
 
 const siteUrl = process.env.PUBLIC_WEB_URL || 'https://wikime.dev';
