@@ -709,26 +709,25 @@ test.describe('Authentication E2E Flows', () => {
       await expect(
         page.getByRole('heading', {
           level: 1,
-          name: /save documents, notes, and transcripts in one structured index/i,
+          name: /your second brain,\s*ready when you are\./i,
         }),
       ).toBeVisible();
       await expect(
         page.getByRole('heading', { level: 3, name: 'Capture', exact: true }),
       ).toBeVisible();
       await expect(
-        page.getByRole('heading', { level: 3, name: 'Organize', exact: true }),
+        page.getByRole('heading', { level: 3, name: 'Review', exact: true }),
       ).toBeVisible();
       await expect(
         page.getByRole('heading', { level: 3, name: 'Recall', exact: true }),
       ).toBeVisible();
-      await expect(page.getByText(/Upload · Review · Hybrid RAG/i)).toBeVisible();
+      await expect(page.getByText('Illustrative workspace previews.')).toBeVisible();
 
       const header = page.getByRole('banner');
       await expect(header.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/login');
-      await expect(header.getByRole('link', { name: 'Get started' })).toHaveAttribute(
-        'href',
-        '/signup',
-      );
+      await expect(
+        page.getByRole('main').getByRole('link', { name: 'Get started', exact: true }),
+      ).toHaveAttribute('href', '/signup');
       await expect(page.getByRole('link', { name: /open wikime/i })).toHaveCount(0);
 
       const hasOverflow = await page.evaluate(
@@ -740,19 +739,20 @@ test.describe('Authentication E2E Flows', () => {
     // Keyboard focusability across header links at desktop width
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/');
-    const brandLink = page.getByRole('banner').getByRole('link', { name: 'WikiMe' });
+    const header = page.getByRole('banner');
+    const brandLink = header.getByRole('link', { name: 'WikiMe' });
     await brandLink.focus();
     await expect(brandLink).toBeFocused();
     await page.keyboard.press('Tab');
-    await expect(page.getByRole('banner').getByRole('link', { name: 'Workflow' })).toBeFocused();
+    await expect(header.getByRole('link', { name: 'Features' })).toBeFocused();
     await page.keyboard.press('Tab');
-    await expect(
-      page.getByRole('banner').getByRole('link', { name: 'Capabilities' }),
-    ).toBeFocused();
+    await expect(header.getByRole('link', { name: 'How it works' })).toBeFocused();
     await page.keyboard.press('Tab');
-    await expect(page.getByRole('banner').getByRole('link', { name: 'Sign in' })).toBeFocused();
+    await expect(header.getByRole('link', { name: 'Sources' })).toBeFocused();
     await page.keyboard.press('Tab');
-    await expect(page.getByRole('banner').getByRole('link', { name: 'Get started' })).toBeFocused();
+    await expect(header.getByRole('link', { name: 'Pricing' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(header.getByRole('link', { name: 'Sign in' })).toBeFocused();
   });
 
   test('keeps signed-in user on / and shows Open WikiMe linking to /chat', async ({ page }) => {

@@ -160,7 +160,15 @@ wikime-web/
 │   ├── brand/
 │   │   └── WikiMeMark.tsx             # Brand emblem SVG
 │   ├── home/
-│   │   └── LandingPage.tsx            # Public / landing page with honest preview/live framing & Open WikiMe CTA
+│   │   ├── LandingPage.tsx            # Warm ivory (#fbfaf7) marketing entrypoint orchestrating active section observer & shared pause state
+│   │   ├── HomeNav.tsx                # Sticky capsule header (Features/How it works/Sources/Pricing) with active section inset pill & visitor/auth CTA
+│   │   ├── OrbitHero.tsx              # Scaled 3D cylinder glass-orbit hero (339px radius, typed React slices, rAF outside state, mobile flow)
+│   │   ├── OrbitalGalleryHero.tsx     # 1,000px orbital workspace preview gallery (500px radius, 10 counter-rotating 16:9 tiles) + 3-step workflow strip
+│   │   ├── PricingSection.tsx         # Provisional USD plans (Pro/Pro Plus/Business), Monthly/Yearly Save 20% pill, disabled checkout CTA
+│   │   ├── AnimatedPrice.tsx          # Tabular right-aligned digit slot animator (only changed characters animate, sr-only complete announcement)
+│   │   ├── homeConfig.ts              # Typed homepage copy, orbit definitions, integer-cents illustrative pricing, single USD formatter
+│   │   ├── fonts.ts                   # Scoped Newsreader + Inter Google fonts isolated to marketing tree
+│   │   └── useMotionControl.ts        # Coordinates IntersectionObserver, document.visibilityState, prefers-reduced-motion, and pause toggle
 │   ├── capture/
 │   │   └── QuickCaptureBar.tsx        # Global MotionDialog omnibar (Cmd/Ctrl + Shift + K) for URL/note ingestion
 │   ├── ingest/
@@ -211,7 +219,8 @@ wikime-web/
 │
 └── public/
     └── images/
-        └── ghost-404.png              # Local raster ghost emblem rendered at 120x120 on /not-found
+        ├── ghost-404.png              # Local raster ghost emblem rendered at 120x120 on /not-found
+        └── home/                      # Local optimized WebP hero illustration, 3 orbit tile textures, and 5 workspace previews (zero base64)
 ```
 
 ---
@@ -827,3 +836,24 @@ Motion uses CSS (`tw-animate-css` entry utilities and `@keyframes` rules in `app
 Desktop navigation commits its new width once. `useCanvasMotion` translates the main canvas from its previous location without scaling text or recalculating chat layout each frame. It cancels on resize, preference changes, and unmount. The composer retains its bounded min-height transition; streaming tokens do not trigger entrance animations.
 
 Use explicit transition properties, avoid permanent `will-change`, and keep background effects static. Browser motion checks cover opening/closing, repeated use, focus restoration, mobile navigation, and reduced motion. Recorded rAF intervals are diagnostic evidence from the host browser, not a guarantee of frame rate on every device. Measure production builds without concurrent build work and keep screenshot capture outside timing samples.
+
+---
+
+## 11. Marketing Homepage Redesign (`V1_037`)
+
+### 11.1 Scoped Design System & Assets
+
+- **Warm Ivory Palette & Scoped Typography**: Marketing surfaces render inside `.wm-home` on `/` with warm ivory canvas (`#fbfaf7`), near-black headings (`#121212`), muted warm gray body copy (`#5c5b57`), hairline borders (`rgba(18, 18, 18, 0.1)`), soft shadows, and pill CTAs. `Newsreader` (roman `400`/`500` + italic `400`) and `Inter` (`400`/`500`/`600`) are loaded via `components/home/fonts.ts` (`next/font/google`) and scoped strictly to `.wm-home`, leaving dark dashboard (`#030308` / `#141415`) and auth styling untouched.
+- **Local Optimized Assets (`public/images/home/`)**: All artwork and illustrative previews are served as separate static WebP files without inline base64 data URIs or external runtime CDN requests: `orbit-figure.webp`, `tile-document.webp`, `tile-summary.webp`, `tile-citation.webp`, and the five 16:9 workspace previews (`preview-upload.webp`, `preview-summary.webp`, `preview-library.webp`, `preview-citations.webp`, `preview-conflicts.webp`).
+
+### 11.2 Components & Motion Budgets
+
+- **`HomeNav`**: Sticky capsule header (`max-w-[1272px]`) with `WikiMeMark`, section links (`Features`, `How it works`, `Sources`, `Pricing`) tracking the visible section via `IntersectionObserver` white inset pills, right pill (`Sign in` $\rightarrow$ `/login` for visitors; `Open WikiMe` $\rightarrow$ `/chat` for authenticated users), and mobile wrapping into a horizontally scrollable touch capsule (`min-h-[44px]`).
+- **`OrbitHero`**: Single-DOM Newsreader heading (`Your second brain,` / italic `ready when you are.`), subtitle, and paired CTAs (`Get started` $\rightarrow$ `/signup` or `/chat`; `See how it works` $\rightarrow$ `#how-it-works`) above an independently scaled `1440px` desktop/tablet 3D stage (`339px` cylinder glass cards built from typed React slices with `requestAnimationFrame` rotation outside React state, `46s` ring loop, `6s`/`6.8s` floating cards, `22s` circular badge, `5.5s` connector pulses) and clean normal-flow mobile cards. Continuous motion pauses off-viewport, on hidden tabs, via the discreet `Pause motion` button, or under `prefers-reduced-motion: reduce`.
+- **`OrbitalGalleryHero` & Workflow Strip (`#sources`, `#how-it-works`)**: `~1,000px` desktop stage with `~500px` ring (`35s` synchronized clockwise ring + upright counter-rotating `213x120` 16:9 preview cards across 10 slots), ivory legibility mask (`max-w-[700px]`), mobile horizontal scroll-snap strip of the 5 unique workspace previews (`Illustrative workspace previews.`), and the 3-column `Capture` / `Review` / `Recall` strip.
+
+### 11.3 Illustrative Pricing (`PRICING_STATUS = 'ILLUSTRATIVE'`)
+
+- **Provisional Configuration (`components/home/homeConfig.ts`)**: Stores monetary amounts in integer cents (`Pro`: `2000` / `$20`, `Pro Plus`: `10000` / `$100`, `Business`: `100000` / `$1,000`), `ANNUAL_DISCOUNT_PERCENT = 20` (`$16`/`$192`, `$80`/`$960`, `$800`/`$9,600`), and formats values through a single `Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })` helper.
+- **Digit & Toggle Motion (`AnimatedPrice`, `PricingSection`)**: `280ms` sliding Monthly/Yearly (`Save 20%`) pill toggle (`cubic-bezier(0.22, 1, 0.36, 1)`), `320ms` right-aligned tabular animation restricted to changed characters (`$1,000` $\leftrightarrow$ `$800` without width jumps), `180ms` billing subline fade, single `sr-only` price string for assistive tech, disabled `"Subscriptions coming soon"` card buttons, explicit `"Illustrative pricing. Plans, limits, and billing are not yet available."` disclosure, and active bottom `"Get started with WikiMe"` link.
+- **Commercial Publication Requirements**: These USD figures remain strictly illustrative and provisional. Before enabling real checkout or publishing commercial terms, finalize storage/usage allowances, tax/currency handling, Terms of Service, Privacy/Billing disclosures, and stripe/payment webhook entitlements outside this UI module.

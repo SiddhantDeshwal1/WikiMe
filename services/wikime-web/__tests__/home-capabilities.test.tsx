@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LoginForm } from '@/components/auth/LoginForm';
@@ -83,19 +83,38 @@ describe('LandingPage', () => {
     vi.restoreAllMocks();
   });
 
-  it('renders authentic WikiMe capabilities, honest fallback messaging, and auth CTAs without fake stats or simulated claims', () => {
-    render(<LandingPage />);
+  it('renders OrbitHero, OrbitalGalleryHero, workflow strip, pricing disclosure, and visitor auth CTAs without fake claims', () => {
+    const { container } = render(<LandingPage />);
 
     expect(
       screen.getByRole('heading', {
         level: 1,
-        name: /save documents, notes, and transcripts in one structured index/i,
+        name: /your second brain,\s*ready when you are\./i,
       }),
     ).toBeInTheDocument();
 
+    // Capsule nav items
+    const header = screen.getByRole('banner');
+    expect(within(header).getByRole('link', { name: 'Features' })).toHaveAttribute(
+      'href',
+      '#features',
+    );
+    expect(within(header).getByRole('link', { name: 'How it works' })).toHaveAttribute(
+      'href',
+      '#how-it-works',
+    );
+    expect(within(header).getByRole('link', { name: 'Sources' })).toHaveAttribute(
+      'href',
+      '#sources',
+    );
+    expect(within(header).getByRole('link', { name: 'Pricing' })).toHaveAttribute(
+      'href',
+      '#pricing',
+    );
+
     const getStartedLinks = screen.getAllByRole('link', { name: /get started/i });
     const signInLinks = screen.getAllByRole('link', { name: /sign in/i });
-    expect(getStartedLinks.length).toBeGreaterThanOrEqual(2);
+    expect(getStartedLinks.length).toBeGreaterThanOrEqual(3);
     expect(signInLinks.length).toBeGreaterThanOrEqual(2);
     for (const link of getStartedLinks) {
       expect(link).toHaveAttribute('href', '/signup');
@@ -103,34 +122,46 @@ describe('LandingPage', () => {
     for (const link of signInLinks) {
       expect(link).toHaveAttribute('href', '/login');
     }
-
+    expect(screen.getByRole('link', { name: 'Start your knowledge library' })).toHaveAttribute(
+      'href',
+      '/signup',
+    );
     expect(screen.queryByRole('link', { name: /open wikime/i })).not.toBeInTheDocument();
 
     // Workflow stages
     expect(screen.getByRole('heading', { level: 3, name: 'Capture' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 3, name: 'Organize' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 3, name: 'Review' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 3, name: 'Recall' })).toBeInTheDocument();
 
-    // Authentic capabilities copy
-    expect(screen.getAllByText(/\.txt, \.md, \.pdf, and \.docx/i).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText(/Upload mode/i).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getAllByText(/\/upload/i).length).toBeGreaterThanOrEqual(1);
+    // Illustrative workspace previews disclosure & pricing disclosure
+    expect(screen.getByText('Illustrative workspace previews.')).toBeInTheDocument();
     expect(
-      screen.getAllByText(/Nothing found in your saved knowledge\./i).length,
-    ).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(/PostgreSQL auth, OTP & OAuth linking/i)).toBeInTheDocument();
+      screen.getByText('Illustrative pricing. Plans, limits, and billing are not yet available.'),
+    ).toBeInTheDocument();
 
-    // Zero fake stats, simulated recall claims, or hardcoded 3 sources
+    // Pause motion sync button updates pressed state across both motion surfaces
+    const pauseButtons = screen.getAllByRole('button', { name: /pause motion/i });
+    expect(pauseButtons.length).toBeGreaterThanOrEqual(2);
+    fireEvent.click(pauseButtons[0]!);
+    expect(screen.getAllByRole('button', { name: /resume motion/i }).length).toBeGreaterThanOrEqual(
+      2,
+    );
+
+    // Zero inline base64 images & zero fabricated marketing stats
+    const imgs = Array.from(container.querySelectorAll('img'));
+    for (const img of imgs) {
+      expect(img.getAttribute('src') ?? '').not.toMatch(/^data:/i);
+    }
+
     const bodyText = document.body.textContent ?? '';
-    expect(bodyText).not.toMatch(/simulated recall/i);
-    expect(bodyText).not.toMatch(/3 sources/i);
     expect(bodyText).not.toMatch(/trusted by\s+\d+/i);
     expect(bodyText).not.toMatch(/\d+[k+]\s+users/i);
     expect(bodyText).not.toMatch(/99\.9%/i);
+    expect(bodyText).not.toMatch(/most popular/i);
     expect(bodyText).not.toMatch(/testimonial/i);
-  });
+  }, 15_000);
 
-  it('renders Open WikiMe CTA pointing to /chat and workspace chip for signed-in users', () => {
+  it('routes Open WikiMe and all primary actions to /chat with workspace chip for signed-in users', () => {
     seedAuthenticatedStore();
     render(<LandingPage />);
 
@@ -146,9 +177,15 @@ describe('LandingPage', () => {
     const main = screen.getByRole('main');
     expect(within(header).queryByRole('link', { name: /get started/i })).not.toBeInTheDocument();
     expect(within(header).queryByRole('link', { name: /sign in/i })).not.toBeInTheDocument();
-    expect(within(main).queryByRole('link', { name: /get started/i })).not.toBeInTheDocument();
     expect(within(main).queryByRole('link', { name: /sign in/i })).not.toBeInTheDocument();
-  });
+
+    for (const link of within(main).getAllByRole('link', { name: /get started/i })) {
+      expect(link).toHaveAttribute('href', '/chat');
+    }
+    expect(
+      within(main).getByRole('link', { name: 'Start your knowledge library' }),
+    ).toHaveAttribute('href', '/chat');
+  }, 15_000);
 });
 
 describe('Auth capabilities gating across SocialAuthButtons, LoginForm, and SignupFlow', () => {

@@ -13,6 +13,8 @@ const createGoogleFontMock = () => (options?: GoogleFontOptions) => ({
 vi.mock('next/font/google', () => ({
   Signika: createGoogleFontMock(),
   DM_Sans: createGoogleFontMock(),
+  Newsreader: createGoogleFontMock(),
+  Inter: createGoogleFontMock(),
   IBM_Plex_Sans: createGoogleFontMock(),
   IBM_Plex_Mono: createGoogleFontMock(),
 }));

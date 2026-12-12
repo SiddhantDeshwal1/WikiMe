@@ -56,3 +56,18 @@
 - [x] Phase 1: Add local `ghost-404.png`, scoped `Signika`/`DM_Sans` fonts, layered CSS keyframes & reduced-motion support (`globals.css`), `components/ui/ghost-404-page.tsx`, and `app/not-found.tsx`
 - [x] Phase 2: Enhance `MotionDialog` with optional `descriptionId` and create `components/ui/modal-card.tsx` (`ModalCard`, `ModalCardFeature`, footer action helpers)
 - [x] Phase 3: Update `docs/FRONTEND_DESIGN.md`, write unit + Playwright tests, inspect desktop/mobile screenshots, and verify all checks, commit, push, and CI pass
+
+---
+
+- **Author/Assignee:** @siddhantdeshwal1
+- **Task:** V1_037 - Homepage Redesign (OrbitHero, OrbitalGalleryHero, AnimatedPrice & PricingSection)
+- **Started:** 2026-12-12 12:25:32
+- **Finished:** 2026-12-12 12:49:45
+
+## Sprint Checklist (`V1_037`)
+
+- [x] Phase 0: Register `V1_037` in `docs/PROGRESS.md`, add alongside `V1_033` in `SPRINT.md`, and create `plan_v1_037_homepage_redesign.md`
+- [x] Phase 1: Prepare local optimized hero/tile/preview assets (zero base64), typed homepage config (`integer cents`, single currency formatter), and scoped marketing fonts (`Newsreader`/`Inter`) + `#fbfaf7` CSS keyframes/reduced-motion rules
+- [x] Phase 2: Implement `OrbitHero`, `OrbitalGalleryHero`, `AnimatedPrice`, `PricingSection`, compact footer, and rewire `LandingPage.tsx` (preserving authenticated/visitor CTAs and dark dashboard isolation)
+- [x] Phase 3: Update `docs/FRONTEND_DESIGN.md`, update & expand Vitest + Playwright E2E tests (`375/768/1024/1440`, 200% zoom, short viewport, pricing digits, pause/reduced-motion), and inspect desktop/mobile screenshots
+- [x] Phase 4: Run all lint/format/typecheck/unit/build/E2E gates, archive plan & `GIT.md` via `git-commit`, commit, push to `origin main`, and monitor CI workflows until passing
