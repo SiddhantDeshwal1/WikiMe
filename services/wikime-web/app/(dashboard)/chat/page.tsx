@@ -108,6 +108,7 @@ export default function ChatPage() {
 
   const { activeDrafts, activeDraftId, setActiveDraftId } = useIngest({ autoHydrate: true });
   const [dismissedDraftIds, setDismissedDraftIds] = useState<Record<string, boolean>>({});
+  const [hasSentFirstPrompt, setHasSentFirstPrompt] = useState(false);
 
   const visibleDrafts = useMemo(
     () => activeDrafts.filter((draft) => !dismissedDraftIds[draft.ingest_id]),
@@ -130,16 +131,18 @@ export default function ChatPage() {
   const handleSubmit = useCallback(
     async (text: string) => {
       if (!text.trim()) return;
+      setHasSentFirstPrompt(true);
       await sendMessage(text);
     },
     [sendMessage],
   );
 
   const isEmptyConversation = messages.length === 0 && !isStreaming && !streamError;
+  const isPlanetaryPaused = hasSentFirstPrompt || messages.length > 0 || isStreaming;
 
   return (
     <div className="relative flex flex-col h-full w-full overflow-hidden text-[var(--gx-text)]">
-      <PlanetaryHorizonBg className="z-0" />
+      <PlanetaryHorizonBg className="z-0" paused={isPlanetaryPaused} />
 
       {isEmptyConversation ? (
         /* Landing View: centered hero + composer + active upload review */

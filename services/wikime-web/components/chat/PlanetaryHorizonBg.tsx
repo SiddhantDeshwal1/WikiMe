@@ -1,11 +1,19 @@
 import { cn } from '@/lib/utils';
 
-export function PlanetaryHorizonBg({ className }: { className?: string }) {
+export function PlanetaryHorizonBg({
+  className,
+  paused = false,
+}: {
+  className?: string;
+  paused?: boolean;
+}) {
   return (
     <div
       aria-hidden="true"
+      data-planetary-paused={paused ? 'true' : 'false'}
       className={cn(
         'pointer-events-none select-none absolute inset-0 overflow-hidden bg-[#030308]',
+        paused && 'wm-planetary-paused',
         className,
       )}
     >
@@ -61,20 +69,24 @@ export function PlanetaryHorizonBg({ className }: { className?: string }) {
         </defs>
 
         <rect width="1440" height="900" fill="#030308" />
-        <circle
-          cx="720"
-          cy="1525"
-          r="1240"
-          fill="url(#wm-planetary-halo)"
-          filter="url(#wm-planetary-blur)"
-        />
-        <circle
-          cx="720"
-          cy="1525"
-          r="1180"
-          fill="url(#wm-planetary-crest)"
-          filter="url(#wm-planetary-crest-blur)"
-        />
+        <g className="wm-planetary-drift">
+          <circle
+            cx="720"
+            cy="1525"
+            r="1240"
+            fill="url(#wm-planetary-halo)"
+            filter="url(#wm-planetary-blur)"
+          />
+        </g>
+        <g className="wm-planetary-crest">
+          <circle
+            cx="720"
+            cy="1525"
+            r="1180"
+            fill="url(#wm-planetary-crest)"
+            filter="url(#wm-planetary-crest-blur)"
+          />
+        </g>
         <circle cx="720" cy="1525" r="1080" fill="url(#wm-planetary-core)" />
       </svg>
     </div>

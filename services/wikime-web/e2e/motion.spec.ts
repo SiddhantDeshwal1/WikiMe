@@ -244,6 +244,8 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
 
     const horizonSvg = page.locator('svg:has(radialGradient#wm-planetary-halo)');
     await expect(horizonSvg).toBeVisible();
+    const horizonWrapper = page.locator('[data-planetary-paused]');
+    await expect(horizonWrapper).toHaveAttribute('data-planetary-paused', 'false');
 
     // No legacy Chat / Upload / Explore navigation buttons on /chat landing
     await expect(page.getByRole('button', { name: /^(Chat|Upload|Explore)$/i })).toHaveCount(0);
@@ -254,6 +256,9 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await expect
       .poll(async () => Math.round((await compactComposer.boundingBox())?.width ?? 0))
       .toBe(640);
+    await expect
+      .poll(async () => Math.round((await compactComposer.boundingBox())?.height ?? 0))
+      .toBeGreaterThanOrEqual(58);
 
     await promptInput.click();
     const expandedComposer = page.locator('[data-state="expanded"]').filter({ has: promptInput });
@@ -280,12 +285,13 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await page.getByRole('button', { name: 'Expand sidebar' }).click();
     await expect(sidebar).toHaveAttribute('data-state', 'expanded');
 
-    // Submit message to enter active /chat view and verify absence of legacy buttons
+    // Submit message to enter active /chat view, pause planetary motion, and verify absence of legacy buttons
     await promptInput.fill('Verify active chat layout');
     await page.getByRole('button', { name: 'Send prompt' }).click();
     await expect(page.getByRole('log')).toContainText('V1_035 active chat layout verified.');
     await expect(page.getByRole('button', { name: /^(Chat|Upload|Explore)$/i })).toHaveCount(0);
     await expect(horizonSvg).toBeVisible();
+    await expect(horizonWrapper).toHaveAttribute('data-planetary-paused', 'true');
 
     // 768x1024 overflow check with sidebar expanded and collapsed
     await page.setViewportSize({ width: 768, height: 1024 });

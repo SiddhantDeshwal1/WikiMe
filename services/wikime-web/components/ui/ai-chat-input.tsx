@@ -216,6 +216,21 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+function getDragFileCount(dataTransfer: DataTransfer | null | undefined): number {
+  if (!dataTransfer) return 0;
+  if (dataTransfer.items && dataTransfer.items.length > 0) {
+    const fileItems = Array.from(dataTransfer.items).filter((item) => item.kind === 'file');
+    if (fileItems.length > 0) return fileItems.length;
+  }
+  if (dataTransfer.files && dataTransfer.files.length > 0) {
+    return dataTransfer.files.length;
+  }
+  if (dataTransfer.types && Array.from(dataTransfer.types).includes('Files')) {
+    return 1;
+  }
+  return 0;
+}
+
 function toFrameRect(rect: DOMRect): FrameRect {
   return {
     left: rect.left,
@@ -975,6 +990,10 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
     voiceOverlay,
     className,
     style,
+    onDragEnter,
+    onDragOver,
+    onDragLeave,
+    onDrop,
     ...rest
   },
   ref,
@@ -999,8 +1018,10 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
   });
   const [isRecording, setIsRecording] = useState(false);
   const [galleryActiveId, setGalleryActiveId] = useState<string | null>(null);
-  const [textareaHeight, setTextareaHeight] = useState<number>(46);
+  const [textareaHeight, setTextareaHeight] = useState<number>(56);
   const [isSmoothResize, setIsSmoothResize] = useState(false);
+  const [isDragOver, setIsDragOver] = useState(false);
+  const [dragItemCount, setDragItemCount] = useState(0);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -1016,6 +1037,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
   const trayExitTimerRef = useRef<number | null>(null);
   const smoothResizeTimerRef = useRef<number | null>(null);
   const isSubmittingRef = useRef(false);
+  const dragDepthRef = useRef(0);
 
   const currentValue = isValueControlled ? value : internalValue;
   const currentModel = isModelControlled ? model : internalModel;
@@ -1160,8 +1182,8 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
 
     let nextHeight: number;
     if (!expanded) {
-      el.style.height = '46px';
-      nextHeight = 46;
+      el.style.height = '56px';
+      nextHeight = 56;
     } else {
       el.style.height = 'auto';
       nextHeight = Math.min(Math.max(el.scrollHeight, 68), 160);
@@ -1493,6 +1515,54 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
     }
   };
 
+  const handleDragEnter = (event: React.DragEvent<HTMLDivElement>) => {
+    onDragEnter?.(event);
+    if (disabled) return;
+    const count = getDragFileCount(event.dataTransfer);
+    if (count === 0) return;
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setIsDragOver(true);
+    setDragItemCount((prev) => Math.max(prev, count));
+  };
+
+  const handleDragOver = (event: React.DragEvent<HTMLDivElement>) => {
+    onDragOver?.(event);
+    if (disabled) return;
+    const count = getDragFileCount(event.dataTransfer);
+    if (count === 0) return;
+    event.preventDefault();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = 'copy';
+    }
+    if (!isDragOver) {
+      setIsDragOver(true);
+    }
+    setDragItemCount((prev) => Math.max(prev, count));
+  };
+
+  const handleDragLeave = (event: React.DragEvent<HTMLDivElement>) => {
+    onDragLeave?.(event);
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDragOver(false);
+      setDragItemCount(0);
+    }
+  };
+
+  const handleDrop = (event: React.DragEvent<HTMLDivElement>) => {
+    onDrop?.(event);
+    event.preventDefault();
+    dragDepthRef.current = 0;
+    setIsDragOver(false);
+    setDragItemCount(0);
+    if (disabled) return;
+    if (event.dataTransfer?.files && event.dataTransfer.files.length > 0) {
+      addImageFiles(event.dataTransfer.files);
+    }
+  };
+
+  const showDragOverlay = isDragOver && !disabled && !showVoiceOverlay;
   const renderedAttachments = hasAttachments ? attachments : closingAttachments;
   const imageAttachments = useMemo(
     () => attachments.filter((item) => item.kind !== 'document'),
@@ -1527,6 +1597,10 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
     <div
       ref={assignContainerRef}
       data-state={expanded ? 'expanded' : 'compact'}
+      onDragEnter={handleDragEnter}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
       onFocusCapture={() => setIsFocused(true)}
       onBlurCapture={(event) => {
         const nextFocused = event.relatedTarget as Node | null;
@@ -1608,6 +1682,21 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
                 />
               ),
             )}
+            {renderedAttachments.length > 1 ? (
+              <div
+                data-attachment-stack-count={renderedAttachments.length}
+                className="ml-auto flex shrink-0 items-center gap-1.5 self-center rounded-full border border-[#f4f4f4]/14 bg-[#14141c]/90 px-2.5 py-1 text-[11px] font-medium text-[#f4f4f4]/80 shadow-sm"
+              >
+                <span
+                  className="relative flex h-3.5 w-4 items-center justify-center"
+                  aria-hidden="true"
+                >
+                  <span className="absolute h-2.5 w-2.5 -translate-x-0.5 -rotate-6 rounded-[3px] border border-[#f4f4f4]/25 bg-[#1c1c28]" />
+                  <span className="relative h-2.5 w-2.5 translate-x-0.5 rotate-6 rounded-[3px] border border-[#857DFF]/50 bg-[#252538]" />
+                </span>
+                <span className="tabular-nums">{renderedAttachments.length} files</span>
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>
@@ -1621,7 +1710,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
           textareaRef.current?.focus();
         }}
         style={{
-          minHeight: expanded ? Math.max(116, textareaHeight + 48) : 48,
+          minHeight: expanded ? Math.max(116, textareaHeight + 48) : 58,
           borderRadius: 24,
           overflow: expanded ? 'visible' : 'hidden',
           transition: cardTransition,
@@ -1629,9 +1718,49 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
         className={cn(
           'relative z-10 w-full rounded-[24px] border border-[#f4f4f4]/12 bg-[var(--color-card,#0b0b0b)] text-[#f4f4f4] shadow-[0_12px_40px_rgba(0,0,0,0.45)]',
           expanded && 'border-[#f4f4f4]/20 shadow-[0_18px_50px_rgba(0,0,0,0.6)]',
+          showDragOverlay && 'border-[#857DFF]/60 shadow-[0_18px_50px_rgba(133,125,255,0.22)]',
           disabled && 'opacity-70',
         )}
       >
+        {showDragOverlay ? (
+          <div
+            data-drag-stacking="true"
+            data-drag-count={dragItemCount}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center gap-3 rounded-[24px] border border-dashed border-[#857DFF]/60 bg-[#0b0b0b]/88 px-4 backdrop-blur-md"
+          >
+            <div className="relative flex h-9 w-11 shrink-0 items-center justify-center">
+              {dragItemCount > 1 ? (
+                <>
+                  <span
+                    className={cn(
+                      'absolute h-7 w-7 -translate-x-2 -rotate-12 scale-90 rounded-lg border border-[#f4f4f4]/20 bg-[#1c1c28]/85 opacity-75 shadow-sm',
+                      !prefersReducedMotion && 'transition-transform duration-200',
+                    )}
+                  />
+                  {dragItemCount > 2 ? (
+                    <span
+                      className={cn(
+                        'absolute h-7 w-7 translate-x-2 rotate-12 scale-95 rounded-lg border border-[#f4f4f4]/22 bg-[#222233]/90 opacity-85 shadow-sm',
+                        !prefersReducedMotion && 'transition-transform duration-200',
+                      )}
+                    />
+                  ) : null}
+                </>
+              ) : null}
+              <span className="relative z-10 flex h-7 w-7 items-center justify-center rounded-lg border border-[#857DFF]/50 bg-[#171726] text-[#f4f4f4] shadow-md">
+                {dragItemCount > 1 ? (
+                  <span className="text-[11px] font-semibold tabular-nums">{dragItemCount}</span>
+                ) : (
+                  <Paperclip className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </span>
+            </div>
+            <span className="text-xs font-medium text-[#f4f4f4]">
+              {dragItemCount > 1 ? `Drop ${dragItemCount} files to attach` : 'Drop image to attach'}
+            </span>
+          </div>
+        ) : null}
         {showVoiceOverlay ? (
           <div className="animate-in w-full overflow-hidden rounded-[24px] motion-reduce:animate-none">
             {voiceOverlay}
@@ -1658,7 +1787,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
                 disabled={disabled}
                 rows={1}
                 style={{
-                  minHeight: expanded ? 68 : 46,
+                  minHeight: expanded ? 68 : 56,
                   maxHeight: 160,
                   transition: prefersReducedMotion
                     ? 'none'
@@ -1668,7 +1797,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
                 }}
                 className={cn(
                   'block w-full resize-none overflow-y-auto bg-transparent pl-4 text-sm text-[#f4f4f4] placeholder:text-[#f4f4f4]/45 focus:outline-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden',
-                  expanded ? 'pb-2 pt-3.5 pr-4 leading-relaxed' : 'py-3 pr-12 leading-[22px]',
+                  expanded ? 'pb-2 pt-3.5 pr-4 leading-relaxed' : 'py-4 pr-12 leading-[24px]',
                 )}
               />
               <div
@@ -1826,7 +1955,8 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
                 transitionTimingFunction: prefersReducedMotion ? undefined : SPRING_EASE,
               }}
               className={cn(
-                'absolute bottom-2 right-2 z-20 flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/40 disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:transition-none',
+                'absolute z-20 flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full transition-all duration-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/40 disabled:cursor-not-allowed disabled:opacity-40 motion-reduce:transition-none',
+                expanded ? 'bottom-2 right-2' : 'bottom-3 right-2.5',
                 actionMode === 'voice'
                   ? 'bg-[#f4f4f4]/10 text-[#f4f4f4] hover:bg-[#f4f4f4]/20'
                   : 'bg-[#f4f4f4] text-[#0b0b0b] hover:bg-white',
