@@ -1,7 +1,6 @@
 'use client';
 
 import { useRef, useState, type KeyboardEvent } from 'react';
-import Link from 'next/link';
 import { Check } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { AnimatedPrice } from './AnimatedPrice';
@@ -15,11 +14,7 @@ import {
   type BillingCycle,
 } from './homeConfig';
 
-export interface PricingSectionProps {
-  isAuthenticated: boolean;
-}
-
-export function PricingSection({ isAuthenticated }: PricingSectionProps) {
+export function PricingSection() {
   const [billing, setBilling] = useState<BillingCycle>('monthly');
   const monthlyBtnRef = useRef<HTMLButtonElement>(null);
   const yearlyBtnRef = useRef<HTMLButtonElement>(null);
@@ -205,15 +200,6 @@ export function PricingSection({ isAuthenticated }: PricingSectionProps) {
             </article>
           );
         })}
-      </div>
-
-      <div className="mt-10 flex justify-center sm:mt-12">
-        <Link
-          href={isAuthenticated ? '/chat' : '/signup'}
-          className="inline-flex items-center justify-center rounded-full bg-[#121212] px-7 py-3.5 text-[15px] font-medium text-[#fbfaf7] shadow-[0_8px_20px_-10px_rgba(18,18,18,0.45)] transition-colors duration-150 hover:bg-[#2a2a2a] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#121212] focus-visible:ring-offset-2 focus-visible:ring-offset-[#fbfaf7]"
-        >
-          {PRICING_COPY.bottomCtaLabel}
-        </Link>
       </div>
     </section>
   );

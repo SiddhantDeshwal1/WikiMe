@@ -50,6 +50,7 @@ describe('AnimatedPrice', () => {
 
     const visual = container.querySelector('[aria-hidden="true"]');
     expect(visual).not.toBeNull();
+    expect(visual).toHaveClass('duration-[420ms]');
 
     const inDown = visual!.querySelectorAll('.wm-home-digit-in-down');
     const outDown = visual!.querySelectorAll('.wm-home-digit-out-down');
@@ -59,6 +60,11 @@ describe('AnimatedPrice', () => {
 
     act(() => {
       vi.advanceTimersByTime(350);
+    });
+    expect(visual!.querySelectorAll('.wm-home-digit-in-down')).toHaveLength(1);
+
+    act(() => {
+      vi.advanceTimersByTime(150);
     });
 
     expect(visual!.querySelectorAll('.wm-home-digit-in-down')).toHaveLength(0);
@@ -89,7 +95,7 @@ describe('AnimatedPrice', () => {
     rerender(<AnimatedPrice value="$1,000" srLabel="$1,000 per month" direction="up" />);
 
     act(() => {
-      vi.advanceTimersByTime(350);
+      vi.advanceTimersByTime(500);
     });
 
     expect(visual.querySelectorAll('.wm-home-digit-in-up')).toHaveLength(0);
@@ -124,7 +130,7 @@ describe('PricingSection', () => {
   });
 
   it('renders monthly illustrative pricing by default and toggles to yearly with keyboard and click', () => {
-    render(<PricingSection isAuthenticated={false} />);
+    render(<PricingSection />);
 
     expect(
       screen.getByRole('heading', { name: /Choose room for your next idea\./i }),
@@ -162,8 +168,8 @@ describe('PricingSection', () => {
     expect(yearlyBtn).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('renders disabled coming-soon buttons, capabilities on every tier, and auth-aware bottom CTA', () => {
-    const { rerender } = render(<PricingSection isAuthenticated={false} />);
+  it('renders disabled coming-soon buttons and capabilities on every tier without bottom CTA', () => {
+    render(<PricingSection />);
 
     const cards = screen.getAllByRole('article');
     expect(cards).toHaveLength(3);
@@ -175,15 +181,6 @@ describe('PricingSection', () => {
       expect(btn).toHaveAttribute('aria-disabled', 'true');
     }
 
-    expect(screen.getByRole('link', { name: 'Get started with WikiMe' })).toHaveAttribute(
-      'href',
-      '/signup',
-    );
-
-    rerender(<PricingSection isAuthenticated />);
-    expect(screen.getByRole('link', { name: 'Get started with WikiMe' })).toHaveAttribute(
-      'href',
-      '/chat',
-    );
+    expect(screen.queryByRole('link', { name: 'Get started with WikiMe' })).not.toBeInTheDocument();
   });
 });

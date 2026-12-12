@@ -1,11 +1,12 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LoginForm } from '@/components/auth/LoginForm';
 import { SignupFlow } from '@/components/auth/SignupFlow';
 import { SocialAuthButtons } from '@/components/auth/SocialAuthButtons';
 import { LandingPage } from '@/components/home/LandingPage';
+import { scrollToHomeSection } from '@/components/home/homeConfig';
 import type { AuthCapabilitiesDTO } from '@/lib/dtos';
 import { useAuthStore } from '@/stores/authStore';
 
@@ -73,17 +74,37 @@ function mockCapabilitiesFetch(capabilities: AuthCapabilitiesDTO, status = 200) 
   return fetchMock;
 }
 
+function setReducedMotion(matches: boolean) {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    configurable: true,
+    value: (query: string): MediaQueryList => ({
+      matches: query === '(prefers-reduced-motion: reduce)' ? matches : false,
+      media: query,
+      onchange: null,
+      addListener: () => {},
+      removeListener: () => {},
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: () => false,
+    }),
+  });
+}
+
 describe('LandingPage', () => {
   beforeEach(() => {
     resetAuthStore();
+    setReducedMotion(false);
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
   });
 
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    window.history.replaceState(null, '', '/');
   });
 
-  it('renders OrbitHero, OrbitalGalleryHero, workflow strip, pricing disclosure, and visitor auth CTAs without fake claims', () => {
+  it('renders streamlined header, hero, gallery, workflow strip, and pricing without pause buttons or removed CTAs', () => {
     const { container } = render(<LandingPage />);
 
     expect(
@@ -93,7 +114,7 @@ describe('LandingPage', () => {
       }),
     ).toBeInTheDocument();
 
-    // Capsule nav items
+    // Capsule nav items & single Try WikiMe pill on header right
     const header = screen.getByRole('banner');
     expect(within(header).getByRole('link', { name: 'Features' })).toHaveAttribute(
       'href',
@@ -112,21 +133,36 @@ describe('LandingPage', () => {
       '#pricing',
     );
 
-    const getStartedLinks = screen.getAllByRole('link', { name: /get started/i });
-    const signInLinks = screen.getAllByRole('link', { name: /sign in/i });
-    expect(getStartedLinks.length).toBeGreaterThanOrEqual(3);
-    expect(signInLinks.length).toBeGreaterThanOrEqual(2);
-    for (const link of getStartedLinks) {
-      expect(link).toHaveAttribute('href', '/signup');
-    }
-    for (const link of signInLinks) {
-      expect(link).toHaveAttribute('href', '/login');
-    }
+    const tryWikiMeLink = within(header).getByRole('link', { name: 'Try WikiMe' });
+    expect(tryWikiMeLink).toHaveAttribute('href', '/login');
+    expect(within(header).queryByRole('link', { name: /sign in/i })).not.toBeInTheDocument();
+    expect(within(header).queryByRole('link', { name: /open wikime/i })).not.toBeInTheDocument();
+
+    // Top OrbitHero CTAs removed
+    const featuresSection = container.querySelector('#features')!;
+    expect(
+      within(featuresSection as HTMLElement).queryByRole('link', { name: /get started/i }),
+    ).not.toBeInTheDocument();
+    expect(
+      within(featuresSection as HTMLElement).queryByRole('link', { name: /see how it works/i }),
+    ).not.toBeInTheDocument();
+
+    // Pricing bottom CTA removed
+    const pricingSection = container.querySelector('#pricing')!;
+    expect(
+      within(pricingSection as HTMLElement).queryByRole('link', {
+        name: /get started with wikime/i,
+      }),
+    ).not.toBeInTheDocument();
+
+    // Zero Pause motion / Resume motion buttons anywhere
+    expect(screen.queryByRole('button', { name: /pause motion/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /resume motion/i })).not.toBeInTheDocument();
+
     expect(screen.getByRole('link', { name: 'Start your knowledge library' })).toHaveAttribute(
       'href',
       '/signup',
     );
-    expect(screen.queryByRole('link', { name: /open wikime/i })).not.toBeInTheDocument();
 
     // Workflow stages
     expect(screen.getByRole('heading', { level: 3, name: 'Capture' })).toBeInTheDocument();
@@ -138,14 +174,6 @@ describe('LandingPage', () => {
     expect(
       screen.getByText('Illustrative pricing. Plans, limits, and billing are not yet available.'),
     ).toBeInTheDocument();
-
-    // Pause motion sync button updates pressed state across both motion surfaces
-    const pauseButtons = screen.getAllByRole('button', { name: /pause motion/i });
-    expect(pauseButtons.length).toBeGreaterThanOrEqual(2);
-    fireEvent.click(pauseButtons[0]!);
-    expect(screen.getAllByRole('button', { name: /resume motion/i }).length).toBeGreaterThanOrEqual(
-      2,
-    );
 
     // Zero inline base64 images & zero fabricated marketing stats
     const imgs = Array.from(container.querySelectorAll('img'));
@@ -161,31 +189,90 @@ describe('LandingPage', () => {
     expect(bodyText).not.toMatch(/testimonial/i);
   }, 15_000);
 
-  it('routes Open WikiMe and all primary actions to /chat with workspace chip for signed-in users', () => {
+  it('routes Try WikiMe to /chat without exposing workspace badge or Open WikiMe in header for signed-in users', () => {
     seedAuthenticatedStore();
     render(<LandingPage />);
 
-    const openCtas = screen.getAllByRole('link', { name: /open wikime/i });
-    expect(openCtas.length).toBeGreaterThanOrEqual(2);
-    for (const link of openCtas) {
-      expect(link).toHaveAttribute('href', '/chat');
-    }
-
-    expect(screen.getByText('Research Lab')).toBeInTheDocument();
-
     const header = screen.getByRole('banner');
-    const main = screen.getByRole('main');
-    expect(within(header).queryByRole('link', { name: /get started/i })).not.toBeInTheDocument();
+    const tryWikiMeLink = within(header).getByRole('link', { name: 'Try WikiMe' });
+    expect(tryWikiMeLink).toHaveAttribute('href', '/chat');
+    expect(within(header).queryByText('Research Lab')).not.toBeInTheDocument();
+    expect(within(header).queryByRole('link', { name: /open wikime/i })).not.toBeInTheDocument();
     expect(within(header).queryByRole('link', { name: /sign in/i })).not.toBeInTheDocument();
-    expect(within(main).queryByRole('link', { name: /sign in/i })).not.toBeInTheDocument();
 
-    for (const link of within(main).getAllByRole('link', { name: /get started/i })) {
-      expect(link).toHaveAttribute('href', '/chat');
-    }
+    const main = screen.getByRole('main');
     expect(
       within(main).getByRole('link', { name: 'Start your knowledge library' }),
     ).toHaveAttribute('href', '/chat');
   }, 15_000);
+
+  it('intercepts nav clicks for smooth 60fps rAF scrolling, cancels on wheel, and jumps under reduced motion', () => {
+    const rafCallbacks: FrameRequestCallback[] = [];
+    const rafSpy = vi
+      .spyOn(window, 'requestAnimationFrame')
+      .mockImplementation((cb: FrameRequestCallback) => {
+        rafCallbacks.push(cb);
+        return rafCallbacks.length;
+      });
+    const cancelRafSpy = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+    const replaceStateSpy = vi.spyOn(window.history, 'replaceState');
+
+    const { container } = render(<LandingPage />);
+    const pricingEl = container.querySelector('#pricing') as HTMLElement;
+    vi.spyOn(pricingEl, 'getBoundingClientRect').mockReturnValue({
+      top: 1600,
+      bottom: 2200,
+      left: 0,
+      right: 1200,
+      width: 1200,
+      height: 600,
+      x: 0,
+      y: 1600,
+      toJSON: () => ({}),
+    });
+    Object.defineProperty(document.documentElement, 'scrollHeight', {
+      configurable: true,
+      value: 3200,
+    });
+
+    const header = screen.getByRole('banner');
+    const pricingLink = within(header).getByRole('link', { name: 'Pricing' });
+    const callsBeforeClick = rafCallbacks.length;
+    fireEvent.click(pricingLink);
+
+    expect(pricingLink).toHaveAttribute('aria-current', 'true');
+    expect(replaceStateSpy).toHaveBeenCalledWith(null, '', '#pricing');
+    expect(rafCallbacks.length).toBeGreaterThan(callsBeforeClick);
+
+    // Advance scroll rAF frames and then simulate manual wheel interruption
+    const firstScrollFrameIdx = rafCallbacks.length - 1;
+    act(() => {
+      rafCallbacks[firstScrollFrameIdx]?.(16);
+      rafCallbacks[rafCallbacks.length - 1]?.(260);
+    });
+    expect(window.scrollTo).toHaveBeenCalled();
+
+    fireEvent.wheel(window);
+    expect(cancelRafSpy).toHaveBeenCalled();
+
+    // Reduced motion jumps immediately without rAF scrolling
+    rafSpy.mockClear();
+    setReducedMotion(true);
+    const onSelect = vi.fn();
+    scrollToHomeSection('sources', onSelect);
+    expect(onSelect).toHaveBeenCalledWith('sources');
+    expect(replaceStateSpy).toHaveBeenCalledWith(null, '', '#sources');
+    expect(rafSpy).not.toHaveBeenCalled();
+  });
+
+  it('preserves data-still and data-motion-paused attributes under prefers-reduced-motion', () => {
+    setReducedMotion(true);
+    const { container } = render(<LandingPage />);
+
+    expect(container.querySelector('#features')).toHaveAttribute('data-still', 'true');
+    expect(container.querySelector('#features')).toHaveAttribute('data-motion-paused', 'true');
+    expect(container.querySelector('#sources')).toHaveAttribute('data-motion-paused', 'true');
+  });
 });
 
 describe('Auth capabilities gating across SocialAuthButtons, LoginForm, and SignupFlow', () => {

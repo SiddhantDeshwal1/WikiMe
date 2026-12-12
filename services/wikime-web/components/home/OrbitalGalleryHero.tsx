@@ -1,20 +1,21 @@
 'use client';
 
-import { useRef } from 'react';
+import { useEffect, useRef } from 'react';
 import Link from 'next/link';
-import { Pause, Play } from 'lucide-react';
 import {
   GALLERY_COPY,
   ORBITAL_GALLERY_PREVIEWS,
   UNIQUE_WORKSPACE_PREVIEWS,
   WORKFLOW_STRIP_STEPS,
+  scrollToHomeSection,
+  type HomeSectionId,
 } from './homeConfig';
 import { useMotionControl } from './useMotionControl';
 
 export interface OrbitalGalleryHeroProps {
   isAuthenticated: boolean;
-  motionPaused: boolean;
-  onToggleMotionPause: () => void;
+  onSelectSection?: (section: HomeSectionId) => void;
+  onScrollSettled?: () => void;
 }
 
 const ORBIT_STEP_DEG = 360 / ORBITAL_GALLERY_PREVIEWS.length;
@@ -43,12 +44,20 @@ function OrbitalBadgeGlyph() {
 
 export function OrbitalGalleryHero({
   isAuthenticated,
-  motionPaused,
-  onToggleMotionPause,
+  onSelectSection,
+  onScrollSettled,
 }: OrbitalGalleryHeroProps) {
   const sectionRef = useRef<HTMLElement | null>(null);
-  const motionState = useMotionControl(sectionRef, motionPaused);
+  const cancelScrollRef = useRef<(() => void) | null>(null);
+  const motionState = useMotionControl(sectionRef, false);
   const primaryHref = isAuthenticated ? '/chat' : '/signup';
+
+  useEffect(() => {
+    return () => {
+      cancelScrollRef.current?.();
+      cancelScrollRef.current = null;
+    };
+  }, []);
 
   return (
     <div className="w-full">
@@ -57,6 +66,7 @@ export function OrbitalGalleryHero({
         ref={sectionRef}
         aria-labelledby="sources-heading"
         data-motion-paused={motionState.isPaused ? 'true' : undefined}
+        data-still={motionState.isReducedMotion ? 'true' : undefined}
         className="relative flex w-full scroll-mt-36 flex-col items-center justify-center overflow-hidden py-20 md:min-h-[780px] md:scroll-mt-24 md:py-24 lg:min-h-[980px] xl:min-h-[1000px]"
       >
         {/* Tablet & Desktop orbital preview ring */}
@@ -132,6 +142,14 @@ export function OrbitalGalleryHero({
             </Link>
             <a
               href="#how-it-works"
+              onClick={(event) => {
+                event.preventDefault();
+                cancelScrollRef.current = scrollToHomeSection(
+                  'how-it-works',
+                  onSelectSection,
+                  onScrollSettled,
+                );
+              }}
               className="inline-flex h-12 items-center justify-center rounded-full border border-[#121212]/15 bg-white/85 px-6 text-[0.9375rem] font-medium text-[#121212] backdrop-blur-sm transition-colors hover:border-[#121212]/30 hover:bg-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#121212]"
             >
               {GALLERY_COPY.secondaryCta}
@@ -140,22 +158,6 @@ export function OrbitalGalleryHero({
 
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3 text-xs text-[#5c5b57]">
             <span>{GALLERY_COPY.previewDisclosure}</span>
-            <span aria-hidden="true" className="hidden text-[#121212]/25 md:inline">
-              ·
-            </span>
-            <button
-              type="button"
-              aria-pressed={motionPaused}
-              onClick={onToggleMotionPause}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[#121212]/12 bg-[#fbfaf7]/90 px-3 py-1 text-xs font-medium text-[#5c5b57] transition-colors hover:border-[#121212]/25 hover:text-[#121212] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#121212]"
-            >
-              {motionPaused ? (
-                <Play className="h-3 w-3" aria-hidden="true" />
-              ) : (
-                <Pause className="h-3 w-3" aria-hidden="true" />
-              )}
-              <span>{motionPaused ? 'Resume motion' : 'Pause motion'}</span>
-            </button>
           </div>
         </div>
 

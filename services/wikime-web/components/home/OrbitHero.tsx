@@ -2,17 +2,7 @@
 
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
-import Link from 'next/link';
-import {
-  AudioLines,
-  BookOpen,
-  FileCheck2,
-  FileText,
-  NotebookPen,
-  Pause,
-  Play,
-  Search,
-} from 'lucide-react';
+import { AudioLines, BookOpen, FileCheck2, FileText, NotebookPen, Search } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
   HERO_COPY,
@@ -23,12 +13,6 @@ import {
   type OrbitPanelSpec,
 } from './homeConfig';
 import { useMotionControl } from './useMotionControl';
-
-export interface OrbitHeroProps {
-  isAuthenticated: boolean;
-  motionPaused: boolean;
-  onToggleMotionPause: () => void;
-}
 
 interface ComputedOrbitSlice {
   index: number;
@@ -43,9 +27,6 @@ interface ComputedOrbitPanel {
   initialBack: boolean;
   slices: readonly ComputedOrbitSlice[];
 }
-
-const FOCUS_RING_CLASS =
-  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#121212] focus-visible:ring-offset-2 focus-visible:ring-offset-[#fbfaf7]';
 
 const ICON_TINT_CLASSES: Record<OrbitIconTint, string> = {
   lime: 'bg-[#e9f5c8] text-[#3e5714]',
@@ -225,7 +206,7 @@ function FormatSymbols() {
   );
 }
 
-export function OrbitHero({ isAuthenticated, motionPaused, onToggleMotionPause }: OrbitHeroProps) {
+export function OrbitHero() {
   const sectionRef = useRef<HTMLElement | null>(null);
   const stageWrapRef = useRef<HTMLDivElement | null>(null);
   const spinRef = useRef<HTMLDivElement | null>(null);
@@ -235,10 +216,7 @@ export function OrbitHero({ isAuthenticated, motionPaused, onToggleMotionPause }
   const badgePathId = useId();
   const [stageScale, setStageScale] = useState<number>(1);
 
-  const { isReducedMotion, isPaused: motionPausedEffective } = useMotionControl(
-    sectionRef,
-    motionPaused,
-  );
+  const { isReducedMotion, isPaused: motionPausedEffective } = useMotionControl(sectionRef, false);
 
   const computedPanels = useMemo<readonly ComputedOrbitPanel[]>(() => {
     return ORBIT_PANELS.map((spec) => {
@@ -355,7 +333,7 @@ export function OrbitHero({ isAuthenticated, motionPaused, onToggleMotionPause }
       data-still={isReducedMotion ? 'true' : undefined}
       className="relative overflow-x-clip pb-12 pt-8 sm:pt-10 md:pb-16 md:pt-12"
     >
-      {/* Shared Headline + Subtitle + Primary/Secondary Actions (single semantic tree) */}
+      {/* Shared Headline + Subtitle (single semantic tree) */}
       <div className="mx-auto max-w-[1272px] px-4 text-center sm:px-6 lg:px-8">
         <h1 className="wm-home-serif text-[46px] leading-[0.98] font-medium tracking-[-0.04em] text-[#121212] sm:text-[54px] md:text-[78px] md:leading-[0.9] lg:text-[96px]">
           <span className="wm-home-in-l1 block">{HERO_COPY.titleLine1}</span>
@@ -366,27 +344,6 @@ export function OrbitHero({ isAuthenticated, motionPaused, onToggleMotionPause }
           {HERO_COPY.subtitleLines[0]} <br className="hidden sm:inline" />
           {HERO_COPY.subtitleLines[1]}
         </p>
-
-        <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
-          <Link
-            href={isAuthenticated ? '/chat' : '/signup'}
-            className={cn(
-              'wm-home-in-cta1 inline-flex min-h-[44px] items-center justify-center rounded-full bg-[#121212] px-6 py-2.5 text-[14px] font-medium text-[#fbfaf7] shadow-[0_1px_2px_rgba(0,0,0,0.08)] transition-colors hover:bg-[#1b1b1b]',
-              FOCUS_RING_CLASS,
-            )}
-          >
-            {HERO_COPY.primaryCta}
-          </Link>
-          <a
-            href="#how-it-works"
-            className={cn(
-              'wm-home-in-cta2 inline-flex min-h-[44px] items-center justify-center rounded-full border border-[#121212]/15 bg-white/80 px-6 py-2.5 text-[14px] font-medium text-[#121212] shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-colors hover:bg-white',
-              FOCUS_RING_CLASS,
-            )}
-          >
-            {HERO_COPY.secondaryCta}
-          </a>
-        </div>
       </div>
 
       {/* Mobile Presentation (< md): normal document flow artwork + badges + stacked supporting cards */}
@@ -670,7 +627,7 @@ export function OrbitHero({ isAuthenticated, motionPaused, onToggleMotionPause }
         </div>
       </div>
 
-      {/* Lower Corners + Motion Pause/Resume Toggle (single crisp unscaled bar across breakpoints) */}
+      {/* Lower Corners (single crisp unscaled bar across breakpoints) */}
       <div className="mx-auto mt-6 flex max-w-[1272px] flex-col items-center justify-between gap-4 px-4 sm:px-6 md:mt-4 md:flex-row lg:px-8">
         <p className="wm-home-in-corner text-center text-[13px] leading-[1.45] text-[#5c5b57] md:text-left">
           {HERO_COPY.lowerLeftCaptionLines[0]}
@@ -678,30 +635,11 @@ export function OrbitHero({ isAuthenticated, motionPaused, onToggleMotionPause }
           {HERO_COPY.lowerLeftCaptionLines[1]}
         </p>
 
-        <div className="wm-home-in-corner flex flex-col items-center gap-3 text-center md:flex-row md:gap-5 md:text-right">
-          <p className="text-[13px] leading-[1.45] text-[#5c5b57]">
-            {HERO_COPY.lowerRightCaptionLines[0]}
-            <br />
-            {HERO_COPY.lowerRightCaptionLines[1]}
-          </p>
-
-          <button
-            type="button"
-            onClick={onToggleMotionPause}
-            aria-pressed={motionPaused}
-            className={cn(
-              'inline-flex min-h-[44px] items-center gap-2 rounded-full border border-[#121212]/12 bg-white/80 px-4 py-2 text-[12px] font-medium text-[#5c5b57] shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-colors hover:bg-white hover:text-[#121212]',
-              FOCUS_RING_CLASS,
-            )}
-          >
-            {motionPaused ? (
-              <Play className="h-3.5 w-3.5" aria-hidden="true" />
-            ) : (
-              <Pause className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-            <span>{motionPaused ? 'Resume motion' : 'Pause motion'}</span>
-          </button>
-        </div>
+        <p className="wm-home-in-corner text-center text-[13px] leading-[1.45] text-[#5c5b57] md:text-right">
+          {HERO_COPY.lowerRightCaptionLines[0]}
+          <br />
+          {HERO_COPY.lowerRightCaptionLines[1]}
+        </p>
       </div>
     </section>
   );

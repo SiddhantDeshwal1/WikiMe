@@ -1,12 +1,12 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { WikiMeMark } from '@/components/brand/WikiMeMark';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/authStore';
 import { marketingInter, marketingNewsreader } from './fonts';
-import { HOME_NAV_ITEMS, type HomeSectionId } from './homeConfig';
+import { HOME_NAV_ITEMS, scrollToHomeSection, type HomeSectionId } from './homeConfig';
 import { HomeNav } from './HomeNav';
 import { OrbitHero } from './OrbitHero';
 import { OrbitalGalleryHero } from './OrbitalGalleryHero';
@@ -24,13 +24,26 @@ const FOOTER_LINK_CLASS =
 
 export function LandingPage() {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
-  const email = useAuthStore((s) => s.email);
-  const workspaceName = useAuthStore((s) => s.workspaceName);
 
   const [activeSection, setActiveSection] = useState<HomeSectionId>('features');
-  const [motionPaused, setMotionPaused] = useState(false);
+  const isProgrammaticScrollRef = useRef(false);
+  const cancelScrollRef = useRef<(() => void) | null>(null);
 
-  const workspaceLabel = workspaceName || email;
+  const handleSelectSection = useCallback((section: HomeSectionId) => {
+    isProgrammaticScrollRef.current = true;
+    setActiveSection(section);
+  }, []);
+
+  const handleScrollSettled = useCallback(() => {
+    isProgrammaticScrollRef.current = false;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      cancelScrollRef.current?.();
+      cancelScrollRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof IntersectionObserver === 'undefined') {
@@ -40,6 +53,10 @@ export function LandingPage() {
     const ratios = new Map<HomeSectionId, number>();
 
     const pickActiveSection = () => {
+      if (isProgrammaticScrollRef.current) {
+        return;
+      }
+
       let bestId: HomeSectionId | null = null;
       let bestRatio = 0;
 
@@ -81,10 +98,6 @@ export function LandingPage() {
     return () => observer.disconnect();
   }, []);
 
-  const handleToggleMotionPause = () => {
-    setMotionPaused((prev) => !prev);
-  };
-
   return (
     <div
       className={cn(
@@ -95,25 +108,21 @@ export function LandingPage() {
     >
       <HomeNav
         activeSection={activeSection}
-        onSelectSection={setActiveSection}
+        onSelectSection={handleSelectSection}
+        onScrollSettled={handleScrollSettled}
         isAuthenticated={isAuthenticated}
-        workspaceLabel={workspaceLabel}
       />
 
       <main className="flex-1">
-        <OrbitHero
-          isAuthenticated={isAuthenticated}
-          motionPaused={motionPaused}
-          onToggleMotionPause={handleToggleMotionPause}
-        />
+        <OrbitHero />
 
         <OrbitalGalleryHero
           isAuthenticated={isAuthenticated}
-          motionPaused={motionPaused}
-          onToggleMotionPause={handleToggleMotionPause}
+          onSelectSection={handleSelectSection}
+          onScrollSettled={handleScrollSettled}
         />
 
-        <PricingSection isAuthenticated={isAuthenticated} />
+        <PricingSection />
       </main>
 
       <footer className="border-t border-[#121212]/10 bg-[#fbfaf7]">
@@ -134,7 +143,14 @@ export function LandingPage() {
               <a
                 key={item.id}
                 href={item.href}
-                onClick={() => setActiveSection(item.id)}
+                onClick={(event) => {
+                  event.preventDefault();
+                  cancelScrollRef.current = scrollToHomeSection(
+                    item.id,
+                    handleSelectSection,
+                    handleScrollSettled,
+                  );
+                }}
                 className={FOOTER_LINK_CLASS}
               >
                 {item.label}

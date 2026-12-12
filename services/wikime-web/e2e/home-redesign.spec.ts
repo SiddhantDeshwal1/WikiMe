@@ -15,7 +15,11 @@ test.describe('Homepage redesign visual, responsive, pricing & motion behavior',
     const externalRequests: string[] = [];
     page.on('request', (req) => {
       const url = req.url();
-      if (url.startsWith('http') && !url.startsWith('http://127.0.0.1:3001')) {
+      if (
+        url.startsWith('http') &&
+        !url.startsWith('http://127.0.0.1:') &&
+        !url.startsWith('http://localhost:')
+      ) {
         externalRequests.push(url);
       }
     });
@@ -88,20 +92,36 @@ test.describe('Homepage redesign visual, responsive, pricing & motion behavior',
       noJsPage.getByRole('heading', { level: 2, name: /everything you save\./i }),
     ).toBeVisible();
     await expect(noJsPage.getByRole('heading', { level: 3, name: 'Pro Plus' })).toBeVisible();
-    await expect(noJsPage.getByRole('link', { name: 'Get started' }).first()).toHaveAttribute(
-      'href',
-      '/signup',
-    );
+    await expect(
+      noJsPage.getByRole('banner').getByRole('link', { name: 'Try WikiMe' }),
+    ).toHaveAttribute('href', '/login');
+    await expect(
+      noJsPage.getByRole('link', { name: 'Start your knowledge library' }),
+    ).toHaveAttribute('href', '/signup');
     await noJsContext.close();
   });
 
-  test('highlights visible section in capsule nav, toggles decorative pause, and respects reduced motion', async ({
+  test('highlights visible section in capsule nav, smoothly scrolls, omits pause buttons, and respects reduced motion', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/');
 
-    const nav = page.getByRole('banner').getByRole('navigation', { name: 'Primary' });
+    const header = page.getByRole('banner');
+    await expect(header.getByRole('link', { name: 'Try WikiMe' })).toHaveAttribute(
+      'href',
+      '/login',
+    );
+    await expect(header.getByRole('link', { name: /sign in/i })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /pause motion/i })).toHaveCount(0);
+    await expect(page.locator('#features').getByRole('link', { name: /get started/i })).toHaveCount(
+      0,
+    );
+    await expect(
+      page.locator('#pricing').getByRole('link', { name: /get started with wikime/i }),
+    ).toHaveCount(0);
+
+    const nav = header.getByRole('navigation', { name: 'Primary' });
     await expect(nav.getByRole('link', { name: 'Features' })).toHaveAttribute(
       'aria-current',
       'true',
@@ -112,16 +132,13 @@ test.describe('Homepage redesign visual, responsive, pricing & motion behavior',
       'aria-current',
       'true',
     );
-
-    const pauseBtn = page.locator('#features').getByRole('button', { name: /pause motion/i });
-    await pauseBtn.click();
-    await expect(page.locator('#features')).toHaveAttribute('data-motion-paused', 'true');
-    await expect(page.locator('#sources')).toHaveAttribute('data-motion-paused', 'true');
+    await expect(page).toHaveURL(/#pricing$/);
 
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.reload();
     await expect(page.locator('#features')).toHaveAttribute('data-still', 'true');
     await expect(page.locator('#features')).toHaveAttribute('data-motion-paused', 'true');
+    await expect(page.locator('#sources')).toHaveAttribute('data-motion-paused', 'true');
   });
 
   test('verifies all monthly/yearly pricing amounts, equal card heights, and rapid toggles', async ({
@@ -151,7 +168,7 @@ test.describe('Homepage redesign visual, responsive, pricing & motion behavior',
     await yearlyBtn.click();
     await monthlyBtn.click();
     await yearlyBtn.click();
-    await page.waitForTimeout(380);
+    await page.waitForTimeout(540);
 
     await expect(pricing.getByText('Pro: $16 per month, $192 billed yearly')).toBeAttached();
     await expect(pricing.getByText('Pro Plus: $80 per month, $960 billed yearly')).toBeAttached();

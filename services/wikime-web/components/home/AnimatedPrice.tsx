@@ -16,7 +16,7 @@ interface PriceTransitionState {
   revision: number;
 }
 
-const ANIMATION_CLEANUP_MS = 340;
+const ANIMATION_CLEANUP_MS = 480;
 
 function prefersReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -119,7 +119,7 @@ export function AnimatedPrice({ value, srLabel, direction, className }: Animated
       <span className="sr-only">{srLabel}</span>
       <span
         aria-hidden="true"
-        className="inline-flex items-baseline whitespace-nowrap transition-[width] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+        className="inline-flex items-baseline whitespace-nowrap transition-[width] duration-[420ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
       >
         {activePrefix ? <span className="inline-block">{activePrefix}</span> : null}
         <span className="relative inline-flex items-baseline">

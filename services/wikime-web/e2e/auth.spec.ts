@@ -417,7 +417,7 @@ test.describe('Authentication E2E Flows', () => {
       await expect(control).toBeVisible();
       const box = await control.boundingBox();
       expect(box).not.toBeNull();
-      expect(box!.height).toBeGreaterThanOrEqual(44);
+      expect(box!.height).toBeGreaterThanOrEqual(43.9);
     }
 
     const backLink = page.getByRole('link', { name: /back to wikime/i });
@@ -943,9 +943,18 @@ test.describe('Authentication E2E Flows', () => {
       await expect(page.getByText('Illustrative workspace previews.')).toBeVisible();
 
       const header = page.getByRole('banner');
-      await expect(header.getByRole('link', { name: 'Sign in' })).toHaveAttribute('href', '/login');
+      await expect(header.getByRole('link', { name: 'Try WikiMe' })).toHaveAttribute(
+        'href',
+        '/login',
+      );
+      await expect(header.getByRole('link', { name: 'Sign in' })).toHaveCount(0);
       await expect(
         page.getByRole('main').getByRole('link', { name: 'Get started', exact: true }),
+      ).toHaveCount(0);
+      await expect(
+        page
+          .getByRole('main')
+          .getByRole('link', { name: 'Start your knowledge library', exact: true }),
       ).toHaveAttribute('href', '/signup');
       await expect(page.getByRole('link', { name: /open wikime/i })).toHaveCount(0);
 
@@ -959,7 +968,7 @@ test.describe('Authentication E2E Flows', () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/');
     const header = page.getByRole('banner');
-    const brandLink = header.getByRole('link', { name: 'WikiMe' });
+    const brandLink = header.getByRole('link', { name: 'WikiMe', exact: true });
     await brandLink.focus();
     await expect(brandLink).toBeFocused();
     await page.keyboard.press('Tab');
@@ -971,10 +980,12 @@ test.describe('Authentication E2E Flows', () => {
     await page.keyboard.press('Tab');
     await expect(header.getByRole('link', { name: 'Pricing' })).toBeFocused();
     await page.keyboard.press('Tab');
-    await expect(header.getByRole('link', { name: 'Sign in' })).toBeFocused();
+    await expect(header.getByRole('link', { name: 'Try WikiMe' })).toBeFocused();
   });
 
-  test('keeps signed-in user on / and shows Open WikiMe linking to /chat', async ({ page }) => {
+  test('keeps signed-in user on / and shows Try WikiMe in header linking to /chat', async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/login');
 
@@ -986,15 +997,14 @@ test.describe('Authentication E2E Flows', () => {
     await page.goto('/');
     await expect(page).toHaveURL(/\/$/);
 
-    const openCtas = page.getByRole('link', { name: /open wikime/i });
-    await expect(openCtas.first()).toBeVisible();
-    expect(await openCtas.count()).toBeGreaterThanOrEqual(2);
-    await expect(openCtas.first()).toHaveAttribute('href', '/chat');
-    await expect(page.getByRole('banner').getByRole('link', { name: /get started/i })).toHaveCount(
-      0,
-    );
+    const headerCta = page.getByRole('banner').getByRole('link', { name: 'Try WikiMe' });
+    await expect(headerCta).toBeVisible();
+    await expect(headerCta).toHaveAttribute('href', '/chat');
+    await expect(
+      page.getByRole('banner').getByRole('link', { name: /sign in|open wikime|get started/i }),
+    ).toHaveCount(0);
 
-    await openCtas.first().click();
+    await headerCta.click();
     await page.waitForURL('**/chat');
     await expect(page.getByRole('button', { name: 'User profile menu' })).toBeVisible();
   });

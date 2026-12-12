@@ -381,3 +381,128 @@ export function getAnnualChargeCents(
 ): number {
   return getDisplayMonthlyCents(monthlyCents, 'yearly', discountPercent) * 12;
 }
+
+let activeCancelHomeScroll: (() => void) | null = null;
+
+function easeInOutCubic(progress: number): number {
+  return progress < 0.5
+    ? 4 * progress * progress * progress
+    : 1 - Math.pow(-2 * progress + 2, 3) / 2;
+}
+
+function getSectionScrollOffset(target: HTMLElement): number {
+  const scrollMargin = Number.parseFloat(window.getComputedStyle(target).scrollMarginTop);
+  if (Number.isFinite(scrollMargin) && scrollMargin > 0) {
+    return scrollMargin;
+  }
+  const header = document.querySelector('header');
+  if (header) {
+    const height = header.getBoundingClientRect().height;
+    if (Number.isFinite(height) && height > 0) {
+      return height;
+    }
+  }
+  return 72;
+}
+
+/**
+ * Smoothly scrolls to a homepage section using requestAnimationFrame easing,
+ * honoring prefers-reduced-motion, sticky header/scroll-margin-top offsets,
+ * URL hash updates, and cancellation on manual user scroll or unmount.
+ */
+export function scrollToHomeSection(
+  id: HomeSectionId,
+  onSelect?: (section: HomeSectionId) => void,
+  onSettled?: () => void,
+): () => void {
+  if (activeCancelHomeScroll) {
+    activeCancelHomeScroll();
+    activeCancelHomeScroll = null;
+  }
+
+  onSelect?.(id);
+
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    onSettled?.();
+    return () => {};
+  }
+
+  if (typeof window.history?.replaceState === 'function') {
+    window.history.replaceState(null, '', `#${id}`);
+  }
+
+  const target = document.getElementById(id);
+  if (!target) {
+    onSettled?.();
+    return () => {};
+  }
+
+  const offset = getSectionScrollOffset(target);
+  const startY = window.scrollY;
+  const maxScrollY = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+  const rawTargetY = startY + target.getBoundingClientRect().top - offset;
+  const targetY = Math.min(maxScrollY, Math.max(0, rawTargetY));
+  const distance = targetY - startY;
+
+  const prefersReducedMotion =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  if (
+    prefersReducedMotion ||
+    typeof window.requestAnimationFrame !== 'function' ||
+    Math.abs(distance) < 1
+  ) {
+    window.scrollTo(0, targetY);
+    onSettled?.();
+    return () => {};
+  }
+
+  const durationMs = Math.min(720, Math.max(380, Math.abs(distance) * 0.35));
+  let rafId = 0;
+  let startTime: number | null = null;
+  let cancelled = false;
+
+  const handleUserScroll = () => {
+    cancel();
+  };
+
+  const cancel = () => {
+    if (cancelled) return;
+    cancelled = true;
+    if (rafId !== 0) {
+      window.cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    window.removeEventListener('wheel', handleUserScroll);
+    window.removeEventListener('touchstart', handleUserScroll);
+    if (activeCancelHomeScroll === cancel) {
+      activeCancelHomeScroll = null;
+    }
+    onSettled?.();
+  };
+
+  activeCancelHomeScroll = cancel;
+  window.addEventListener('wheel', handleUserScroll, { passive: true });
+  window.addEventListener('touchstart', handleUserScroll, { passive: true });
+
+  const step = (now: number) => {
+    if (cancelled) return;
+    if (startTime === null) {
+      startTime = now;
+    }
+    const elapsed = now - startTime;
+    const progress = Math.min(1, elapsed / durationMs);
+    const eased = easeInOutCubic(progress);
+    window.scrollTo(0, startY + distance * eased);
+
+    if (progress < 1) {
+      rafId = window.requestAnimationFrame(step);
+    } else {
+      cancel();
+    }
+  };
+
+  rafId = window.requestAnimationFrame(step);
+  return cancel;
+}
