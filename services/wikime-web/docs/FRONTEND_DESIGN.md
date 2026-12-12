@@ -113,23 +113,26 @@ wikime-web/
 │
 ├── app/                               # Next.js 15 App Router
 │   ├── layout.tsx                     # Root layout (ThemeProvider, QueryProvider, AuthGuard)
+│   ├── template.tsx                   # Top-level 60fps PageTransition wrapper (.wm-page-enter)
 │   ├── page.tsx                       # Public home page (/) visible to guests & signed-in users
 │   ├── not-found.tsx                  # Root public 404 wrapper around NotFound (outside AuthGuard)
 │   ├── globals.css                    # Tailwind v4 @theme inline, tw-animate-css, Archival Graphite, --gx-*, & shadcn tokens
 │   ├── api/healthz/route.ts           # Runtime healthcheck endpoint
 │   ├── (auth)/
 │   │   ├── layout.tsx                 # Centered card layout for authentication
+│   │   ├── template.tsx               # Auth-segment PageTransition preserving persistent AuthDotBackground
 │   │   ├── login/page.tsx             # Login view (email, password, gated Google/GitHub OAuth)
 │   │   └── signup/page.tsx            # Two-step email signup & 6-slot OTP verification view
 │   └── (dashboard)/
 │       ├── layout.tsx                 # Authenticated layout with AppShell & Sidebar
+│       ├── template.tsx               # Dashboard-segment PageTransition preserving persistent Sidebar/AppShell
 │       ├── chat/page.tsx              # Authenticated workspace entry (PlanetaryHorizonBg, Hero, ChatMessageList, ChatComposer)
 │       ├── triage/page.tsx            # TriageDashboard view for dead-letter scrapes
 │       └── conflicts/page.tsx         # Dedicated full-page conflict reconciliation
 │
 ├── components/
 │   ├── ui/                            # Owned interactive UI primitives (shadcn token surface)
-│   │   ├── ai-chat-input.tsx          # PromptInput: 640px->960px spring composer, sibling z-0 120px tray, 96px previews + document tiles, FLIP modal
+│   │   ├── ai-chat-input.tsx          # PromptInput: 640px->960px spring composer (58px compact height), sibling z-0 120px tray, drag-drop multi-file stacking, FLIP modal
 │   │   ├── badge.tsx                  # Status badge primitive (outline/secondary/destructive variants)
 │   │   ├── collapsible.tsx            # Controlled/uncontrolled disclosure backed by .wm-collapse + inert
 │   │   ├── ghost-404-page.tsx         # NotFound using local public/images/ghost-404.png, scoped Signika/DM_Sans, CSS-only layered motion, / shelter CTA, native <details> disclosure
@@ -144,8 +147,10 @@ wikime-web/
 │   │   ├── UserAvatar.tsx             # Profile & workspace menu trigger
 │   │   └── index.ts
 │   ├── motion/
+│   │   ├── Collapse.tsx               # Bounded grid-row collapse with inert closed state
+│   │   ├── CompletionBurst.tsx        # Lightweight CSS/SVG particle feedback burst on task completion
 │   │   ├── MotionDialog.tsx           # Portal presence, scroll locking, focus containment, exit animations, & optional descriptionId?: string
-│   │   └── Collapse.tsx               # Bounded grid-row collapse with inert closed state
+│   │   └── PageTransition.tsx         # Shared GPU-composited route transition (.wm-page-enter)
 │   ├── panels/
 │   │   ├── HistoryDrawer.tsx          # Conversation history slide-over
 │   │   ├── LibraryDrawer.tsx          # Saved memories slide-over
@@ -197,6 +202,7 @@ wikime-web/
 │
 ├── hooks/
 │   ├── useChatStream.ts               # SSE stream consumer hook (@microsoft/fetch-event-source)
+│   ├── useElasticOverscroll.ts        # Boundary wheel/touch rubber-band overscroll resistance & spring-back
 │   ├── useIngest.ts                   # Bounded upload & review polling lifecycle hook
 │   ├── useQuickCapture.ts             # Fire-and-forget ingestion mutation with sub-200ms toast
 │   └── useCanvasMotion.ts             # Desktop sidebar-resize canvas translation hook
@@ -741,9 +747,9 @@ The signed-in dashboard shell (sidebar, `/chat`, composer, floating controls) us
 | `--gx-submit` / `--gx-submit-hover` | `#3258D6` / `#3B62F6` | Circular submit button |
 | `--gx-rail-w` / `--gx-sidebar-w` | `64px` / `272px` | Collapsed / expanded sidebar widths |
 
-- **Planetary Horizon Backdrop (`PlanetaryHorizonBg`):** Replaces the flat `.gx-glow` / `--gx-canvas` surface behind `/chat` across both empty and active conversations with an obsidian `#030308` base void and a bottom-center symmetrical dome (`cx="720" cy="1525"` in a `1440x900` SVG) peaking just above viewport midpoint: `#2E1F82` $\rightarrow$ `#857DFF` Gaussian atmospheric rim (`wm-planetary-halo` `stdDeviation="44"`, `wm-planetary-crest` `stdDeviation="20"`) $\rightarrow$ `#0A081C` shadow core (`wm-planetary-core`).
+- **Planetary Horizon Backdrop (`PlanetaryHorizonBg`):** Replaces the flat `.gx-glow` / `--gx-canvas` surface behind `/chat` across both empty and active conversations with an obsidian `#030308` base void and a bottom-center symmetrical dome (`cx="720" cy="1525"` in a `1440x900` SVG) peaking just above viewport midpoint: `#2E1F82` $\rightarrow$ `#857DFF` Gaussian atmospheric rim (`wm-planetary-halo` `stdDeviation="44"`, `wm-planetary-crest` `stdDeviation="20"`) $\rightarrow$ `#0A081C` shadow core (`wm-planetary-core`). Before the user sends their first prompt, `.wm-planetary-drift` (`22s`) and `.wm-planetary-crest` (`17s`) apply subtle GPU-composited planetary drift/luminescence; once the first prompt is submitted (`hasSentFirstPrompt || messages.length > 0 || isStreaming`), `paused={true}` (`wm-planetary-paused`) freezes the animation cleanly in place (`prefers-reduced-motion: reduce` disables animation unconditionally).
 - **Sidebar:** `Sidebar` is one `<aside data-state="expanded|collapsed">` whose width animates and pushes the canvas. `uiStore.isSidebarExpanded` is persisted (`wikime-ui` in localStorage, rehydrated in `AppShell` after mount). Collapsed shows the icon rail; expanded adds the Workspace group, the live filterable conversation list from `GET /api/v1/conversations` (zero production mock fixtures), and the footer identity row. Below `md` it is a drawer.
-- **Composer & Attachment Tray:** `ChatComposer` renders `PromptInput` (`640px` compact pill $\rightarrow$ `960px` spring-expanded `#0b0b0b`/`#f4f4f4` card with `24px` radius, `z-10` layer above a sibling `z-0` `120px` sliding attachment tray overlapping `8px` behind the card, `96 x 96px` thumbnails + document tiles, retained close animation & delayed URL revocation, `opening -> open -> closing -> unmounted` FLIP gallery modal, unaccepted attachment preservation, scroll fades, and morphing send/stop/voice button) composed with an inline `GlyphMoundVoiceInput` (`voiceOverlay`, `embedded` card mode at `960px`).
+- **Composer & Attachment Tray:** `ChatComposer` renders `PromptInput` (`640px` compact pill at `58px` collapsed height $\rightarrow$ `960px` spring-expanded `#0b0b0b`/`#f4f4f4` card with `24px` radius, `z-10` layer above a sibling `z-0` `120px` sliding attachment tray overlapping `8px` behind the card, `96 x 96px` thumbnails + document tiles, drag-and-drop multi-file stacking overlay with tray stack counter pill, retained close animation & delayed URL revocation, `opening -> open -> closing -> unmounted` FLIP gallery modal, unaccepted attachment preservation, scroll fades, and morphing send/stop/voice button) composed with an inline `GlyphMoundVoiceInput` (`voiceOverlay`, `embedded` card mode at `960px`).
 - **Thinking-Phase `ThoughtChain`:** `StreamingMessage` displays `ThoughtChain` (`preparing` $\rightarrow$ `retrieving` $\rightarrow$ `generating`, `Badge` `"In progress"`, `ShimmerText`, `.wm-collapse` disclosure with `inert` / `aria-hidden` when collapsed) driven by `useChatStream.thinkingStage`, collapsing over `180ms` on the first answer token.
 - **Modes, Hero & Quick Ingestion:** `ModeSwitcher` and the `Hero` `Explore` button are removed; `ChatComposer` guards against persisted `upload` / `capture` mode hijacking chat prompts while preserving `/upload` (`parseComposerCommand`), `ThinkMenu` (Fast / Think) bound to `isThinkModeActive`, and `QuickCaptureBar` (`Cmd/Ctrl+Shift+K`) for global URL/file/note ingestion.
 - **Top-right control:** a single dashed circle toggles `isIncognitoMode` (temporary chat). Quick capture / upload remains available via `/upload` and `Cmd/Ctrl+Shift+K`.
@@ -852,14 +858,14 @@ Use explicit transition properties, avoid permanent `will-change`, and keep back
 
 ### 11.2 Components & Motion Budgets
 
-- **`HomeNav`**: Sticky capsule header (`max-w-[1272px]`) with `WikiMeMark`, section links (`Features`, `How it works`, `Sources`, `Pricing`) tracking the visible section via `IntersectionObserver` white inset pills, right pill (`Sign in` $\rightarrow$ `/login` for visitors; `Open WikiMe` $\rightarrow$ `/chat` for authenticated users), and mobile wrapping into a horizontally scrollable touch capsule (`min-h-[44px]`).
-- **`OrbitHero`**: Single-DOM Newsreader heading (`Your second brain,` / italic `ready when you are.`), subtitle, and paired CTAs (`Get started` $\rightarrow$ `/signup` or `/chat`; `See how it works` $\rightarrow$ `#how-it-works`) above an independently scaled `1440px` desktop/tablet 3D stage (`339px` cylinder glass cards built from typed React slices with `requestAnimationFrame` rotation outside React state, `46s` ring loop, `6s`/`6.8s` floating cards, `22s` circular badge, `5.5s` connector pulses) and clean normal-flow mobile cards. Continuous motion pauses off-viewport, on hidden tabs, via the discreet `Pause motion` button, or under `prefers-reduced-motion: reduce`.
-- **`OrbitalGalleryHero` & Workflow Strip (`#sources`, `#how-it-works`)**: `~1,000px` desktop stage with `~500px` ring (`35s` synchronized clockwise ring + upright counter-rotating `213x120` 16:9 preview cards across 10 slots), ivory legibility mask (`max-w-[700px]`), mobile horizontal scroll-snap strip of the 5 unique workspace previews (`Illustrative workspace previews.`), and the 3-column `Capture` / `Review` / `Recall` strip.
+- **`HomeNav`**: Sticky capsule header (`max-w-[1272px]`) with `WikiMeMark`, section links (`Features`, `How it works`, `Sources`, `Pricing`) tracking the visible section via `IntersectionObserver` white inset pills and scrolling via 60fps `requestAnimationFrame` eased scroll (`scrollToHomeSection`), a single right pill (`Try WikiMe` $\rightarrow$ `/login` for visitors; `/chat` for authenticated users, without login or account badges), and mobile wrapping into a horizontally scrollable touch capsule (`min-h-[44px]`).
+- **`OrbitHero`**: Single-DOM Newsreader heading (`Your second brain,` / italic `ready when you are.`) and subtitle above an independently scaled `1440px` desktop/tablet 3D stage (`339px` cylinder glass cards built from typed React slices with `requestAnimationFrame` rotation outside React state, `46s` ring loop, `6s`/`6.8s` floating cards, `22s` circular badge, `5.5s` connector pulses) and clean normal-flow mobile cards (with top `Get started` / `See how it works` CTAs and manual `Pause motion` button removed). Continuous motion still pauses automatically off-viewport, on hidden tabs, and under `prefers-reduced-motion: reduce`.
+- **`OrbitalGalleryHero` & Workflow Strip (`#sources`, `#how-it-works`)**: `~1,000px` desktop stage with `~500px` ring (`35s` synchronized clockwise ring + upright counter-rotating `213x120` 16:9 preview cards across 10 slots), ivory legibility mask (`max-w-[700px]`), mobile horizontal scroll-snap strip of the 5 unique workspace previews (`Illustrative workspace previews.`, without manual `Pause motion` toggle), and the 3-column `Capture` / `Review` / `Recall` strip.
 
 ### 11.3 Illustrative Pricing (`PRICING_STATUS = 'ILLUSTRATIVE'`)
 
 - **Provisional Configuration (`components/home/homeConfig.ts`)**: Stores monetary amounts in integer cents (`Pro`: `2000` / `$20`, `Pro Plus`: `10000` / `$100`, `Business`: `100000` / `$1,000`), `ANNUAL_DISCOUNT_PERCENT = 20` (`$16`/`$192`, `$80`/`$960`, `$800`/`$9,600`), and formats values through a single `Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })` helper.
-- **Digit & Toggle Motion (`AnimatedPrice`, `PricingSection`)**: `280ms` sliding Monthly/Yearly (`Save 20%`) pill toggle (`cubic-bezier(0.22, 1, 0.36, 1)`), `320ms` right-aligned tabular animation restricted to changed characters (`$1,000` $\leftrightarrow$ `$800` without width jumps), `180ms` billing subline fade, single `sr-only` price string for assistive tech, disabled `"Subscriptions coming soon"` card buttons, explicit `"Illustrative pricing. Plans, limits, and billing are not yet available."` disclosure, and active bottom `"Get started with WikiMe"` link.
+- **Digit & Toggle Motion (`AnimatedPrice`, `PricingSection`)**: `280ms` sliding Monthly/Yearly (`Save 20%`) pill toggle (`cubic-bezier(0.22, 1, 0.36, 1)`), `460ms` right-aligned tabular animation (`480ms` cleanup, `420ms` width transition) restricted to changed characters (`$1,000` $\leftrightarrow$ `$800` without width jumps), `260ms` billing subline fade, single `sr-only` price string for assistive tech, disabled `"Subscriptions coming soon"` card buttons, and explicit `"Illustrative pricing. Plans, limits, and billing are not yet available."` disclosure (bottom CTA removed).
 - **Commercial Publication Requirements**: These USD figures remain strictly illustrative and provisional. Before enabling real checkout or publishing commercial terms, finalize storage/usage allowances, tax/currency handling, Terms of Service, Privacy/Billing disclosures, and stripe/payment webhook entitlements outside this UI module.
 
 ---
@@ -881,3 +887,30 @@ Use explicit transition properties, avoid permanent `will-change`, and keep back
 
 - **Form Structure & Provider Gating**: Combines email/password authentication (`LoginForm.tsx`) and 6-slot Email OTP verification (`SignupFlow.tsx`, `OtpVerificationForm.tsx`) with capabilities-gated Google OAuth positioned below the email form. The separating divider renders conditionally only when at least one OAuth provider is enabled.
 - **Validation Focus & Motion Choreography**: Moves focus directly to the first invalid field upon validation failure. Motion uses `320ms` card entrance, `180ms` content fade/rise, `220ms` signup-to-OTP height and fade transition via `AuthStepHeight`, `Collapse` error reveals, and `150ms` interactive control feedback, with spatial movement neutralized under reduced-motion preferences.
+
+---
+
+## 13. UI Polish, 60fps Transitions & Mandatory Motion Principles (`V1_039`)
+
+> **Mandatory Engineering Standard:** Every future frontend engineer modifying or adding UI in `wikime-web` must follow these 60fps transition rules and the **11 Motion & Interaction Principles** below. All animations must use GPU-composited properties (`transform`, `opacity`), respect `prefers-reduced-motion: reduce`, and avoid layout-thrashing loops.
+
+### 13.1 60fps Page & Section Transitions
+
+- **Route Transitions (`PageTransition`, `app/template.tsx`, `app/(dashboard)/template.tsx`, `app/(auth)/template.tsx`)**: Wraps route views in `.wm-page-enter` (`200ms cubic-bezier(0.22, 1, 0.36, 1)` `opacity` + `translate3d(0, 6px, 0)`) alongside `@view-transition { navigation: auto; }` in `app/globals.css`. Persistent shells (`AppShell`/`Sidebar` in `(dashboard)/layout.tsx` and `AuthDotBackground` in `(auth)/layout.tsx`) stay mounted while inner route views glide smoothly at 60fps.
+- **Smooth Anchor Scrolling (`scrollToHomeSection`)**: Marketing section links (`Features`, `How it works`, `Sources`, `Pricing`) run an eased `requestAnimationFrame` scroll honoring `scroll-margin-top` and sticky header height, cancelling immediately on manual `wheel`/`touchstart` and jumping directly under `prefers-reduced-motion: reduce`.
+
+### 13.2 The 11 Motion & Interaction Principles
+
+| # | Principle | Standard / Behavior | Current Status in `wikime-web` |
+| :---: | :--- | :--- | :--- |
+| 1 | **Theme switching** | Reveal the new theme radially from the exact pointer coordinates where the user clicks (`clip-path` circle origin from click `(x, y)`), falling back to instant swap under `prefers-reduced-motion`. | **Not yet used** (themes are route-scoped dark/ivory). Apply this rule whenever a user-facing theme toggle is added. |
+| 2 | **Progress indicators** | Connect each completed step continuously to the next so progress feels fluid rather than jumping between isolated pills. | **Active** in `IngestReviewCard` (`data-testid="ingestion-progress-track"` animated connector track linking the 6 ingestion stages). *(Note: `ThoughtChain` remains intentionally untouched per product constraint.)* |
+| 3 | **Skeleton load** | When skeleton placeholders are used, fade placeholders smoothly into real content instead of snapping/flashing away in one frame. | **Not yet used** (current views use inline `Loader2` states). Apply crossfade (`opacity`) whenever skeleton loaders are introduced. |
+| 4 | **Input feedback** | Show validation/password requirements being met live as the user types, not only after form submission. | **Active** in `SignupFlow` (`data-testid="password-requirement-length"` updates live on every keystroke while preserving submit-time validation). |
+| 5 | **Elastic overscroll** | At list scroll boundaries, apply subtle rubber-band resistance and let the container spring back smoothly on release. | **Active** via `hooks/useElasticOverscroll.ts` (`±18px` damped `translate3d` + `280ms` spring-back) attached to `ChatMessageList`, `HistoryDrawer`, and `LibraryDrawer`. |
+| 6 | **Swipe actions** | Reveal row/card actions progressively proportional to swipe displacement instead of popping them in all at once. | **Not yet used**. Apply progressive displacement reveal whenever swipeable list rows are introduced. |
+| 7 | **Hold to confirm** | For hold-to-confirm destructive actions, render a continuous fill bar during press and cancel cleanly if released too early. | **Not yet used** (current deletes use explicit 2-step click or modal confirmation). Apply fill + early-release cancel if hold-to-confirm is introduced. |
+| 8 | **Floating toolbars** | Bring contextual controls close to the user's text selection range rather than anchoring them far away. | **Not yet used** (standard `select-text` + static `CodeBlock` copy button). Apply anchored floating positioning if text-selection actions are introduced. |
+| 9 | **Particle feedback** | Give completed tasks a brief, restrained moment of celebration without cluttering the interface. | **Active** via `components/motion/CompletionBurst.tsx` (8 GPU-composited `.wm-particle-dot` particles, `520ms`, hidden under reduced motion) on `IngestReviewCard` (`INDEXED`), `CodeBlock` copy, and `ConflictResolutionDrawer` resolution. |
+| 10 | **Multi-selection stacking** | When dragging or staging multiple files, gather them visually into a cohesive stack rather than scattered cards. | **Active** in `PromptInput` (`components/ui/ai-chat-input.tsx`): drag-over renders a fanned multi-card stack (`data-drag-stacking="true"`, `data-drag-count`) and multi-file attachment trays show a `{count} files` stack pill (`data-attachment-stack-count`). |
+| 11 | **Empty states** | When the last item disappears or is filtered out, let the empty state enter smoothly and naturally in its place. | **Active** via `.wm-empty-enter` (`240ms` `opacity` + subtle scale/rise) on empty states in `HistoryDrawer`, `LibraryDrawer`, `SearchModal`, `TriageDashboard`, and `ConflictResolutionDrawer`. |

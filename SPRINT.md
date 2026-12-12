@@ -85,3 +85,18 @@
 - [x] Phase 1: Implement scoped Inter typography, `.wm-auth*` CSS keyframes/fallback/reduced-motion (`app/globals.css`), Canvas 2D `AuthDotBackground`, compact `#121212` `AuthCard` shell, and persistent `(auth)/layout.tsx`
 - [x] Phase 2: Restyle `LoginForm`, `SignupFlow`, `OtpVerificationForm`, `SocialAuthButtons` (below form with conditional divider), and `auth/callback/page.tsx` while preserving all contracts, validation, focus management, capability gating, and transitions
 - [x] Phase 3: Update `docs/FRONTEND_DESIGN.md`, expand Vitest & Playwright E2E tests (`375x560` short viewport, `390x844`, `1280x800`, canvas fallback, reduced motion, persistent shell navigation), inspect visual screenshots, pass all checks, commit, push to `origin main`, and verify CI passes
+
+---
+
+- **Author/Assignee:** @siddhantdeshwal1
+- **Task:** V1_039 - Chat & Homepage UI Polish, 60fps Transitions, Motion Principles & Frontend Docs
+- **Started:** 2026-12-12 08:45:18
+- **Finished:** 2026-12-12 09:10:28
+
+## Sprint Checklist (`V1_039`)
+
+- [x] Phase 0: Register `V1_039` in `docs/PROGRESS.md`, add alongside `V1_033` in `SPRINT.md`, and create `plan_v1_039_ui_polish_motion_principles.md`
+- [x] Phase 1: Chat UI updates via subagent (`PromptInput` collapsed height, `PlanetaryHorizonBg` pre-prompt orbital drift pausing after first prompt, multi-file drag-drop stacking; `ThoughtChain` untouched)
+- [x] Phase 2: Homepage UI updates via subagent (60fps smooth anchor scrolling, slower `AnimatedPrice` digits, remove top hero buttons / all pause motion buttons / bottom pricing CTA, header `Try WikiMe` only)
+- [x] Phase 3: 60fps page transitions (`app/template.tsx` + CSS) & applied motion principles via subagent (continuous `IngestReviewCard` progress track, live password requirements in `SignupFlow`, elastic overscroll, `CompletionBurst`, natural empty-state transitions)
+- [x] Phase 4: Document all 11 motion/interaction principles & `V1_039` changes in `services/wikime-web/docs/FRONTEND_DESIGN.md`, update Vitest & Playwright tests, run all gates, create feature-grouped commits, push to `origin main`, and verify CI passes
