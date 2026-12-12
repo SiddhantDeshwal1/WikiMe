@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { Copy, Check } from 'lucide-react';
 import { toast } from 'sonner';
+import { CompletionBurst } from '@/components/motion/CompletionBurst';
 
 export interface CodeBlockProps {
   language?: string;
@@ -59,8 +60,9 @@ export function CodeBlock({ language = 'text', code, children, className }: Code
           type="button"
           onClick={handleCopy}
           aria-label={copied ? 'Copied' : 'Copy code to clipboard'}
-          className="flex items-center gap-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none rounded-md px-2 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] cursor-pointer"
+          className="relative flex items-center gap-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-[color,background-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none rounded-md px-2 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] cursor-pointer"
         >
+          <CompletionBurst active={copied} />
           {copied ? (
             <>
               <Check

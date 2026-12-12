@@ -5,6 +5,7 @@ import { AlertCircle } from 'lucide-react';
 import { ChatMessageDTO, CitationItemDTO } from '@/lib/dtos';
 import type { ThinkingStage } from '@/hooks/useChatStream';
 import { useChatStore } from '@/stores/chatStore';
+import { useElasticOverscroll } from '@/hooks/useElasticOverscroll';
 import { ChatMessage } from './ChatMessage';
 import { StreamingMessage } from './StreamingMessage';
 
@@ -40,7 +41,10 @@ export function ChatMessageList({
   const activeStreamBuffer = streamBuffer ?? storeStreamBuffer;
   const activeCitations = citations ?? storeCitations;
 
+  const containerRef = useRef<HTMLDivElement>(null);
   const bottomAnchorRef = useRef<HTMLDivElement>(null);
+
+  useElasticOverscroll(containerRef);
 
   // Pin scroll to bottom on message list updates, streaming chunks, or error banners
   useEffect(() => {
@@ -53,7 +57,7 @@ export function ChatMessageList({
   }, [activeMessages.length, activeIsStreaming, activeStreamBuffer, streamError]);
 
   return (
-    <div className={`w-full px-4 sm:px-6 pt-6 pb-8 ${className}`}>
+    <div ref={containerRef} className={`w-full px-4 sm:px-6 pt-6 pb-8 ${className}`}>
       <div className="w-full max-w-[760px] mx-auto space-y-6" role="log" aria-live="polite">
         {/* Historical conversational turns */}
         {activeMessages.map((msg) => (

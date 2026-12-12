@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { MotionDialog } from '@/components/motion/MotionDialog';
+import { useElasticOverscroll } from '@/hooks/useElasticOverscroll';
 import { deleteConversation, getConversation, listConversations } from '@/lib/apiClient';
 import type { ConversationDTO } from '@/lib/dtos';
 import { useAuthStore } from '@/stores/authStore';
@@ -51,6 +52,13 @@ export function HistoryDrawer() {
   const setStreaming = useChatStore((state) => state.setStreaming);
 
   const [loadingId, setLoadingId] = useState<string | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const scrollContentRef = useRef<HTMLDivElement>(null);
+
+  useElasticOverscroll(scrollContainerRef, {
+    targetRef: scrollContentRef,
+    enabled: isHistoryDrawerOpen,
+  });
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent) => {
@@ -162,111 +170,117 @@ export function HistoryDrawer() {
         </div>
 
         {/* List of Server Conversations */}
-        <div className="flex-1 overflow-y-auto px-4 py-3 space-y-2">
-          <div className="pb-1 font-medium text-xs text-[var(--text-muted)]">Recent chats</div>
+        <div ref={scrollContainerRef} className="flex-1 overflow-y-auto px-4 py-3">
+          <div ref={scrollContentRef} className="space-y-2">
+            <div className="pb-1 font-medium text-xs text-[var(--text-muted)]">Recent chats</div>
 
-          {conversationsQuery.isLoading ? (
-            <div className="py-12 flex flex-col items-center gap-2 text-xs text-[var(--text-muted)]">
-              <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
-              <span>Loading conversations...</span>
-            </div>
-          ) : conversationsQuery.isError ? (
-            <div
-              role="alert"
-              className="rounded-xl border border-[rgba(229,72,77,0.4)] bg-[rgba(229,72,77,0.1)] p-4 space-y-3 text-xs"
-            >
-              <div className="flex items-start gap-2 text-[var(--semantic-negative-text,#ff8a8d)]">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                <span>
-                  {conversationsQuery.error instanceof Error
-                    ? conversationsQuery.error.message
-                    : 'Unable to load conversations.'}
-                </span>
+            {conversationsQuery.isLoading ? (
+              <div className="py-12 flex flex-col items-center gap-2 text-xs text-[var(--text-muted)]">
+                <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+                <span>Loading conversations...</span>
               </div>
-              <button
-                type="button"
-                onClick={() => void conversationsQuery.refetch()}
-                className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] cursor-pointer"
+            ) : conversationsQuery.isError ? (
+              <div
+                role="alert"
+                className="rounded-xl border border-[rgba(229,72,77,0.4)] bg-[rgba(229,72,77,0.1)] p-4 space-y-3 text-xs"
               >
-                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Retry</span>
-              </button>
-            </div>
-          ) : conversations.length === 0 ? (
-            <div className="py-12 text-center space-y-2 text-xs text-[var(--text-muted)]">
-              <MessageSquare
-                className="w-5 h-5 mx-auto text-[var(--text-muted)]"
-                strokeWidth={1.5}
-                aria-hidden="true"
-              />
-              <p className="text-sm font-medium text-[var(--text-secondary)]">
-                No conversations yet.
-              </p>
-              <p>Start a chat to save questions and cited answers here.</p>
-            </div>
-          ) : (
-            conversations.map((item) => {
-              const isSelected = activeConversationId === item.id;
-              const isLoadingItem = loadingId === item.id;
-              return (
-                <div
-                  key={item.id}
-                  className={cn(
-                    'flex items-start gap-1 rounded-lg border transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none group',
-                    isSelected
-                      ? 'bg-[var(--bg-card)] border-[var(--border-strong)]'
-                      : 'border-transparent hover:bg-[var(--bg-card)] hover:border-[var(--border-hairline)]',
-                  )}
+                <div className="flex items-start gap-2 text-[var(--semantic-negative-text,#ff8a8d)]">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <span>
+                    {conversationsQuery.error instanceof Error
+                      ? conversationsQuery.error.message
+                      : 'Unable to load conversations.'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void conversationsQuery.refetch()}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] cursor-pointer"
                 >
-                  <button
-                    type="button"
-                    disabled={loadingId !== null}
-                    onClick={() => void handleSelectSession(item)}
-                    className="flex-1 min-w-0 text-left p-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] rounded-lg disabled:opacity-60"
+                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Retry</span>
+                </button>
+              </div>
+            ) : conversations.length === 0 ? (
+              <div className="wm-empty-enter py-12 text-center space-y-2 text-xs text-[var(--text-muted)]">
+                <MessageSquare
+                  className="w-5 h-5 mx-auto text-[var(--text-muted)]"
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+                <p className="text-sm font-medium text-[var(--text-secondary)]">
+                  No conversations yet.
+                </p>
+                <p>Start a chat to save questions and cited answers here.</p>
+              </div>
+            ) : (
+              conversations.map((item) => {
+                const isSelected = activeConversationId === item.id;
+                const isLoadingItem = loadingId === item.id;
+                return (
+                  <div
+                    key={item.id}
+                    className={cn(
+                      'flex items-start gap-1 rounded-lg border transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none group',
+                      isSelected
+                        ? 'bg-[var(--bg-card)] border-[var(--border-strong)]'
+                        : 'border-transparent hover:bg-[var(--bg-card)] hover:border-[var(--border-hairline)]',
+                    )}
                   >
-                    <div className="flex items-start gap-3">
-                      <div className="p-2 rounded-lg bg-[var(--bg-card)] group-hover:bg-[var(--bg-raised)] text-[var(--text-muted)] group-hover:text-[var(--text-secondary)] shrink-0">
-                        {isLoadingItem ? (
-                          <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                        ) : (
-                          <MessageSquare className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
-                        )}
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-sm font-medium text-[var(--text-primary)] truncate leading-snug">
-                          {item.title}
-                        </p>
-                        {item.preview && (
-                          <p className="text-xs text-[var(--text-secondary)] truncate mt-1 leading-snug">
-                            {item.preview}
+                    <button
+                      type="button"
+                      disabled={loadingId !== null}
+                      onClick={() => void handleSelectSession(item)}
+                      className="flex-1 min-w-0 text-left p-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] rounded-lg disabled:opacity-60"
+                    >
+                      <div className="flex items-start gap-3">
+                        <div className="p-2 rounded-lg bg-[var(--bg-card)] group-hover:bg-[var(--bg-raised)] text-[var(--text-muted)] group-hover:text-[var(--text-secondary)] shrink-0">
+                          {isLoadingItem ? (
+                            <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <MessageSquare
+                              className="w-4 h-4"
+                              strokeWidth={1.5}
+                              aria-hidden="true"
+                            />
+                          )}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-medium text-[var(--text-primary)] truncate leading-snug">
+                            {item.title}
                           </p>
-                        )}
-                        <div className="flex items-center gap-2 mt-2 text-xs text-[var(--text-muted)] tabular-nums">
-                          <Clock
-                            className="w-3.5 h-3.5 text-[var(--text-muted)]"
-                            strokeWidth={1.5}
-                            aria-hidden="true"
-                          />
-                          <span>{formatConversationTime(item)}</span>
+                          {item.preview && (
+                            <p className="text-xs text-[var(--text-secondary)] truncate mt-1 leading-snug">
+                              {item.preview}
+                            </p>
+                          )}
+                          <div className="flex items-center gap-2 mt-2 text-xs text-[var(--text-muted)] tabular-nums">
+                            <Clock
+                              className="w-3.5 h-3.5 text-[var(--text-muted)]"
+                              strokeWidth={1.5}
+                              aria-hidden="true"
+                            />
+                            <span>{formatConversationTime(item)}</span>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  </button>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={() => deleteMutation.mutate(item.id)}
-                    disabled={deleteMutation.isPending}
-                    aria-label={`Delete conversation ${item.title}`}
-                    title="Delete conversation"
-                    className="mt-2.5 mr-2 h-7 w-7 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--semantic-negative-text,#ff8a8d)] hover:bg-[var(--bg-raised)] cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:opacity-50"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
-                  </button>
-                </div>
-              );
-            })
-          )}
+                    <button
+                      type="button"
+                      onClick={() => deleteMutation.mutate(item.id)}
+                      disabled={deleteMutation.isPending}
+                      aria-label={`Delete conversation ${item.title}`}
+                      title="Delete conversation"
+                      className="mt-2.5 mr-2 h-7 w-7 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--semantic-negative-text,#ff8a8d)] hover:bg-[var(--bg-raised)] cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
         </div>
 
         {/* Footer */}

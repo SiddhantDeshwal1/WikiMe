@@ -302,7 +302,7 @@ export function TriageDashboard() {
           </div>
         ) : (
           /* Honest Empty State */
-          <div className="py-16 px-4 text-center space-y-3">
+          <div className="wm-empty-enter py-16 px-4 text-center space-y-3">
             <div className="w-10 h-10 mx-auto rounded-lg bg-[var(--semantic-positive-soft)] text-[var(--semantic-positive)] border border-[var(--semantic-positive-border)] flex items-center justify-center">
               <CheckCircle2 className="w-4 h-4" strokeWidth={1.5} />
             </div>

@@ -2,7 +2,7 @@
 
 import React, { useCallback, useRef, useState } from 'react';
 import Link from 'next/link';
-import { AlertCircle, Eye, EyeOff, Loader2 } from 'lucide-react';
+import { AlertCircle, Check, Eye, EyeOff, Loader2 } from 'lucide-react';
 import {
   AUTH_ERROR_BOX_CLASS,
   AUTH_INLINE_LINK_CLASS,
@@ -180,6 +180,7 @@ export function SignupFlow() {
   const isDisplayNameInvalid = errorField === 'displayName' || errorField === 'all';
   const isEmailInvalid = errorField === 'email' || errorField === 'all';
   const isPasswordInvalid = errorField === 'password' || errorField === 'all';
+  const hasMinPasswordLength = password.length >= 8;
   const formDisabled = isLoading || !emailSignupEnabled;
 
   return (
@@ -335,6 +336,26 @@ export function SignupFlow() {
                       <Eye className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
                     )}
                   </button>
+                </div>
+                <div
+                  data-testid="password-requirement-length"
+                  data-met={hasMinPasswordLength ? 'true' : 'false'}
+                  className={cn(
+                    'mt-2 flex items-center gap-1.5 text-xs transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+                    hasMinPasswordLength ? 'text-[#4cc38a]' : 'text-[#888888]',
+                  )}
+                >
+                  <Check
+                    className={cn(
+                      'w-3.5 h-3.5 shrink-0 transition-[color,transform,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+                      hasMinPasswordLength
+                        ? 'text-[#4cc38a] opacity-100 scale-100'
+                        : 'text-[#666666] opacity-60 scale-90',
+                    )}
+                    strokeWidth={2}
+                    aria-hidden="true"
+                  />
+                  <span>At least 8 characters</span>
                 </div>
               </div>
 

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { MotionDialog } from '@/components/motion/MotionDialog';
+import { useElasticOverscroll } from '@/hooks/useElasticOverscroll';
 import { downloadAuthenticatedSource } from '@/components/chat/CitationCardsTray';
 import { deleteMemory, getMemory, listMemories } from '@/lib/apiClient';
 import { API_ENDPOINTS } from '@/lib/constants';
@@ -87,6 +88,13 @@ export function LibraryDrawer() {
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [downloadingSourceId, setDownloadingSourceId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const scrollContentRef = useRef<HTMLDivElement>(null);
+
+  useElasticOverscroll(scrollContainerRef, {
+    targetRef: scrollContentRef,
+    enabled: isLibraryDrawerOpen,
+  });
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -267,14 +275,226 @@ export function LibraryDrawer() {
         )}
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-3">
-          {selectedItemId ? (
-            detailQuery.isLoading ? (
+        <div ref={scrollContainerRef} className="flex-1 overflow-y-auto p-4">
+          <div ref={scrollContentRef} className="space-y-3">
+            {selectedItemId ? (
+              detailQuery.isLoading ? (
+                <div className="py-12 flex flex-col items-center gap-2 text-xs text-[var(--text-muted)]">
+                  <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+                  <span>Loading memory details...</span>
+                </div>
+              ) : detailQuery.isError ? (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-[rgba(229,72,77,0.4)] bg-[rgba(229,72,77,0.1)] p-4 space-y-3 text-xs"
+                >
+                  <div className="flex items-start gap-2 text-[var(--semantic-negative-text,#ff8a8d)]">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span>
+                      {detailQuery.error instanceof Error
+                        ? detailQuery.error.message
+                        : 'Unable to load memory details.'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void detailQuery.refetch()}
+                    className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Retry</span>
+                  </button>
+                </div>
+              ) : detail ? (
+                <div className="space-y-4">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                      {getSourceKindIcon(detail.source_kind)}
+                      <span>{formatSourceKindLabel(detail.source_kind)}</span>
+                      <span className="font-mono">v{detail.version_number}</span>
+                    </div>
+                    <h3 className="text-base font-medium text-[var(--text-primary)] leading-snug">
+                      {detail.title}
+                    </h3>
+                    <p className="text-xs text-[var(--text-muted)] font-mono">
+                      Updated {formatRelativeOrDate(detail.updated_at)} · {detail.chunks_count}{' '}
+                      chunks
+                    </p>
+                  </div>
+
+                  {detail.summary && (
+                    <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3 text-xs leading-relaxed text-[var(--text-secondary)]">
+                      {detail.summary}
+                    </div>
+                  )}
+
+                  {(detail.topics.length > 0 || detail.entities.length > 0) && (
+                    <div className="flex flex-wrap gap-1.5">
+                      {detail.topics.map((topic) => (
+                        <span
+                          key={`topic-${topic}`}
+                          className="rounded-full bg-[var(--bg-raised)] border border-[var(--border-hairline)] px-2.5 py-0.5 text-[11px] text-[var(--text-secondary)]"
+                        >
+                          {topic}
+                        </span>
+                      ))}
+                      {detail.entities.map((entity) => (
+                        <span
+                          key={`entity-${entity}`}
+                          className="rounded-full bg-[var(--bg-card)] border border-[var(--border-hairline)] px-2.5 py-0.5 text-[11px] font-mono text-[var(--text-muted)]"
+                        >
+                          {entity}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {detail.claims && detail.claims.length > 0 && (
+                    <div className="space-y-1.5">
+                      <h4 className="text-xs font-medium text-[var(--text-secondary)]">
+                        Extracted claims
+                      </h4>
+                      <ul className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3 space-y-1.5 list-disc pl-6 text-xs text-[var(--text-secondary)]">
+                        {detail.claims.map((claim, idx) => (
+                          <li key={idx}>{claim}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  {detail.extracted_text && (
+                    <div className="space-y-1.5">
+                      <h4 className="text-xs font-medium text-[var(--text-secondary)]">
+                        Extracted preview
+                      </h4>
+                      <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3 text-xs text-[var(--text-secondary)] whitespace-pre-wrap max-h-48 overflow-y-auto font-mono leading-relaxed select-text">
+                        {detail.extracted_text}
+                      </div>
+                    </div>
+                  )}
+
+                  {detail.sources && detail.sources.length > 0 && (
+                    <div className="space-y-2">
+                      <h4 className="text-xs font-medium text-[var(--text-secondary)]">Sources</h4>
+                      <ul className="space-y-2">
+                        {detail.sources.map((src) => {
+                          const sourceId = src.source_id || src.id || '';
+                          const canDownload = Boolean(
+                            src.download_url || (src.source_kind === 'file' && sourceId),
+                          );
+                          return (
+                            <li
+                              key={sourceId || src.original_filename || 'src'}
+                              className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3 flex items-center justify-between gap-2 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <p className="font-medium text-[var(--text-primary)] truncate">
+                                  {src.original_filename || 'Pasted text'}
+                                </p>
+                                <p className="font-mono text-[11px] text-[var(--text-muted)]">
+                                  {[
+                                    src.page_count != null ? `${src.page_count} pages` : null,
+                                    src.char_count != null
+                                      ? `${src.char_count.toLocaleString()} chars`
+                                      : null,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ') || src.extraction_status}
+                                </p>
+                              </div>
+                              {canDownload && sourceId && (
+                                <button
+                                  type="button"
+                                  disabled={downloadingSourceId === sourceId}
+                                  onClick={() =>
+                                    void handleDownloadSource(
+                                      detail.item_id,
+                                      sourceId,
+                                      src.download_url,
+                                      src.original_filename,
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] px-2.5 py-1 text-xs text-[var(--text-primary)] cursor-pointer disabled:opacity-50 shrink-0"
+                                >
+                                  {downloadingSourceId === sourceId ? (
+                                    <Loader2
+                                      className="w-3.5 h-3.5 animate-spin"
+                                      aria-hidden="true"
+                                    />
+                                  ) : (
+                                    <Download
+                                      className="w-3.5 h-3.5"
+                                      strokeWidth={1.5}
+                                      aria-hidden="true"
+                                    />
+                                  )}
+                                  <span>Download</span>
+                                </button>
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  )}
+
+                  {detail.canonical_url && (
+                    <a
+                      href={detail.canonical_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-xs text-[var(--accent-ring)] hover:underline underline-offset-4"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
+                      <span className="truncate max-w-[280px]">{detail.canonical_url}</span>
+                    </a>
+                  )}
+
+                  {/* Delete action */}
+                  <div className="pt-3 border-t border-[var(--border-hairline)]">
+                    {confirmDeleteId === detail.item_id ? (
+                      <div className="flex items-center justify-between gap-2 rounded-xl border border-[rgba(229,72,77,0.4)] bg-[rgba(229,72,77,0.08)] p-3 text-xs">
+                        <span className="text-[var(--semantic-negative-text,#ff8a8d)]">
+                          Delete this saved memory?
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(null)}
+                            disabled={deleteMutation.isPending}
+                            className="rounded-lg px-2.5 py-1 border border-[var(--border-hairline)] text-[var(--text-secondary)] cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="button"
+                            disabled={deleteMutation.isPending}
+                            onClick={() => deleteMutation.mutate(detail.item_id)}
+                            className="rounded-lg px-2.5 py-1 bg-[var(--semantic-negative,#E5484D)] text-white font-medium cursor-pointer disabled:opacity-50"
+                          >
+                            {deleteMutation.isPending ? 'Deleting...' : 'Confirm delete'}
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteId(detail.item_id)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--semantic-negative-border,rgba(229,72,77,0.35))] bg-[var(--semantic-negative-soft,rgba(229,72,77,0.08))] px-3 py-1.5 text-xs font-medium text-[var(--semantic-negative-text,#ff8a8d)] cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
+                        <span>Delete memory</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : null
+            ) : memoriesQuery.isLoading ? (
               <div className="py-12 flex flex-col items-center gap-2 text-xs text-[var(--text-muted)]">
                 <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
-                <span>Loading memory details...</span>
+                <span>Loading saved memories...</span>
               </div>
-            ) : detailQuery.isError ? (
+            ) : memoriesQuery.isError ? (
               <div
                 role="alert"
                 className="rounded-xl border border-[rgba(229,72,77,0.4)] bg-[rgba(229,72,77,0.1)] p-4 space-y-3 text-xs"
@@ -282,301 +502,92 @@ export function LibraryDrawer() {
                 <div className="flex items-start gap-2 text-[var(--semantic-negative-text,#ff8a8d)]">
                   <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
                   <span>
-                    {detailQuery.error instanceof Error
-                      ? detailQuery.error.message
-                      : 'Unable to load memory details.'}
+                    {memoriesQuery.error instanceof Error
+                      ? memoriesQuery.error.message
+                      : 'Unable to load saved memories.'}
                   </span>
                 </div>
                 <button
                   type="button"
-                  onClick={() => void detailQuery.refetch()}
+                  onClick={() => void memoriesQuery.refetch()}
                   className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] cursor-pointer"
                 >
                   <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>Retry</span>
                 </button>
               </div>
-            ) : detail ? (
-              <div className="space-y-4">
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
-                    {getSourceKindIcon(detail.source_kind)}
-                    <span>{formatSourceKindLabel(detail.source_kind)}</span>
-                    <span className="font-mono">v{detail.version_number}</span>
+            ) : items.length === 0 ? (
+              <div className="wm-empty-enter py-14 text-center space-y-2 text-xs text-[var(--text-muted)]">
+                <FileText
+                  className="w-5 h-5 mx-auto text-[var(--text-muted)]"
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+                <p className="text-sm font-medium text-[var(--text-secondary)]">
+                  {debouncedSearch ? 'No matching memories.' : 'No saved memories yet.'}
+                </p>
+                <p>
+                  {debouncedSearch
+                    ? 'Try a different keyword or clear the filter.'
+                    : 'Upload a file or paste notes in Upload mode to build your knowledge library.'}
+                </p>
+              </div>
+            ) : (
+              items.map((item) => (
+                <button
+                  key={item.item_id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedItemId(item.item_id);
+                    setConfirmDeleteId(null);
+                  }}
+                  className="w-full text-left rounded-xl bg-[var(--bg-card)] hover:bg-[var(--bg-raised)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] p-4 transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] mb-2">
+                    <span className="inline-flex items-center gap-1.5">
+                      {getSourceKindIcon(item.source_kind)}
+                      <span className="font-medium">{formatSourceKindLabel(item.source_kind)}</span>
+                    </span>
+                    <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                      v{item.version_number}
+                    </span>
                   </div>
-                  <h3 className="text-base font-medium text-[var(--text-primary)] leading-snug">
-                    {detail.title}
+
+                  <h3 className="text-sm font-medium text-[var(--text-primary)] leading-snug line-clamp-2">
+                    {item.title}
                   </h3>
-                  <p className="text-xs text-[var(--text-muted)] font-mono">
-                    Updated {formatRelativeOrDate(detail.updated_at)} · {detail.chunks_count} chunks
-                  </p>
-                </div>
 
-                {detail.summary && (
-                  <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3 text-xs leading-relaxed text-[var(--text-secondary)]">
-                    {detail.summary}
-                  </div>
-                )}
-
-                {(detail.topics.length > 0 || detail.entities.length > 0) && (
-                  <div className="flex flex-wrap gap-1.5">
-                    {detail.topics.map((topic) => (
-                      <span
-                        key={`topic-${topic}`}
-                        className="rounded-full bg-[var(--bg-raised)] border border-[var(--border-hairline)] px-2.5 py-0.5 text-[11px] text-[var(--text-secondary)]"
-                      >
-                        {topic}
-                      </span>
-                    ))}
-                    {detail.entities.map((entity) => (
-                      <span
-                        key={`entity-${entity}`}
-                        className="rounded-full bg-[var(--bg-card)] border border-[var(--border-hairline)] px-2.5 py-0.5 text-[11px] font-mono text-[var(--text-muted)]"
-                      >
-                        {entity}
-                      </span>
-                    ))}
-                  </div>
-                )}
-
-                {detail.claims && detail.claims.length > 0 && (
-                  <div className="space-y-1.5">
-                    <h4 className="text-xs font-medium text-[var(--text-secondary)]">
-                      Extracted claims
-                    </h4>
-                    <ul className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3 space-y-1.5 list-disc pl-6 text-xs text-[var(--text-secondary)]">
-                      {detail.claims.map((claim, idx) => (
-                        <li key={idx}>{claim}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                {detail.extracted_text && (
-                  <div className="space-y-1.5">
-                    <h4 className="text-xs font-medium text-[var(--text-secondary)]">
-                      Extracted preview
-                    </h4>
-                    <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3 text-xs text-[var(--text-secondary)] whitespace-pre-wrap max-h-48 overflow-y-auto font-mono leading-relaxed select-text">
-                      {detail.extracted_text}
-                    </div>
-                  </div>
-                )}
-
-                {detail.sources && detail.sources.length > 0 && (
-                  <div className="space-y-2">
-                    <h4 className="text-xs font-medium text-[var(--text-secondary)]">Sources</h4>
-                    <ul className="space-y-2">
-                      {detail.sources.map((src) => {
-                        const sourceId = src.source_id || src.id || '';
-                        const canDownload = Boolean(
-                          src.download_url || (src.source_kind === 'file' && sourceId),
-                        );
-                        return (
-                          <li
-                            key={sourceId || src.original_filename || 'src'}
-                            className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3 flex items-center justify-between gap-2 text-xs"
-                          >
-                            <div className="min-w-0">
-                              <p className="font-medium text-[var(--text-primary)] truncate">
-                                {src.original_filename || 'Pasted text'}
-                              </p>
-                              <p className="font-mono text-[11px] text-[var(--text-muted)]">
-                                {[
-                                  src.page_count != null ? `${src.page_count} pages` : null,
-                                  src.char_count != null
-                                    ? `${src.char_count.toLocaleString()} chars`
-                                    : null,
-                                ]
-                                  .filter(Boolean)
-                                  .join(' · ') || src.extraction_status}
-                              </p>
-                            </div>
-                            {canDownload && sourceId && (
-                              <button
-                                type="button"
-                                disabled={downloadingSourceId === sourceId}
-                                onClick={() =>
-                                  void handleDownloadSource(
-                                    detail.item_id,
-                                    sourceId,
-                                    src.download_url,
-                                    src.original_filename,
-                                  )
-                                }
-                                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] px-2.5 py-1 text-xs text-[var(--text-primary)] cursor-pointer disabled:opacity-50 shrink-0"
-                              >
-                                {downloadingSourceId === sourceId ? (
-                                  <Loader2
-                                    className="w-3.5 h-3.5 animate-spin"
-                                    aria-hidden="true"
-                                  />
-                                ) : (
-                                  <Download
-                                    className="w-3.5 h-3.5"
-                                    strokeWidth={1.5}
-                                    aria-hidden="true"
-                                  />
-                                )}
-                                <span>Download</span>
-                              </button>
-                            )}
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-                )}
-
-                {detail.canonical_url && (
-                  <a
-                    href={detail.canonical_url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 text-xs text-[var(--accent-ring)] hover:underline underline-offset-4"
-                  >
-                    <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
-                    <span className="truncate max-w-[280px]">{detail.canonical_url}</span>
-                  </a>
-                )}
-
-                {/* Delete action */}
-                <div className="pt-3 border-t border-[var(--border-hairline)]">
-                  {confirmDeleteId === detail.item_id ? (
-                    <div className="flex items-center justify-between gap-2 rounded-xl border border-[rgba(229,72,77,0.4)] bg-[rgba(229,72,77,0.08)] p-3 text-xs">
-                      <span className="text-[var(--semantic-negative-text,#ff8a8d)]">
-                        Delete this saved memory?
-                      </span>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteId(null)}
-                          disabled={deleteMutation.isPending}
-                          className="rounded-lg px-2.5 py-1 border border-[var(--border-hairline)] text-[var(--text-secondary)] cursor-pointer"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="button"
-                          disabled={deleteMutation.isPending}
-                          onClick={() => deleteMutation.mutate(detail.item_id)}
-                          className="rounded-lg px-2.5 py-1 bg-[var(--semantic-negative,#E5484D)] text-white font-medium cursor-pointer disabled:opacity-50"
-                        >
-                          {deleteMutation.isPending ? 'Deleting...' : 'Confirm delete'}
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteId(detail.item_id)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--semantic-negative-border,rgba(229,72,77,0.35))] bg-[var(--semantic-negative-soft,rgba(229,72,77,0.08))] px-3 py-1.5 text-xs font-medium text-[var(--semantic-negative-text,#ff8a8d)] cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
-                      <span>Delete memory</span>
-                    </button>
+                  {item.summary && (
+                    <p className="text-xs text-[var(--text-secondary)] line-clamp-2 mt-2 leading-relaxed">
+                      {item.summary}
+                    </p>
                   )}
-                </div>
-              </div>
-            ) : null
-          ) : memoriesQuery.isLoading ? (
-            <div className="py-12 flex flex-col items-center gap-2 text-xs text-[var(--text-muted)]">
-              <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
-              <span>Loading saved memories...</span>
-            </div>
-          ) : memoriesQuery.isError ? (
-            <div
-              role="alert"
-              className="rounded-xl border border-[rgba(229,72,77,0.4)] bg-[rgba(229,72,77,0.1)] p-4 space-y-3 text-xs"
-            >
-              <div className="flex items-start gap-2 text-[var(--semantic-negative-text,#ff8a8d)]">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
-                <span>
-                  {memoriesQuery.error instanceof Error
-                    ? memoriesQuery.error.message
-                    : 'Unable to load saved memories.'}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => void memoriesQuery.refetch()}
-                className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] cursor-pointer"
-              >
-                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Retry</span>
-              </button>
-            </div>
-          ) : items.length === 0 ? (
-            <div className="py-14 text-center space-y-2 text-xs text-[var(--text-muted)]">
-              <FileText
-                className="w-5 h-5 mx-auto text-[var(--text-muted)]"
-                strokeWidth={1.5}
-                aria-hidden="true"
-              />
-              <p className="text-sm font-medium text-[var(--text-secondary)]">
-                {debouncedSearch ? 'No matching memories.' : 'No saved memories yet.'}
-              </p>
-              <p>
-                {debouncedSearch
-                  ? 'Try a different keyword or clear the filter.'
-                  : 'Upload a file or paste notes in Upload mode to build your knowledge library.'}
-              </p>
-            </div>
-          ) : (
-            items.map((item) => (
-              <button
-                key={item.item_id}
-                type="button"
-                onClick={() => {
-                  setSelectedItemId(item.item_id);
-                  setConfirmDeleteId(null);
-                }}
-                className="w-full text-left rounded-xl bg-[var(--bg-card)] hover:bg-[var(--bg-raised)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] p-4 transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
-              >
-                <div className="flex items-center justify-between gap-2 text-xs text-[var(--text-secondary)] mb-2">
-                  <span className="inline-flex items-center gap-1.5">
-                    {getSourceKindIcon(item.source_kind)}
-                    <span className="font-medium">{formatSourceKindLabel(item.source_kind)}</span>
-                  </span>
-                  <span className="font-mono text-[11px] text-[var(--text-muted)]">
-                    v{item.version_number}
-                  </span>
-                </div>
 
-                <h3 className="text-sm font-medium text-[var(--text-primary)] leading-snug line-clamp-2">
-                  {item.title}
-                </h3>
+                  {item.topics.length > 0 && (
+                    <p className="mt-3 text-xs font-mono text-[var(--text-muted)] truncate">
+                      {item.topics.join(' · ')}
+                    </p>
+                  )}
 
-                {item.summary && (
-                  <p className="text-xs text-[var(--text-secondary)] line-clamp-2 mt-2 leading-relaxed">
-                    {item.summary}
-                  </p>
-                )}
-
-                {item.topics.length > 0 && (
-                  <p className="mt-3 text-xs font-mono text-[var(--text-muted)] truncate">
-                    {item.topics.join(' · ')}
-                  </p>
-                )}
-
-                <div className="flex items-center justify-between gap-2 mt-3 pt-3 border-t border-[var(--border-hairline)] text-xs text-[var(--text-muted)]">
-                  <span className="font-mono truncate">
-                    {item.chunks_count !== undefined
-                      ? `${item.chunks_count} chunks`
-                      : item.lifecycle_status}
-                  </span>
-                  <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
-                    <Clock
-                      className="w-3.5 h-3.5 text-[var(--text-muted)]"
-                      strokeWidth={1.5}
-                      aria-hidden="true"
-                    />
-                    <span>{formatRelativeOrDate(item.updated_at)}</span>
+                  <div className="flex items-center justify-between gap-2 mt-3 pt-3 border-t border-[var(--border-hairline)] text-xs text-[var(--text-muted)]">
+                    <span className="font-mono truncate">
+                      {item.chunks_count !== undefined
+                        ? `${item.chunks_count} chunks`
+                        : item.lifecycle_status}
+                    </span>
+                    <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
+                      <Clock
+                        className="w-3.5 h-3.5 text-[var(--text-muted)]"
+                        strokeWidth={1.5}
+                        aria-hidden="true"
+                      />
+                      <span>{formatRelativeOrDate(item.updated_at)}</span>
+                    </div>
                   </div>
-                </div>
-              </button>
-            ))
-          )}
+                </button>
+              ))
+            )}
+          </div>
         </div>
 
         {/* Footer */}

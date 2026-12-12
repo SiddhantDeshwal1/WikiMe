@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
@@ -16,6 +16,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { CompletionBurst } from '@/components/motion/CompletionBurst';
 import { ApiError, listConflicts, resolveConflict } from '@/lib/apiClient';
 import type { ConflictRecordDTO, IngestConflictAction } from '@/lib/dtos';
 import { useAuthStore } from '@/stores/authStore';
@@ -120,6 +121,16 @@ export function ConflictResolutionDrawer({
   const upsertDraft = useIngestStore((s) => s.upsertDraft);
 
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [resolvedBurstActive, setResolvedBurstActive] = useState(false);
+  const burstTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (burstTimerRef.current !== null) {
+        clearTimeout(burstTimerRef.current);
+      }
+    };
+  }, []);
 
   const conflictsQuery = useQuery({
     queryKey: ['conflicts', workspaceId],
@@ -158,6 +169,14 @@ export function ConflictResolutionDrawer({
       }
       const feedback = ACTION_FEEDBACK[action];
       toast.success(feedback.title, { description: feedback.description });
+      if (burstTimerRef.current !== null) {
+        clearTimeout(burstTimerRef.current);
+      }
+      setResolvedBurstActive(true);
+      burstTimerRef.current = setTimeout(() => {
+        setResolvedBurstActive(false);
+        burstTimerRef.current = null;
+      }, 650);
       onActionComplete?.(conflict.conflict_id, action);
       void queryClient.invalidateQueries({ queryKey: ['conflicts'] });
       void queryClient.invalidateQueries({ queryKey: ['memories'] });
@@ -210,7 +229,8 @@ export function ConflictResolutionDrawer({
       <div className="pb-6 border-b border-[var(--border-hairline)]">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
-            <h1 className="text-[28px] leading-[1.15] font-medium tracking-[-0.02em] text-[var(--text-primary)]">
+            <h1 className="relative inline-flex items-center text-[28px] leading-[1.15] font-medium tracking-[-0.02em] text-[var(--text-primary)]">
+              <CompletionBurst active={resolvedBurstActive} />
               Knowledge conflict reconciliation
             </h1>
             <p className="mt-2 text-sm text-[var(--text-secondary)]">
@@ -576,7 +596,7 @@ export function ConflictResolutionDrawer({
         </div>
       ) : (
         /* Honest Empty State */
-        <div className="mt-12 py-16 px-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)] text-center space-y-3">
+        <div className="wm-empty-enter mt-12 py-16 px-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)] text-center space-y-3">
           <div className="w-12 h-12 mx-auto rounded-lg bg-[var(--semantic-positive-soft)] text-[var(--semantic-positive)] border border-[var(--semantic-positive-border)] flex items-center justify-center">
             <CheckCircle2 className="w-4 h-4" strokeWidth={1.5} />
           </div>

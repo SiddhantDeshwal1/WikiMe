@@ -383,7 +383,7 @@ export function SearchModal() {
               </div>
             ) : null
           ) : !debouncedQuery ? (
-            <div className="py-12 text-center text-[var(--text-muted)]">
+            <div className="wm-empty-enter py-12 text-center text-[var(--text-muted)]">
               <Search
                 className="w-4 h-4 mx-auto mb-2 text-[var(--text-muted)]"
                 strokeWidth={1.5}
@@ -424,7 +424,7 @@ export function SearchModal() {
               </button>
             </div>
           ) : results.length === 0 ? (
-            <div className="py-12 text-center text-[var(--text-muted)]">
+            <div className="wm-empty-enter py-12 text-center text-[var(--text-muted)]">
               <Search
                 className="w-4 h-4 mx-auto mb-2 text-[var(--text-muted)]"
                 strokeWidth={1.5}

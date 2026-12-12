@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   CheckCircle2,
   FileText,
   GitMerge,
@@ -11,6 +12,7 @@ import {
   ShieldAlert,
   Trash2,
 } from 'lucide-react';
+import { CompletionBurst } from '@/components/motion/CompletionBurst';
 import { ApiError } from '@/lib/apiClient';
 import { useIngest } from '@/hooks/useIngest';
 import type {
@@ -155,6 +157,11 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
   const isDiscarded = draft.status === 'DISCARDED';
 
   const currentStepIndex = STATUS_PROGRESSION.indexOf(draft.status);
+  const progressPercent = isIndexed
+    ? 100
+    : currentStepIndex <= 0
+      ? 0
+      : Math.min(100, (currentStepIndex / (STATUS_PROGRESSION.length - 1)) * 100);
 
   const handleActionError = (err: unknown, fallback: string) => {
     if (err instanceof ApiError && err.status === 409) {
@@ -296,7 +303,8 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
 
         <div className="flex items-center gap-2">
           {isIndexed ? (
-            <span className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium bg-[rgba(76,195,138,0.14)] text-[var(--semantic-positive,#4CC38A)] border border-[rgba(76,195,138,0.3)]">
+            <span className="relative inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium bg-[rgba(76,195,138,0.14)] text-[var(--semantic-positive,#4CC38A)] border border-[rgba(76,195,138,0.3)]">
+              <CompletionBurst active={isIndexed} />
               Saved and searchable
             </span>
           ) : (
@@ -309,31 +317,70 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
 
       {/* Status Progression Steps */}
       {!isDiscarded && (
-        <ol
-          aria-label="Ingestion progress"
-          className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 text-[11px]"
-        >
-          {STATUS_PROGRESSION.map((step, index) => {
-            const isComplete = currentStepIndex > index || isIndexed;
-            const isCurrent = draft.status === step && !isIndexed;
-            return (
-              <li
-                key={step}
-                aria-current={isCurrent ? 'step' : undefined}
-                className={cn(
-                  'rounded-lg px-2 py-1 text-center truncate border',
-                  isComplete
-                    ? 'border-[rgba(76,195,138,0.35)] bg-[rgba(76,195,138,0.08)] text-[var(--semantic-positive,#4CC38A)]'
-                    : isCurrent
-                      ? 'border-[var(--accent,#4B83F2)] bg-[rgba(75,131,242,0.14)] text-[var(--text-primary,#EDEDED)] font-medium'
-                      : 'border-[var(--border-hairline,rgba(237,237,237,0.08))] text-[var(--text-muted,#85858B)]',
-                )}
-              >
-                {STATUS_LABELS[step]}
-              </li>
-            );
-          })}
-        </ol>
+        <div className="relative">
+          {/* Continuous horizontal progress track behind step nodes */}
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute top-[14px] left-[calc(100%/12)] right-[calc(100%/12)] hidden sm:block h-[2px] rounded-full bg-[var(--border-hairline,rgba(237,237,237,0.12))]"
+          >
+            <div
+              data-testid="ingestion-progress-track"
+              data-progress-percent={progressPercent}
+              style={{ width: `${progressPercent}%` }}
+              className="h-full rounded-full bg-[var(--semantic-positive,#4CC38A)] transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none"
+            />
+          </div>
+
+          <ol
+            aria-label="Ingestion progress"
+            className="relative z-10 grid grid-cols-3 sm:grid-cols-6 gap-1.5 text-[11px]"
+          >
+            {STATUS_PROGRESSION.map((step, index) => {
+              const isComplete = currentStepIndex > index || isIndexed;
+              const isCurrent = draft.status === step && !isIndexed;
+              return (
+                <li
+                  key={step}
+                  aria-current={isCurrent ? 'step' : undefined}
+                  className={cn(
+                    'flex flex-col items-center gap-1 rounded-lg px-2 py-1.5 text-center border bg-[var(--bg-card,#19191B)]/80',
+                    isComplete
+                      ? 'border-[rgba(76,195,138,0.35)] bg-[rgba(76,195,138,0.08)] text-[var(--semantic-positive,#4CC38A)]'
+                      : isCurrent
+                        ? 'border-[var(--accent,#4B83F2)] bg-[rgba(75,131,242,0.14)] text-[var(--text-primary,#EDEDED)] font-medium'
+                        : 'border-[var(--border-hairline,rgba(237,237,237,0.08))] text-[var(--text-muted,#85858B)]',
+                  )}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn(
+                      'flex h-4 w-4 items-center justify-center rounded-full border bg-[var(--bg-card,#19191B)] transition-colors duration-200 motion-reduce:transition-none',
+                      isComplete
+                        ? 'border-[rgba(76,195,138,0.6)] bg-[rgba(76,195,138,0.18)] text-[var(--semantic-positive,#4CC38A)]'
+                        : isCurrent
+                          ? 'border-[var(--accent,#4B83F2)] bg-[rgba(75,131,242,0.2)]'
+                          : 'border-[var(--border-hairline,rgba(237,237,237,0.16))]',
+                    )}
+                  >
+                    {isComplete ? (
+                      <Check className="w-2.5 h-2.5" strokeWidth={2.5} />
+                    ) : (
+                      <span
+                        className={cn(
+                          'w-2 h-2 rounded-full',
+                          isCurrent
+                            ? 'bg-[var(--accent-ring,#7CA6F8)]'
+                            : 'bg-[var(--text-muted,#85858B)]/50',
+                        )}
+                      />
+                    )}
+                  </span>
+                  <span className="w-full truncate">{STATUS_LABELS[step]}</span>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
       )}
 
       {/* Conflict Refresh / Action Notices */}
