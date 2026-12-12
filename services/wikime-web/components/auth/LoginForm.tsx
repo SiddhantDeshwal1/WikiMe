@@ -1,13 +1,23 @@
 'use client';
 
-import { Collapse } from '@/components/motion/Collapse';
-
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AlertCircle, Loader2, Eye, EyeOff } from 'lucide-react';
+import { Collapse } from '@/components/motion/Collapse';
+import {
+  AUTH_ERROR_BOX_CLASS,
+  AUTH_INLINE_LINK_CLASS,
+  AUTH_INPUT_CLASS,
+  AUTH_PASSWORD_INPUT_CLASS,
+  AUTH_PRIMARY_BTN_CLASS,
+  AuthCard,
+  AuthCardFooter,
+  AuthCardLogo,
+} from '@/components/auth/AuthCard';
 import { SocialAuthButtons } from '@/components/auth/SocialAuthButtons';
 import { loginWithPassword, ApiError } from '@/lib/apiClient';
+import { cn } from '@/lib/utils';
 
 type ErrorField = 'email' | 'password' | 'both' | null;
 
@@ -28,6 +38,8 @@ function formatRetryWindow(seconds: number): string {
 
 export function LoginForm() {
   const router = useRouter();
+  const emailRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -49,17 +61,20 @@ export function LoginForm() {
     if (!trimmedEmail) {
       setError('Email is required.');
       setErrorField('email');
+      emailRef.current?.focus();
       return false;
     }
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(trimmedEmail)) {
       setError('Please enter a valid email address.');
       setErrorField('email');
+      emailRef.current?.focus();
       return false;
     }
     if (!password) {
       setError('Password is required.');
       setErrorField('password');
+      passwordRef.current?.focus();
       return false;
     }
     setError(null);
@@ -115,134 +130,131 @@ export function LoginForm() {
   const isPasswordInvalid = errorField === 'password' || errorField === 'both';
 
   return (
-    <div className="w-full max-w-md bg-[var(--bg-card,#19191B)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] rounded-2xl p-6 sm:p-8">
-      {/* Header */}
-      <div className="flex flex-col items-center text-center mb-6">
-        <h1 className="text-xl font-medium text-[var(--text-primary,#EDEDED)]">
-          Sign in to WikiMe
-        </h1>
-        <p className="text-sm text-[var(--text-secondary,#A1A1A6)] mt-1">
-          Access your saved knowledge and recall index
-        </p>
-      </div>
-
-      <SocialAuthButtons disabled={isLoading} />
-
-      {/* Inline Error Alert */}
-      <Collapse open={!!error}>
-        <div
-          id={errorAlertId}
-          role="alert"
-          aria-live="assertive"
-          className="mb-5 p-3 rounded-lg bg-[var(--semantic-negative-soft,rgba(229,72,77,0.12))] border border-[var(--semantic-negative-border,rgba(229,72,77,0.28))] text-[var(--semantic-negative-text,#F2A2A5)] text-xs leading-4 flex items-start gap-2 animate-in fade-in duration-150 motion-reduce:animate-none"
-        >
-          <AlertCircle
-            className="w-4 h-4 shrink-0 text-[var(--semantic-negative,#E5484D)]"
-            strokeWidth={1.5}
-            aria-hidden="true"
-          />
-          <span>{error}</span>
-        </div>
-      </Collapse>
-
-      {/* Sign In Form */}
-      <form onSubmit={handleSubmit} noValidate className="space-y-4">
-        <div>
-          <label
-            htmlFor="email"
-            className="block text-xs font-medium text-[var(--text-secondary,#A1A1A6)] mb-2"
-          >
-            Email
-          </label>
-          <input
-            id="email"
-            name="email"
-            type="email"
-            autoComplete="email"
-            inputMode="email"
-            value={email}
-            onChange={(e) => {
-              setEmail(e.target.value);
-              clearError();
-            }}
-            placeholder="name@example.com"
-            disabled={isLoading}
-            aria-invalid={isEmailInvalid}
-            aria-describedby={isEmailInvalid && error ? errorAlertId : undefined}
-            className="w-full h-11 px-3 rounded-lg bg-[var(--bg-raised,#232325)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] text-[var(--text-primary,#EDEDED)] text-sm placeholder:text-[var(--text-muted,#85858B)] caret-[var(--accent,#4B83F2)] focus:border-[var(--border-strong,rgba(237,237,237,0.14))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] aria-[invalid=true]:border-[var(--semantic-negative,#E5484D)] transition-[color,background-color,border-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
-          />
+    <AuthCard>
+      <div className="wm-auth-content-in">
+        {/* Header */}
+        <div className="flex flex-col items-center text-center mb-6">
+          <AuthCardLogo />
+          <h1 className="text-[22px] leading-tight font-semibold tracking-[-0.025em] text-white">
+            Welcome back to WikiMe
+          </h1>
+          <p className="text-sm text-[#888888] mt-1.5">
+            Sign in to your personal knowledge workspace.
+          </p>
         </div>
 
-        <div>
-          <label
-            htmlFor="password"
-            className="block text-xs font-medium text-[var(--text-secondary,#A1A1A6)] mb-2"
+        {/* Inline Error Alert */}
+        <Collapse open={!!error}>
+          <div
+            id={errorAlertId}
+            role="alert"
+            aria-live="assertive"
+            className={cn(
+              AUTH_ERROR_BOX_CLASS,
+              'animate-in fade-in duration-150 motion-reduce:animate-none',
+            )}
           >
-            Password
-          </label>
-          <div className="relative">
+            <AlertCircle
+              className="w-4 h-4 shrink-0 text-[#e5484d]"
+              strokeWidth={1.5}
+              aria-hidden="true"
+            />
+            <span>{error}</span>
+          </div>
+        </Collapse>
+
+        {/* Sign In Form */}
+        <form onSubmit={handleSubmit} noValidate className="space-y-4">
+          <div>
+            <label htmlFor="email" className="block text-xs font-medium text-[#a1a1a6] mb-1.5">
+              Email
+            </label>
             <input
-              id="password"
-              name="password"
-              type={showPassword ? 'text' : 'password'}
-              autoComplete="current-password"
-              value={password}
+              ref={emailRef}
+              id="email"
+              name="email"
+              type="email"
+              autoComplete="email"
+              inputMode="email"
+              value={email}
               onChange={(e) => {
-                setPassword(e.target.value);
+                setEmail(e.target.value);
                 clearError();
               }}
-              placeholder="••••••••"
+              placeholder="name@example.com"
               disabled={isLoading}
-              aria-invalid={isPasswordInvalid}
-              aria-describedby={isPasswordInvalid && error ? errorAlertId : undefined}
-              className="w-full h-11 pl-3 pr-11 rounded-lg bg-[var(--bg-raised,#232325)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] text-[var(--text-primary,#EDEDED)] text-sm placeholder:text-[var(--text-muted,#85858B)] caret-[var(--accent,#4B83F2)] focus:border-[var(--border-strong,rgba(237,237,237,0.14))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] aria-[invalid=true]:border-[var(--semantic-negative,#E5484D)] transition-[color,background-color,border-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
+              aria-invalid={isEmailInvalid}
+              aria-describedby={isEmailInvalid && error ? errorAlertId : undefined}
+              className={AUTH_INPUT_CLASS}
             />
-            <button
-              type="button"
-              onClick={() => setShowPassword((prev) => !prev)}
-              disabled={isLoading}
-              aria-label={showPassword ? 'Hide password' : 'Show password'}
-              aria-pressed={showPassword}
-              className="absolute right-1 top-1 flex items-center justify-center w-9 h-9 rounded-sm text-[var(--text-muted,#85858B)] hover:text-[var(--text-primary,#EDEDED)] hover:bg-[var(--bg-hover,#2B2B2E)] transition-[color,background-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-            >
-              {showPassword ? (
-                <EyeOff className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
-              ) : (
-                <Eye className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
-              )}
-            </button>
           </div>
-        </div>
 
-        <button
-          type="submit"
-          disabled={isLoading}
-          className="w-full h-11 rounded-lg bg-[var(--btn-primary-bg,#EDEDED)] hover:bg-[var(--btn-primary-hover,#FFFFFF)] text-[var(--btn-primary-ink,#141415)] shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] font-medium text-sm transition-[color,background-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-card,#19191B)] disabled:opacity-50 disabled:cursor-not-allowed mt-2"
-        >
-          {isLoading ? (
-            <>
-              <Loader2
-                className="w-4 h-4 animate-spin motion-reduce:animate-none"
-                strokeWidth={1.5}
-                aria-hidden="true"
+          <div>
+            <label htmlFor="password" className="block text-xs font-medium text-[#a1a1a6] mb-1.5">
+              Password
+            </label>
+            <div className="relative">
+              <input
+                ref={passwordRef}
+                id="password"
+                name="password"
+                type={showPassword ? 'text' : 'password'}
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  clearError();
+                }}
+                placeholder="••••••••"
+                disabled={isLoading}
+                aria-invalid={isPasswordInvalid}
+                aria-describedby={isPasswordInvalid && error ? errorAlertId : undefined}
+                className={AUTH_PASSWORD_INPUT_CLASS}
               />
-              <span>Signing in</span>
-            </>
-          ) : (
-            <span>Sign in</span>
-          )}
-        </button>
-      </form>
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                disabled={isLoading}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                aria-pressed={showPassword}
+                className="absolute right-0 top-0 w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[6px] text-[#888888] hover:text-white transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ededed]/70 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              >
+                {showPassword ? (
+                  <EyeOff className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+                ) : (
+                  <Eye className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+                )}
+              </button>
+            </div>
+          </div>
 
-      <p className="mt-6 text-center text-xs text-[var(--text-secondary,#A1A1A6)]">
-        New to WikiMe?{' '}
-        <Link
-          href="/signup"
-          className="font-medium text-[var(--text-primary,#EDEDED)] underline underline-offset-4 decoration-[var(--border-strong,rgba(237,237,237,0.14))] hover:decoration-[var(--accent-ring,#7CA6F8)] transition-[color,text-decoration-color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] rounded-sm"
-        >
-          Create an account
-        </Link>
-      </p>
-    </div>
+          <button type="submit" disabled={isLoading} className={cn(AUTH_PRIMARY_BTN_CLASS, 'mt-2')}>
+            {isLoading ? (
+              <>
+                <Loader2
+                  className="w-4 h-4 animate-spin motion-reduce:animate-none"
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+                <span>Signing in</span>
+              </>
+            ) : (
+              <span>Sign in</span>
+            )}
+          </button>
+        </form>
+
+        <SocialAuthButtons disabled={isLoading} />
+
+        <p className="mt-5 text-center text-sm text-[#888888]">
+          New to WikiMe?{' '}
+          <Link href="/signup" className={AUTH_INLINE_LINK_CLASS}>
+            Create an account
+          </Link>
+        </p>
+
+        <AuthCardFooter />
+      </div>
+    </AuthCard>
   );
 }

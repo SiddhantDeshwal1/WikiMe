@@ -131,7 +131,11 @@ async function advanceToOtpStep(
   await user.type(screen.getByLabelText(/^password$/i), 'StrongPassphrase123!');
   await user.click(screen.getByRole('button', { name: /create account/i }));
 
-  await screen.findByRole('heading', { name: /verify your email/i });
+  await screen.findByRole('heading', { name: /check your email/i });
+  expect(
+    screen.getByText('Enter the verification code sent to your email address.'),
+  ).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: /back to wikime/i })).toHaveAttribute('href', '/');
 }
 
 describe('SignupFlow & OtpVerificationForm', () => {
@@ -164,6 +168,7 @@ describe('SignupFlow & OtpVerificationForm', () => {
 
     await user.click(screen.getByRole('button', { name: /create account/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Display name is required.');
+    expect(screen.getByLabelText(/display name/i)).toHaveFocus();
     expect(
       fetchMock.mock.calls.filter(([url]) => url === '/api/v1/auth/signup/start'),
     ).toHaveLength(0);
@@ -174,6 +179,7 @@ describe('SignupFlow & OtpVerificationForm', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Please enter a valid email address.',
     );
+    expect(screen.getByLabelText(/^email$/i)).toHaveFocus();
     expect(
       fetchMock.mock.calls.filter(([url]) => url === '/api/v1/auth/signup/start'),
     ).toHaveLength(0);
@@ -185,6 +191,7 @@ describe('SignupFlow & OtpVerificationForm', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Password must be at least 8 characters.',
     );
+    expect(screen.getByLabelText(/^password$/i)).toHaveFocus();
     expect(
       fetchMock.mock.calls.filter(([url]) => url === '/api/v1/auth/signup/start'),
     ).toHaveLength(0);

@@ -4,6 +4,14 @@ import React, { Suspense, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { AlertCircle, ArrowLeft, Loader2 } from 'lucide-react';
+import {
+  AUTH_ERROR_BOX_CLASS,
+  AUTH_PRIMARY_BTN_CLASS,
+  AUTH_SECONDARY_BTN_CLASS,
+  AuthCard,
+  AuthCardFooter,
+  AuthCardLogo,
+} from '@/components/auth/AuthCard';
 import { ApiError, exchangeOAuthCode } from '@/lib/apiClient';
 import type { OAuthProviderType } from '@/lib/dtos';
 
@@ -101,23 +109,29 @@ function CallbackLoadingCard({
         : 'Verifying your session';
 
   return (
-    <div className="w-full max-w-md bg-[var(--bg-card,#19191B)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] rounded-2xl p-6 sm:p-8">
-      <div className="flex flex-col items-center text-center">
-        <h1 className="text-xl font-medium text-[var(--text-primary,#EDEDED)]">{heading}</h1>
-        <div
-          role="status"
-          aria-live="polite"
-          className="mt-4 flex flex-col items-center gap-3 text-sm text-[var(--text-secondary,#A1A1A6)]"
-        >
-          <Loader2
-            className="w-4 h-4 animate-spin motion-reduce:animate-none text-[var(--text-secondary,#A1A1A6)]"
-            strokeWidth={1.5}
-            aria-hidden="true"
-          />
-          <span>{statusText}</span>
+    <AuthCard>
+      <div className="wm-auth-content-in">
+        <div className="flex flex-col items-center text-center">
+          <AuthCardLogo />
+          <h1 className="text-[22px] leading-tight font-semibold tracking-[-0.025em] text-white">
+            {heading}
+          </h1>
+          <div
+            role="status"
+            aria-live="polite"
+            className="mt-4 flex flex-col items-center gap-3 text-sm text-[#888888]"
+          >
+            <Loader2
+              className="w-4 h-4 animate-spin motion-reduce:animate-none text-[#888888]"
+              strokeWidth={1.5}
+              aria-hidden="true"
+            />
+            <span>{statusText}</span>
+          </div>
         </div>
+        <AuthCardFooter />
       </div>
-    </div>
+    </AuthCard>
   );
 }
 
@@ -180,62 +194,55 @@ function OAuthCallbackContent() {
   const isEmailCollision = activeErrorCode.toLowerCase() === 'email_collision';
 
   return (
-    <div className="w-full max-w-md bg-[var(--bg-card,#19191B)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] rounded-2xl p-6 sm:p-8">
-      <div className="flex flex-col items-center text-center mb-6">
-        <h1 className="text-xl font-medium text-[var(--text-primary,#EDEDED)]">
-          {errorCopy.title}
-        </h1>
-      </div>
+    <AuthCard>
+      <div className="wm-auth-content-in">
+        <div className="flex flex-col items-center text-center mb-6">
+          <AuthCardLogo />
+          <h1 className="text-[22px] leading-tight font-semibold tracking-[-0.025em] text-white">
+            {errorCopy.title}
+          </h1>
+          <p className="mt-1.5 text-sm text-[#888888]">
+            {intent === 'link'
+              ? 'Account connection did not complete.'
+              : 'Authentication did not complete.'}
+          </p>
+        </div>
 
-      <div
-        role="alert"
-        aria-live="assertive"
-        className="p-4 rounded-lg bg-[var(--semantic-negative-soft,rgba(229,72,77,0.12))] border border-[var(--semantic-negative-border,rgba(229,72,77,0.28))] text-[var(--semantic-negative-text,#F2A2A5)] text-sm leading-5 flex items-start gap-3 animate-in fade-in duration-150 motion-reduce:animate-none"
-      >
-        <span className="flex h-5 items-center shrink-0" aria-hidden="true">
-          <AlertCircle
-            className="w-4 h-4 text-[var(--semantic-negative,#E5484D)]"
-            strokeWidth={1.5}
-          />
-        </span>
-        <span>{errorCopy.message}</span>
-      </div>
+        <div role="alert" aria-live="assertive" className={AUTH_ERROR_BOX_CLASS}>
+          <span className="flex h-4 items-center shrink-0" aria-hidden="true">
+            <AlertCircle className="w-4 h-4 text-[#e5484d]" strokeWidth={1.5} />
+          </span>
+          <span>{errorCopy.message}</span>
+        </div>
 
-      <div className="mt-6 flex flex-col gap-3">
-        {intent === 'link' ? (
-          <>
-            <Link
-              href="/chat"
-              className="w-full h-11 px-4 rounded-lg bg-[var(--btn-primary-bg,#EDEDED)] hover:bg-[var(--btn-primary-hover,#FFFFFF)] text-[var(--btn-primary-ink,#141415)] shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] font-medium text-sm transition-[color,background-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-card,#19191B)]"
-            >
-              <ArrowLeft className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
-              <span>Return to workspace</span>
-            </Link>
-            <Link
-              href="/login"
-              className="w-full h-11 px-4 rounded-lg bg-[var(--bg-raised,#232325)] hover:bg-[var(--bg-hover,#2B2B2E)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] hover:border-[var(--border-strong,rgba(237,237,237,0.14))] text-[var(--text-primary,#EDEDED)] font-medium text-sm transition-[color,background-color,border-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-card,#19191B)]"
-            >
-              <span>Sign in</span>
-            </Link>
-          </>
-        ) : (
-          <>
-            <Link
-              href="/login"
-              className="w-full h-11 px-4 rounded-lg bg-[var(--btn-primary-bg,#EDEDED)] hover:bg-[var(--btn-primary-hover,#FFFFFF)] text-[var(--btn-primary-ink,#141415)] shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] font-medium text-sm transition-[color,background-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-card,#19191B)]"
-            >
-              <span>{isEmailCollision ? 'Sign in with existing account' : 'Back to sign in'}</span>
-            </Link>
-            <Link
-              href="/signup"
-              className="w-full h-11 px-4 rounded-lg bg-[var(--bg-raised,#232325)] hover:bg-[var(--bg-hover,#2B2B2E)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] hover:border-[var(--border-strong,rgba(237,237,237,0.14))] text-[var(--text-primary,#EDEDED)] font-medium text-sm transition-[color,background-color,border-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-card,#19191B)]"
-            >
-              <span>Create an account</span>
-            </Link>
-          </>
-        )}
+        <div className="flex flex-col gap-3">
+          {intent === 'link' ? (
+            <>
+              <Link href="/chat" className={AUTH_PRIMARY_BTN_CLASS}>
+                <ArrowLeft className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+                <span>Return to workspace</span>
+              </Link>
+              <Link href="/login" className={AUTH_SECONDARY_BTN_CLASS}>
+                <span>Sign in</span>
+              </Link>
+            </>
+          ) : (
+            <>
+              <Link href="/login" className={AUTH_PRIMARY_BTN_CLASS}>
+                <span>
+                  {isEmailCollision ? 'Sign in with existing account' : 'Back to sign in'}
+                </span>
+              </Link>
+              <Link href="/signup" className={AUTH_SECONDARY_BTN_CLASS}>
+                <span>Create an account</span>
+              </Link>
+            </>
+          )}
+        </div>
+
+        <AuthCardFooter />
       </div>
-    </div>
+    </AuthCard>
   );
 }
 

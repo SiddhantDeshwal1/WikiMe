@@ -7,6 +7,15 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AlertCircle, ArrowLeft, CheckCircle2, Loader2, RotateCw } from 'lucide-react';
 import { ApiError, resendSignupOtp, verifySignupOtp } from '@/lib/apiClient';
+import {
+  AUTH_ERROR_BOX_CLASS,
+  AUTH_INLINE_LINK_CLASS,
+  AUTH_PRIMARY_BTN_CLASS,
+  AUTH_SUCCESS_BOX_CLASS,
+  AuthCard,
+  AuthCardFooter,
+  AuthCardLogo,
+} from '@/components/auth/AuthCard';
 
 const OTP_LENGTH = 6;
 const EMPTY_DIGITS = ['', '', '', '', '', ''];
@@ -19,6 +28,7 @@ export interface OtpVerificationFormProps {
   initialCooldownSeconds?: number;
   onBackToSignup: () => void;
   onVerified?: () => void;
+  embedded?: boolean;
 }
 
 export function OtpVerificationForm({
@@ -26,6 +36,7 @@ export function OtpVerificationForm({
   initialCooldownSeconds = 60,
   onBackToSignup,
   onVerified,
+  embedded = false,
 }: OtpVerificationFormProps) {
   const router = useRouter();
   const [digits, setDigits] = useState<string[]>(() => [...EMPTY_DIGITS]);
@@ -305,24 +316,22 @@ export function OtpVerificationForm({
 
   const markSlotsInvalid = errorKind === 'invalid' || errorKind === 'incomplete';
 
-  return (
-    <div className="wm-feedback w-full max-w-md bg-[var(--bg-card,#19191B)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] rounded-2xl p-6 sm:p-8">
+  const content = (
+    <div className="wm-auth-step-in">
       <div className="flex flex-col items-center text-center mb-6">
-        <p className="mb-2 font-mono text-xs tabular-nums text-[var(--text-muted,#85858B)]">
-          Step 2 of 2
-        </p>
-        <h1 className="text-xl font-medium text-[var(--text-primary,#EDEDED)]">
-          Verify your email
+        <AuthCardLogo />
+        <h1 className="text-[22px] leading-tight font-semibold tracking-[-0.025em] text-white">
+          Check your email
         </h1>
-        <p className="text-sm text-[var(--text-secondary,#A1A1A6)] mt-2 leading-relaxed">
-          We sent a 6-digit verification code to{' '}
-          <span className="font-medium text-[var(--text-primary,#EDEDED)] break-all">{email}</span>
+        <p className="text-sm text-[#888888] mt-1.5 leading-relaxed">
+          Enter the verification code sent to your email address.
         </p>
+        <p className="mt-1 text-sm font-medium text-white break-all">{email}</p>
         <button
           type="button"
           onClick={onBackToSignup}
           disabled={isVerifying || isResending}
-          className="mt-3 inline-flex items-center gap-2 text-xs font-medium text-[var(--text-secondary,#A1A1A6)] hover:text-[var(--text-primary,#EDEDED)] transition-[color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] rounded-sm disabled:opacity-50 disabled:cursor-not-allowed"
+          className="min-h-[44px] px-3 mt-2 inline-flex items-center gap-2 text-xs font-medium text-[#888888] hover:text-white hover:bg-white/[0.05] rounded-[6px] transition-[color,background-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ededed] focus-visible:ring-offset-2 focus-visible:ring-offset-[#121212] disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <ArrowLeft className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
           <span>Use a different email</span>
@@ -330,13 +339,9 @@ export function OtpVerificationForm({
       </div>
 
       <Collapse open={!!statusMessage}>
-        <div
-          role="status"
-          aria-live="polite"
-          className="mb-5 p-3 rounded-lg bg-[var(--semantic-positive-soft,rgba(76,195,138,0.12))] border border-[var(--semantic-positive-border,rgba(76,195,138,0.28))] text-[var(--semantic-positive,#4CC38A)] text-xs leading-4 flex items-start gap-2 animate-in fade-in duration-150 motion-reduce:animate-none"
-        >
+        <div role="status" aria-live="polite" className={AUTH_SUCCESS_BOX_CLASS}>
           <CheckCircle2
-            className="w-4 h-4 shrink-0 text-[var(--semantic-positive,#4CC38A)]"
+            className="w-4 h-4 shrink-0 text-[#4cc38a]"
             strokeWidth={1.5}
             aria-hidden="true"
           />
@@ -345,14 +350,9 @@ export function OtpVerificationForm({
       </Collapse>
 
       <Collapse open={!!error}>
-        <div
-          id={errorAlertId}
-          role="alert"
-          aria-live="assertive"
-          className="mb-5 p-3 rounded-lg bg-[var(--semantic-negative-soft,rgba(229,72,77,0.12))] border border-[var(--semantic-negative-border,rgba(229,72,77,0.28))] text-[var(--semantic-negative-text,#F2A2A5)] text-xs leading-4 flex items-start gap-2 animate-in fade-in duration-150 motion-reduce:animate-none"
-        >
+        <div id={errorAlertId} role="alert" aria-live="assertive" className={AUTH_ERROR_BOX_CLASS}>
           <AlertCircle
-            className="w-4 h-4 shrink-0 text-[var(--semantic-negative,#E5484D)]"
+            className="w-4 h-4 shrink-0 text-[#e5484d]"
             strokeWidth={1.5}
             aria-hidden="true"
           />
@@ -360,10 +360,7 @@ export function OtpVerificationForm({
             <p>{error}</p>
             {errorKind === 'duplicate_email' && (
               <p>
-                <Link
-                  href="/login"
-                  className="font-medium text-[var(--text-primary,#EDEDED)] underline underline-offset-4 decoration-[var(--border-strong,rgba(237,237,237,0.14))] hover:decoration-[var(--accent-ring,#7CA6F8)] transition-[color,text-decoration-color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] rounded-sm"
-                >
+                <Link href="/login" className={AUTH_INLINE_LINK_CLASS}>
                   Sign in instead
                 </Link>
               </p>
@@ -376,7 +373,7 @@ export function OtpVerificationForm({
         <div
           role="group"
           aria-label="6-digit verification code"
-          className="grid grid-cols-6 gap-2 sm:gap-3 w-full"
+          className="grid grid-cols-6 gap-2 sm:gap-2.5 w-full"
         >
           {digits.map((digit, index) => (
             <input
@@ -397,7 +394,7 @@ export function OtpVerificationForm({
               onKeyDown={(e) => handleSlotKeyDown(index, e)}
               onPaste={handleSlotPaste}
               onFocus={(e) => e.currentTarget.select()}
-              className="w-full min-w-0 h-12 rounded-lg bg-[var(--bg-raised,#232325)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] text-[var(--text-primary,#EDEDED)] font-mono tabular-nums text-lg font-medium text-center caret-[var(--accent,#4B83F2)] focus:border-[var(--border-strong,rgba(237,237,237,0.14))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] aria-[invalid=true]:border-[var(--semantic-negative,#E5484D)] transition-[color,background-color,border-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
+              className="w-full min-w-0 h-12 min-h-[44px] rounded-[6px] bg-black border border-[#333333] text-white font-mono tabular-nums text-lg font-medium text-center caret-white focus:border-[#666666] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ededed]/70 aria-[invalid=true]:border-[#e5484d] transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
             />
           ))}
         </div>
@@ -405,7 +402,7 @@ export function OtpVerificationForm({
         <button
           type="submit"
           disabled={isVerifying || isLockedOut}
-          className="w-full h-11 rounded-lg bg-[var(--btn-primary-bg,#EDEDED)] hover:bg-[var(--btn-primary-hover,#FFFFFF)] text-[var(--btn-primary-ink,#141415)] shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] font-medium text-sm transition-[color,background-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-card,#19191B)] disabled:opacity-50 disabled:cursor-not-allowed"
+          className={AUTH_PRIMARY_BTN_CLASS}
         >
           {isVerifying ? (
             <>
@@ -427,7 +424,7 @@ export function OtpVerificationForm({
           type="button"
           onClick={handleResend}
           disabled={cooldown > 0 || isResending || isVerifying}
-          className="inline-flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-[var(--text-secondary,#A1A1A6)] hover:text-[var(--text-primary,#EDEDED)] hover:bg-[var(--bg-raised,#232325)] transition-[color,background-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] disabled:opacity-60 disabled:hover:bg-transparent disabled:hover:text-[var(--text-secondary,#A1A1A6)] disabled:cursor-not-allowed"
+          className="min-h-[44px] px-3 rounded-[6px] inline-flex items-center gap-2 text-xs font-medium text-[#888888] hover:text-white hover:bg-white/[0.05] transition-[color,background-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ededed] focus-visible:ring-offset-2 focus-visible:ring-offset-[#121212] disabled:opacity-60 disabled:hover:bg-transparent disabled:hover:text-[#888888] disabled:cursor-not-allowed"
         >
           {isResending ? (
             <>
@@ -450,6 +447,14 @@ export function OtpVerificationForm({
           )}
         </button>
       </div>
+
+      <AuthCardFooter />
     </div>
   );
+
+  if (embedded) {
+    return content;
+  }
+
+  return <AuthCard>{content}</AuthCard>;
 }

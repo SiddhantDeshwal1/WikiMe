@@ -117,6 +117,16 @@ async function setupMockAuthRoutes(page: Page, options?: { capabilities?: MockAu
       const email = body?.email?.trim().toLowerCase();
       const password = body?.password;
 
+      if (email === 'locked@wikime.dev') {
+        await route.fulfill({
+          status: 423,
+          contentType: 'application/json',
+          headers: { 'Retry-After': '90' },
+          body: JSON.stringify({ detail: 'Account temporarily locked.' }),
+        });
+        return;
+      }
+
       if (email === 'ratelimited@wikime.dev') {
         await route.fulfill({
           status: 429,
@@ -379,92 +389,207 @@ test.describe('Authentication E2E Flows', () => {
     }
   });
 
+  const AUTH_VIEWPORTS = [
+    { width: 375, height: 560 },
+    { width: 390, height: 844 },
+    { width: 1280, height: 800 },
+  ] as const;
+
+  async function expectAuthCardAndControlsLayout(
+    page: Page,
+    viewport: { width: number; height: number },
+    controls: ReturnType<Page['locator']>[],
+  ) {
+    await expect(page.locator('.wm-auth')).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+    await expect(page.getByTestId('auth-dot-background')).toHaveCSS(
+      'background-color',
+      'rgb(0, 0, 0)',
+    );
+
+    const card = page.locator('.wm-auth-card-in');
+    await expect(card).toBeVisible();
+    await expect(card).toHaveCSS('background-color', 'rgb(18, 18, 18)');
+    const cardBox = await card.boundingBox();
+    expect(cardBox).not.toBeNull();
+    expect(cardBox!.width).toBeLessThanOrEqual(400);
+
+    for (const control of controls) {
+      await expect(control).toBeVisible();
+      const box = await control.boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.height).toBeGreaterThanOrEqual(44);
+    }
+
+    const backLink = page.getByRole('link', { name: /back to wikime/i });
+    await expect(backLink).toBeVisible();
+    await expect(backLink).toHaveAttribute('href', '/');
+    await expect(page.locator('a[href="#"]')).toHaveCount(0);
+    await expect(page.getByText(/vercel/i)).toHaveCount(0);
+    await expect(page.getByText(/terms of service|privacy policy/i)).toHaveCount(0);
+
+    const hasOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    );
+    expect(hasOverflow).toBe(false);
+
+    if (viewport.height <= 560) {
+      const canScrollVertically = await page.evaluate(() => {
+        const scroller = document.scrollingElement || document.documentElement;
+        return scroller.scrollHeight > scroller.clientHeight;
+      });
+      expect(canScrollVertically).toBe(true);
+      await backLink.scrollIntoViewIfNeeded();
+      const scrollY = await page.evaluate(
+        () => window.scrollY || document.documentElement.scrollTop,
+      );
+      expect(scrollY).toBeGreaterThan(0);
+      await expect(backLink).toBeInViewport();
+    }
+  }
+
   test('renders responsive login layout with social auth and signup link without horizontal overflow on mobile and desktop', async ({
     page,
   }) => {
-    for (const viewport of [
-      { width: 390, height: 844 },
-      { width: 1280, height: 800 },
-    ]) {
+    for (const viewport of AUTH_VIEWPORTS) {
       await page.setViewportSize(viewport);
       await page.goto('/login');
 
-      await expect(page.getByRole('heading', { name: /sign in to wikime/i })).toBeVisible();
-      await expect(page.getByRole('button', { name: /continue with google/i })).toBeVisible();
+      const loginHeading = page.getByRole('heading', { name: /welcome back to wikime/i });
+      await expect(loginHeading).toBeVisible();
+      await expect(loginHeading).toHaveText('Welcome back to WikiMe');
+
+      const googleButton = page.getByRole('button', { name: /continue with google/i });
+      const emailInput = page.getByLabel(/^email$/i);
+      const passwordInput = page.getByLabel(/^password$/i);
+      const passwordToggle = page.getByRole('button', { name: /show password/i });
+      const submitButton = page.getByRole('button', { name: /^sign in$/i });
+      const backLink = page.getByRole('link', { name: /back to wikime/i });
+
       await expect(page.getByRole('button', { name: /continue with github/i })).toHaveCount(0);
-      await expect(page.getByLabel(/email/i)).toBeVisible();
-      await expect(page.getByLabel(/^password$/i)).toBeVisible();
-      await expect(page.getByRole('button', { name: /sign in/i })).toBeVisible();
       await expect(page.getByText(/continue as guest/i)).toHaveCount(0);
 
       const createAccountLink = page.getByRole('link', { name: /create an account/i });
       await expect(createAccountLink).toBeVisible();
       await expect(createAccountLink).toHaveAttribute('href', '/signup');
 
-      const hasOverflow = await page.evaluate(
-        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
-      );
-      expect(hasOverflow).toBe(false);
+      await expectAuthCardAndControlsLayout(page, viewport, [
+        emailInput,
+        passwordInput,
+        passwordToggle,
+        submitButton,
+        googleButton,
+        backLink,
+      ]);
     }
   });
 
   test('renders responsive signup layout on mobile and desktop and navigates between /login and /signup', async ({
     page,
   }) => {
-    for (const viewport of [
-      { width: 390, height: 844 },
-      { width: 1280, height: 800 },
-    ]) {
+    for (const viewport of AUTH_VIEWPORTS) {
       await page.setViewportSize(viewport);
       await page.goto('/signup');
 
       await expect(
         page.getByRole('heading', { name: /create your wikime account/i }),
       ).toBeVisible();
-      await expect(page.getByRole('button', { name: /continue with google/i })).toBeVisible();
       await expect(page.getByRole('button', { name: /continue with github/i })).toHaveCount(0);
-      await expect(page.getByLabel(/display name/i)).toBeVisible();
-      await expect(page.getByLabel(/^email$/i)).toBeVisible();
-      await expect(page.getByLabel(/^password$/i)).toBeVisible();
-      await expect(page.getByRole('button', { name: /create account/i })).toBeVisible();
 
-      const hasOverflow = await page.evaluate(
-        () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
-      );
-      expect(hasOverflow).toBe(false);
+      const displayNameInput = page.getByLabel(/display name/i);
+      const emailInput = page.getByLabel(/^email$/i);
+      const passwordInput = page.getByLabel(/^password$/i);
+      const passwordToggle = page.getByRole('button', { name: /show password/i });
+      const submitButton = page.getByRole('button', { name: /create account/i });
+      const googleButton = page.getByRole('button', { name: /continue with google/i });
+      const backLink = page.getByRole('link', { name: /back to wikime/i });
+
+      await expectAuthCardAndControlsLayout(page, viewport, [
+        displayNameInput,
+        emailInput,
+        passwordInput,
+        passwordToggle,
+        submitButton,
+        googleButton,
+        backLink,
+      ]);
     }
 
     await page.getByRole('link', { name: /^sign in$/i }).click();
     await page.waitForURL('**/login');
-    await expect(page.getByRole('heading', { name: /sign in to wikime/i })).toBeVisible();
+    const loginHeading = page.getByRole('heading', { name: /welcome back to wikime/i });
+    await expect(loginHeading).toBeVisible();
+    await expect(loginHeading).toHaveText('Welcome back to WikiMe');
 
     await page.getByRole('link', { name: /create an account/i }).click();
     await page.waitForURL('**/signup');
     await expect(page.getByRole('heading', { name: /create your wikime account/i })).toBeVisible();
   });
 
+  test('keeps AuthDotBackground canvas mounted across client-side /login and /signup navigation', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/login');
+
+    const taggedCanvas = await page.evaluate(() => {
+      const canvas = document.querySelector('[data-testid="auth-dot-background"] canvas');
+      (window as unknown as { __authCanvas?: Element | null }).__authCanvas = canvas;
+      return Boolean(canvas);
+    });
+    expect(taggedCanvas).toBe(true);
+
+    await page.getByRole('link', { name: /create an account/i }).click();
+    await page.waitForURL('**/signup');
+    await expect(page.getByRole('heading', { name: /create your wikime account/i })).toBeVisible();
+
+    const sameCanvasOnSignup = await page.evaluate(
+      () =>
+        (window as unknown as { __authCanvas?: Element | null }).__authCanvas ===
+        document.querySelector('[data-testid="auth-dot-background"] canvas'),
+    );
+    expect(sameCanvasOnSignup).toBe(true);
+
+    await page.getByRole('link', { name: /^sign in$/i }).click();
+    await page.waitForURL('**/login');
+    await expect(page.getByRole('heading', { name: /welcome back to wikime/i })).toBeVisible();
+
+    const sameCanvasBackOnLogin = await page.evaluate(
+      () =>
+        (window as unknown as { __authCanvas?: Element | null }).__authCanvas ===
+        document.querySelector('[data-testid="auth-dot-background"] canvas'),
+    );
+    expect(sameCanvasBackOnLogin).toBe(true);
+  });
+
   test('redirects unauthenticated visitors on /chat to /login', async ({ page }) => {
     await page.goto('/chat');
     await page.waitForURL('**/login');
-    await expect(page.getByRole('heading', { name: /sign in to wikime/i })).toBeVisible();
+    const loginHeading = page.getByRole('heading', { name: /welcome back to wikime/i });
+    await expect(loginHeading).toBeVisible();
+    await expect(loginHeading).toHaveText('Welcome back to WikiMe');
   });
 
-  test('validates fields, toggles password visibility, and surfaces generic 401 & 429 alerts', async ({
+  test('validates fields with first invalid focus, toggles password visibility, and surfaces 401, 423, 429, and network alerts', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/login');
 
     const formAlert = page.locator('#login-form-error');
+    const emailInput = page.locator('#email');
+    const passwordInput = page.locator('#password');
+    const signInButton = page.getByRole('button', { name: /^sign in$/i });
 
-    await page.getByRole('button', { name: /sign in/i }).click();
+    await signInButton.click();
     await expect(formAlert).toHaveAttribute('role', 'alert');
     await expect(formAlert).toContainText('Email is required.');
-
-    const emailInput = page.getByLabel(/email/i);
-    const passwordInput = page.getByLabel(/^password$/i);
+    await expect(emailInput).toBeFocused();
 
     await emailInput.fill(TEST_EMAIL);
+    await signInButton.click();
+    await expect(formAlert).toContainText('Password is required.');
+    await expect(passwordInput).toBeFocused();
+
     await passwordInput.fill('wrong-secret-password');
 
     const toggleButton = page.getByRole('button', { name: /show password/i });
@@ -472,15 +597,104 @@ test.describe('Authentication E2E Flows', () => {
     await expect(passwordInput).toHaveAttribute('type', 'text');
     await expect(page.getByRole('button', { name: /hide password/i })).toBeVisible();
 
-    await page.getByRole('button', { name: /sign in/i }).click();
+    await signInButton.click();
     await expect(formAlert).toContainText('Invalid email or password.');
 
     if (!IS_LIVE) {
+      await emailInput.fill('locked@wikime.dev');
+      await passwordInput.fill('wrong-secret-password');
+      await signInButton.click();
+      await expect(formAlert).toHaveAttribute('role', 'alert');
+      await expect(formAlert).toContainText(
+        /account temporarily locked due to too many failed sign-in attempts/i,
+      );
+      await expect(formAlert).toContainText(/1 minute and 30 seconds/i);
+
       await emailInput.fill('ratelimited@wikime.dev');
       await passwordInput.fill('wrong-secret-password');
-      await page.getByRole('button', { name: /sign in/i }).click();
+      await signInButton.click();
       await expect(formAlert).toContainText(/too many sign-in attempts/i);
+
+      await page.route('**/api/v1/auth/login', async (route) => {
+        if (route.request().method() === 'POST') {
+          await route.abort('failed');
+          return;
+        }
+        await route.continue();
+      });
+
+      await emailInput.fill(TEST_EMAIL);
+      await passwordInput.fill(TEST_PASSWORD);
+      await signInButton.click();
+      await expect(formAlert).toHaveAttribute('role', 'alert');
+      await expect(formAlert).toContainText(
+        'Unable to reach the authentication service. Please check your connection and try again.',
+      );
     }
+  });
+
+  test('renders cleanly under prefers-reduced-motion with static canvas and accessible focus', async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/login');
+
+    const loginHeading = page.getByRole('heading', { name: /welcome back to wikime/i });
+    await expect(loginHeading).toBeVisible();
+    await expect(loginHeading).toHaveText('Welcome back to WikiMe');
+
+    const dotBg = page.getByTestId('auth-dot-background');
+    await expect(dotBg).toBeVisible();
+    await expect(dotBg).not.toHaveAttribute('data-canvas-fallback', 'true');
+
+    const snapshotBefore = await page.evaluate(() => {
+      const canvas = document.querySelector(
+        '[data-testid="auth-dot-background"] canvas',
+      ) as HTMLCanvasElement | null;
+      return canvas && canvas.width > 0 && canvas.height > 0 ? canvas.toDataURL() : null;
+    });
+    expect(snapshotBefore).not.toBeNull();
+
+    await page.waitForTimeout(150);
+
+    const snapshotAfter = await page.evaluate(() => {
+      const canvas = document.querySelector(
+        '[data-testid="auth-dot-background"] canvas',
+      ) as HTMLCanvasElement | null;
+      return canvas ? canvas.toDataURL() : null;
+    });
+    expect(snapshotAfter).toBe(snapshotBefore);
+
+    const emailInput = page.locator('#email');
+    await emailInput.focus();
+    await expect(emailInput).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#password')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('button', { name: /show password/i })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(page.getByRole('button', { name: /^sign in$/i })).toBeFocused();
+  });
+
+  test('activates dot background CSS fallback when 2D canvas context is unavailable', async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      HTMLCanvasElement.prototype.getContext = (() =>
+        null) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/login');
+
+    const dotBg = page.getByTestId('auth-dot-background');
+    await expect(dotBg).toHaveAttribute('data-canvas-fallback', 'true');
+    await expect(dotBg).toHaveClass(/wm-auth-dot-fallback/);
+
+    const loginHeading = page.getByRole('heading', { name: /welcome back to wikime/i });
+    await expect(loginHeading).toBeVisible();
+    await expect(loginHeading).toHaveText('Welcome back to WikiMe');
   });
 
   test('supports keyboard sign-in -> /chat, persists across reload via refresh, and logs out', async ({
@@ -542,7 +756,12 @@ test.describe('Authentication E2E Flows', () => {
     await page.getByLabel(/^password$/i).fill('StrongPassphrase123!');
     await page.getByRole('button', { name: /create account/i }).click();
 
-    await expect(page.getByRole('heading', { name: /verify your email/i })).toBeVisible();
+    const otpHeading = page.getByRole('heading', { name: /check your email/i });
+    await expect(otpHeading).toBeVisible();
+    await expect(otpHeading).toHaveText('Check your email');
+    await expect(
+      page.getByText('Enter the verification code sent to your email address.'),
+    ).toBeVisible();
 
     const slot1 = page.getByLabel('Digit 1 of 6');
     await slot1.evaluate((el) => {

@@ -152,11 +152,14 @@ wikime-web/
 │   │   ├── SearchModal.tsx            # Knowledge search modal
 │   │   └── index.ts
 │   ├── auth/
+│   │   ├── AuthCard.tsx               # Compact auth shell card, header emblem, inputs, buttons, & AuthStepHeight
+│   │   ├── AuthDotBackground.tsx      # Persistent Canvas 2D square-dot matrix backdrop & CSS grid fallback
 │   │   ├── LoginForm.tsx              # Form validation and login mutation
 │   │   ├── SignupFlow.tsx             # Email OTP signup initiation & verification flow
 │   │   ├── OtpVerificationForm.tsx    # 6-slot OTP entry, paste, and 60s resend countdown
 │   │   ├── SocialAuthButtons.tsx      # Capabilities-gated Google & GitHub OAuth actions
-│   │   └── ConnectedAccountsModal.tsx # Authenticated OAuth linking / unlinking modal
+│   │   ├── ConnectedAccountsModal.tsx # Authenticated OAuth linking / unlinking modal
+│   │   └── fonts.ts                   # Scoped local Inter font (--font-auth-sans) for auth routes
 │   ├── brand/
 │   │   └── WikiMeMark.tsx             # Brand emblem SVG
 │   ├── home/
@@ -531,6 +534,7 @@ export function IndexingConsentDialog({
 | Mobile Nav Drawer | `components/layout/Sidebar.tsx` | **Specialized exception** | Responsive `< md` navigation drawer; do not replace with `ModalCard` |
 | `ConflictResolutionDrawer` | `components/conflict/ConflictResolutionDrawer.tsx` | **Specialized exception** | Side-by-side reconciliation pane; do not replace with `ModalCard` |
 | `AttachmentGalleryModal` | `components/ui/ai-chat-input.tsx` | **Specialized exception** | FLIP attachment preview lightbox; do not replace with `ModalCard` |
+| Full-page auth routes (`/login`, `/signup`, `/auth/callback` via `AuthCard`) | `components/auth/AuthCard.tsx` | **Approved exception (`V1_038`)** | Dedicated full-page authentication surface; do not replace with `ModalCard` |
 
 ---
 
@@ -857,3 +861,23 @@ Use explicit transition properties, avoid permanent `will-change`, and keep back
 - **Provisional Configuration (`components/home/homeConfig.ts`)**: Stores monetary amounts in integer cents (`Pro`: `2000` / `$20`, `Pro Plus`: `10000` / `$100`, `Business`: `100000` / `$1,000`), `ANNUAL_DISCOUNT_PERCENT = 20` (`$16`/`$192`, `$80`/`$960`, `$800`/`$9,600`), and formats values through a single `Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 })` helper.
 - **Digit & Toggle Motion (`AnimatedPrice`, `PricingSection`)**: `280ms` sliding Monthly/Yearly (`Save 20%`) pill toggle (`cubic-bezier(0.22, 1, 0.36, 1)`), `320ms` right-aligned tabular animation restricted to changed characters (`$1,000` $\leftrightarrow$ `$800` without width jumps), `180ms` billing subline fade, single `sr-only` price string for assistive tech, disabled `"Subscriptions coming soon"` card buttons, explicit `"Illustrative pricing. Plans, limits, and billing are not yet available."` disclosure, and active bottom `"Get started with WikiMe"` link.
 - **Commercial Publication Requirements**: These USD figures remain strictly illustrative and provisional. Before enabling real checkout or publishing commercial terms, finalize storage/usage allowances, tax/currency handling, Terms of Service, Privacy/Billing disclosures, and stripe/payment webhook entitlements outside this UI module.
+
+---
+
+## 12. Authentication Shell Redesign (`V1_038`)
+
+### 12.1 Shared Visual Shell & Fonts
+
+- **Persistent Auth Layout (`app/(auth)/layout.tsx`)**: Renders on a pure `#000000` canvas with `min-h-[100svh]` vertical scrollability (accommodating short viewports and open mobile keyboards), scopes local `Inter` (`components/auth/fonts.ts`, CSS variable `--font-auth-sans`) strictly to the auth route group, and keeps `AuthDotBackground` persistently mounted across `/login`, `/signup`, and `/auth/callback` route navigations without tearing down or restarting the backdrop.
+- **Compact `AuthCard` Surface (`components/auth/AuthCard.tsx`)**: Uses a centered `max-w-[400px]` card (`#121212` background, `1px solid #222222` border, `12px` corner radius, `32px`/`24px` padding) topped by a `44px` circular `WikiMeMark` logo container. Form inputs pair `#000` fill, `#333` border, `6px` radius, and `min-h-[44px]` touch targets; primary actions use solid `#ededed` buttons, Google provider actions use transparent `#333`-bordered buttons (`SocialAuthButtons.tsx`), and the card footer renders only the `Back to WikiMe` link without unapproved placeholder legal links.
+- **`ModalCard` Policy Exception**: Full-page authentication routes (`/login`, `/signup`, and `/auth/callback` composed with `AuthCard`) are an approved exception to the `ModalCard` standard in Section 5.9.
+
+### 12.2 Canvas 2D Dot-Matrix Animation (`AuthDotBackground.tsx`)
+
+- **Deterministic Square-Dot Grid**: Renders a deterministic Canvas 2D square-dot matrix (`10px` grid spacing, `3px` square dots, varied `[0.3, 0.5, 0.8, 1.0]` opacity palette) with an outward center intro sweep, a `5s` slow twinkle cycle, and a radial center vignette to preserve card contrast—implemented purely with Canvas 2D without Three.js or external scripts.
+- **Performance, Visibility & Accessibility Budgets**: Caps device pixel ratio at `2`, throttles frames to `30fps`, executes zero React state updates during animation frames, pauses automatically when the tab is hidden, renders a static frame under `prefers-reduced-motion: reduce`, and falls back to the `.wm-auth-dot-fallback` CSS square-dot grid when a Canvas 2D context is unavailable.
+
+### 12.3 Form Flow, Focus & Transitions
+
+- **Form Structure & Provider Gating**: Combines email/password authentication (`LoginForm.tsx`) and 6-slot Email OTP verification (`SignupFlow.tsx`, `OtpVerificationForm.tsx`) with capabilities-gated Google OAuth positioned below the email form. The separating divider renders conditionally only when at least one OAuth provider is enabled.
+- **Validation Focus & Motion Choreography**: Moves focus directly to the first invalid field upon validation failure. Motion uses `320ms` card entrance, `180ms` content fade/rise, `220ms` signup-to-OTP height and fade transition via `AuthStepHeight`, `Collapse` error reveals, and `150ms` interactive control feedback, with spatial movement neutralized under reduced-motion preferences.

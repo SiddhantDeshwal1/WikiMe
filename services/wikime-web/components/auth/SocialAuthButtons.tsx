@@ -96,6 +96,12 @@ export function SocialAuthButtons({
 
   return (
     <div>
+      <div className="relative my-5 flex items-center" role="separator">
+        <div className="grow border-t border-[#222222]" />
+        <span className="mx-3 shrink-0 text-xs text-[#888888] select-none">or</span>
+        <div className="grow border-t border-[#222222]" />
+      </div>
+
       <div className="flex flex-col gap-3">
         <div>
           <button
@@ -103,11 +109,11 @@ export function SocialAuthButtons({
             onClick={handleSelectProvider}
             disabled={isBusy}
             aria-busy={activeProvider === 'google'}
-            className="w-full h-11 px-4 rounded-lg bg-[var(--bg-raised,#232325)] hover:bg-[var(--bg-hover,#2B2B2E)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] hover:border-[var(--border-strong,rgba(237,237,237,0.14))] text-[var(--text-primary,#EDEDED)] font-medium text-sm flex items-center justify-center gap-2 cursor-pointer transition-[color,background-color,border-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-card,#19191B)] disabled:opacity-50 disabled:cursor-not-allowed"
+            className="w-full min-h-[44px] h-11 px-4 rounded-[6px] bg-transparent hover:bg-white/[0.05] border border-[#333333] hover:border-[#555555] text-white font-medium text-sm flex items-center justify-center gap-2 cursor-pointer transition-[color,background-color,border-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ededed]/70 focus-visible:ring-offset-2 focus-visible:ring-offset-[#121212] disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {activeProvider === 'google' ? (
               <Loader2
-                className="w-4 h-4 animate-spin motion-reduce:animate-none text-[var(--text-secondary,#A1A1A6)] shrink-0"
+                className="w-4 h-4 animate-spin motion-reduce:animate-none text-[#888888] shrink-0"
                 strokeWidth={1.5}
                 aria-hidden="true"
               />
@@ -117,14 +123,6 @@ export function SocialAuthButtons({
             <span>Continue with Google</span>
           </button>
         </div>
-      </div>
-
-      <div className="relative my-5 flex items-center" role="separator">
-        <div className="grow border-t border-[var(--border-hairline,rgba(237,237,237,0.08))]" />
-        <span className="mx-3 shrink-0 text-xs text-[var(--text-muted,#85858B)] select-none">
-          or continue with email
-        </span>
-        <div className="grow border-t border-[var(--border-hairline,rgba(237,237,237,0.08))]" />
       </div>
     </div>
   );

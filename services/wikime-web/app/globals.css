@@ -860,3 +860,91 @@ body {
     display: none;
   }
 }
+
+/* ── V1_038 Auth pages (.wm-auth) ──────────────────────────────────────── */
+
+.wm-auth {
+  font-family:
+    var(--font-auth-sans),
+    Inter,
+    -apple-system,
+    BlinkMacSystemFont,
+    ui-sans-serif,
+    system-ui,
+    sans-serif;
+  background-color: #000000;
+  color: #ffffff;
+}
+
+.wm-auth-dot-fallback {
+  background-color: #000000;
+  background-image:
+    linear-gradient(to bottom, transparent 3px, #000000 3px),
+    linear-gradient(to right, rgba(255, 255, 255, 0.22) 3px, #000000 3px);
+  background-size: 10px 10px;
+}
+
+@keyframes wm-auth-card-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes wm-auth-content-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes wm-auth-step-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.wm-auth-card-in {
+  animation: wm-auth-card-in 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.wm-auth-content-in {
+  animation: wm-auth-content-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.wm-auth-step-in {
+  animation: wm-auth-step-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.wm-auth-height-wrap {
+  transition: height 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wm-auth .wm-auth-card-in,
+  .wm-auth .wm-auth-content-in,
+  .wm-auth .wm-auth-step-in {
+    animation: none !important;
+    opacity: 1;
+    transform: none;
+  }
+  .wm-auth .wm-auth-height-wrap {
+    transition: none !important;
+  }
+  .wm-auth * {
+    transition-duration: 0.01ms !important;
+  }
+}

@@ -99,21 +99,35 @@ describe('LoginForm', () => {
   it('renders accessible email, password, social auth buttons, and create account link without guest bypass', async () => {
     render(<LoginForm />);
 
+    const heading = screen.getByRole('heading', { name: /welcome back to wikime/i });
+    const subtitle = screen.getByText('Sign in to your personal knowledge workspace.');
     const emailInput = screen.getByLabelText(/email/i);
     const passwordInput = screen.getByLabelText(/^password$/i);
     const submitButton = screen.getByRole('button', { name: /sign in/i });
     const googleButton = await screen.findByRole('button', { name: /continue with google/i });
+    const separator = screen.getByRole('separator');
     const signupLink = screen.getByRole('link', { name: /create an account/i });
+    const backLink = screen.getByRole('link', { name: /back to wikime/i });
 
+    expect(heading).toBeInTheDocument();
+    expect(subtitle).toBeInTheDocument();
     expect(emailInput).toBeInTheDocument();
     expect(emailInput).toHaveAttribute('type', 'email');
     expect(passwordInput).toBeInTheDocument();
     expect(passwordInput).toHaveAttribute('type', 'password');
     expect(submitButton).toBeInTheDocument();
+    expect(separator).toBeInTheDocument();
     expect(googleButton).toBeInTheDocument();
+    expect(
+      submitButton.compareDocumentPosition(separator) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      separator.compareDocumentPosition(googleButton) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(screen.queryByRole('button', { name: /continue with github/i })).not.toBeInTheDocument();
     expect(signupLink).toBeInTheDocument();
     expect(signupLink).toHaveAttribute('href', '/signup');
+    expect(backLink).toHaveAttribute('href', '/');
 
     expect(screen.queryByText(/continue as guest/i)).not.toBeInTheDocument();
     await waitFor(() => {
@@ -156,6 +170,7 @@ describe('LoginForm', () => {
 
     await user.click(screen.getByRole('button', { name: /sign in/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Email is required.');
+    expect(screen.getByLabelText(/email/i)).toHaveFocus();
     expect(fetchMock.mock.calls.filter(([url]) => url === '/api/v1/auth/login')).toHaveLength(0);
 
     await user.type(screen.getByLabelText(/email/i), 'invalid-email');
@@ -163,12 +178,14 @@ describe('LoginForm', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Please enter a valid email address.',
     );
+    expect(screen.getByLabelText(/email/i)).toHaveFocus();
     expect(fetchMock.mock.calls.filter(([url]) => url === '/api/v1/auth/login')).toHaveLength(0);
 
     await user.clear(screen.getByLabelText(/email/i));
     await user.type(screen.getByLabelText(/email/i), 'owner@wikime.dev');
     await user.click(screen.getByRole('button', { name: /sign in/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Password is required.');
+    expect(screen.getByLabelText(/^password$/i)).toHaveFocus();
     expect(fetchMock.mock.calls.filter(([url]) => url === '/api/v1/auth/login')).toHaveLength(0);
   });
 
@@ -257,6 +274,32 @@ describe('LoginForm', () => {
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent(/too many sign-in attempts/i);
     expect(alert).toHaveTextContent(/2 minutes/i);
+    expect(mockReplace).not.toHaveBeenCalled();
+  });
+
+  it('displays account lockout alert with Retry-After duration on HTTP 423 without navigating', async () => {
+    const user = userEvent.setup();
+    setupFetchMock(
+      () =>
+        new Response(JSON.stringify({ detail: 'Account temporarily locked.' }), {
+          status: 423,
+          headers: {
+            'Content-Type': 'application/json',
+            'Retry-After': '180',
+          },
+        }),
+    );
+
+    render(<LoginForm />);
+
+    await user.type(screen.getByLabelText(/email/i), 'owner@wikime.dev');
+    await user.type(screen.getByLabelText(/^password$/i), 'wrong-password');
+    await user.click(screen.getByRole('button', { name: /sign in/i }));
+
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/account temporarily locked/i);
+    expect(alert).toHaveTextContent(/3 minutes/i);
+    expect(useAuthStore.getState().isAuthenticated).toBe(false);
     expect(mockReplace).not.toHaveBeenCalled();
   });
 

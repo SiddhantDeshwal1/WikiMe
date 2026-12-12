@@ -1,14 +1,25 @@
 'use client';
 
-import { Collapse } from '@/components/motion/Collapse';
-
-import React, { useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import Link from 'next/link';
 import { AlertCircle, Eye, EyeOff, Loader2 } from 'lucide-react';
+import {
+  AUTH_ERROR_BOX_CLASS,
+  AUTH_INLINE_LINK_CLASS,
+  AUTH_INPUT_CLASS,
+  AUTH_PASSWORD_INPUT_CLASS,
+  AUTH_PRIMARY_BTN_CLASS,
+  AuthCard,
+  AuthCardFooter,
+  AuthCardLogo,
+  AuthStepHeight,
+} from '@/components/auth/AuthCard';
 import { OtpVerificationForm } from '@/components/auth/OtpVerificationForm';
 import { SocialAuthButtons } from '@/components/auth/SocialAuthButtons';
+import { Collapse } from '@/components/motion/Collapse';
 import { ApiError, startEmailSignup } from '@/lib/apiClient';
 import type { AuthCapabilitiesDTO, SignupChallengeResponseDTO } from '@/lib/dtos';
+import { cn } from '@/lib/utils';
 
 type SignupStep = 'details' | 'verify';
 type SignupErrorField = 'displayName' | 'email' | 'password' | 'all' | null;
@@ -42,11 +53,15 @@ export function SignupFlow() {
   const [errorKind, setErrorKind] = useState<SignupErrorKind>(null);
   const [challenge, setChallenge] = useState<SignupChallengeResponseDTO | null>(null);
 
+  const displayNameRef = useRef<HTMLInputElement>(null);
+  const emailRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+
   const errorAlertId = 'signup-form-error';
 
-  const handleCapabilitiesLoaded = (capabilities: AuthCapabilitiesDTO) => {
+  const handleCapabilitiesLoaded = useCallback((capabilities: AuthCapabilitiesDTO) => {
     setEmailSignupEnabled(capabilities.email_signup.enabled);
-  };
+  }, []);
 
   const clearError = () => {
     if (error) {
@@ -62,6 +77,7 @@ export function SignupFlow() {
       setError('Display name is required.');
       setErrorField('displayName');
       setErrorKind('validation');
+      displayNameRef.current?.focus();
       return false;
     }
 
@@ -70,6 +86,7 @@ export function SignupFlow() {
       setError('Email is required.');
       setErrorField('email');
       setErrorKind('validation');
+      emailRef.current?.focus();
       return false;
     }
 
@@ -78,6 +95,7 @@ export function SignupFlow() {
       setError('Please enter a valid email address.');
       setErrorField('email');
       setErrorKind('validation');
+      emailRef.current?.focus();
       return false;
     }
 
@@ -85,6 +103,7 @@ export function SignupFlow() {
       setError('Password is required.');
       setErrorField('password');
       setErrorKind('validation');
+      passwordRef.current?.focus();
       return false;
     }
 
@@ -92,6 +111,7 @@ export function SignupFlow() {
       setError('Password must be at least 8 characters.');
       setErrorField('password');
       setErrorKind('validation');
+      passwordRef.current?.focus();
       return false;
     }
 
@@ -157,203 +177,203 @@ export function SignupFlow() {
     }
   };
 
-  if (step === 'verify') {
-    return (
-      <OtpVerificationForm
-        email={challenge?.email || email.trim()}
-        initialCooldownSeconds={challenge?.resend_cooldown_seconds ?? 60}
-        onBackToSignup={() => {
-          setError(null);
-          setErrorField(null);
-          setErrorKind(null);
-          setStep('details');
-        }}
-      />
-    );
-  }
-
   const isDisplayNameInvalid = errorField === 'displayName' || errorField === 'all';
   const isEmailInvalid = errorField === 'email' || errorField === 'all';
   const isPasswordInvalid = errorField === 'password' || errorField === 'all';
   const formDisabled = isLoading || !emailSignupEnabled;
 
   return (
-    <div className="w-full max-w-md bg-[var(--bg-card,#19191B)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] rounded-2xl p-6 sm:p-8">
-      <div className="flex flex-col items-center text-center mb-6">
-        <p className="mb-2 font-mono text-xs tabular-nums text-[var(--text-muted,#85858B)]">
-          Step 1 of 2
-        </p>
-        <h1 className="text-xl font-medium text-[var(--text-primary,#EDEDED)]">
-          Create your WikiMe account
-        </h1>
-        <p className="text-sm text-[var(--text-secondary,#A1A1A6)] mt-1">
-          Start your personal knowledge and recall index
-        </p>
-      </div>
-
-      <SocialAuthButtons disabled={isLoading} onCapabilitiesLoaded={handleCapabilitiesLoaded} />
-
-      {!emailSignupEnabled && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="mb-5 p-3 rounded-lg bg-[var(--bg-raised,#232325)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] text-[var(--text-secondary,#A1A1A6)] text-xs leading-5"
-        >
-          Email sign-up is not enabled in this environment. Use an enabled sign-in provider or sign
-          in with an existing account.
-        </div>
-      )}
-
-      <Collapse open={!!error}>
-        <div
-          id={errorAlertId}
-          role="alert"
-          aria-live="assertive"
-          className="mb-5 p-3 rounded-lg bg-[var(--semantic-negative-soft,rgba(229,72,77,0.12))] border border-[var(--semantic-negative-border,rgba(229,72,77,0.28))] text-[var(--semantic-negative-text,#F2A2A5)] text-xs leading-4 flex items-start gap-2 animate-in fade-in duration-150 motion-reduce:animate-none"
-        >
-          <AlertCircle
-            className="w-4 h-4 shrink-0 text-[var(--semantic-negative,#E5484D)]"
-            strokeWidth={1.5}
-            aria-hidden="true"
+    <AuthCard>
+      <AuthStepHeight stepKey={step}>
+        {step === 'verify' ? (
+          <OtpVerificationForm
+            email={challenge?.email || email.trim()}
+            initialCooldownSeconds={challenge?.resend_cooldown_seconds ?? 60}
+            onBackToSignup={() => {
+              setError(null);
+              setErrorField(null);
+              setErrorKind(null);
+              setStep('details');
+            }}
+            embedded
           />
-          <div className="space-y-1">
-            <p>{error}</p>
-            {errorKind === 'duplicate_email' && (
-              <p>
-                <Link
-                  href="/login"
-                  className="font-medium text-[var(--text-primary,#EDEDED)] underline underline-offset-4 decoration-[var(--border-strong,rgba(237,237,237,0.14))] hover:decoration-[var(--accent-ring,#7CA6F8)] transition-[color,text-decoration-color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] rounded-sm"
-                >
-                  Sign in instead
-                </Link>
+        ) : (
+          <div key="details" className="wm-auth-content-in">
+            <div className="flex flex-col items-center text-center mb-6">
+              <AuthCardLogo />
+              <h1 className="text-[22px] leading-tight font-semibold tracking-[-0.025em] text-white">
+                Create your WikiMe account
+              </h1>
+              <p className="text-sm text-[#888888] mt-1.5">
+                Start saving knowledge you can return to.
               </p>
+            </div>
+
+            {!emailSignupEnabled && (
+              <div
+                role="status"
+                aria-live="polite"
+                className="mb-5 p-3 rounded-[6px] bg-black border border-[#333333] text-[#888888] text-xs leading-5"
+              >
+                Email sign-up is not enabled in this environment. Use an enabled sign-in provider or
+                sign in with an existing account.
+              </div>
             )}
-          </div>
-        </div>
-      </Collapse>
 
-      <form onSubmit={handleStartSignup} noValidate className="space-y-4">
-        <div>
-          <label
-            htmlFor="display-name"
-            className="block text-xs font-medium text-[var(--text-secondary,#A1A1A6)] mb-2"
-          >
-            Display name
-          </label>
-          <input
-            id="display-name"
-            name="displayName"
-            type="text"
-            autoComplete="name"
-            value={displayName}
-            onChange={(e) => {
-              setDisplayName(e.target.value);
-              clearError();
-            }}
-            placeholder="Ada Lovelace"
-            disabled={formDisabled}
-            aria-invalid={isDisplayNameInvalid}
-            aria-describedby={isDisplayNameInvalid && error ? errorAlertId : undefined}
-            className="w-full h-11 px-3 rounded-lg bg-[var(--bg-raised,#232325)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] text-[var(--text-primary,#EDEDED)] text-sm placeholder:text-[var(--text-muted,#85858B)] caret-[var(--accent,#4B83F2)] focus:border-[var(--border-strong,rgba(237,237,237,0.14))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] aria-[invalid=true]:border-[var(--semantic-negative,#E5484D)] transition-[color,background-color,border-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
-          />
-        </div>
+            <Collapse open={!!error}>
+              <div
+                id={errorAlertId}
+                role="alert"
+                aria-live="assertive"
+                className={AUTH_ERROR_BOX_CLASS}
+              >
+                <AlertCircle
+                  className="w-4 h-4 shrink-0 text-[#e5484d] mt-0.5"
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+                <div className="space-y-1">
+                  <p>{error}</p>
+                  {errorKind === 'duplicate_email' && (
+                    <p>
+                      <Link href="/login" className={AUTH_INLINE_LINK_CLASS}>
+                        Sign in instead
+                      </Link>
+                    </p>
+                  )}
+                </div>
+              </div>
+            </Collapse>
 
-        <div>
-          <label
-            htmlFor="email"
-            className="block text-xs font-medium text-[var(--text-secondary,#A1A1A6)] mb-2"
-          >
-            Email
-          </label>
-          <input
-            id="email"
-            name="email"
-            type="email"
-            autoComplete="email"
-            inputMode="email"
-            value={email}
-            onChange={(e) => {
-              setEmail(e.target.value);
-              clearError();
-            }}
-            placeholder="name@example.com"
-            disabled={formDisabled}
-            aria-invalid={isEmailInvalid}
-            aria-describedby={isEmailInvalid && error ? errorAlertId : undefined}
-            className="w-full h-11 px-3 rounded-lg bg-[var(--bg-raised,#232325)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] text-[var(--text-primary,#EDEDED)] text-sm placeholder:text-[var(--text-muted,#85858B)] caret-[var(--accent,#4B83F2)] focus:border-[var(--border-strong,rgba(237,237,237,0.14))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] aria-[invalid=true]:border-[var(--semantic-negative,#E5484D)] transition-[color,background-color,border-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
-          />
-        </div>
+            <form onSubmit={handleStartSignup} noValidate className="space-y-4">
+              <div>
+                <label
+                  htmlFor="display-name"
+                  className="block text-xs font-medium text-[#a1a1a6] mb-1.5"
+                >
+                  Display name
+                </label>
+                <input
+                  ref={displayNameRef}
+                  id="display-name"
+                  name="displayName"
+                  type="text"
+                  autoComplete="name"
+                  value={displayName}
+                  onChange={(e) => {
+                    setDisplayName(e.target.value);
+                    clearError();
+                  }}
+                  placeholder="Ada Lovelace"
+                  disabled={formDisabled}
+                  aria-invalid={isDisplayNameInvalid}
+                  aria-describedby={isDisplayNameInvalid && error ? errorAlertId : undefined}
+                  className={AUTH_INPUT_CLASS}
+                />
+              </div>
 
-        <div>
-          <label
-            htmlFor="password"
-            className="block text-xs font-medium text-[var(--text-secondary,#A1A1A6)] mb-2"
-          >
-            Password
-          </label>
-          <div className="relative">
-            <input
-              id="password"
-              name="password"
-              type={showPassword ? 'text' : 'password'}
-              autoComplete="new-password"
-              value={password}
-              onChange={(e) => {
-                setPassword(e.target.value);
-                clearError();
-              }}
-              placeholder="At least 8 characters"
-              disabled={formDisabled}
-              aria-invalid={isPasswordInvalid}
-              aria-describedby={isPasswordInvalid && error ? errorAlertId : undefined}
-              className="w-full h-11 pl-3 pr-11 rounded-lg bg-[var(--bg-raised,#232325)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] text-[var(--text-primary,#EDEDED)] text-sm placeholder:text-[var(--text-muted,#85858B)] caret-[var(--accent,#4B83F2)] focus:border-[var(--border-strong,rgba(237,237,237,0.14))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] aria-[invalid=true]:border-[var(--semantic-negative,#E5484D)] transition-[color,background-color,border-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
+              <div>
+                <label htmlFor="email" className="block text-xs font-medium text-[#a1a1a6] mb-1.5">
+                  Email
+                </label>
+                <input
+                  ref={emailRef}
+                  id="email"
+                  name="email"
+                  type="email"
+                  autoComplete="email"
+                  inputMode="email"
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    clearError();
+                  }}
+                  placeholder="name@example.com"
+                  disabled={formDisabled}
+                  aria-invalid={isEmailInvalid}
+                  aria-describedby={isEmailInvalid && error ? errorAlertId : undefined}
+                  className={AUTH_INPUT_CLASS}
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="password"
+                  className="block text-xs font-medium text-[#a1a1a6] mb-1.5"
+                >
+                  Password
+                </label>
+                <div className="relative">
+                  <input
+                    ref={passwordRef}
+                    id="password"
+                    name="password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      clearError();
+                    }}
+                    placeholder="At least 8 characters"
+                    disabled={formDisabled}
+                    aria-invalid={isPasswordInvalid}
+                    aria-describedby={isPasswordInvalid && error ? errorAlertId : undefined}
+                    className={AUTH_PASSWORD_INPUT_CLASS}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    disabled={formDisabled}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    aria-pressed={showPassword}
+                    className="absolute right-0 top-0 flex items-center justify-center w-11 h-11 min-w-[44px] min-h-[44px] rounded-[6px] text-[#888888] hover:text-white transition-[color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ededed]/70 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                  >
+                    {showPassword ? (
+                      <EyeOff className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+                    ) : (
+                      <Eye className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={formDisabled}
+                className={cn(AUTH_PRIMARY_BTN_CLASS, 'mt-2')}
+              >
+                {isLoading ? (
+                  <>
+                    <Loader2
+                      className="w-4 h-4 animate-spin motion-reduce:animate-none"
+                      strokeWidth={1.5}
+                      aria-hidden="true"
+                    />
+                    <span>Sending verification code</span>
+                  </>
+                ) : (
+                  <span>Create account</span>
+                )}
+              </button>
+            </form>
+
+            <SocialAuthButtons
+              disabled={isLoading}
+              onCapabilitiesLoaded={handleCapabilitiesLoaded}
             />
-            <button
-              type="button"
-              onClick={() => setShowPassword((prev) => !prev)}
-              disabled={formDisabled}
-              aria-label={showPassword ? 'Hide password' : 'Show password'}
-              aria-pressed={showPassword}
-              className="absolute right-1 top-1 flex items-center justify-center w-9 h-9 rounded-sm text-[var(--text-muted,#85858B)] hover:text-[var(--text-primary,#EDEDED)] hover:bg-[var(--bg-hover,#2B2B2E)] transition-[color,background-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-            >
-              {showPassword ? (
-                <EyeOff className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
-              ) : (
-                <Eye className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
-              )}
-            </button>
+
+            <p className="mt-5 text-center text-sm text-[#888888]">
+              Already have an account?{' '}
+              <Link href="/login" className={AUTH_INLINE_LINK_CLASS}>
+                Sign in
+              </Link>
+            </p>
+
+            <AuthCardFooter />
           </div>
-        </div>
-
-        <button
-          type="submit"
-          disabled={formDisabled}
-          className="w-full h-11 rounded-lg bg-[var(--btn-primary-bg,#EDEDED)] hover:bg-[var(--btn-primary-hover,#FFFFFF)] text-[var(--btn-primary-ink,#141415)] shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] font-medium text-sm transition-[color,background-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--bg-card,#19191B)] disabled:opacity-50 disabled:cursor-not-allowed mt-2"
-        >
-          {isLoading ? (
-            <>
-              <Loader2
-                className="w-4 h-4 animate-spin motion-reduce:animate-none"
-                strokeWidth={1.5}
-                aria-hidden="true"
-              />
-              <span>Sending verification code</span>
-            </>
-          ) : (
-            <span>Create account</span>
-          )}
-        </button>
-      </form>
-
-      <p className="mt-6 text-center text-xs text-[var(--text-secondary,#A1A1A6)]">
-        Already have an account?{' '}
-        <Link
-          href="/login"
-          className="font-medium text-[var(--text-primary,#EDEDED)] underline underline-offset-4 decoration-[var(--border-strong,rgba(237,237,237,0.14))] hover:decoration-[var(--accent-ring,#7CA6F8)] transition-[color,text-decoration-color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)] rounded-sm"
-        >
-          Sign in
-        </Link>
-      </p>
-    </div>
+        )}
+      </AuthStepHeight>
+    </AuthCard>
   );
 }

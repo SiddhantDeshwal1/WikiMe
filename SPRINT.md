@@ -71,3 +71,17 @@
 - [x] Phase 2: Implement `OrbitHero`, `OrbitalGalleryHero`, `AnimatedPrice`, `PricingSection`, compact footer, and rewire `LandingPage.tsx` (preserving authenticated/visitor CTAs and dark dashboard isolation)
 - [x] Phase 3: Update `docs/FRONTEND_DESIGN.md`, update & expand Vitest + Playwright E2E tests (`375/768/1024/1440`, 200% zoom, short viewport, pricing digits, pause/reduced-motion), and inspect desktop/mobile screenshots
 - [x] Phase 4: Run all lint/format/typecheck/unit/build/E2E gates, archive plan & `GIT.md` via `git-commit`, commit, push to `origin main`, and monitor CI workflows until passing
+
+---
+
+- **Author/Assignee:** @siddhantdeshwal1
+- **Task:** V1_038 - Authentication Redesign (Canvas 2D Dot Field, Compact Card Shell & Preserved Login/Signup/OTP/OAuth Flows)
+- **Started:** 2026-12-12 13:34:00
+- **Finished:** 2026-12-12 13:47:00
+
+## Sprint Checklist (`V1_038`)
+
+- [x] Phase 0: Register `V1_038` in `docs/PROGRESS.md`, add alongside `V1_033` in `SPRINT.md`, and create `plan_v1_038_auth_redesign.md`
+- [x] Phase 1: Implement scoped Inter typography, `.wm-auth*` CSS keyframes/fallback/reduced-motion (`app/globals.css`), Canvas 2D `AuthDotBackground`, compact `#121212` `AuthCard` shell, and persistent `(auth)/layout.tsx`
+- [x] Phase 2: Restyle `LoginForm`, `SignupFlow`, `OtpVerificationForm`, `SocialAuthButtons` (below form with conditional divider), and `auth/callback/page.tsx` while preserving all contracts, validation, focus management, capability gating, and transitions
+- [x] Phase 3: Update `docs/FRONTEND_DESIGN.md`, expand Vitest & Playwright E2E tests (`375x560` short viewport, `390x844`, `1280x800`, canvas fallback, reduced motion, persistent shell navigation), inspect visual screenshots, pass all checks, commit, push to `origin main`, and verify CI passes
