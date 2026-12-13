@@ -139,6 +139,10 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+:where(dialog, [role='dialog'], .wm-dialog, .wm-menu, [data-radix-popper-content-wrapper]) {
+  font-family: var(--font-sans);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -953,11 +957,7 @@ body {
   }
 }
 
-/* ── V1_039 Page Transitions, Planetary Drift & Motion Principles ──────── */
-
-@view-transition {
-  navigation: auto;
-}
+/* ── V1_039 Page Transitions & Motion Principles ─────────────────────────── */
 
 @keyframes wm-page-enter {
   from {
@@ -974,53 +974,24 @@ body {
   animation: wm-page-enter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-@keyframes wm-planetary-drift {
-  0% {
-    transform: translate3d(-18px, 6px, 0) scale(1);
-    opacity: 0.94;
-  }
-  33% {
-    transform: translate3d(16px, -10px, 0) scale(1.025);
+@keyframes wm-caret-blink {
+  0%,
+  49% {
     opacity: 1;
   }
-  66% {
-    transform: translate3d(22px, 8px, 0) scale(1.012);
-    opacity: 0.96;
-  }
+  50%,
   100% {
-    transform: translate3d(-18px, 6px, 0) scale(1);
-    opacity: 0.94;
+    opacity: 0;
   }
 }
 
-@keyframes wm-planetary-crest-glow {
-  0% {
-    transform: translate3d(12px, 4px, 0) scale(1);
-    opacity: 0.85;
-  }
-  50% {
-    transform: translate3d(-14px, -8px, 0) scale(1.018);
-    opacity: 1;
-  }
-  100% {
-    transform: translate3d(12px, 4px, 0) scale(1);
-    opacity: 0.85;
-  }
+.wm-caret-blink {
+  animation: wm-caret-blink 1.05s steps(1, end) infinite;
 }
 
-.wm-planetary-drift {
-  transform-origin: 50% 85%;
-  animation: wm-planetary-drift 22s ease-in-out infinite;
-}
-
-.wm-planetary-crest {
-  transform-origin: 50% 85%;
-  animation: wm-planetary-crest-glow 17s ease-in-out infinite;
-}
-
-.wm-planetary-paused .wm-planetary-drift,
-.wm-planetary-paused .wm-planetary-crest {
+.wm-caret-blink[data-paused='true'] {
   animation-play-state: paused;
+  opacity: 1;
 }
 
 @keyframes wm-empty-enter {
@@ -1059,12 +1030,14 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .wm-page-enter,
   .wm-empty-enter,
-  .wm-particle-dot,
-  .wm-planetary-drift,
-  .wm-planetary-crest {
+  .wm-particle-dot {
     animation: none !important;
     opacity: 1;
     transform: none;
+  }
+  .wm-caret-blink {
+    animation: none !important;
+    opacity: 0;
   }
 }
 

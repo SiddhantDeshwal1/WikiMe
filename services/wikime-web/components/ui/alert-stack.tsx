@@ -80,7 +80,7 @@ export function AlertCard({
         className,
       )}
     >
-      <Icon className={cn('mt-0.5 size-5 shrink-0', accent)} aria-hidden="true" />
+      <Icon className={cn('mt-0.5 size-5 shrink-0', accent)} strokeWidth={2} aria-hidden="true" />
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="text-sm font-semibold">{title}</span>
         {body ? <span className="text-xs text-muted-foreground">{body}</span> : null}
@@ -92,7 +92,7 @@ export function AlertCard({
           aria-label="Dismiss"
           className="shrink-0 text-muted-foreground transition-colors hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] rounded-sm"
         >
-          <X className="size-4" aria-hidden="true" />
+          <X className="size-4" strokeWidth={2} aria-hidden="true" />
         </button>
       ) : null}
     </div>

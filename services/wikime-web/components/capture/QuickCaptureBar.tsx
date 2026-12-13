@@ -132,25 +132,25 @@ export function QuickCaptureBar({
             {isUrl ? (
               <span
                 className={cn(
-                  'inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-mono font-medium',
+                  'inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-sans tabular-nums font-medium',
                   'bg-[var(--accent-soft)] text-[var(--accent-ring)] border border-[var(--accent-border)]',
                   'transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
                 )}
               >
-                <Link2 className="w-4 h-4 text-current" strokeWidth={1.5} aria-hidden="true" />
+                <Link2 className="w-4 h-4 text-current" strokeWidth={2} aria-hidden="true" />
                 <span>URL</span>
               </span>
             ) : isNote ? (
               <span
                 className={cn(
-                  'inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-mono font-medium',
+                  'inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-sans tabular-nums font-medium',
                   'bg-[var(--bg-raised)] text-[var(--text-secondary)] border border-[var(--border-hairline)]',
                   'transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
                 )}
               >
                 <FileText
                   className="w-4 h-4 text-[var(--text-muted)]"
-                  strokeWidth={1.5}
+                  strokeWidth={2}
                   aria-hidden="true"
                 />
                 <span>Note</span>
@@ -158,7 +158,7 @@ export function QuickCaptureBar({
             ) : (
               <Plus
                 className="w-4 h-4 text-[var(--text-muted)]"
-                strokeWidth={1.5}
+                strokeWidth={2}
                 aria-hidden="true"
               />
             )}
@@ -203,7 +203,7 @@ export function QuickCaptureBar({
                 <span>{isPending ? 'Uploading...' : 'Upload'}</span>
                 <CornerDownLeft
                   className="w-4 h-4 text-current"
-                  strokeWidth={1.5}
+                  strokeWidth={2}
                   aria-hidden="true"
                 />
               </button>
@@ -215,7 +215,7 @@ export function QuickCaptureBar({
               className="h-8 w-8 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
               aria-label="Close Quick Capture"
             >
-              <X className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+              <X className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
             </button>
           </div>
         </form>
@@ -229,7 +229,7 @@ export function QuickCaptureBar({
         {/* Shortcut Footer */}
         <div className="mt-3 pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
           <span>Paste a URL or write a note to review & index</span>
-          <span className="inline-flex items-center gap-2 font-mono text-xs text-[var(--text-muted)] shrink-0">
+          <span className="inline-flex items-center gap-2 font-sans tabular-nums text-xs text-[var(--text-muted)] shrink-0">
             <kbd className="rounded px-2 py-1 leading-none bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-secondary)]">
               Esc
             </kbd>

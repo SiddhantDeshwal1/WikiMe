@@ -120,7 +120,7 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
         <div className="flex items-start justify-between pb-4 border-b border-[var(--border-hairline)]">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
-              <FileText className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+              <FileText className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={2} />
               <h2
                 id="manual-paste-title"
                 className="text-base font-medium text-[var(--text-primary)]"
@@ -142,7 +142,7 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
             )}
             aria-label="Close dialog"
           >
-            <X className="w-4 h-4" strokeWidth={1.5} />
+            <X className="w-4 h-4" strokeWidth={2} />
           </button>
         </div>
 
@@ -152,7 +152,7 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
             <span className="text-xs text-[var(--text-muted)]">Failed source</span>
             <span
               className={cn(
-                'inline-flex items-center gap-2 font-mono text-xs tabular-nums',
+                'inline-flex items-center gap-2 font-sans text-xs tabular-nums',
                 statusInfo.isNegative
                   ? 'text-[var(--semantic-negative)]'
                   : 'text-[var(--text-secondary)]',
@@ -171,7 +171,7 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
             </span>
           </div>
           <p
-            className="font-mono text-xs text-[var(--text-secondary)] truncate"
+            className="font-sans tabular-nums text-xs text-[var(--text-secondary)] truncate"
             title={item.source_url}
           >
             {item.source_url}
@@ -183,7 +183,7 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
             role="alert"
             className="mt-4 flex items-start gap-2 rounded-xl border border-[rgba(229,72,77,0.4)] bg-[rgba(229,72,77,0.1)] px-3 py-2 text-xs text-[var(--semantic-negative-text,#ff8a8d)]"
           >
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={2} aria-hidden="true" />
             <span>{submitError}</span>
           </div>
         )}
@@ -220,7 +220,7 @@ export function ManualPasteModal({ isOpen, item, onClose, onSuccess }: ManualPas
               >
                 Raw content or transcript <span className="text-[var(--semantic-negative)]">*</span>
               </label>
-              <span className="text-xs font-mono text-[var(--text-muted)] tabular-nums">
+              <span className="text-xs font-sans text-[var(--text-muted)] tabular-nums">
                 {wordCount} words · {charCount} chars
               </span>
             </div>

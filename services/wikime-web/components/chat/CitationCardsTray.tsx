@@ -122,11 +122,11 @@ export function CitationCardsTray({ citations, className = '' }: CitationCardsTr
       <div className="flex items-center gap-2">
         <BookOpen
           className="w-4 h-4 text-[var(--text-muted)] shrink-0"
-          strokeWidth={1.5}
+          strokeWidth={2}
           aria-hidden="true"
         />
         <span className="text-xs font-medium text-[var(--text-secondary)]">Sources</span>
-        <span className="text-xs font-mono text-[var(--text-muted)] tabular-nums">
+        <span className="text-xs font-sans text-[var(--text-muted)] tabular-nums">
           {citations.length}
         </span>
       </div>
@@ -162,13 +162,13 @@ export function CitationCardsTray({ citations, className = '' }: CitationCardsTr
                     {citation.title || citation.filename || 'Saved memory'}
                   </span>
                   {citation.filename && citation.filename !== citation.title && (
-                    <span className="hidden sm:inline-flex items-center gap-1 rounded-md bg-[var(--bg-raised)] border border-[var(--border-hairline)] px-1.5 py-0.5 text-[11px] font-mono text-[var(--text-secondary)] truncate max-w-[160px]">
-                      <FileText className="w-3 h-3 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+                    <span className="hidden sm:inline-flex items-center gap-1 rounded-md bg-[var(--bg-raised)] border border-[var(--border-hairline)] px-1.5 py-0.5 text-[11px] font-sans tabular-nums text-[var(--text-secondary)] truncate max-w-[160px]">
+                      <FileText className="w-3 h-3 shrink-0" strokeWidth={2} aria-hidden="true" />
                       <span className="truncate">{citation.filename}</span>
                     </span>
                   )}
                   {hasPageNumber && (
-                    <span className="inline-flex items-center rounded-md bg-[var(--bg-raised)] border border-[var(--border-hairline)] px-1.5 py-0.5 text-[11px] font-mono text-[var(--text-secondary)] shrink-0 tabular-nums">
+                    <span className="inline-flex items-center rounded-md bg-[var(--bg-raised)] border border-[var(--border-hairline)] px-1.5 py-0.5 text-[11px] font-sans text-[var(--text-secondary)] shrink-0 tabular-nums">
                       p. {citation.page_number}
                     </span>
                   )}
@@ -176,7 +176,7 @@ export function CitationCardsTray({ citations, className = '' }: CitationCardsTr
 
                 <div className="flex items-center gap-3 shrink-0">
                   <span
-                    className={`text-xs font-mono tabular-nums ${
+                    className={`text-xs font-sans tabular-nums ${
                       isHighMatch ? 'text-[var(--semantic-positive)]' : 'text-[var(--accent-ring)]'
                     }`}
                   >
@@ -186,13 +186,13 @@ export function CitationCardsTray({ citations, className = '' }: CitationCardsTr
                   {isExpanded ? (
                     <ChevronUp
                       className="w-4 h-4 text-[var(--text-muted)] shrink-0"
-                      strokeWidth={1.5}
+                      strokeWidth={2}
                       aria-hidden="true"
                     />
                   ) : (
                     <ChevronDown
                       className="w-4 h-4 text-[var(--text-muted)] shrink-0"
-                      strokeWidth={1.5}
+                      strokeWidth={2}
                       aria-hidden="true"
                     />
                   )}
@@ -218,13 +218,13 @@ export function CitationCardsTray({ citations, className = '' }: CitationCardsTr
                           className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] px-2.5 py-1 text-xs font-medium text-[var(--text-primary)] cursor-pointer disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                         >
                           {downloadingKey === cardKey ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                          ) : (
-                            <Download
-                              className="w-3.5 h-3.5"
-                              strokeWidth={1.5}
+                            <Loader2
+                              className="w-3.5 h-3.5 animate-spin"
+                              strokeWidth={2}
                               aria-hidden="true"
                             />
+                          ) : (
+                            <Download className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
                           )}
                           <span>Download {citation.filename || 'source'}</span>
                         </button>
@@ -242,14 +242,14 @@ export function CitationCardsTray({ citations, className = '' }: CitationCardsTr
                           </span>
                           <ExternalLink
                             className="w-3.5 h-3.5 shrink-0"
-                            strokeWidth={1.5}
+                            strokeWidth={2}
                             aria-hidden="true"
                           />
                         </a>
                       )}
                     </div>
 
-                    <span className="tabular-nums font-mono text-[var(--text-muted)] shrink-0">
+                    <span className="tabular-nums font-sans text-[var(--text-muted)] shrink-0">
                       {citation.filename ? `${citation.filename} · ` : ''}
                       {hasPageNumber ? `p. ${citation.page_number} · ` : ''}
                       {citation.item_id}

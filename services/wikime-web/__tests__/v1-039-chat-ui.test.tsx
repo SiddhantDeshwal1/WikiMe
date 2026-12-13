@@ -125,19 +125,19 @@ describe('V1_039 Phase 1 Chat UI', () => {
     expect(stackPill).toHaveTextContent('3 files');
   });
 
-  it('animates PlanetaryHorizonBg until paused and pauses ChatPage horizon after first prompt', async () => {
+  it('renders static GPU-free PlanetaryHorizonBg with zero SVG blur filters across idle and active chat', async () => {
     const user = userEvent.setup();
     const { container, rerender } = render(<PlanetaryHorizonBg />);
 
     const bgRoot = container.firstElementChild as HTMLElement;
+    expect(bgRoot).toHaveAttribute('data-planetary-static', 'true');
     expect(bgRoot).toHaveAttribute('data-planetary-paused', 'false');
-    expect(bgRoot).not.toHaveClass('wm-planetary-paused');
-    expect(container.querySelector('g.wm-planetary-drift')).toBeInTheDocument();
-    expect(container.querySelector('g.wm-planetary-crest')).toBeInTheDocument();
+    expect(container.querySelector('feGaussianBlur')).not.toBeInTheDocument();
+    expect(container.querySelector('g.wm-planetary-drift')).not.toBeInTheDocument();
+    expect(container.querySelector('g.wm-planetary-crest')).not.toBeInTheDocument();
 
     rerender(<PlanetaryHorizonBg paused />);
     expect(bgRoot).toHaveAttribute('data-planetary-paused', 'true');
-    expect(bgRoot).toHaveClass('wm-planetary-paused');
 
     const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const chatRender = render(
@@ -147,10 +147,10 @@ describe('V1_039 Phase 1 Chat UI', () => {
     );
 
     const pageHorizon = chatRender.container.querySelector(
-      '[data-planetary-paused]',
+      '[data-planetary-static="true"]',
     ) as HTMLElement;
     expect(pageHorizon).toHaveAttribute('data-planetary-paused', 'false');
-    expect(pageHorizon).not.toHaveClass('wm-planetary-paused');
+    expect(chatRender.container.querySelector('feGaussianBlur')).not.toBeInTheDocument();
 
     const input = screen.getByRole('textbox', { name: 'Prompt' });
     await user.type(input, 'First prompt in workspace');
@@ -162,6 +162,5 @@ describe('V1_039 Phase 1 Chat UI', () => {
       expect(mockSendMessage).toHaveBeenCalledWith('First prompt in workspace');
     });
     expect(pageHorizon).toHaveAttribute('data-planetary-paused', 'true');
-    expect(pageHorizon).toHaveClass('wm-planetary-paused');
   });
 });

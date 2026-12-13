@@ -742,6 +742,24 @@ export function GlyphMoundVoiceInput({
 
     let rafId = 0;
 
+    // Pre-softened radial glow sprite eliminates expensive per-frame ctx.filter = 'blur(6px)'
+    let glowSprite: HTMLCanvasElement | null = null;
+    if (typeof document !== 'undefined') {
+      const sprite = document.createElement('canvas');
+      sprite.width = 24;
+      sprite.height = 24;
+      const sctx = sprite.getContext('2d');
+      if (sctx) {
+        const grad = sctx.createRadialGradient(12, 12, 0, 12, 12, 12);
+        grad.addColorStop(0, 'rgba(155, 195, 255, 0.85)');
+        grad.addColorStop(0.42, 'rgba(155, 195, 255, 0.28)');
+        grad.addColorStop(1, 'rgba(155, 195, 255, 0)');
+        sctx.fillStyle = grad;
+        sctx.fillRect(0, 0, 24, 24);
+        glowSprite = sprite;
+      }
+    }
+
     const renderFrame = (nowMs: number) => {
       const nowSec = nowMs / 1000;
 
@@ -959,20 +977,30 @@ export function GlyphMoundVoiceInput({
         }
         particlesRef.current = surviving;
 
-        // Additive lighter blur glow pass
+        // Additive lighter pre-softened glow pass (no per-frame ctx.filter blur)
         if (!reducedMotion && glowPoints.length > 0) {
           ctx.save();
           ctx.globalCompositeOperation = 'lighter';
-          if ('filter' in ctx) {
-            ctx.filter = 'blur(6px)';
-          }
-          ctx.globalAlpha = 0.28 + energy * 0.22;
+          const baseAlpha = 0.28 + energy * 0.22;
+          const glowRadius = variant === 'dots' ? 9 : 8;
+          const glowDiameter = glowRadius * 2;
           for (let i = 0; i < glowPoints.length; i += 1) {
             const gp = glowPoints[i];
-            ctx.fillStyle = `rgba(155, 195, 255, ${gp.alpha.toFixed(3)})`;
-            ctx.beginPath();
-            ctx.arc(gp.x, gp.y, variant === 'dots' ? 3 : 2.6, 0, Math.PI * 2);
-            ctx.fill();
+            ctx.globalAlpha = baseAlpha * gp.alpha;
+            if (glowSprite) {
+              ctx.drawImage(
+                glowSprite,
+                gp.x - glowRadius,
+                gp.y - glowRadius,
+                glowDiameter,
+                glowDiameter,
+              );
+            } else {
+              ctx.fillStyle = 'rgba(155, 195, 255, 0.35)';
+              ctx.beginPath();
+              ctx.arc(gp.x, gp.y, variant === 'dots' ? 4.5 : 4, 0, Math.PI * 2);
+              ctx.fill();
+            }
           }
           ctx.restore();
         }
@@ -1089,7 +1117,7 @@ export function GlyphMoundVoiceInput({
               aria-label="Cancel voice input"
               className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-white/10 bg-white/[0.05] text-[#9a9aa2] transition-colors hover:bg-white/[0.12] hover:text-[#ededed] focus-visible:ring-2 focus-visible:ring-[#7ca6f8] focus-visible:outline-none"
             >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              <X className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
             </button>
           )}
         </div>
@@ -1141,7 +1169,11 @@ export function GlyphMoundVoiceInput({
               />
             </span>
           ) : (
-            <Mic className="h-4 w-4 transition-transform duration-150" aria-hidden="true" />
+            <Mic
+              className="h-4 w-4 transition-transform duration-150"
+              strokeWidth={2}
+              aria-hidden="true"
+            />
           )}
         </button>
       </div>

@@ -176,6 +176,7 @@ export function ThoughtChainTrigger({
 
       <ChevronDown
         aria-hidden="true"
+        strokeWidth={2}
         className="ml-auto size-4 shrink-0 text-[var(--text-muted,#85858b)] transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none group-aria-expanded/trigger:rotate-180 group-hover/trigger:text-[var(--text-secondary,#a1a1a6)]"
       />
     </CollapsibleTrigger>

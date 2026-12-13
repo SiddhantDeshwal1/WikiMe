@@ -57,7 +57,7 @@ function ActiveIngestBanner({
                     )}
                   >
                     <span className="truncate max-w-[160px]">{getDraftLabel(draft)}</span>
-                    <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                    <span className="font-sans tabular-nums text-[10px] text-[var(--text-muted)]">
                       {draft.status}
                     </span>
                   </button>
@@ -75,7 +75,7 @@ function ActiveIngestBanner({
               aria-label="Dismiss completed upload"
               className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] bg-[var(--bg-card)] hover:bg-[var(--bg-raised)] border border-[var(--border-hairline)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
             >
-              <X className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
+              <X className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
               <span>Dismiss</span>
             </button>
           )}
@@ -93,7 +93,7 @@ function TemporaryChatBadge() {
       role="status"
       className="inline-flex items-center gap-1.5 rounded-full border border-dashed border-[var(--accent-border,rgba(124,166,248,0.4))] bg-[var(--accent-soft,rgba(75,131,242,0.12))] px-3 py-1 text-xs text-[var(--accent-ring,#7CA6F8)]"
     >
-      <EyeOff className="w-3.5 h-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+      <EyeOff className="w-3.5 h-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
       <span>Temporary chat — not saved to history</span>
     </div>
   );

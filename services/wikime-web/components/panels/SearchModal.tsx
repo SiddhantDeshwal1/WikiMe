@@ -211,7 +211,7 @@ export function SearchModal() {
       return (
         <MessageSquare
           className="w-4 h-4 text-[var(--text-muted)] shrink-0"
-          strokeWidth={1.5}
+          strokeWidth={2}
           aria-hidden="true"
         />
       );
@@ -219,7 +219,7 @@ export function SearchModal() {
     return (
       <BookOpen
         className="w-4 h-4 text-[var(--text-muted)] shrink-0"
-        strokeWidth={1.5}
+        strokeWidth={2}
         aria-hidden="true"
       />
     );
@@ -245,12 +245,12 @@ export function SearchModal() {
               aria-label="Back to search results"
               className="h-8 w-8 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] cursor-pointer shrink-0"
             >
-              <ArrowLeft className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+              <ArrowLeft className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
             </button>
           ) : (
             <Search
               className="w-4 h-4 text-[var(--text-muted)] shrink-0"
-              strokeWidth={1.5}
+              strokeWidth={2}
               aria-hidden="true"
             />
           )}
@@ -277,10 +277,10 @@ export function SearchModal() {
               aria-label="Clear search"
               className="h-8 w-8 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] shrink-0"
             >
-              <X className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+              <X className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
             </button>
           ) : (
-            <kbd className="hidden sm:inline-block px-2 py-1 leading-none rounded bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-xs text-[var(--text-muted)] font-mono shrink-0">
+            <kbd className="hidden sm:inline-block px-2 py-1 leading-none rounded bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-xs text-[var(--text-muted)] font-sans tabular-nums shrink-0">
               Esc
             </kbd>
           )}
@@ -317,7 +317,7 @@ export function SearchModal() {
           {selectedMemoryId ? (
             memoryDetailQuery.isLoading ? (
               <div className="py-12 flex flex-col items-center gap-2 text-xs text-[var(--text-muted)]">
-                <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+                <Loader2 className="w-5 h-5 animate-spin" strokeWidth={2} aria-hidden="true" />
                 <span>Loading memory detail...</span>
               </div>
             ) : memoryDetailQuery.isError ? (
@@ -326,7 +326,11 @@ export function SearchModal() {
                 className="rounded-xl border border-[rgba(229,72,77,0.4)] bg-[rgba(229,72,77,0.1)] p-4 space-y-3 text-xs"
               >
                 <div className="flex items-start gap-2 text-[var(--semantic-negative-text,#ff8a8d)]">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <AlertCircle
+                    className="w-4 h-4 shrink-0 mt-0.5"
+                    strokeWidth={2}
+                    aria-hidden="true"
+                  />
                   <span>
                     {memoryDetailQuery.error instanceof Error
                       ? memoryDetailQuery.error.message
@@ -338,7 +342,7 @@ export function SearchModal() {
                   onClick={() => void memoryDetailQuery.refetch()}
                   className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] cursor-pointer"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <RefreshCw className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
                   <span>Retry</span>
                 </button>
               </div>
@@ -353,7 +357,7 @@ export function SearchModal() {
                     onClick={() => handleOpenInLibrary(memoryDetailQuery.data.item_id)}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--bg-raised)] border border-[var(--border-hairline)] hover:border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] cursor-pointer shrink-0"
                   >
-                    <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
+                    <ExternalLink className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
                     <span>Open in library</span>
                   </button>
                 </div>
@@ -376,7 +380,7 @@ export function SearchModal() {
                 )}
 
                 {memoryDetailQuery.data.extracted_text && (
-                  <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-page)] p-3 text-xs font-mono text-[var(--text-secondary)] whitespace-pre-wrap max-h-48 overflow-y-auto">
+                  <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-page)] p-3 text-xs font-sans text-[var(--text-secondary)] whitespace-pre-wrap max-h-48 overflow-y-auto">
                     {memoryDetailQuery.data.extracted_text}
                   </div>
                 )}
@@ -386,7 +390,7 @@ export function SearchModal() {
             <div className="wm-empty-enter py-12 text-center text-[var(--text-muted)]">
               <Search
                 className="w-4 h-4 mx-auto mb-2 text-[var(--text-muted)]"
-                strokeWidth={1.5}
+                strokeWidth={2}
                 aria-hidden="true"
               />
               <p className="text-sm font-medium text-[var(--text-secondary)]">
@@ -398,7 +402,7 @@ export function SearchModal() {
             </div>
           ) : searchQuery.isLoading ? (
             <div className="py-12 flex flex-col items-center gap-2 text-xs text-[var(--text-muted)]">
-              <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+              <Loader2 className="w-5 h-5 animate-spin" strokeWidth={2} aria-hidden="true" />
               <span>Searching...</span>
             </div>
           ) : searchQuery.isError ? (
@@ -407,7 +411,11 @@ export function SearchModal() {
               className="rounded-xl border border-[rgba(229,72,77,0.4)] bg-[rgba(229,72,77,0.1)] p-4 space-y-3 text-xs"
             >
               <div className="flex items-start gap-2 text-[var(--semantic-negative-text,#ff8a8d)]">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                <AlertCircle
+                  className="w-4 h-4 shrink-0 mt-0.5"
+                  strokeWidth={2}
+                  aria-hidden="true"
+                />
                 <span>
                   {searchQuery.error instanceof Error
                     ? searchQuery.error.message
@@ -419,7 +427,7 @@ export function SearchModal() {
                 onClick={() => void searchQuery.refetch()}
                 className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] cursor-pointer"
               >
-                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                <RefreshCw className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
                 <span>Retry</span>
               </button>
             </div>
@@ -427,7 +435,7 @@ export function SearchModal() {
             <div className="wm-empty-enter py-12 text-center text-[var(--text-muted)]">
               <Search
                 className="w-4 h-4 mx-auto mb-2 text-[var(--text-muted)]"
-                strokeWidth={1.5}
+                strokeWidth={2}
                 aria-hidden="true"
               />
               <p className="text-sm font-medium text-[var(--text-secondary)]">
@@ -465,12 +473,12 @@ export function SearchModal() {
                       {item.title}
                     </span>
                     <div className="flex items-center gap-3 shrink-0">
-                      <span className="inline-flex items-center gap-1 text-xs font-mono text-[var(--text-muted)]">
+                      <span className="inline-flex items-center gap-1 text-xs font-sans tabular-nums text-[var(--text-muted)]">
                         {getCategoryIcon(item.category)}
                         <span className="capitalize">{item.category}</span>
                       </span>
                       {scoreText && (
-                        <span className="text-xs font-mono font-medium tabular-nums text-[var(--accent-ring)]">
+                        <span className="text-xs font-sans font-medium tabular-nums text-[var(--accent-ring)]">
                           {scoreText}
                         </span>
                       )}
@@ -486,14 +494,18 @@ export function SearchModal() {
                   <div className="flex items-center justify-between gap-2 mt-2 text-xs text-[var(--text-muted)]">
                     <span className="tabular-nums">{formatUpdatedAt(item.updated_at)}</span>
                     {isLoadingThis ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                      <Loader2
+                        className="w-3.5 h-3.5 animate-spin"
+                        strokeWidth={2}
+                        aria-hidden="true"
+                      />
                     ) : (
                       isSelected && (
-                        <span className="inline-flex items-center gap-1 text-xs text-[var(--text-secondary)] font-mono">
+                        <span className="inline-flex items-center gap-1 text-xs text-[var(--text-secondary)] font-sans tabular-nums">
                           <span>Open</span>
                           <CornerDownLeft
                             className="w-4 h-4 text-[var(--text-muted)]"
-                            strokeWidth={1.5}
+                            strokeWidth={2}
                             aria-hidden="true"
                           />
                         </span>
@@ -510,25 +522,25 @@ export function SearchModal() {
         <div className="pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between gap-3 text-xs text-[var(--text-muted)]">
           <div className="flex items-center gap-3">
             <span className="flex items-center gap-2">
-              <kbd className="px-2 py-1 leading-none rounded bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-xs font-mono text-[var(--text-secondary)]">
+              <kbd className="px-2 py-1 leading-none rounded bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-xs font-sans tabular-nums text-[var(--text-secondary)]">
                 ↑↓
               </kbd>
               <span>navigate</span>
             </span>
             <span className="flex items-center gap-2">
-              <kbd className="px-2 py-1 leading-none rounded bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-xs font-mono text-[var(--text-secondary)]">
+              <kbd className="px-2 py-1 leading-none rounded bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-xs font-sans tabular-nums text-[var(--text-secondary)]">
                 ↵
               </kbd>
               <span>open</span>
             </span>
             <span className="flex items-center gap-2">
-              <kbd className="px-2 py-1 leading-none rounded bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-xs font-mono text-[var(--text-secondary)]">
+              <kbd className="px-2 py-1 leading-none rounded bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-xs font-sans tabular-nums text-[var(--text-secondary)]">
                 Esc
               </kbd>
               <span>close</span>
             </span>
           </div>
-          <span className="font-mono tabular-nums shrink-0">{results.length} results</span>
+          <span className="font-sans tabular-nums shrink-0">{results.length} results</span>
         </div>
       </div>
     </MotionDialog>

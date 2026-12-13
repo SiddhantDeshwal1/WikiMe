@@ -34,7 +34,7 @@ function renderMatchKindBadge(matchKind: string) {
     case 'CONTRADICTION':
     case 'FACTUAL_CONTRADICTION':
       return (
-        <span className="inline-flex items-center gap-2 text-xs font-mono text-[var(--semantic-negative)]">
+        <span className="inline-flex items-center gap-2 text-xs font-sans tabular-nums text-[var(--semantic-negative)]">
           <span
             className="w-1.5 h-1.5 rounded-full shrink-0 bg-[var(--semantic-negative)]"
             aria-hidden="true"
@@ -45,7 +45,7 @@ function renderMatchKindBadge(matchKind: string) {
     case 'EXACT_HASH_DUPLICATE':
     case 'EXACT_OVERLAP':
       return (
-        <span className="inline-flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
+        <span className="inline-flex items-center gap-2 text-xs font-sans tabular-nums text-[var(--text-secondary)]">
           <span
             className="w-1.5 h-1.5 rounded-full shrink-0 bg-[var(--text-muted)]"
             aria-hidden="true"
@@ -57,7 +57,7 @@ function renderMatchKindBadge(matchKind: string) {
     case 'HIGH_PARTIAL_OVERLAP':
     default:
       return (
-        <span className="inline-flex items-center gap-2 text-xs font-mono text-[var(--text-secondary)]">
+        <span className="inline-flex items-center gap-2 text-xs font-sans tabular-nums text-[var(--text-secondary)]">
           <span
             className="w-1.5 h-1.5 rounded-full shrink-0 bg-[var(--text-muted)]"
             aria-hidden="true"
@@ -266,7 +266,7 @@ export function ConflictResolutionDrawer({
                   </span>
                   <span
                     className={cn(
-                      'font-mono text-xs tabular-nums',
+                      'font-sans text-xs tabular-nums',
                       isActive ? 'text-[var(--text-primary)]' : 'text-[var(--text-muted)]',
                     )}
                   >
@@ -281,7 +281,7 @@ export function ConflictResolutionDrawer({
 
       {propConflicts === undefined && conflictsQuery.isLoading ? (
         <div className="mt-12 py-16 flex flex-col items-center gap-2 text-xs text-[var(--text-muted)]">
-          <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+          <Loader2 className="w-5 h-5 animate-spin" strokeWidth={2} aria-hidden="true" />
           <span>Loading pending conflicts...</span>
         </div>
       ) : propConflicts === undefined && conflictsQuery.isError ? (
@@ -290,7 +290,7 @@ export function ConflictResolutionDrawer({
           className="mt-8 rounded-xl border border-[rgba(229,72,77,0.4)] bg-[rgba(229,72,77,0.1)] p-6 space-y-3 text-sm"
         >
           <div className="flex items-start gap-2 text-[var(--semantic-negative-text,#ff8a8d)]">
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={2} aria-hidden="true" />
             <span>
               {conflictsQuery.error instanceof Error
                 ? conflictsQuery.error.message
@@ -302,7 +302,7 @@ export function ConflictResolutionDrawer({
             onClick={() => void conflictsQuery.refetch()}
             className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] cursor-pointer"
           >
-            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+            <RefreshCw className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
             <span>Retry</span>
           </button>
         </div>
@@ -313,13 +313,13 @@ export function ConflictResolutionDrawer({
             <div className="flex items-start sm:items-center gap-2 text-[var(--text-primary)]">
               <AlertTriangle
                 className="w-4 h-4 shrink-0 text-[var(--text-secondary)]"
-                strokeWidth={1.5}
+                strokeWidth={2}
               />
               <span className="leading-5">
                 {activeConflict.reason || 'Potential overlap or contradiction detected.'}
               </span>
             </div>
-            <span className="font-mono text-xs text-[var(--text-muted)] tabular-nums shrink-0">
+            <span className="font-sans text-xs text-[var(--text-muted)] tabular-nums shrink-0">
               Detected {formatDate(activeConflict.created_at)}
             </span>
           </div>
@@ -353,7 +353,7 @@ export function ConflictResolutionDrawer({
                     {(pair.relationship || pair.explanation) && (
                       <div className="pt-2 border-t border-[var(--border-hairline)] text-[var(--text-secondary)] flex flex-wrap gap-2">
                         {pair.relationship && (
-                          <span className="font-mono text-[11px] text-[var(--accent-ring)]">
+                          <span className="font-sans tabular-nums text-[11px] text-[var(--accent-ring)]">
                             {pair.relationship}
                           </span>
                         )}
@@ -374,8 +374,8 @@ export function ConflictResolutionDrawer({
                 <span className="text-xs font-medium text-[var(--text-secondary)]">
                   Existing memory
                 </span>
-                <div className="flex items-center gap-2 text-xs font-mono text-[var(--text-muted)] tabular-nums">
-                  <Calendar className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+                <div className="flex items-center gap-2 text-xs font-sans text-[var(--text-muted)] tabular-nums">
+                  <Calendar className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={2} />
                   <span>{formatDate(existingDate)}</span>
                 </div>
               </div>
@@ -391,13 +391,13 @@ export function ConflictResolutionDrawer({
                       target="_blank"
                       rel="noopener noreferrer"
                       className={cn(
-                        'inline-flex items-center gap-2 mt-1 text-xs font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline underline-offset-4 rounded',
+                        'inline-flex items-center gap-2 mt-1 text-xs font-sans tabular-nums text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline underline-offset-4 rounded',
                         transitionClass,
                         focusRingClass,
                       )}
                     >
                       <span className="truncate max-w-xs">{existingSourceUrl}</span>
-                      <ExternalLink className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+                      <ExternalLink className="w-4 h-4 shrink-0" strokeWidth={2} />
                     </a>
                   )}
                 </div>
@@ -426,7 +426,7 @@ export function ConflictResolutionDrawer({
                     <span className="block text-xs font-medium text-[var(--text-muted)] mb-2">
                       Stored content
                     </span>
-                    <div className="p-4 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)] text-[13px] font-mono leading-5 text-[var(--text-primary)] whitespace-pre-wrap">
+                    <div className="p-4 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)] text-[13px] font-sans leading-5 text-[var(--text-primary)] whitespace-pre-wrap">
                       {existingContent}
                     </div>
                   </div>
@@ -442,7 +442,7 @@ export function ConflictResolutionDrawer({
                 </span>
                 <div className="flex flex-wrap items-center gap-3">
                   {renderMatchKindBadge(activeConflict.match_kind)}
-                  <span className="font-mono text-xs tabular-nums text-[var(--text-secondary)]">
+                  <span className="font-sans text-xs tabular-nums text-[var(--text-secondary)]">
                     {formatNumericSimilarity(activeConflict.similarity_score)} similarity
                   </span>
                 </div>
@@ -459,13 +459,13 @@ export function ConflictResolutionDrawer({
                       target="_blank"
                       rel="noopener noreferrer"
                       className={cn(
-                        'inline-flex items-center gap-2 mt-1 text-xs font-mono text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline underline-offset-4 rounded',
+                        'inline-flex items-center gap-2 mt-1 text-xs font-sans tabular-nums text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:underline underline-offset-4 rounded',
                         transitionClass,
                         focusRingClass,
                       )}
                     >
                       <span className="truncate max-w-xs">{incomingSourceUrl}</span>
-                      <ExternalLink className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+                      <ExternalLink className="w-4 h-4 shrink-0" strokeWidth={2} />
                     </a>
                   )}
                 </div>
@@ -494,7 +494,7 @@ export function ConflictResolutionDrawer({
                     <span className="block text-xs font-medium text-[var(--text-muted)] mb-2">
                       Incoming content
                     </span>
-                    <div className="p-4 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)] text-[13px] font-mono leading-5 text-[var(--text-primary)] whitespace-pre-wrap">
+                    <div className="p-4 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)] text-[13px] font-sans leading-5 text-[var(--text-primary)] whitespace-pre-wrap">
                       {incomingContent}
                     </div>
                   </div>
@@ -527,7 +527,7 @@ export function ConflictResolutionDrawer({
                     focusRingClass,
                   )}
                 >
-                  <Trash2 className="w-4 h-4" strokeWidth={1.5} />
+                  <Trash2 className="w-4 h-4" strokeWidth={2} />
                   <span>Replace existing</span>
                 </button>
 
@@ -547,7 +547,7 @@ export function ConflictResolutionDrawer({
                     focusRingClass,
                   )}
                 >
-                  <Copy className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+                  <Copy className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={2} />
                   <span>Keep both</span>
                 </button>
 
@@ -567,7 +567,7 @@ export function ConflictResolutionDrawer({
                     focusRingClass,
                   )}
                 >
-                  <XCircle className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+                  <XCircle className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={2} />
                   <span>Discard new</span>
                 </button>
 
@@ -587,7 +587,7 @@ export function ConflictResolutionDrawer({
                     focusRingClass,
                   )}
                 >
-                  <GitMerge className="w-4 h-4" strokeWidth={1.5} />
+                  <GitMerge className="w-4 h-4" strokeWidth={2} />
                   <span>Merge</span>
                 </button>
               </div>
@@ -598,7 +598,7 @@ export function ConflictResolutionDrawer({
         /* Honest Empty State */
         <div className="wm-empty-enter mt-12 py-16 px-4 rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)] text-center space-y-3">
           <div className="w-12 h-12 mx-auto rounded-lg bg-[var(--semantic-positive-soft)] text-[var(--semantic-positive)] border border-[var(--semantic-positive-border)] flex items-center justify-center">
-            <CheckCircle2 className="w-4 h-4" strokeWidth={1.5} />
+            <CheckCircle2 className="w-4 h-4" strokeWidth={2} />
           </div>
           <h2 className="text-base font-medium text-[var(--text-primary)]">
             No pending knowledge conflicts

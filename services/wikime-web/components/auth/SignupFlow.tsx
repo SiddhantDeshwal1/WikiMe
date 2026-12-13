@@ -230,7 +230,7 @@ export function SignupFlow() {
               >
                 <AlertCircle
                   className="w-4 h-4 shrink-0 text-[#e5484d] mt-0.5"
-                  strokeWidth={1.5}
+                  strokeWidth={2}
                   aria-hidden="true"
                 />
                 <div className="space-y-1">
@@ -331,9 +331,9 @@ export function SignupFlow() {
                     className="absolute right-0 top-0 flex items-center justify-center w-11 h-11 min-w-[44px] min-h-[44px] rounded-[6px] text-[#888888] hover:text-white transition-[color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ededed]/70 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                   >
                     {showPassword ? (
-                      <EyeOff className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+                      <EyeOff className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
                     ) : (
-                      <Eye className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+                      <Eye className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
                     )}
                   </button>
                 </div>
@@ -368,7 +368,7 @@ export function SignupFlow() {
                   <>
                     <Loader2
                       className="w-4 h-4 animate-spin motion-reduce:animate-none"
-                      strokeWidth={1.5}
+                      strokeWidth={2}
                       aria-hidden="true"
                     />
                     <span>Sending verification code</span>

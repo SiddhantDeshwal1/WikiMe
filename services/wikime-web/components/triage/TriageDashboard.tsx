@@ -191,7 +191,7 @@ export function TriageDashboard() {
                       onClick={() => void handleRetryFailedDraft(draft.ingest_id)}
                       className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)] font-medium cursor-pointer disabled:opacity-50"
                     >
-                      <RefreshCw className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
+                      <RefreshCw className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
                       <span>Retry</span>
                     </button>
                   )}
@@ -203,7 +203,7 @@ export function TriageDashboard() {
                     }
                     className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer disabled:opacity-50"
                   >
-                    <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
+                    <Trash2 className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
                     <span>Discard</span>
                   </button>
                 </div>
@@ -218,7 +218,7 @@ export function TriageDashboard() {
         <div className="relative flex-1 max-w-md">
           <Search
             className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[var(--text-muted)]"
-            strokeWidth={1.5}
+            strokeWidth={2}
           />
           <input
             type="text"
@@ -260,13 +260,13 @@ export function TriageDashboard() {
       <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)] overflow-hidden">
         {deadReportsQuery.isLoading ? (
           <div className="py-16 flex flex-col items-center gap-2 text-xs text-[var(--text-muted)]">
-            <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+            <Loader2 className="w-5 h-5 animate-spin" strokeWidth={2} aria-hidden="true" />
             <span>Loading failed ingestions...</span>
           </div>
         ) : deadReportsQuery.isError ? (
           <div role="alert" className="p-6 space-y-3 text-sm">
             <div className="flex items-start gap-2 text-[var(--semantic-negative-text,#ff8a8d)]">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={2} aria-hidden="true" />
               <span>
                 {deadReportsQuery.error instanceof Error
                   ? deadReportsQuery.error.message
@@ -278,7 +278,7 @@ export function TriageDashboard() {
               onClick={() => void deadReportsQuery.refetch()}
               className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] cursor-pointer"
             >
-              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+              <RefreshCw className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
               <span>Retry</span>
             </button>
           </div>
@@ -304,7 +304,7 @@ export function TriageDashboard() {
           /* Honest Empty State */
           <div className="wm-empty-enter py-16 px-4 text-center space-y-3">
             <div className="w-10 h-10 mx-auto rounded-lg bg-[var(--semantic-positive-soft)] text-[var(--semantic-positive)] border border-[var(--semantic-positive-border)] flex items-center justify-center">
-              <CheckCircle2 className="w-4 h-4" strokeWidth={1.5} />
+              <CheckCircle2 className="w-4 h-4" strokeWidth={2} />
             </div>
             <h3 className="text-sm font-medium text-[var(--text-primary)]">
               No failed ingestions.

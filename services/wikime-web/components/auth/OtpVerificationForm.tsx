@@ -333,7 +333,7 @@ export function OtpVerificationForm({
           disabled={isVerifying || isResending}
           className="min-h-[44px] px-3 mt-2 inline-flex items-center gap-2 text-xs font-medium text-[#888888] hover:text-white hover:bg-white/[0.05] rounded-[6px] transition-[color,background-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ededed] focus-visible:ring-offset-2 focus-visible:ring-offset-[#121212] disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          <ArrowLeft className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+          <ArrowLeft className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
           <span>Use a different email</span>
         </button>
       </div>
@@ -342,7 +342,7 @@ export function OtpVerificationForm({
         <div role="status" aria-live="polite" className={AUTH_SUCCESS_BOX_CLASS}>
           <CheckCircle2
             className="w-4 h-4 shrink-0 text-[#4cc38a]"
-            strokeWidth={1.5}
+            strokeWidth={2}
             aria-hidden="true"
           />
           <span>{statusMessage}</span>
@@ -353,7 +353,7 @@ export function OtpVerificationForm({
         <div id={errorAlertId} role="alert" aria-live="assertive" className={AUTH_ERROR_BOX_CLASS}>
           <AlertCircle
             className="w-4 h-4 shrink-0 text-[#e5484d]"
-            strokeWidth={1.5}
+            strokeWidth={2}
             aria-hidden="true"
           />
           <div className="space-y-1">
@@ -394,7 +394,7 @@ export function OtpVerificationForm({
               onKeyDown={(e) => handleSlotKeyDown(index, e)}
               onPaste={handleSlotPaste}
               onFocus={(e) => e.currentTarget.select()}
-              className="w-full min-w-0 h-12 min-h-[44px] rounded-[6px] bg-black border border-[#333333] text-white font-mono tabular-nums text-lg font-medium text-center caret-white focus:border-[#666666] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ededed]/70 aria-[invalid=true]:border-[#e5484d] transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
+              className="w-full min-w-0 h-12 min-h-[44px] rounded-[6px] bg-black border border-[#333333] text-white font-sans tabular-nums text-lg font-medium text-center caret-white focus:border-[#666666] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ededed]/70 aria-[invalid=true]:border-[#e5484d] transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none disabled:opacity-50 disabled:cursor-not-allowed"
             />
           ))}
         </div>
@@ -408,7 +408,7 @@ export function OtpVerificationForm({
             <>
               <Loader2
                 className="w-4 h-4 animate-spin motion-reduce:animate-none"
-                strokeWidth={1.5}
+                strokeWidth={2}
                 aria-hidden="true"
               />
               <span>Verifying</span>
@@ -430,18 +430,18 @@ export function OtpVerificationForm({
             <>
               <Loader2
                 className="w-4 h-4 animate-spin motion-reduce:animate-none"
-                strokeWidth={1.5}
+                strokeWidth={2}
                 aria-hidden="true"
               />
               <span>Sending new code</span>
             </>
           ) : cooldown > 0 ? (
             <span>
-              Resend code in <span className="font-mono tabular-nums">{cooldown}s</span>
+              Resend code in <span className="font-sans tabular-nums">{cooldown}s</span>
             </span>
           ) : (
             <>
-              <RotateCw className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+              <RotateCw className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
               <span>Resend code</span>
             </>
           )}

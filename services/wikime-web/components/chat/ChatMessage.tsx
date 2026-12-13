@@ -42,7 +42,7 @@ export function ChatMessage({ message, className = '' }: ChatMessageProps) {
             role="alert"
             className="flex items-start gap-2 rounded-xl border border-[rgba(229,72,77,0.4)] bg-[rgba(229,72,77,0.1)] px-3 py-2.5 text-sm text-[var(--semantic-negative-text,#ff8a8d)]"
           >
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.5} aria-hidden="true" />
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={2} aria-hidden="true" />
             <span>{message.content}</span>
           </div>
         ) : (

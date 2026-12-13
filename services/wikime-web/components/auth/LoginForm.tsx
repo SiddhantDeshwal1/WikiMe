@@ -156,7 +156,7 @@ export function LoginForm() {
           >
             <AlertCircle
               className="w-4 h-4 shrink-0 text-[#e5484d]"
-              strokeWidth={1.5}
+              strokeWidth={2}
               aria-hidden="true"
             />
             <span>{error}</span>
@@ -220,9 +220,9 @@ export function LoginForm() {
                 className="absolute right-0 top-0 w-11 h-11 min-w-[44px] min-h-[44px] flex items-center justify-center rounded-[6px] text-[#888888] hover:text-white transition-colors duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#ededed]/70 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
               >
                 {showPassword ? (
-                  <EyeOff className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+                  <EyeOff className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
                 ) : (
-                  <Eye className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+                  <Eye className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
                 )}
               </button>
             </div>
@@ -233,7 +233,7 @@ export function LoginForm() {
               <>
                 <Loader2
                   className="w-4 h-4 animate-spin motion-reduce:animate-none"
-                  strokeWidth={1.5}
+                  strokeWidth={2}
                   aria-hidden="true"
                 />
                 <span>Signing in</span>

@@ -20,7 +20,7 @@ function renderErrorCodeBadge(errorCode: string) {
 
   if (code.includes('403') || code.includes('BOT_BLOCK')) {
     return (
-      <span className="inline-flex items-center gap-2 text-xs font-mono tabular-nums text-[var(--text-secondary)]">
+      <span className="inline-flex items-center gap-2 text-xs font-sans tabular-nums text-[var(--text-secondary)]">
         <span
           className="w-1.5 h-1.5 rounded-full shrink-0 bg-[var(--text-muted)]"
           aria-hidden="true"
@@ -32,7 +32,7 @@ function renderErrorCodeBadge(errorCode: string) {
 
   if (code.includes('429')) {
     return (
-      <span className="inline-flex items-center gap-2 text-xs font-mono tabular-nums text-[var(--text-secondary)]">
+      <span className="inline-flex items-center gap-2 text-xs font-sans tabular-nums text-[var(--text-secondary)]">
         <span
           className="w-1.5 h-1.5 rounded-full shrink-0 bg-[var(--text-muted)]"
           aria-hidden="true"
@@ -44,7 +44,7 @@ function renderErrorCodeBadge(errorCode: string) {
 
   if (code.includes('404')) {
     return (
-      <span className="inline-flex items-center gap-2 text-xs font-mono tabular-nums text-[var(--semantic-negative)]">
+      <span className="inline-flex items-center gap-2 text-xs font-sans tabular-nums text-[var(--semantic-negative)]">
         <span
           className="w-1.5 h-1.5 rounded-full shrink-0 bg-[var(--semantic-negative)]"
           aria-hidden="true"
@@ -55,7 +55,7 @@ function renderErrorCodeBadge(errorCode: string) {
   }
 
   return (
-    <span className="inline-flex items-center gap-2 text-xs font-mono tabular-nums text-[var(--semantic-negative)]">
+    <span className="inline-flex items-center gap-2 text-xs font-sans tabular-nums text-[var(--semantic-negative)]">
       <span
         className="w-1.5 h-1.5 rounded-full shrink-0 bg-[var(--semantic-negative)]"
         aria-hidden="true"
@@ -104,7 +104,9 @@ export function TriageItemRow({ item, onResolve }: TriageItemRowProps) {
       <td className="py-4 px-4 align-top max-w-md">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
-            <span className="text-xs font-mono text-[var(--text-muted)]">{hostname}</span>
+            <span className="text-xs font-sans tabular-nums text-[var(--text-muted)]">
+              {hostname}
+            </span>
             <a
               href={item.source_url}
               target="_blank"
@@ -113,11 +115,11 @@ export function TriageItemRow({ item, onResolve }: TriageItemRowProps) {
               title="Open source URL in new tab"
               aria-label={`Open ${hostname} in new tab`}
             >
-              <ExternalLink className="w-4 h-4" strokeWidth={1.5} />
+              <ExternalLink className="w-4 h-4" strokeWidth={2} />
             </a>
           </div>
           <p
-            className="font-mono text-xs text-[var(--text-primary)] truncate"
+            className="font-sans tabular-nums text-xs text-[var(--text-primary)] truncate"
             title={item.source_url}
           >
             {item.source_url}
@@ -135,11 +137,11 @@ export function TriageItemRow({ item, onResolve }: TriageItemRowProps) {
       <td className="py-4 px-4 align-top whitespace-nowrap text-xs">
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-[var(--text-secondary)]">
-            <Clock className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+            <Clock className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={2} />
             <span className="tabular-nums">{formatRelativeTime(item.failed_at)}</span>
           </div>
           <div className="flex items-center gap-2 text-[var(--text-muted)]">
-            <RotateCcw className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={1.5} />
+            <RotateCcw className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={2} />
             <span className="tabular-nums">
               {item.retry_count} {item.retry_count === 1 ? 'attempt' : 'attempts'}
             </span>

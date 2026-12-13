@@ -1,94 +1,54 @@
 import { cn } from '@/lib/utils';
 
-export function PlanetaryHorizonBg({
-  className,
-  paused = false,
-}: {
+export interface PlanetaryHorizonBgProps {
   className?: string;
+  /** Retained for backward compatibility; static CSS backdrop requires zero animation loops. */
   paused?: boolean;
-}) {
+}
+
+/**
+ * Pure static CSS layered radial-gradient planetary horizon backdrop.
+ * Zero SVG filters/blurs and zero infinite animations for 0% idle GPU wakeups.
+ */
+export function PlanetaryHorizonBg({ className, paused = false }: PlanetaryHorizonBgProps) {
   return (
     <div
       aria-hidden="true"
+      data-planetary-static="true"
       data-planetary-paused={paused ? 'true' : 'false'}
       className={cn(
         'pointer-events-none select-none absolute inset-0 overflow-hidden bg-[#030308]',
-        paused && 'wm-planetary-paused',
         className,
       )}
     >
-      <svg viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice" className="h-full w-full">
-        <defs>
-          <filter id="wm-planetary-blur" x="-30%" y="-30%" width="160%" height="160%">
-            <feGaussianBlur stdDeviation="44" />
-          </filter>
-          <filter id="wm-planetary-crest-blur" x="-30%" y="-30%" width="160%" height="160%">
-            <feGaussianBlur stdDeviation="20" />
-          </filter>
-          <radialGradient
-            id="wm-planetary-halo"
-            cx="720"
-            cy="1525"
-            r="1240"
-            gradientUnits="userSpaceOnUse"
-          >
-            <stop offset="0%" stopColor="#0A081C" stopOpacity="1" />
-            <stop offset="64%" stopColor="#0A081C" stopOpacity="1" />
-            <stop offset="77%" stopColor="#161144" stopOpacity="0.96" />
-            <stop offset="84.5%" stopColor="#2E1F82" stopOpacity="0.88" />
-            <stop offset="89.5%" stopColor="#857DFF" stopOpacity="0.46" />
-            <stop offset="93.5%" stopColor="#2E1F82" stopOpacity="0.34" />
-            <stop offset="97.5%" stopColor="#140E3D" stopOpacity="0.1" />
-            <stop offset="100%" stopColor="#030308" stopOpacity="0" />
-          </radialGradient>
-          <radialGradient
-            id="wm-planetary-crest"
-            cx="720"
-            cy="1525"
-            r="1180"
-            gradientUnits="userSpaceOnUse"
-          >
-            <stop offset="87%" stopColor="#2E1F82" stopOpacity="0" />
-            <stop offset="91.5%" stopColor="#2E1F82" stopOpacity="0.24" />
-            <stop offset="94.2%" stopColor="#857DFF" stopOpacity="0.34" />
-            <stop offset="96.8%" stopColor="#2E1F82" stopOpacity="0.16" />
-            <stop offset="100%" stopColor="#030308" stopOpacity="0" />
-          </radialGradient>
-          <radialGradient
-            id="wm-planetary-core"
-            cx="720"
-            cy="1525"
-            r="1080"
-            gradientUnits="userSpaceOnUse"
-          >
-            <stop offset="0%" stopColor="#05040E" stopOpacity="0.96" />
-            <stop offset="74%" stopColor="#0A081C" stopOpacity="0.94" />
-            <stop offset="92%" stopColor="#0A081C" stopOpacity="0.72" />
-            <stop offset="100%" stopColor="#0A081C" stopOpacity="0" />
-          </radialGradient>
-        </defs>
+      {/* Outer deep-indigo atmospheric halo with soft radial opacity mask */}
+      <div
+        className="absolute inset-0"
+        style={{
+          backgroundImage:
+            'radial-gradient(86% 138% at 50% 169%, #0A081C 0%, #0A081C 62%, #161144 75%, rgba(46, 31, 130, 0.88) 84%, rgba(133, 125, 255, 0.44) 89.5%, rgba(46, 31, 130, 0.28) 93.5%, rgba(20, 14, 61, 0.08) 97.5%, rgba(3, 3, 8, 0) 100%)',
+          maskImage: 'radial-gradient(100% 96% at 50% 80%, #000 58%, transparent 100%)',
+          WebkitMaskImage: 'radial-gradient(100% 96% at 50% 80%, #000 58%, transparent 100%)',
+        }}
+      />
 
-        <rect width="1440" height="900" fill="#030308" />
-        <g className="wm-planetary-drift">
-          <circle
-            cx="720"
-            cy="1525"
-            r="1240"
-            fill="url(#wm-planetary-halo)"
-            filter="url(#wm-planetary-blur)"
-          />
-        </g>
-        <g className="wm-planetary-crest">
-          <circle
-            cx="720"
-            cy="1525"
-            r="1180"
-            fill="url(#wm-planetary-crest)"
-            filter="url(#wm-planetary-crest-blur)"
-          />
-        </g>
-        <circle cx="720" cy="1525" r="1080" fill="url(#wm-planetary-core)" />
-      </svg>
+      {/* Luminous periwinkle horizon crest */}
+      <div
+        className="absolute inset-0"
+        style={{
+          backgroundImage:
+            'radial-gradient(82% 131% at 50% 169%, rgba(46, 31, 130, 0) 85.5%, rgba(46, 31, 130, 0.24) 90.5%, rgba(133, 125, 255, 0.34) 93.8%, rgba(46, 31, 130, 0.14) 97%, rgba(3, 3, 8, 0) 100%)',
+        }}
+      />
+
+      {/* Midnight-navy planetary shadow core */}
+      <div
+        className="absolute inset-0"
+        style={{
+          backgroundImage:
+            'radial-gradient(75% 120% at 50% 169%, rgba(5, 4, 14, 0.98) 0%, rgba(10, 8, 28, 0.95) 74%, rgba(10, 8, 28, 0.72) 92%, rgba(10, 8, 28, 0) 100%)',
+        }}
+      />
     </div>
   );
 }

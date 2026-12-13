@@ -64,7 +64,7 @@ export function ModalCard({
                 aria-label="Close dialog"
                 className="flex h-9 w-9 items-center justify-center rounded-full text-neutral-400 transition-colors motion-reduce:transition-none hover:bg-neutral-800 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 focus-visible:ring-offset-2 focus-visible:ring-offset-neutral-900 cursor-pointer"
               >
-                <X className="h-4 w-4" aria-hidden="true" />
+                <X className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
               </button>
             </Dialog.Close>
           </div>

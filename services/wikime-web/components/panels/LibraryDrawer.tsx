@@ -48,7 +48,7 @@ function getSourceKindIcon(sourceKind: string) {
     return (
       <Globe
         className="w-4 h-4 text-[var(--text-muted)] shrink-0"
-        strokeWidth={1.5}
+        strokeWidth={2}
         aria-hidden="true"
       />
     );
@@ -56,7 +56,7 @@ function getSourceKindIcon(sourceKind: string) {
   return (
     <FileText
       className="w-4 h-4 text-[var(--text-muted)] shrink-0"
-      strokeWidth={1.5}
+      strokeWidth={2}
       aria-hidden="true"
     />
   );
@@ -221,14 +221,14 @@ export function LibraryDrawer() {
                 aria-label="Back to saved memories"
                 className="h-8 w-8 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] shrink-0"
               >
-                <ArrowLeft className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+                <ArrowLeft className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
               </button>
             )}
             <h2 className="text-base font-medium text-[var(--text-primary)] truncate">
               {selectedItemId ? 'Memory detail' : 'Knowledge library'}
             </h2>
             {!selectedItemId && (
-              <span className="font-mono text-xs text-[var(--text-muted)] tabular-nums shrink-0">
+              <span className="font-sans text-xs text-[var(--text-muted)] tabular-nums shrink-0">
                 {totalCount} {totalCount === 1 ? 'item' : 'items'}
               </span>
             )}
@@ -239,7 +239,7 @@ export function LibraryDrawer() {
             className="h-8 w-8 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] shrink-0"
             aria-label="Close Knowledge Library"
           >
-            <X className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+            <X className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
           </button>
         </div>
 
@@ -249,7 +249,7 @@ export function LibraryDrawer() {
             <div className="relative">
               <Search
                 className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2"
-                strokeWidth={1.5}
+                strokeWidth={2}
                 aria-hidden="true"
               />
               <input
@@ -267,7 +267,7 @@ export function LibraryDrawer() {
                   aria-label="Clear filter"
                   className="absolute right-2 top-1/2 -translate-y-1/2 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
                 >
-                  <X className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
+                  <X className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
                 </button>
               )}
             </div>
@@ -280,7 +280,7 @@ export function LibraryDrawer() {
             {selectedItemId ? (
               detailQuery.isLoading ? (
                 <div className="py-12 flex flex-col items-center gap-2 text-xs text-[var(--text-muted)]">
-                  <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+                  <Loader2 className="w-5 h-5 animate-spin" strokeWidth={2} aria-hidden="true" />
                   <span>Loading memory details...</span>
                 </div>
               ) : detailQuery.isError ? (
@@ -289,7 +289,11 @@ export function LibraryDrawer() {
                   className="rounded-xl border border-[rgba(229,72,77,0.4)] bg-[rgba(229,72,77,0.1)] p-4 space-y-3 text-xs"
                 >
                   <div className="flex items-start gap-2 text-[var(--semantic-negative-text,#ff8a8d)]">
-                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                    <AlertCircle
+                      className="w-4 h-4 shrink-0 mt-0.5"
+                      strokeWidth={2}
+                      aria-hidden="true"
+                    />
                     <span>
                       {detailQuery.error instanceof Error
                         ? detailQuery.error.message
@@ -301,7 +305,7 @@ export function LibraryDrawer() {
                     onClick={() => void detailQuery.refetch()}
                     className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] cursor-pointer"
                   >
-                    <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                    <RefreshCw className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
                     <span>Retry</span>
                   </button>
                 </div>
@@ -311,12 +315,12 @@ export function LibraryDrawer() {
                     <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
                       {getSourceKindIcon(detail.source_kind)}
                       <span>{formatSourceKindLabel(detail.source_kind)}</span>
-                      <span className="font-mono">v{detail.version_number}</span>
+                      <span className="font-sans tabular-nums">v{detail.version_number}</span>
                     </div>
                     <h3 className="text-base font-medium text-[var(--text-primary)] leading-snug">
                       {detail.title}
                     </h3>
-                    <p className="text-xs text-[var(--text-muted)] font-mono">
+                    <p className="text-xs text-[var(--text-muted)] font-sans tabular-nums">
                       Updated {formatRelativeOrDate(detail.updated_at)} · {detail.chunks_count}{' '}
                       chunks
                     </p>
@@ -341,7 +345,7 @@ export function LibraryDrawer() {
                       {detail.entities.map((entity) => (
                         <span
                           key={`entity-${entity}`}
-                          className="rounded-full bg-[var(--bg-card)] border border-[var(--border-hairline)] px-2.5 py-0.5 text-[11px] font-mono text-[var(--text-muted)]"
+                          className="rounded-full bg-[var(--bg-card)] border border-[var(--border-hairline)] px-2.5 py-0.5 text-[11px] font-sans tabular-nums text-[var(--text-muted)]"
                         >
                           {entity}
                         </span>
@@ -367,7 +371,7 @@ export function LibraryDrawer() {
                       <h4 className="text-xs font-medium text-[var(--text-secondary)]">
                         Extracted preview
                       </h4>
-                      <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3 text-xs text-[var(--text-secondary)] whitespace-pre-wrap max-h-48 overflow-y-auto font-mono leading-relaxed select-text">
+                      <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3 text-xs text-[var(--text-secondary)] whitespace-pre-wrap max-h-48 overflow-y-auto font-sans leading-relaxed select-text">
                         {detail.extracted_text}
                       </div>
                     </div>
@@ -391,7 +395,7 @@ export function LibraryDrawer() {
                                 <p className="font-medium text-[var(--text-primary)] truncate">
                                   {src.original_filename || 'Pasted text'}
                                 </p>
-                                <p className="font-mono text-[11px] text-[var(--text-muted)]">
+                                <p className="font-sans tabular-nums text-[11px] text-[var(--text-muted)]">
                                   {[
                                     src.page_count != null ? `${src.page_count} pages` : null,
                                     src.char_count != null
@@ -419,12 +423,13 @@ export function LibraryDrawer() {
                                   {downloadingSourceId === sourceId ? (
                                     <Loader2
                                       className="w-3.5 h-3.5 animate-spin"
+                                      strokeWidth={2}
                                       aria-hidden="true"
                                     />
                                   ) : (
                                     <Download
                                       className="w-3.5 h-3.5"
-                                      strokeWidth={1.5}
+                                      strokeWidth={2}
                                       aria-hidden="true"
                                     />
                                   )}
@@ -445,7 +450,7 @@ export function LibraryDrawer() {
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 text-xs text-[var(--accent-ring)] hover:underline underline-offset-4"
                     >
-                      <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
+                      <ExternalLink className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
                       <span className="truncate max-w-[280px]">{detail.canonical_url}</span>
                     </a>
                   )}
@@ -482,7 +487,7 @@ export function LibraryDrawer() {
                         onClick={() => setConfirmDeleteId(detail.item_id)}
                         className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--semantic-negative-border,rgba(229,72,77,0.35))] bg-[var(--semantic-negative-soft,rgba(229,72,77,0.08))] px-3 py-1.5 text-xs font-medium text-[var(--semantic-negative-text,#ff8a8d)] cursor-pointer"
                       >
-                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
+                        <Trash2 className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
                         <span>Delete memory</span>
                       </button>
                     )}
@@ -491,7 +496,7 @@ export function LibraryDrawer() {
               ) : null
             ) : memoriesQuery.isLoading ? (
               <div className="py-12 flex flex-col items-center gap-2 text-xs text-[var(--text-muted)]">
-                <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+                <Loader2 className="w-5 h-5 animate-spin" strokeWidth={2} aria-hidden="true" />
                 <span>Loading saved memories...</span>
               </div>
             ) : memoriesQuery.isError ? (
@@ -500,7 +505,11 @@ export function LibraryDrawer() {
                 className="rounded-xl border border-[rgba(229,72,77,0.4)] bg-[rgba(229,72,77,0.1)] p-4 space-y-3 text-xs"
               >
                 <div className="flex items-start gap-2 text-[var(--semantic-negative-text,#ff8a8d)]">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <AlertCircle
+                    className="w-4 h-4 shrink-0 mt-0.5"
+                    strokeWidth={2}
+                    aria-hidden="true"
+                  />
                   <span>
                     {memoriesQuery.error instanceof Error
                       ? memoriesQuery.error.message
@@ -512,7 +521,7 @@ export function LibraryDrawer() {
                   onClick={() => void memoriesQuery.refetch()}
                   className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] cursor-pointer"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <RefreshCw className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
                   <span>Retry</span>
                 </button>
               </div>
@@ -520,7 +529,7 @@ export function LibraryDrawer() {
               <div className="wm-empty-enter py-14 text-center space-y-2 text-xs text-[var(--text-muted)]">
                 <FileText
                   className="w-5 h-5 mx-auto text-[var(--text-muted)]"
-                  strokeWidth={1.5}
+                  strokeWidth={2}
                   aria-hidden="true"
                 />
                 <p className="text-sm font-medium text-[var(--text-secondary)]">
@@ -548,7 +557,7 @@ export function LibraryDrawer() {
                       {getSourceKindIcon(item.source_kind)}
                       <span className="font-medium">{formatSourceKindLabel(item.source_kind)}</span>
                     </span>
-                    <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                    <span className="font-sans tabular-nums text-[11px] text-[var(--text-muted)]">
                       v{item.version_number}
                     </span>
                   </div>
@@ -564,13 +573,13 @@ export function LibraryDrawer() {
                   )}
 
                   {item.topics.length > 0 && (
-                    <p className="mt-3 text-xs font-mono text-[var(--text-muted)] truncate">
+                    <p className="mt-3 text-xs font-sans tabular-nums text-[var(--text-muted)] truncate">
                       {item.topics.join(' · ')}
                     </p>
                   )}
 
                   <div className="flex items-center justify-between gap-2 mt-3 pt-3 border-t border-[var(--border-hairline)] text-xs text-[var(--text-muted)]">
-                    <span className="font-mono truncate">
+                    <span className="font-sans tabular-nums truncate">
                       {item.chunks_count !== undefined
                         ? `${item.chunks_count} chunks`
                         : item.lifecycle_status}
@@ -578,7 +587,7 @@ export function LibraryDrawer() {
                     <div className="flex items-center gap-1.5 shrink-0 tabular-nums">
                       <Clock
                         className="w-3.5 h-3.5 text-[var(--text-muted)]"
-                        strokeWidth={1.5}
+                        strokeWidth={2}
                         aria-hidden="true"
                       />
                       <span>{formatRelativeOrDate(item.updated_at)}</span>
@@ -593,7 +602,7 @@ export function LibraryDrawer() {
         {/* Footer */}
         <div className="px-4 py-3 border-t border-[var(--border-hairline)] bg-[var(--bg-rail)] text-xs text-[var(--text-muted)] flex items-center justify-between gap-2">
           <span>Workspace memory index</span>
-          <span className="font-mono text-[var(--text-muted)]">WikiMe</span>
+          <span className="font-sans tabular-nums text-[var(--text-muted)]">WikiMe</span>
         </div>
       </aside>
     </MotionDialog>

@@ -153,7 +153,7 @@ export function HistoryDrawer() {
             >
               <SquarePen
                 className="w-4 h-4 text-[var(--text-secondary)]"
-                strokeWidth={1.5}
+                strokeWidth={2}
                 aria-hidden="true"
               />
               <span>New chat</span>
@@ -164,7 +164,7 @@ export function HistoryDrawer() {
               className="h-8 w-8 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
               aria-label="Close History Drawer"
             >
-              <X className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+              <X className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -176,7 +176,7 @@ export function HistoryDrawer() {
 
             {conversationsQuery.isLoading ? (
               <div className="py-12 flex flex-col items-center gap-2 text-xs text-[var(--text-muted)]">
-                <Loader2 className="w-5 h-5 animate-spin" aria-hidden="true" />
+                <Loader2 className="w-5 h-5 animate-spin" strokeWidth={2} aria-hidden="true" />
                 <span>Loading conversations...</span>
               </div>
             ) : conversationsQuery.isError ? (
@@ -185,7 +185,11 @@ export function HistoryDrawer() {
                 className="rounded-xl border border-[rgba(229,72,77,0.4)] bg-[rgba(229,72,77,0.1)] p-4 space-y-3 text-xs"
               >
                 <div className="flex items-start gap-2 text-[var(--semantic-negative-text,#ff8a8d)]">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                  <AlertCircle
+                    className="w-4 h-4 shrink-0 mt-0.5"
+                    strokeWidth={2}
+                    aria-hidden="true"
+                  />
                   <span>
                     {conversationsQuery.error instanceof Error
                       ? conversationsQuery.error.message
@@ -197,7 +201,7 @@ export function HistoryDrawer() {
                   onClick={() => void conversationsQuery.refetch()}
                   className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] cursor-pointer"
                 >
-                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <RefreshCw className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
                   <span>Retry</span>
                 </button>
               </div>
@@ -205,7 +209,7 @@ export function HistoryDrawer() {
               <div className="wm-empty-enter py-12 text-center space-y-2 text-xs text-[var(--text-muted)]">
                 <MessageSquare
                   className="w-5 h-5 mx-auto text-[var(--text-muted)]"
-                  strokeWidth={1.5}
+                  strokeWidth={2}
                   aria-hidden="true"
                 />
                 <p className="text-sm font-medium text-[var(--text-secondary)]">
@@ -236,13 +240,13 @@ export function HistoryDrawer() {
                       <div className="flex items-start gap-3">
                         <div className="p-2 rounded-lg bg-[var(--bg-card)] group-hover:bg-[var(--bg-raised)] text-[var(--text-muted)] group-hover:text-[var(--text-secondary)] shrink-0">
                           {isLoadingItem ? (
-                            <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                          ) : (
-                            <MessageSquare
-                              className="w-4 h-4"
-                              strokeWidth={1.5}
+                            <Loader2
+                              className="w-4 h-4 animate-spin"
+                              strokeWidth={2}
                               aria-hidden="true"
                             />
+                          ) : (
+                            <MessageSquare className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
                           )}
                         </div>
                         <div className="flex-1 min-w-0">
@@ -257,7 +261,7 @@ export function HistoryDrawer() {
                           <div className="flex items-center gap-2 mt-2 text-xs text-[var(--text-muted)] tabular-nums">
                             <Clock
                               className="w-3.5 h-3.5 text-[var(--text-muted)]"
-                              strokeWidth={1.5}
+                              strokeWidth={2}
                               aria-hidden="true"
                             />
                             <span>{formatConversationTime(item)}</span>
@@ -274,7 +278,7 @@ export function HistoryDrawer() {
                       title="Delete conversation"
                       className="mt-2.5 mr-2 h-7 w-7 flex items-center justify-center rounded-md text-[var(--text-muted)] hover:text-[var(--semantic-negative-text,#ff8a8d)] hover:bg-[var(--bg-raised)] cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:opacity-50"
                     >
-                      <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} aria-hidden="true" />
+                      <Trash2 className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
                     </button>
                   </div>
                 );
@@ -285,10 +289,10 @@ export function HistoryDrawer() {
 
         {/* Footer */}
         <div className="px-4 py-3 border-t border-[var(--border-hairline)] bg-[var(--bg-rail)] text-xs text-[var(--text-muted)] flex items-center justify-between gap-2">
-          <span className="font-mono tabular-nums">
+          <span className="font-sans tabular-nums">
             {conversations.length} {conversations.length === 1 ? 'conversation' : 'conversations'}
           </span>
-          <span className="font-mono tabular-nums text-[var(--text-muted)]">WikiMe</span>
+          <span className="font-sans tabular-nums text-[var(--text-muted)]">WikiMe</span>
         </div>
       </aside>
     </MotionDialog>
