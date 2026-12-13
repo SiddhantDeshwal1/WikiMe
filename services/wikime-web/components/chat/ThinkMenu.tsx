@@ -1,8 +1,13 @@
 'use client';
 
 import React from 'react';
-import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
 import { ChevronDown, Check } from 'lucide-react';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { useUIStore } from '@/stores/uiStore';
 
 export function ThinkMenu() {
@@ -11,8 +16,8 @@ export function ThinkMenu() {
   const tier = isThinkModeActive ? 'Think' : 'Fast';
 
   return (
-    <DropdownMenu.Root>
-      <DropdownMenu.Trigger asChild>
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
         <button
           type="button"
           aria-label={`Reasoning mode: ${tier}`}
@@ -22,39 +27,36 @@ export function ThinkMenu() {
           <span className="text-[var(--gx-text-muted)]">{tier}</span>
           <ChevronDown
             className="w-4 h-4 text-[var(--gx-text-muted)]"
-            strokeWidth={1.5}
+            strokeWidth={2}
             aria-hidden="true"
           />
         </button>
-      </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content
-          side="top"
-          align="end"
-          sideOffset={8}
-          className="wm-menu z-50 min-w-[200px] rounded-2xl border border-[var(--gx-border)] bg-[var(--gx-composer)] p-1 text-sm text-[var(--gx-text)] focus:outline-none"
-        >
-          {[
-            { value: false, label: 'Fast', hint: 'Quick answers' },
-            { value: true, label: 'Think', hint: 'Deeper reasoning' },
-          ].map((option) => (
-            <DropdownMenu.Item
-              key={option.label}
-              onSelect={() => setThinkMode(option.value)}
-              className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl cursor-pointer hover:bg-[var(--gx-pill)] focus:bg-[var(--gx-pill)] focus:outline-none"
-            >
-              <span className="flex flex-col">
-                <span>{option.label}</span>
-                <span className="text-xs text-[var(--gx-text-muted)]">{option.hint}</span>
-              </span>
-              {isThinkModeActive === option.value && (
-                <Check className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
-              )}
-            </DropdownMenu.Item>
-          ))}
-        </DropdownMenu.Content>
-      </DropdownMenu.Portal>
-    </DropdownMenu.Root>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent side="top" align="end" sideOffset={8} className="w-52 min-w-[200px]">
+        {[
+          { value: false, label: 'Fast', hint: 'Quick answers' },
+          { value: true, label: 'Think', hint: 'Deeper reasoning' },
+        ].map((option) => (
+          <DropdownMenuItem
+            key={option.label}
+            onSelect={() => setThinkMode(option.value)}
+            className="justify-between gap-3 px-3 py-2"
+          >
+            <span className="flex flex-col">
+              <span>{option.label}</span>
+              <span className="text-xs text-muted-foreground">{option.hint}</span>
+            </span>
+            {isThinkModeActive === option.value && (
+              <Check
+                className="w-4 h-4 text-popover-foreground"
+                strokeWidth={2}
+                aria-hidden="true"
+              />
+            )}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

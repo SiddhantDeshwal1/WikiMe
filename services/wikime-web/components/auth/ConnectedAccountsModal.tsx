@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
+import { QueryClientContext } from '@tanstack/react-query';
 import { AlertCircle, Loader2, Mail, RotateCcw, X } from 'lucide-react';
 import type {
   AuthIdentitiesResponseDTO,
@@ -14,7 +15,10 @@ import {
   startOAuthProviderLink,
   unlinkOAuthProvider,
 } from '@/lib/apiClient';
+import { useAuthStore } from '@/stores/authStore';
 import { cn } from '@/lib/utils';
+
+const IDENTITIES_CACHE_FRESH_MS = 5 * 60 * 1000;
 
 export interface ConnectedAccountsSectionProps {
   active?: boolean;
@@ -97,7 +101,17 @@ export function ConnectedAccountsSection({
   onNavigate = defaultNavigate,
   className,
 }: ConnectedAccountsSectionProps) {
-  const [identitiesData, setIdentitiesData] = useState<AuthIdentitiesResponseDTO | null>(null);
+  const queryClient = useContext(QueryClientContext) ?? null;
+  const userId = useAuthStore((s) => s.userId);
+  const identitiesQueryKey = useMemo(
+    () => (userId ? (['auth-identities', userId] as const) : null),
+    [userId],
+  );
+
+  const [identitiesData, setIdentitiesData] = useState<AuthIdentitiesResponseDTO | null>(() => {
+    if (!queryClient || !identitiesQueryKey) return null;
+    return queryClient.getQueryData<AuthIdentitiesResponseDTO>(identitiesQueryKey) ?? null;
+  });
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -106,26 +120,43 @@ export function ConnectedAccountsSection({
   const [confirmingProvider, setConfirmingProvider] = useState<OAuthProviderType | null>(null);
   const [unlinkingProvider, setUnlinkingProvider] = useState<OAuthProviderType | null>(null);
 
-  const loadIdentities = useCallback(async (isCancelled?: () => boolean) => {
-    setIsLoading(true);
-    setLoadError(null);
-    try {
-      const response = await fetchConnectedIdentities();
-      if (isCancelled?.()) return;
-      setIdentitiesData(response);
-    } catch (err) {
-      if (isCancelled?.()) return;
-      const message =
-        err instanceof ApiError
-          ? err.message
-          : 'Unable to load connected accounts. Please try again.';
-      setLoadError(message);
-    } finally {
-      if (!isCancelled?.()) {
-        setIsLoading(false);
+  const writeIdentitiesCache = useCallback(
+    (data: AuthIdentitiesResponseDTO) => {
+      if (queryClient && identitiesQueryKey) {
+        queryClient.setQueryData(identitiesQueryKey, data);
       }
-    }
-  }, []);
+    },
+    [identitiesQueryKey, queryClient],
+  );
+
+  const loadIdentities = useCallback(
+    async (isCancelled?: () => boolean, silent = false) => {
+      if (!silent) {
+        setIsLoading(true);
+      }
+      setLoadError(null);
+      try {
+        const response = await fetchConnectedIdentities();
+        if (isCancelled?.()) return;
+        setIdentitiesData(response);
+        writeIdentitiesCache(response);
+      } catch (err) {
+        if (isCancelled?.()) return;
+        if (!silent) {
+          const message =
+            err instanceof ApiError
+              ? err.message
+              : 'Unable to load connected accounts. Please try again.';
+          setLoadError(message);
+        }
+      } finally {
+        if (!isCancelled?.() && !silent) {
+          setIsLoading(false);
+        }
+      }
+    },
+    [writeIdentitiesCache],
+  );
 
   useEffect(() => {
     if (!active) return;
@@ -137,12 +168,33 @@ export function ConnectedAccountsSection({
     setConnectingProvider(null);
     setUnlinkingProvider(null);
 
-    void loadIdentities(() => cancelled);
+    if (queryClient && identitiesQueryKey) {
+      const cached = queryClient.getQueryData<AuthIdentitiesResponseDTO>(identitiesQueryKey);
+      const queryState = queryClient.getQueryState(identitiesQueryKey);
+      const updatedAt = queryState?.dataUpdatedAt ?? 0;
+      const isFresh = Boolean(
+        cached && updatedAt > 0 && Date.now() - updatedAt < IDENTITIES_CACHE_FRESH_MS,
+      );
+
+      if (cached) {
+        setIdentitiesData(cached);
+        setLoadError(null);
+        setIsLoading(false);
+        if (!isFresh) {
+          void loadIdentities(() => cancelled, true);
+        }
+        return () => {
+          cancelled = true;
+        };
+      }
+    }
+
+    void loadIdentities(() => cancelled, false);
 
     return () => {
       cancelled = true;
     };
-  }, [active, loadIdentities]);
+  }, [active, identitiesQueryKey, loadIdentities, queryClient]);
 
   const handleConnect = async (provider: OAuthProviderType, label: string) => {
     setActionError(null);
@@ -152,6 +204,9 @@ export function ConnectedAccountsSection({
 
     try {
       const res = await startOAuthProviderLink(provider);
+      if (queryClient && identitiesQueryKey) {
+        void queryClient.invalidateQueries({ queryKey: identitiesQueryKey });
+      }
       onNavigate(res.authorization_url);
     } catch (err) {
       const message =
@@ -169,12 +224,21 @@ export function ConnectedAccountsSection({
 
     try {
       const result: unknown = await unlinkOAuthProvider(provider);
-      setIdentitiesData((prev) => {
-        if (isAuthIdentitiesResponse(result)) {
-          return result;
-        }
-        return prev ? applyOptimisticUnlink(prev, provider) : prev;
-      });
+      const prevData =
+        identitiesData ??
+        (queryClient && identitiesQueryKey
+          ? queryClient.getQueryData<AuthIdentitiesResponseDTO>(identitiesQueryKey)
+          : undefined) ??
+        null;
+      const nextData = isAuthIdentitiesResponse(result)
+        ? result
+        : prevData
+          ? applyOptimisticUnlink(prevData, provider)
+          : null;
+      if (nextData) {
+        setIdentitiesData(nextData);
+        writeIdentitiesCache(nextData);
+      }
       setConfirmingProvider(null);
       setStatusMessage(`Disconnected ${label}.`);
     } catch (err) {
@@ -218,7 +282,7 @@ export function ConnectedAccountsSection({
           <span className="h-5 flex items-center shrink-0">
             <AlertCircle
               className="w-4 h-4 text-[var(--semantic-negative,#E5484D)]"
-              strokeWidth={1.5}
+              strokeWidth={2}
               aria-hidden="true"
             />
           </span>
@@ -235,7 +299,7 @@ export function ConnectedAccountsSection({
         >
           <Loader2
             className="w-4 h-4 animate-spin motion-reduce:animate-none text-[var(--text-secondary,#A1A1A6)]"
-            strokeWidth={1.5}
+            strokeWidth={2}
             aria-hidden="true"
           />
           <p className="text-xs text-[var(--text-secondary,#A1A1A6)]">Loading sign-in methods</p>
@@ -249,7 +313,7 @@ export function ConnectedAccountsSection({
             <span className="h-5 flex items-center shrink-0">
               <AlertCircle
                 className="w-4 h-4 text-[var(--semantic-negative,#E5484D)]"
-                strokeWidth={1.5}
+                strokeWidth={2}
                 aria-hidden="true"
               />
             </span>
@@ -268,7 +332,7 @@ export function ConnectedAccountsSection({
           >
             <RotateCcw
               className="w-4 h-4 text-[var(--text-secondary,#A1A1A6)]"
-              strokeWidth={1.5}
+              strokeWidth={2}
               aria-hidden="true"
             />
             <span>Retry</span>
@@ -282,7 +346,7 @@ export function ConnectedAccountsSection({
               <div className="w-8 h-8 rounded-lg bg-[var(--bg-raised,#232325)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] flex items-center justify-center shrink-0">
                 <Mail
                   className="w-4 h-4 text-[var(--text-secondary,#A1A1A6)]"
-                  strokeWidth={1.5}
+                  strokeWidth={2}
                   aria-hidden="true"
                 />
               </div>
@@ -376,7 +440,7 @@ export function ConnectedAccountsSection({
                       {isConnectingThis && (
                         <Loader2
                           className="w-4 h-4 animate-spin motion-reduce:animate-none"
-                          strokeWidth={1.5}
+                          strokeWidth={2}
                           aria-hidden="true"
                         />
                       )}
@@ -466,7 +530,7 @@ export function ConnectedAccountsSection({
                         {isUnlinkingThis && (
                           <Loader2
                             className="w-4 h-4 animate-spin motion-reduce:animate-none"
-                            strokeWidth={1.5}
+                            strokeWidth={2}
                             aria-hidden="true"
                           />
                         )}
@@ -524,7 +588,7 @@ export function ConnectedAccountsModal({
                   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)]',
                 )}
               >
-                <X className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+                <X className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
               </button>
             </Dialog.Close>
           </div>

@@ -86,7 +86,7 @@ describe('UserAvatar, Logout & Cache Isolation', () => {
     vi.restoreAllMocks();
   });
 
-  it('displays dynamic user identity and workspace in profile menu', async () => {
+  it('displays dynamic user identity in DropdownMenu01 profile menu', async () => {
     const user = userEvent.setup();
     render(<UserAvatar />);
 
@@ -97,8 +97,15 @@ describe('UserAvatar, Logout & Cache Isolation', () => {
 
     expect(await screen.findByText('Alex Mercer')).toBeInTheDocument();
     expect(screen.getByText('alex.mercer@wikime.dev')).toBeInTheDocument();
-    expect(screen.getByText('Workspace: Engineering')).toBeInTheDocument();
-    expect(screen.getByRole('menuitem', { name: /log out/i })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /my profile/i })).toHaveAttribute(
+      'href',
+      '/profile',
+    );
+    expect(screen.getByRole('menuitem', { name: /account settings/i })).toHaveAttribute(
+      'href',
+      '/settings',
+    );
+    expect(screen.getByRole('menuitem', { name: /signout/i })).toBeInTheDocument();
   });
 
   it('calls POST /api/v1/auth/logout, clears auth/chat/ingest stores and QueryClient cache, and navigates to /login', async () => {
@@ -124,7 +131,7 @@ describe('UserAvatar, Logout & Cache Isolation', () => {
     expect(Object.keys(useIngestStore.getState().drafts)).toEqual(['ing_user_1']);
 
     await user.click(screen.getByRole('button', { name: 'User profile menu' }));
-    const logoutItem = await screen.findByRole('menuitem', { name: /log out/i });
+    const logoutItem = await screen.findByRole('menuitem', { name: /signout/i });
     await user.click(logoutItem);
 
     await waitFor(() => {
@@ -176,7 +183,7 @@ describe('UserAvatar, Logout & Cache Isolation', () => {
     render(<UserAvatar />);
 
     await user.click(screen.getByRole('button', { name: 'User profile menu' }));
-    const logoutItem = await screen.findByRole('menuitem', { name: /log out/i });
+    const logoutItem = await screen.findByRole('menuitem', { name: /signout/i });
     await user.click(logoutItem);
 
     await waitFor(() => {

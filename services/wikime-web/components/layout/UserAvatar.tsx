@@ -1,21 +1,52 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { Link2, LogOut, Settings, User, Folder, Mail } from 'lucide-react';
+import {
+  ChevronDown,
+  CircleUserRound,
+  CreditCard,
+  LogOut,
+  ReceiptText,
+  Settings,
+  type LucideIcon,
+} from 'lucide-react';
 import { toast } from 'sonner';
-import { useAuthStore } from '@/stores/authStore';
+import { Avatar, AvatarFallback } from '@/components/ui/avatar';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { clearWorkspaceAndSessionCaches, logoutSession } from '@/lib/apiClient';
 import { cn } from '@/lib/utils';
-import { ConnectedAccountsModal } from '@/components/auth/ConnectedAccountsModal';
+import { useAuthStore } from '@/stores/authStore';
 
-const dropdownMenuItemClass =
-  'flex items-center gap-2 px-3 py-2 text-sm text-[var(--text-primary)] rounded-lg cursor-pointer hover:bg-[var(--bg-raised)] focus:bg-[var(--bg-raised)] focus:outline-none transition-[color,background-color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none';
+interface ProfileMenuItem {
+  label: string;
+  href: string;
+  icon: LucideIcon;
+}
 
-interface UserAvatarProps {
+const PROFILE_ITEMS: readonly ProfileMenuItem[] = [
+  { label: 'My Profile', href: '/profile', icon: CircleUserRound },
+  { label: 'My Subscription', href: '/settings/subscription', icon: CreditCard },
+  { label: 'My Invoice', href: '/settings/subscription#invoices', icon: ReceiptText },
+];
+
+export interface UserAvatarProps {
   className?: string;
   circle?: boolean;
+  showChevron?: boolean;
+  expandedLabel?: React.ReactNode;
+  side?: 'top' | 'right' | 'bottom' | 'left';
+  align?: 'start' | 'center' | 'end';
+  sideOffset?: number;
 }
 
 function computeInitials(displayName?: string | null, email?: string | null): string {
@@ -43,19 +74,25 @@ function computeInitials(displayName?: string | null, email?: string | null): st
   return 'WM';
 }
 
-export function UserAvatar({ className, circle = false }: UserAvatarProps) {
+export function UserAvatar({
+  className,
+  circle = false,
+  showChevron = false,
+  expandedLabel,
+  side = 'top',
+  align = 'start',
+  sideOffset = 8,
+}: UserAvatarProps) {
   const router = useRouter();
   const displayName = useAuthStore((s) => s.displayName);
   const email = useAuthStore((s) => s.email);
-  const workspaceName = useAuthStore((s) => s.workspaceName) || 'Personal';
   const clearAuth = useAuthStore((s) => s.clearAuth);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
-  const [isConnectedAccountsOpen, setIsConnectedAccountsOpen] = useState(false);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const openingConnectedAccountsRef = useRef(false);
+  const prefetchedRef = useRef(false);
 
   const initials = computeInitials(displayName, email);
   const primaryLabel = displayName?.trim() || email?.trim() || 'WikiMe User';
+  const secondaryEmail = email?.trim() || '';
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -74,6 +111,14 @@ export function UserAvatar({ className, circle = false }: UserAvatarProps) {
     window.history.replaceState(window.history.state, '', nextUrl);
   }, []);
 
+  const prefetchMenuRoutes = useCallback(() => {
+    if (prefetchedRef.current) return;
+    prefetchedRef.current = true;
+    router.prefetch?.('/profile');
+    router.prefetch?.('/settings');
+    router.prefetch?.('/settings/subscription');
+  }, [router]);
+
   const handleLogout = async () => {
     if (isLoggingOut) return;
     setIsLoggingOut(true);
@@ -89,134 +134,123 @@ export function UserAvatar({ className, circle = false }: UserAvatarProps) {
     }
   };
 
+  const hasExpandedContent = Boolean(expandedLabel) || showChevron;
+
   return (
-    <>
-      <DropdownMenu.Root>
-        <DropdownMenu.Trigger asChild>
-          <button
-            ref={triggerRef}
-            type="button"
-            aria-label="User profile menu"
+    <DropdownMenu
+      onOpenChange={(open) => {
+        if (open) {
+          prefetchMenuRoutes();
+        }
+      }}
+    >
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label="User profile menu"
+          onMouseEnter={prefetchMenuRoutes}
+          onFocus={prefetchMenuRoutes}
+          className={cn(
+            hasExpandedContent
+              ? 'flex w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left cursor-pointer select-none hover:bg-[var(--gx-active-row)]/70 transition-[color,background-color,border-color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]'
+              : cn(
+                  circle ? 'size-8 rounded-full' : 'size-8 rounded-lg',
+                  'flex items-center justify-center cursor-pointer select-none shrink-0',
+                  'hover:brightness-110 transition-[color,background-color,border-color,filter] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
+                ),
+            className,
+          )}
+        >
+          <Avatar
             className={cn(
-              circle ? 'w-8 h-8 rounded-full' : 'w-8 h-8 rounded-lg',
-              'bg-[var(--bg-raised)] border border-[var(--border-hairline)] flex items-center justify-center cursor-pointer select-none shrink-0',
-              'hover:bg-[var(--bg-hover)] hover:border-[var(--border-strong)] transition-[color,background-color,border-color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]',
-              className,
+              circle ? 'size-8 rounded-full' : 'size-8 rounded-lg',
+              'border border-[var(--border-hairline)] bg-[var(--bg-raised)]',
             )}
           >
-            <span className="text-xs font-medium text-[var(--text-primary)]">{initials}</span>
-          </button>
-        </DropdownMenu.Trigger>
-
-        <DropdownMenu.Portal>
-          <DropdownMenu.Content
-            side="top"
-            align="start"
-            sideOffset={8}
-            onCloseAutoFocus={(event) => {
-              if (openingConnectedAccountsRef.current) {
-                event.preventDefault();
-                openingConnectedAccountsRef.current = false;
-              }
-            }}
-            className="wm-menu z-50 min-w-[240px] max-w-[280px] rounded-xl border border-[var(--border-strong)] bg-[var(--bg-card)] p-1 text-sm text-[var(--text-primary)] focus:outline-none"
-          >
-            <div className="px-3 py-2 space-y-1">
-              <p className="text-sm font-medium text-[var(--text-primary)] truncate flex items-center gap-2">
-                <User
-                  className="w-4 h-4 shrink-0 text-[var(--text-muted)]"
-                  strokeWidth={1.5}
-                  aria-hidden="true"
-                />
-                <span className="truncate">{primaryLabel}</span>
-              </p>
-              {email?.trim() && (
-                <p className="text-xs text-[var(--text-secondary)] truncate flex items-center gap-2">
-                  <Mail
-                    className="w-4 h-4 shrink-0 text-[var(--text-muted)]"
-                    strokeWidth={1.5}
-                    aria-hidden="true"
-                  />
-                  <span className="truncate">{email.trim()}</span>
-                </p>
+            <AvatarFallback
+              className={cn(
+                circle ? 'rounded-full' : 'rounded-lg',
+                'bg-[var(--bg-raised)] text-xs font-medium text-[var(--text-primary)]',
               )}
-              <p className="text-xs text-[var(--text-muted)] truncate flex items-center gap-2">
-                <Folder
-                  className="w-4 h-4 shrink-0 text-[var(--text-muted)]"
-                  strokeWidth={1.5}
-                  aria-hidden="true"
-                />
-                <span className="truncate">Workspace: {workspaceName}</span>
-              </p>
-            </div>
-
-            <DropdownMenu.Separator className="h-px bg-[var(--border-hairline)] my-1" />
-
-            <DropdownMenu.Item
-              onSelect={() => {
-                router.push('/profile');
-              }}
-              className={dropdownMenuItemClass}
             >
-              <User
-                className="w-4 h-4 text-[var(--text-muted)]"
-                strokeWidth={1.5}
-                aria-hidden="true"
-              />
-              <span>Profile</span>
-            </DropdownMenu.Item>
+              {initials}
+            </AvatarFallback>
+          </Avatar>
+          {expandedLabel && <span className="min-w-0 flex-1 truncate">{expandedLabel}</span>}
+          {showChevron && (
+            <ChevronDown
+              className="size-4 shrink-0 text-[var(--gx-text-muted)]"
+              strokeWidth={2}
+              aria-hidden="true"
+            />
+          )}
+        </button>
+      </DropdownMenuTrigger>
 
-            <DropdownMenu.Item
-              onSelect={() => {
-                router.push('/settings');
-              }}
-              className={dropdownMenuItemClass}
-            >
-              <Settings
-                className="w-4 h-4 text-[var(--text-muted)]"
-                strokeWidth={1.5}
-                aria-hidden="true"
-              />
-              <span>Settings</span>
-            </DropdownMenu.Item>
+      <DropdownMenuContent side={side} align={align} sideOffset={sideOffset}>
+        <DropdownMenuLabel className="flex items-center gap-3 px-2 py-2 font-normal">
+          <div className="relative shrink-0">
+            <Avatar className="size-10 border border-border bg-secondary">
+              <AvatarFallback className="bg-secondary text-sm font-medium text-foreground">
+                {initials}
+              </AvatarFallback>
+            </Avatar>
+            <span
+              aria-hidden="true"
+              className="absolute right-0 bottom-0 size-2.5 rounded-full bg-green-600 ring-2 ring-popover"
+            />
+          </div>
+          <div className="flex min-w-0 flex-1 flex-col">
+            <span className="truncate text-sm font-medium text-popover-foreground">
+              {primaryLabel}
+            </span>
+            {secondaryEmail && (
+              <span className="truncate text-xs text-muted-foreground">{secondaryEmail}</span>
+            )}
+          </div>
+        </DropdownMenuLabel>
 
-            <DropdownMenu.Item
-              onSelect={() => {
-                openingConnectedAccountsRef.current = true;
-                triggerRef.current?.focus();
-                setIsConnectedAccountsOpen(true);
-              }}
-              className={dropdownMenuItemClass}
-            >
-              <Link2
-                className="w-4 h-4 text-[var(--text-muted)]"
-                strokeWidth={1.5}
-                aria-hidden="true"
-              />
-              <span>Connected accounts</span>
-            </DropdownMenu.Item>
+        <DropdownMenuSeparator />
 
-            <DropdownMenu.Separator className="h-px bg-[var(--border-hairline)] my-1" />
+        <DropdownMenuGroup>
+          {PROFILE_ITEMS.map((item) => {
+            const Icon = item.icon;
+            return (
+              <DropdownMenuItem key={item.href} asChild>
+                <Link href={item.href} prefetch>
+                  <Icon size={20} strokeWidth={2} aria-hidden="true" />
+                  <span>{item.label}</span>
+                </Link>
+              </DropdownMenuItem>
+            );
+          })}
+        </DropdownMenuGroup>
 
-            <DropdownMenu.Item
-              onSelect={() => {
-                void handleLogout();
-              }}
-              disabled={isLoggingOut}
-              className="flex items-center gap-2 px-3 py-2 text-sm text-[var(--semantic-negative-text)] rounded-lg cursor-pointer hover:bg-[var(--semantic-negative-soft)] focus:bg-[var(--semantic-negative-soft)] focus:outline-none transition-[color,background-color,opacity] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none disabled:opacity-50"
-            >
-              <LogOut className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
-              <span>{isLoggingOut ? 'Logging out' : 'Log out'}</span>
-            </DropdownMenu.Item>
-          </DropdownMenu.Content>
-        </DropdownMenu.Portal>
-      </DropdownMenu.Root>
+        <DropdownMenuSeparator />
 
-      <ConnectedAccountsModal
-        open={isConnectedAccountsOpen}
-        onOpenChange={setIsConnectedAccountsOpen}
-      />
-    </>
+        <DropdownMenuGroup>
+          <DropdownMenuItem asChild>
+            <Link href="/settings" prefetch>
+              <Settings size={20} strokeWidth={2} aria-hidden="true" />
+              <span>Account Settings</span>
+            </Link>
+          </DropdownMenuItem>
+        </DropdownMenuGroup>
+
+        <DropdownMenuSeparator />
+
+        <DropdownMenuItem
+          variant="destructive"
+          disabled={isLoggingOut}
+          onSelect={() => {
+            void handleLogout();
+          }}
+        >
+          <LogOut size={20} strokeWidth={2} aria-hidden="true" />
+          <span>{isLoggingOut ? 'Signing out...' : 'Signout'}</span>
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

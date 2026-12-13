@@ -185,7 +185,23 @@ describe('Sidebar', () => {
     expect(screen.queryByText('Workspace')).not.toBeInTheDocument();
     expect(screen.queryByText('Architecture Patterns Deep Dive')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Settings' })).not.toBeInTheDocument();
+  });
+
+  it('expands the collapsed rail when clicking anywhere on the sidebar without keeping a Settings button', async () => {
+    mockSidebarEndpoints();
+    useUIStore.setState({ isSidebarExpanded: false });
+    const user = userEvent.setup();
+    renderWithQuery(<Sidebar />);
+
+    const aside = screen.getByRole('complementary', { name: 'Navigation sidebar' });
+    expect(aside).toHaveAttribute('data-state', 'collapsed');
+    expect(screen.queryByRole('button', { name: 'Settings' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('link', { name: 'Dead reports triage' }));
+    expect(useUIStore.getState().isSidebarExpanded).toBe(true);
+    expect(aside).toHaveAttribute('data-state', 'expanded');
   });
 
   it('moves search into the header when expanded and opens the search modal', async () => {
@@ -235,31 +251,23 @@ describe('Sidebar', () => {
     expect(await screen.findByText('No conversations yet.')).toBeInTheDocument();
   });
 
-  it('navigates to /settings when clicking Settings in expanded sidebar and collapsed rail', async () => {
-    mockSidebarEndpoints();
-    const user = userEvent.setup();
-    renderWithQuery(<Sidebar />);
-    await screen.findByText('No conversations yet.');
-
-    await user.click(screen.getByRole('button', { name: 'Settings' }));
-    expect(mockPush).toHaveBeenCalledWith('/settings');
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-
-    mockPush.mockClear();
-    await user.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
-    await user.click(screen.getByRole('button', { name: 'Settings' }));
-    expect(mockPush).toHaveBeenCalledWith('/settings');
-  });
-
-  it('marks Settings as current page when pathname is /settings', async () => {
-    mockPathname = '/settings';
+  it('exposes prefetched Link hrefs for chat, triage, and conflicts and keeps Settings out of Sidebar', async () => {
+    mockPathname = '/triage';
     mockSidebarEndpoints();
     renderWithQuery(<Sidebar />);
     await screen.findByText('No conversations yet.');
 
-    expect(screen.getByRole('button', { name: 'Settings' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'New chat' })).toHaveAttribute('href', '/chat');
+    expect(screen.getByRole('link', { name: 'Dead reports triage' })).toHaveAttribute(
+      'href',
+      '/triage',
+    );
+    expect(screen.getByRole('link', { name: 'Dead reports triage' })).toHaveAttribute(
       'aria-current',
       'page',
     );
+    expect(screen.getByRole('link', { name: 'Conflicts' })).toHaveAttribute('href', '/conflicts');
+    expect(screen.queryByRole('button', { name: 'Settings' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument();
   });
 });

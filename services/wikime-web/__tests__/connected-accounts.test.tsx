@@ -76,7 +76,7 @@ describe('Connected Accounts & UserAvatar integration', () => {
     vi.restoreAllMocks();
   });
 
-  it('opens ConnectedAccountsModal from UserAvatar profile menu', async () => {
+  it('exposes Account Settings route from UserAvatar profile dropdown while keeping ConnectedAccountsModal functional', async () => {
     const user = userEvent.setup();
     vi.mocked(global.fetch).mockResolvedValueOnce(
       new Response(JSON.stringify(makeIdentitiesPayload()), {
@@ -88,11 +88,12 @@ describe('Connected Accounts & UserAvatar integration', () => {
     render(<UserAvatar />);
 
     await user.click(screen.getByRole('button', { name: 'User profile menu' }));
-    const connectedAccountsItem = await screen.findByRole('menuitem', {
-      name: /connected accounts/i,
+    const accountSettingsItem = await screen.findByRole('menuitem', {
+      name: /account settings/i,
     });
-    await user.click(connectedAccountsItem);
+    expect(accountSettingsItem).toHaveAttribute('href', '/settings');
 
+    render(<ConnectedAccountsModal open={true} onOpenChange={vi.fn()} onNavigate={vi.fn()} />);
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('Connected accounts')).toBeInTheDocument();
     expect(await within(dialog).findByText('alex.gmail@gmail.com')).toBeInTheDocument();

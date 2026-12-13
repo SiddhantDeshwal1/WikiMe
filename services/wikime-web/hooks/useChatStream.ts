@@ -353,6 +353,14 @@ export function useChatStream(): UseChatStreamResult {
 
       let turnCommitted = false;
 
+      const invalidateChatCaches = () => {
+        const client = getRegisteredQueryClient();
+        if (client) {
+          void client.invalidateQueries({ queryKey: ['conversations'] });
+          void client.invalidateQueries({ queryKey: ['token-usage'] });
+        }
+      };
+
       const handleFrame = (frame: SseFrame) => {
         const parsed = parseJsonSafe(frame.data);
 
@@ -413,6 +421,7 @@ export function useChatStream(): UseChatStreamResult {
             commitTurn();
             turnCommitted = true;
             clearThinkingState();
+            invalidateChatCaches();
             break;
           }
           case 'error': {
@@ -442,9 +451,7 @@ export function useChatStream(): UseChatStreamResult {
               turnCommitted = true;
             }
             clearThinkingState();
-            void getRegisteredQueryClient()?.invalidateQueries({
-              queryKey: ['conversations'],
-            });
+            invalidateChatCaches();
             break;
           }
           default:

@@ -59,6 +59,7 @@ function invalidateMemoryCaches(): void {
   if (client) {
     void client.invalidateQueries({ queryKey: ['memories'] });
     void client.invalidateQueries({ queryKey: ['search'] });
+    void client.invalidateQueries({ queryKey: ['conflicts'] });
   }
 }
 
@@ -383,11 +384,16 @@ export function useIngest(options: UseIngestOptions = {}) {
         });
         const updated = res.draft ?? (await getIngest(ingestId));
         upsertDraft(updated);
-        if (updated.status === 'AWAITING_REVIEW' && action === 'MERGE') {
-          toast.info('Merged draft ready for review before saving.');
-        } else if (POLLABLE_INGEST_STATUSES.has(updated.status)) {
-          consecutivePollErrors = 0;
-          scheduleNextPoll();
+        if (updated.status === 'INDEXED') {
+          markIndexedIfNeeded(updated);
+        } else {
+          void getRegisteredQueryClient()?.invalidateQueries({ queryKey: ['conflicts'] });
+          if (updated.status === 'AWAITING_REVIEW' && action === 'MERGE') {
+            toast.info('Merged draft ready for review before saving.');
+          } else if (POLLABLE_INGEST_STATUSES.has(updated.status)) {
+            consecutivePollErrors = 0;
+            scheduleNextPoll();
+          }
         }
         return updated;
       } catch (err) {

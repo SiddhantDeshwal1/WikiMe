@@ -281,7 +281,7 @@ function ArrowUpIcon({ className }: { className?: string }) {
       <path
         d="M8 13V3.25M8 3.25L3.75 7.5M8 3.25L12.25 7.5"
         stroke="currentColor"
-        strokeWidth="1.75"
+        strokeWidth="2"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
@@ -299,12 +299,12 @@ function MicIcon({ className }: { className?: string }) {
         height="7.5"
         rx="2.25"
         stroke="currentColor"
-        strokeWidth="1.5"
+        strokeWidth="2"
       />
       <path
         d="M3.5 7.5C3.5 9.98528 5.51472 12 8 12C10.4853 12 12.5 9.98528 12.5 7.5M8 12V14.25"
         stroke="currentColor"
-        strokeWidth="1.5"
+        strokeWidth="2"
         strokeLinecap="round"
       />
     </svg>
@@ -386,6 +386,7 @@ function RemoteModelImg({
     return (
       <Sparkles
         className={cn('h-3.5 w-3.5 shrink-0 text-[#f4f4f4]/80', className)}
+        strokeWidth={2}
         aria-hidden="true"
       />
     );
@@ -508,7 +509,7 @@ export function DocumentAttachmentTile({
     >
       <div className="flex items-center justify-between gap-2 pr-6">
         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border bg-[#1c1c1e] text-[#f4f4f4]/80">
-          <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+          <FileText className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
         </span>
         <span className="rounded-md bg-[#f4f4f4]/8 px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wide text-[#f4f4f4]/70">
           {extension}
@@ -533,7 +534,7 @@ export function DocumentAttachmentTile({
           aria-label={`Remove ${file.name}`}
           className="absolute right-1 top-1 flex min-h-6 min-w-6 cursor-pointer items-center justify-center rounded-full border border-[#f4f4f4]/20 bg-[#0b0b0b]/85 text-[#f4f4f4] opacity-0 shadow-sm backdrop-blur-sm transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/40 [@media(pointer:coarse)]:min-h-8 [@media(pointer:coarse)]:min-w-8 [@media(pointer:coarse)]:opacity-100"
         >
-          <X className="h-3 w-3" aria-hidden="true" />
+          <X className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
         </button>
       ) : null}
     </div>
@@ -585,7 +586,7 @@ function AttachmentThumb({
         aria-label={`Remove ${attachment.file.name}`}
         className="absolute right-1 top-1 flex min-h-6 min-w-6 cursor-pointer items-center justify-center rounded-full border border-[#f4f4f4]/20 bg-[#0b0b0b]/85 text-[#f4f4f4] opacity-0 shadow-sm backdrop-blur-sm transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/40 [@media(pointer:coarse)]:min-h-8 [@media(pointer:coarse)]:min-w-8 [@media(pointer:coarse)]:opacity-100"
       >
-        <X className="h-3 w-3" aria-hidden="true" />
+        <X className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
       </button>
     </div>
   );
@@ -928,7 +929,7 @@ function AttachmentGalleryModal({
         }}
         className="fixed right-5 top-5 z-20 flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-[#f4f4f4]/15 bg-[#0b0b0b]/85 text-[#f4f4f4] backdrop-blur-sm transition-colors hover:bg-[#1a1a1a] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/40"
       >
-        <X className="h-4 w-4" aria-hidden="true" />
+        <X className="h-4 w-4" strokeWidth={2} aria-hidden="true" />
       </button>
 
       {attachments.length > 1 ? (
@@ -947,7 +948,7 @@ function AttachmentGalleryModal({
             aria-label="Previous image"
             className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-[#f4f4f4]/12 bg-[#141414] text-[#f4f4f4] hover:bg-[#1f1f1f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/40"
           >
-            <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            <ChevronLeft className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
           </button>
           <span>
             {activeIndex + 1} / {attachments.length}
@@ -958,7 +959,7 @@ function AttachmentGalleryModal({
             aria-label="Next image"
             className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border border-[#f4f4f4]/12 bg-[#141414] text-[#f4f4f4] hover:bg-[#1f1f1f] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/40"
           >
-            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+            <ChevronRight className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
           </button>
         </div>
       ) : null}
@@ -1752,7 +1753,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
                 {dragItemCount > 1 ? (
                   <span className="text-[11px] font-semibold tabular-nums">{dragItemCount}</span>
                 ) : (
-                  <Paperclip className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Paperclip className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
                 )}
               </span>
             </div>
@@ -1833,7 +1834,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
                   }
                   className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#f4f4f4]/65 transition-colors duration-150 hover:bg-[#f4f4f4]/10 hover:text-[#f4f4f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/35 disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  <Paperclip className="h-3.5 w-3.5" aria-hidden="true" />
+                  <Paperclip className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
                 </button>
 
                 {/* Model selector trigger + popover */}
@@ -1858,6 +1859,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
                         'h-3 w-3 shrink-0 text-[#f4f4f4]/50 transition-transform duration-200 motion-reduce:transition-none',
                         isModelMenuOpen && 'rotate-180',
                       )}
+                      strokeWidth={2}
                       aria-hidden="true"
                     />
                   </button>
@@ -1873,7 +1875,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
                           ? 'none'
                           : `opacity 180ms ease, transform 240ms ${SPRING_EASE}`,
                       }}
-                      className="animate-in absolute bottom-full left-0 z-40 mb-2 w-52 origin-bottom-left rounded-2xl border border-[#f4f4f4]/14 bg-[#0b0b0b] p-1 shadow-[0_16px_40px_rgba(0,0,0,0.65)] motion-reduce:animate-none"
+                      className="animate-in absolute bottom-full left-0 z-40 mb-2 w-52 origin-bottom-left rounded-2xl border border-border bg-popover p-1 shadow-xl motion-reduce:animate-none"
                     >
                       <div className="relative flex flex-col">
                         <div
@@ -1917,7 +1919,11 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
                                 <span>{option}</span>
                               </span>
                               {selected ? (
-                                <Check className="h-3.5 w-3.5 text-[#f4f4f4]" aria-hidden="true" />
+                                <Check
+                                  className="h-3.5 w-3.5 text-[#f4f4f4]"
+                                  strokeWidth={2}
+                                  aria-hidden="true"
+                                />
                               ) : null}
                             </button>
                           );

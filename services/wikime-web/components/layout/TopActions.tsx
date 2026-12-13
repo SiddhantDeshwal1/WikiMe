@@ -43,7 +43,7 @@ export function TopActions() {
                   : 'border-[var(--gx-pill-border)] text-[var(--gx-text-muted)] hover:text-[var(--gx-text)] hover:bg-[var(--gx-pill)]',
               )}
             >
-              <PenLine className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+              <PenLine className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
             </button>
           </Tooltip.Trigger>
           <Tooltip.Portal>

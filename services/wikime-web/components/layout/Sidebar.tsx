@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import {
@@ -14,7 +15,6 @@ import {
   PanelLeftOpen,
   Plus,
   Search,
-  Settings,
   SquarePen,
   X,
   type LucideIcon,
@@ -47,6 +47,7 @@ interface NavItemConfig {
   id: string;
   label: string;
   icon: LucideIcon;
+  href?: string;
   onClick: () => void;
   isActive: boolean;
   ariaCurrent?: 'page';
@@ -103,6 +104,13 @@ export function Sidebar({
 
   const mobileCloseBtnRef = useRef<HTMLButtonElement>(null);
 
+  // Eagerly prefetch primary routes for instant client-side navigation
+  useEffect(() => {
+    router.prefetch?.('/chat');
+    router.prefetch?.('/triage');
+    router.prefetch?.('/conflicts');
+  }, [router]);
+
   const conversationsQuery = useQuery({
     queryKey: ['conversations', workspaceId],
     queryFn: ({ signal }) => listConversations(signal),
@@ -155,9 +163,15 @@ export function Sidebar({
     }
   };
 
-  const goToChat = () => {
+  const handleRouteLinkClick = () => {
+    closeAllDrawers();
+    onMobileClose?.();
+  };
+
+  const handleNewChatClick = () => {
     resetChat();
-    navigateTo('/chat');
+    closeAllDrawers();
+    onMobileClose?.();
   };
 
   const handleSearchClick = () => {
@@ -194,14 +208,14 @@ export function Sidebar({
 
   const isOverlayOpen = isLibraryDrawerOpen || isHistoryDrawerOpen;
   const isNewChatActive = pathname === '/chat' && !isOverlayOpen && activeConversationId === null;
-  const isSettingsActive = pathname === '/settings' && !isOverlayOpen;
 
   const primaryNavItems: NavItemConfig[] = [
     {
       id: 'new-chat',
       label: 'New chat',
       icon: SquarePen,
-      onClick: goToChat,
+      href: '/chat',
+      onClick: handleNewChatClick,
       isActive: isNewChatActive,
       ariaCurrent: isNewChatActive ? 'page' : undefined,
     },
@@ -234,7 +248,8 @@ export function Sidebar({
       id: 'triage',
       label: 'Dead reports triage',
       icon: AlertCircle,
-      onClick: () => navigateTo('/triage'),
+      href: '/triage',
+      onClick: handleRouteLinkClick,
       isActive: pathname === '/triage' && !isOverlayOpen,
       ariaCurrent: pathname === '/triage' ? 'page' : undefined,
       badgeCount: effectiveFailedScrapesCount,
@@ -244,7 +259,8 @@ export function Sidebar({
       id: 'conflicts',
       label: 'Conflicts',
       icon: GitMerge,
-      onClick: () => navigateTo('/conflicts'),
+      href: '/conflicts',
+      onClick: handleRouteLinkClick,
       isActive: pathname === '/conflicts' && !isOverlayOpen,
       ariaCurrent: pathname === '/conflicts' ? 'page' : undefined,
       badgeCount: effectiveConflictsCount,
@@ -268,81 +284,13 @@ export function Sidebar({
 
   const navIcon = 'w-[18px] h-[18px] shrink-0 text-[var(--gx-text-muted)]';
 
-  const renderRail = () => (
-    <>
-      <div className="h-14 pt-4 flex justify-center shrink-0">
-        <button
-          type="button"
-          onClick={goToChat}
-          aria-label="WikiMe Home - Reset chat"
-          title="WikiMe"
-          className={cn('rounded-md text-[var(--gx-text)] cursor-pointer', focusRing)}
-        >
-          <WikiMeMark size={22} />
-        </button>
-      </div>
-
-      <nav
-        aria-label="Primary"
-        className="flex-1 min-h-0 flex flex-col items-center gap-4 pt-6 overflow-y-auto"
-      >
-        {primaryNavItems.map((item) => {
-          const Icon = item.icon;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={item.onClick}
-              aria-label={item.label}
-              title={item.label}
-              aria-current={item.ariaCurrent}
-              aria-pressed={item.ariaPressed}
-              className={cn(
-                iconButton,
-                item.isActive && 'bg-[var(--gx-pill)] text-[var(--gx-text)] hover:brightness-125',
-              )}
-            >
-              <Icon className="w-[18px] h-[18px]" strokeWidth={1.5} aria-hidden="true" />
-            </button>
-          );
-        })}
-        <button
-          type="button"
-          onClick={toggleSidebar}
-          aria-label="Expand sidebar"
-          title="Expand sidebar"
-          aria-expanded={false}
-          className={iconButton}
-        >
-          <PanelLeftOpen className="w-[18px] h-[18px]" strokeWidth={1.5} aria-hidden="true" />
-        </button>
-      </nav>
-
-      <div className="pb-4 flex flex-col items-center gap-3 shrink-0">
-        <button
-          type="button"
-          onClick={() => navigateTo('/settings')}
-          aria-label="Settings"
-          title="Settings"
-          aria-current={pathname === '/settings' ? 'page' : undefined}
-          className={cn(
-            iconButton,
-            isSettingsActive && 'bg-[var(--gx-pill)] text-[var(--gx-text)] hover:brightness-125',
-          )}
-        >
-          <Settings className="w-[18px] h-[18px]" strokeWidth={1.5} aria-hidden="true" />
-        </button>
-        <UserAvatar circle />
-      </div>
-    </>
-  );
-
-  const renderFull = (isMobile: boolean) => (
-    <>
+  const renderHeader = (expanded: boolean, isMobile: boolean) =>
+    expanded ? (
       <div className="h-14 px-3 pl-4 flex items-center justify-between shrink-0">
-        <button
-          type="button"
-          onClick={goToChat}
+        <Link
+          href="/chat"
+          prefetch
+          onClick={handleNewChatClick}
           className={cn(
             'flex items-center gap-3 rounded-md px-1 py-1 -ml-1 text-[var(--gx-text)] cursor-pointer',
             focusRing,
@@ -352,7 +300,7 @@ export function Sidebar({
         >
           <WikiMeMark size={22} />
           <span className="text-[18px] font-medium">WikiMe</span>
-        </button>
+        </Link>
 
         <div className="flex items-center">
           <button
@@ -362,7 +310,7 @@ export function Sidebar({
             title="Search"
             className={iconButton}
           >
-            <Search className="w-[18px] h-[18px]" strokeWidth={1.5} aria-hidden="true" />
+            <Search className="w-[18px] h-[18px]" strokeWidth={2} aria-hidden="true" />
           </button>
           {isMobile ? (
             <button
@@ -372,41 +320,52 @@ export function Sidebar({
               aria-label="Close navigation menu"
               className={iconButton}
             >
-              <X className="w-[18px] h-[18px]" strokeWidth={1.5} aria-hidden="true" />
+              <X className="w-[18px] h-[18px]" strokeWidth={2} aria-hidden="true" />
             </button>
           ) : (
             <button
               type="button"
-              onClick={toggleSidebar}
+              onClick={(event) => {
+                event.stopPropagation();
+                toggleSidebar();
+              }}
               aria-label="Collapse sidebar"
               title="Collapse sidebar"
               aria-expanded={true}
               className={iconButton}
             >
-              <PanelLeftClose className="w-[18px] h-[18px]" strokeWidth={1.5} aria-hidden="true" />
+              <PanelLeftClose className="w-[18px] h-[18px]" strokeWidth={2} aria-hidden="true" />
             </button>
           )}
         </div>
       </div>
+    ) : (
+      <div className="h-14 pt-4 flex justify-center shrink-0">
+        <Link
+          href="/chat"
+          prefetch
+          onClick={handleNewChatClick}
+          aria-label="WikiMe Home - Reset chat"
+          title="WikiMe"
+          className={cn('rounded-md text-[var(--gx-text)] cursor-pointer', focusRing)}
+        >
+          <WikiMeMark size={22} />
+        </Link>
+      </div>
+    );
 
+  const renderNav = (expanded: boolean) =>
+    expanded ? (
       <nav aria-label="Primary" className="flex-1 min-h-0 overflow-y-auto px-3 pt-3 pb-4">
         <div className="flex flex-col gap-0.5">
           {primaryNavItems
             .filter((item) => !item.railOnly)
             .map((item) => {
               const Icon = item.icon;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={item.onClick}
-                  className={navRow(item.isActive)}
-                  aria-label={item.label}
-                  aria-current={item.ariaCurrent}
-                  aria-pressed={item.ariaPressed}
-                >
+              const content = (
+                <>
                   <span className="flex items-center gap-3 min-w-0">
-                    <Icon className={navIcon} strokeWidth={1.5} aria-hidden="true" />
+                    <Icon className={navIcon} strokeWidth={2} aria-hidden="true" />
                     <span className="truncate">{item.label}</span>
                   </span>
                   {item.badgeCount !== undefined && item.badgeCount > 0 && (
@@ -421,6 +380,32 @@ export function Sidebar({
                       {item.badgeCount}
                     </span>
                   )}
+                </>
+              );
+
+              return item.href ? (
+                <Link
+                  key={item.id}
+                  href={item.href}
+                  prefetch
+                  onClick={item.onClick}
+                  className={navRow(item.isActive)}
+                  aria-label={item.label}
+                  aria-current={item.ariaCurrent}
+                >
+                  {content}
+                </Link>
+              ) : (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={item.onClick}
+                  className={navRow(item.isActive)}
+                  aria-label={item.label}
+                  aria-current={item.ariaCurrent}
+                  aria-pressed={item.ariaPressed}
+                >
+                  {content}
                 </button>
               );
             })}
@@ -436,12 +421,12 @@ export function Sidebar({
             title="Coming soon"
           >
             <span className="flex items-center gap-3 min-w-0">
-              <Plus className={navIcon} strokeWidth={1.5} aria-hidden="true" />
+              <Plus className={navIcon} strokeWidth={2} aria-hidden="true" />
               <span className="truncate">New workspace</span>
             </span>
           </button>
           <div className="h-9 px-3 flex items-center gap-3 text-[14px] text-[var(--gx-text-nav)]">
-            <Folder className={navIcon} strokeWidth={1.5} aria-hidden="true" />
+            <Folder className={navIcon} strokeWidth={2} aria-hidden="true" />
             <span className="truncate">{workspaceName}</span>
           </div>
         </div>
@@ -465,7 +450,7 @@ export function Sidebar({
                 : 'text-[var(--gx-text-muted)] hover:text-[var(--gx-text)]',
             )}
           >
-            <Filter className="w-4 h-4" strokeWidth={1.5} aria-hidden="true" />
+            <Filter className="w-[18px] h-[18px]" strokeWidth={2} aria-hidden="true" />
           </button>
         </div>
         <Collapse open={isFilterOpen}>
@@ -489,7 +474,7 @@ export function Sidebar({
                   focusRing,
                 )}
               >
-                <X className="w-3 h-3" strokeWidth={1.5} aria-hidden="true" />
+                <X className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
               </button>
             )}
           </div>
@@ -522,28 +507,78 @@ export function Sidebar({
           )}
         </ul>
       </nav>
+    ) : (
+      <nav
+        aria-label="Primary"
+        className="flex-1 min-h-0 flex flex-col items-center gap-4 pt-6 overflow-y-auto"
+      >
+        {primaryNavItems.map((item) => {
+          const Icon = item.icon;
+          const classes = cn(
+            iconButton,
+            item.isActive && 'bg-[var(--gx-pill)] text-[var(--gx-text)] hover:brightness-125',
+          );
 
-      <div className="px-3 py-3 flex items-center gap-3 shrink-0">
-        <UserAvatar circle />
+          return item.href ? (
+            <Link
+              key={item.id}
+              href={item.href}
+              prefetch
+              onClick={item.onClick}
+              aria-label={item.label}
+              title={item.label}
+              aria-current={item.ariaCurrent}
+              className={classes}
+            >
+              <Icon className="w-[18px] h-[18px]" strokeWidth={2} aria-hidden="true" />
+            </Link>
+          ) : (
+            <button
+              key={item.id}
+              type="button"
+              onClick={item.onClick}
+              aria-label={item.label}
+              title={item.label}
+              aria-current={item.ariaCurrent}
+              aria-pressed={item.ariaPressed}
+              className={classes}
+            >
+              <Icon className="w-[18px] h-[18px]" strokeWidth={2} aria-hidden="true" />
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          onClick={(event) => {
+            event.stopPropagation();
+            useUIStore.getState().setSidebarExpanded(true);
+          }}
+          aria-label="Expand sidebar"
+          title="Expand sidebar"
+          aria-expanded={false}
+          className={iconButton}
+        >
+          <PanelLeftOpen className="w-[18px] h-[18px]" strokeWidth={2} aria-hidden="true" />
+        </button>
+      </nav>
+    );
+
+  // Keep <UserAvatar /> in the same tree position across collapsed <-> expanded so open dropdowns never unmount.
+  const renderFooter = (expanded: boolean) => (
+    <div
+      className={cn(
+        'shrink-0 flex items-center',
+        expanded ? 'px-3 py-3 gap-3' : 'pb-4 justify-center',
+      )}
+    >
+      <UserAvatar circle />
+      {expanded && (
         <div className="min-w-0 flex-1">
           <p className="text-[14px] text-[var(--gx-text)] truncate leading-5">{primaryLabel}</p>
           <p className="text-xs text-[var(--gx-text-meta)] truncate leading-4">{workspaceName}</p>
         </div>
-        <button
-          type="button"
-          onClick={() => navigateTo('/settings')}
-          aria-label="Settings"
-          title="Settings"
-          aria-current={pathname === '/settings' ? 'page' : undefined}
-          className={cn(
-            iconButton,
-            isSettingsActive && 'bg-[var(--gx-pill)] text-[var(--gx-text)] hover:brightness-125',
-          )}
-        >
-          <Settings className="w-[18px] h-[18px]" strokeWidth={1.5} aria-hidden="true" />
-        </button>
-      </div>
-    </>
+      )}
+    </div>
   );
 
   return (
@@ -552,20 +587,26 @@ export function Sidebar({
       <aside
         aria-label="Navigation sidebar"
         data-state={isSidebarExpanded ? 'expanded' : 'collapsed'}
+        onClick={(event) => {
+          if (!isSidebarExpanded && event.currentTarget.contains(event.target as Node)) {
+            useUIStore.getState().setSidebarExpanded(true);
+          }
+        }}
         style={{ width: isSidebarExpanded ? 'var(--gx-sidebar-w)' : 'var(--gx-rail-w)' }}
         className={cn(
           'hidden md:flex shrink-0 h-full flex-col select-none z-30 overflow-hidden transition-[background-color] duration-[220ms] ease-[var(--ease-out)] motion-reduce:transition-none',
           isSidebarExpanded
             ? 'bg-[var(--gx-sidebar)] border-r border-[var(--gx-border)]/60'
-            : 'bg-[var(--gx-canvas)] border-r border-transparent',
+            : 'bg-[var(--gx-canvas)] border-r border-transparent cursor-pointer',
         )}
       >
         <div
-          key={String(isSidebarExpanded)}
           className="wm-sidebar-content flex h-full min-h-0 flex-col"
           style={{ width: isSidebarExpanded ? 272 : 64 }}
         >
-          {isSidebarExpanded ? renderFull(false) : renderRail()}
+          {renderHeader(isSidebarExpanded, false)}
+          {renderNav(isSidebarExpanded)}
+          {renderFooter(isSidebarExpanded)}
         </div>
       </aside>
 
@@ -585,7 +626,9 @@ export function Sidebar({
           aria-label="Mobile navigation drawer"
           className="fixed inset-y-0 left-0 z-50 w-[272px] max-w-[84vw] h-full bg-[var(--gx-sidebar)] border-r border-[var(--gx-border)]/60 flex flex-col select-none"
         >
-          {renderFull(true)}
+          {renderHeader(true, true)}
+          {renderNav(true)}
+          {renderFooter(true)}
         </aside>
       </MotionDialog>
     </>
