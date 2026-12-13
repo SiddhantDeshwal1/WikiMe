@@ -21,6 +21,8 @@
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -112,6 +114,8 @@
   --accent-foreground: #f4f4f4;
   --destructive: #e5484d;
   --destructive-foreground: hsl(0 0% 100%);
+  --success: #4cc38a;
+  --warning: #f5a524;
   --border: #262626;
   --input: #262626;
   --ring: #525252;
@@ -1058,6 +1062,44 @@ body {
   .wm-particle-dot,
   .wm-planetary-drift,
   .wm-planetary-crest {
+    animation: none !important;
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ── V1_040 AlertStack & Dark Editorial Footer (.wm-footer) ─────────────── */
+
+@keyframes wm-alert-in {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.wm-alert-enter {
+  animation: wm-alert-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.wm-footer {
+  font-family:
+    var(--font-footer-sans),
+    'Outfit',
+    'Poppins',
+    'Urbanist',
+    'Satoshi',
+    -apple-system,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wm-alert-enter {
     animation: none !important;
     opacity: 1;
     transform: none;
