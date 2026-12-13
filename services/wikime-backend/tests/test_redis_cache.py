@@ -514,6 +514,12 @@ async def test_http_etag_cache_control_and_invalidations(
                 "request_count": 1,
             }
         ],
+        "usage_events": [
+            {
+                "created_at": datetime.now(UTC),
+                "total_tokens": 100,
+            }
+        ],
         "conversations": [
             {
                 "id": uuid.uuid4(),
@@ -609,6 +615,26 @@ async def test_http_etag_cache_control_and_invalidations(
             state["usage_query_count"] += 1
             return list(state["usage_rows"])
 
+        async def get_window_usage(
+            self,
+            *,
+            user_id: uuid.UUID,
+            window_start: datetime,
+            now: datetime | None = None,
+            **kwargs: Any,
+        ) -> dict[str, Any]:
+            end = now or datetime.now(UTC)
+            in_win = [
+                ev
+                for ev in state["usage_events"]
+                if window_start <= ev["created_at"] <= end
+            ]
+            return {
+                "used_tokens": sum(ev["total_tokens"] for ev in in_win),
+                "oldest_event_at": min((ev["created_at"] for ev in in_win), default=None),
+                "request_count": len(in_win),
+            }
+
         async def record_daily_usage(
             self,
             *,
@@ -618,6 +644,7 @@ async def test_http_etag_cache_control_and_invalidations(
             completion_tokens: int,
             total_tokens: int,
             request_increment: int = 1,
+            now: datetime | None = None,
             **kwargs: Any,
         ) -> dict[str, Any]:
             row = state["usage_rows"][0]
@@ -625,6 +652,10 @@ async def test_http_etag_cache_control_and_invalidations(
             row["completion_tokens"] += completion_tokens
             row["total_tokens"] += total_tokens
             row["request_count"] += request_increment
+            if request_increment > 0 or total_tokens > 0:
+                state["usage_events"].append(
+                    {"created_at": now or datetime.now(UTC), "total_tokens": total_tokens}
+                )
             return row
 
     class FakeConvRepo:
@@ -723,6 +754,8 @@ async def test_http_etag_cache_control_and_invalidations(
             etag_u1 = u1.headers["etag"]
             assert etag_u1.startswith('W/"')
             assert u1.json()["total_tokens"] == 100
+            assert u1.json()["five_hour_limit"]["used"] == 100
+            assert u1.json()["weekly_limit"]["used"] == 100
             assert state["usage_query_count"] == 1
 
             u2 = await client.get("/api/v1/usage/tokens?days=7", headers=headers)
@@ -812,6 +845,8 @@ async def test_http_etag_cache_control_and_invalidations(
             )
             assert u4.status_code == 200
             assert u4.json()["total_tokens"] == 150
+            assert u4.json()["five_hour_limit"]["used"] == 150
+            assert u4.json()["weekly_limit"]["used"] == 150
             assert u4.headers["etag"] != etag_u1
             assert state["usage_query_count"] == 2
 
@@ -906,5 +941,70 @@ async def test_auth_router_logout_invalidates_auth_and_me_caches(
             assert resp.status_code == 200
             assert await cache.get_json(cache.auth_context_key(user_id, f"default:{ws_id}")) is None
             assert await cache.get_json(cache.me_key(user_id, ws_id)) is None
+    finally:
+        app.dependency_overrides.clear()
+
+
+@pytest.mark.asyncio
+async def test_token_usage_endpoint_handles_stub_repo_without_get_window_usage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """GET /api/v1/usage/tokens handles legacy stub TokenUsageRepository lacking get_window_usage."""
+    cfg = _build_test_settings()
+    cache = CacheService(enabled=False)
+    user_id = uuid.uuid4()
+    ws_id = uuid.uuid4()
+    org_id = uuid.uuid4()
+    token, _ = create_access_token(
+        user_id=user_id,
+        email="stub@wikime.dev",
+        org_id=org_id,
+        workspace_id=ws_id,
+        role="owner",
+        settings=cfg,
+    )
+
+    class LegacyStubUsageRepo:
+        async def get_daily_usage(self, **kwargs: Any) -> list[dict[str, Any]]:
+            return []
+
+    class DummyConn:
+        async def fetchrow(self, query: str, *args: Any) -> dict[str, Any]:
+            return {
+                "user_id": user_id,
+                "email": "stub@wikime.dev",
+                "display_name": "Stub",
+                "is_active": True,
+                "workspace_id": ws_id,
+                "org_id": org_id,
+                "workspace_name": "Personal",
+                "role": "owner",
+            }
+
+    async def fake_get_conn() -> AsyncIterator[DummyConn]:
+        yield DummyConn()
+
+    monkeypatch.setattr(chat_router, "TokenUsageRepository", LegacyStubUsageRepo)
+    app.dependency_overrides[get_settings] = lambda: cfg
+    app.dependency_overrides[get_conn] = fake_get_conn
+    app.dependency_overrides[get_cache] = lambda: cache
+
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app),
+            base_url="https://testserver",
+        ) as client:
+            resp = await client.get(
+                "/api/v1/usage/tokens?days=7",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+            assert resp.status_code == 200
+            body = resp.json()
+            assert body["five_hour_limit"]["used"] == 0
+            assert body["five_hour_limit"]["remaining"] == cfg.TOKEN_LIMIT_5H
+            assert body["five_hour_limit"]["percent_remaining"] == 100.0
+            assert body["weekly_limit"]["used"] == 0
+            assert body["weekly_limit"]["remaining"] == cfg.TOKEN_LIMIT_WEEKLY
+            assert body["weekly_limit"]["percent_remaining"] == 100.0
     finally:
         app.dependency_overrides.clear()

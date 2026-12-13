@@ -18,7 +18,7 @@ def _coerce_date(value: date | datetime) -> date:
 
 
 class TokenUsageRepository:
-    """Data access for daily_ai_token_usage ledger."""
+    """Data access for daily_ai_token_usage ledger and ai_token_usage_events windows."""
 
     def __init__(self, pool: asyncpg.Pool | None = None) -> None:
         self._pool = pool
@@ -35,7 +35,7 @@ class TokenUsageRepository:
         now: datetime | None = None,
         conn: asyncpg.Connection | None = None,
     ) -> dict[str, Any]:
-        """Atomically upsert and accumulate a user's token usage for a calendar date."""
+        """Atomically upsert daily token usage and record an event row in one transaction."""
         ts = utc_now(now)
         uid = as_uuid(user_id)
         day = _coerce_date(usage_date)
@@ -44,7 +44,7 @@ class TokenUsageRepository:
         t_tokens = max(0, int(total_tokens))
         req_inc = max(0, int(request_increment))
 
-        async with borrow_conn(self._pool, conn) as db:
+        async def _write(db: asyncpg.Connection) -> dict[str, Any]:
             row = await db.fetchrow(
                 """
                 INSERT INTO daily_ai_token_usage (
@@ -76,7 +76,67 @@ class TokenUsageRepository:
                 ts,
             )
             assert row is not None
+            if req_inc > 0 or t_tokens > 0:
+                await db.execute(
+                    """
+                    INSERT INTO ai_token_usage_events (
+                        user_id,
+                        prompt_tokens,
+                        completion_tokens,
+                        total_tokens,
+                        created_at
+                    )
+                    VALUES ($1, $2, $3, $4, $5);
+                    """,
+                    uid,
+                    p_tokens,
+                    c_tokens,
+                    t_tokens,
+                    ts,
+                )
             return dict(row)
+
+        async with borrow_conn(self._pool, conn) as db:
+            if db.is_in_transaction():
+                return await _write(db)
+            async with db.transaction():
+                return await _write(db)
+
+    async def get_window_usage(
+        self,
+        *,
+        user_id: uuid.UUID | str,
+        window_start: datetime,
+        now: datetime | None = None,
+        conn: asyncpg.Connection | None = None,
+    ) -> dict[str, Any]:
+        """Return rolling-window token usage summary for a user in [window_start, now]."""
+        uid = as_uuid(user_id)
+        start = utc_now(window_start)
+        end = utc_now(now)
+
+        async with borrow_conn(self._pool, conn) as db:
+            row = await db.fetchrow(
+                """
+                SELECT
+                    COALESCE(SUM(total_tokens), 0)::bigint AS used_tokens,
+                    MIN(created_at) AS oldest_event_at,
+                    COUNT(*)::int AS request_count
+                FROM ai_token_usage_events
+                WHERE user_id = $1
+                  AND created_at >= $2
+                  AND created_at <= $3;
+                """,
+                uid,
+                start,
+                end,
+            )
+            assert row is not None
+            return {
+                "used_tokens": int(row["used_tokens"]),
+                "oldest_event_at": row["oldest_event_at"],
+                "request_count": int(row["request_count"]),
+            }
 
     async def get_daily_usage(
         self,

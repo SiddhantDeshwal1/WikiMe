@@ -59,6 +59,15 @@ class DailyTokenUsageItemDTO(BaseModel):
     request_count: int
 
 
+class TokenLimitWindowDTO(BaseModel):
+    limit: int
+    used: int
+    remaining: int
+    window_seconds: int
+    reset_at: datetime
+    percent_remaining: float
+
+
 class TokenUsageResponseDTO(BaseModel):
     period_days: int
     start_date: dt_date
@@ -71,3 +80,5 @@ class TokenUsageResponseDTO(BaseModel):
     today_tokens: int
     last_30_days_tokens: int
     days: list[DailyTokenUsageItemDTO] = Field(default_factory=list)
+    five_hour_limit: TokenLimitWindowDTO | None = None
+    weekly_limit: TokenLimitWindowDTO | None = None

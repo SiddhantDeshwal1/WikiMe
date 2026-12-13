@@ -26,6 +26,7 @@ from app.chat.schemas import (
     ConversationListResponse,
     DailyTokenUsageItemDTO,
     DeleteConversationResponse,
+    TokenLimitWindowDTO,
     TokenUsageResponseDTO,
 )
 from app.config import Settings, get_settings
@@ -632,6 +633,58 @@ async def delete_conversation(
     return DeleteConversationResponse(id=conversation_id, status="DELETED")
 
 
+_FIVE_HOUR_WINDOW_SECONDS = 18_000
+_WEEKLY_WINDOW_SECONDS = 604_800
+
+
+async def _compute_token_limit_window(
+    *,
+    usage_repo: TokenUsageRepository,
+    user_id: uuid.UUID,
+    limit: int,
+    window_seconds: int,
+    now_utc: datetime,
+    conn: asyncpg.Connection,
+) -> TokenLimitWindowDTO:
+    window_start = now_utc - timedelta(seconds=window_seconds)
+    if hasattr(usage_repo, "get_window_usage"):
+        stats = await usage_repo.get_window_usage(
+            user_id=user_id,
+            window_start=window_start,
+            now=now_utc,
+            conn=conn,
+        )
+    else:
+        stats = {"used_tokens": 0, "oldest_event_at": None, "request_count": 0}
+
+    used = max(0, int(stats.get("used_tokens") or 0))
+    oldest_event_at = stats.get("oldest_event_at")
+    if isinstance(oldest_event_at, str):
+        oldest_event_at = datetime.fromisoformat(oldest_event_at)
+    if isinstance(oldest_event_at, datetime) and oldest_event_at.tzinfo is None:
+        oldest_event_at = oldest_event_at.replace(tzinfo=UTC)
+
+    reset_at = (
+        oldest_event_at + timedelta(seconds=window_seconds)
+        if oldest_event_at is not None and used > 0
+        else now_utc + timedelta(seconds=window_seconds)
+    )
+    remaining = max(0, limit - used)
+    percent_remaining = (
+        round(max(0.0, min(100.0, (remaining / limit) * 100.0)), 1)
+        if limit > 0
+        else 0.0
+    )
+    return TokenLimitWindowDTO(
+        limit=limit,
+        used=used,
+        remaining=remaining,
+        window_seconds=window_seconds,
+        reset_at=reset_at,
+        percent_remaining=percent_remaining,
+    )
+
+
 @router.get(
     "/usage/tokens",
     response_model=TokenUsageResponseDTO,
@@ -645,7 +698,8 @@ async def get_token_usage(
     cache: CacheDep,
     days: int = Query(365, ge=7, le=366),
 ):
-    end_date = datetime.now(UTC).date()
+    now_utc = datetime.now(UTC)
+    end_date = now_utc.date()
     cache_key = cache.token_usage_key(auth.user_id, days, end_date)
     cached = await cache.get_json(cache_key)
     if isinstance(cached, dict):
@@ -700,6 +754,23 @@ async def get_token_usage(
         if cur_date >= last_30_start:
             last_30_days_tokens += t_tok
 
+    five_hour_limit = await _compute_token_limit_window(
+        usage_repo=usage_repo,
+        user_id=auth.user_id,
+        limit=cfg.TOKEN_LIMIT_5H,
+        window_seconds=_FIVE_HOUR_WINDOW_SECONDS,
+        now_utc=now_utc,
+        conn=conn,
+    )
+    weekly_limit = await _compute_token_limit_window(
+        usage_repo=usage_repo,
+        user_id=auth.user_id,
+        limit=cfg.TOKEN_LIMIT_WEEKLY,
+        window_seconds=_WEEKLY_WINDOW_SECONDS,
+        now_utc=now_utc,
+        conn=conn,
+    )
+
     dto = TokenUsageResponseDTO(
         period_days=days,
         start_date=start_date,
@@ -712,6 +783,8 @@ async def get_token_usage(
         today_tokens=today_tokens,
         last_30_days_tokens=last_30_days_tokens,
         days=day_items,
+        five_hour_limit=five_hour_limit,
+        weekly_limit=weekly_limit,
     )
     payload = dto.model_dump(mode="json")
     await cache.set_json(

@@ -32,6 +32,7 @@ SAMPLE_ARGON2ID_HASH_B = (
 
 ALL_MANAGED_TABLES = (
     "schema_migrations",
+    "ai_token_usage_events",
     "daily_ai_token_usage",
     "api_idempotency_keys",
     "conversation_messages",
@@ -118,6 +119,7 @@ async def test_run_migrations_applies_initial_schema_and_records_version(
         "0003_outbox_worker_lease_and_delivery.sql",
         "0004_knowledge_ingestion_and_recall.sql",
         "0005_user_preferences_and_token_usage.sql",
+        "0006_token_usage_windows.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -128,6 +130,7 @@ async def test_run_migrations_applies_initial_schema_and_records_version(
             "0003_outbox_worker_lease_and_delivery.sql",
             "0004_knowledge_ingestion_and_recall.sql",
             "0005_user_preferences_and_token_usage.sql",
+            "0006_token_usage_windows.sql",
         ):
             migration_sql = (DEFAULT_MIGRATIONS_DIR / filename).read_text(
                 encoding="utf-8"
@@ -175,6 +178,7 @@ async def test_run_migrations_applies_initial_schema_and_records_version(
             "conversation_messages",
             "api_idempotency_keys",
             "daily_ai_token_usage",
+            "ai_token_usage_events",
         }.issubset(table_names)
     finally:
         await conn.close()
@@ -195,6 +199,7 @@ async def test_run_migrations_is_idempotent(clean_pg_url: str) -> None:
         "0003_outbox_worker_lease_and_delivery.sql",
         "0004_knowledge_ingestion_and_recall.sql",
         "0005_user_preferences_and_token_usage.sql",
+        "0006_token_usage_windows.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -555,6 +560,7 @@ async def test_migration_0002_preserves_pre_existing_users_and_sessions_and_back
         "0003_outbox_worker_lease_and_delivery.sql",
         "0004_knowledge_ingestion_and_recall.sql",
         "0005_user_preferences_and_token_usage.sql",
+        "0006_token_usage_windows.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -1242,6 +1248,7 @@ async def test_migration_0003_preserves_existing_outbox_and_owner_rows_and_backf
         "0003_outbox_worker_lease_and_delivery.sql",
         "0004_knowledge_ingestion_and_recall.sql",
         "0005_user_preferences_and_token_usage.sql",
+        "0006_token_usage_windows.sql",
     ]
 
     reapplied = await run_migrations(
@@ -1596,6 +1603,7 @@ async def test_migration_0004_preserves_pre_existing_users_items_and_audit_logs(
     assert applied_0004 == [
         "0004_knowledge_ingestion_and_recall.sql",
         "0005_user_preferences_and_token_usage.sql",
+        "0006_token_usage_windows.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -1696,7 +1704,10 @@ async def test_migration_0005_user_preferences_and_token_usage_constraints(
         max_retries=2,
         retry_delay_seconds=0.1,
     )
-    assert applied_0005 == ["0005_user_preferences_and_token_usage.sql"]
+    assert applied_0005 == [
+        "0005_user_preferences_and_token_usage.sql",
+        "0006_token_usage_windows.sql",
+    ]
 
     conn = await asyncpg.connect(clean_pg_url)
     try:
@@ -1744,5 +1755,79 @@ async def test_migration_0005_user_preferences_and_token_usage_constraints(
             """
         )
         assert usage_idx is not None
+    finally:
+        await conn.close()
+
+
+@pytest.mark.asyncio
+async def test_migration_0006_token_usage_windows_schema_and_constraints(
+    clean_pg_url: str,
+) -> None:
+    """Migration 0006 creates ai_token_usage_events with checks, cascade FK, and composite index."""
+    await run_migrations(
+        clean_pg_url,
+        migrations_dir=DEFAULT_MIGRATIONS_DIR,
+        max_retries=2,
+        retry_delay_seconds=0.1,
+    )
+
+    conn = await asyncpg.connect(clean_pg_url)
+    try:
+        user_id = await conn.fetchval(
+            """
+            INSERT INTO users (email, display_name, email_verified_at)
+            VALUES ('events-check@wikime.dev', 'Events Check', CURRENT_TIMESTAMP)
+            RETURNING id;
+            """
+        )
+
+        event_id = await conn.fetchval(
+            """
+            INSERT INTO ai_token_usage_events (
+                user_id, prompt_tokens, completion_tokens, total_tokens
+            )
+            VALUES ($1, 10, 20, 30)
+            RETURNING id;
+            """,
+            user_id,
+        )
+        assert event_id is not None
+
+        for bad_col in ("prompt_tokens", "completion_tokens", "total_tokens"):
+            vals = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+            vals[bad_col] = -1
+            with pytest.raises(asyncpg.CheckViolationError):
+                await conn.execute(
+                    """
+                    INSERT INTO ai_token_usage_events (
+                        user_id, prompt_tokens, completion_tokens, total_tokens
+                    )
+                    VALUES ($1, $2, $3, $4);
+                    """,
+                    user_id,
+                    vals["prompt_tokens"],
+                    vals["completion_tokens"],
+                    vals["total_tokens"],
+                )
+
+        events_idx = await conn.fetchval(
+            """
+            SELECT indexdef FROM pg_indexes
+            WHERE schemaname = 'public'
+              AND tablename = 'ai_token_usage_events'
+              AND indexname = 'idx_ai_token_usage_events_user_created';
+            """
+        )
+        assert events_idx is not None
+        assert "user_id" in events_idx
+        assert "created_at DESC" in events_idx
+
+        # Cascade delete when user is removed
+        await conn.execute("DELETE FROM users WHERE id = $1;", user_id)
+        remaining = await conn.fetchval(
+            "SELECT COUNT(*) FROM ai_token_usage_events WHERE user_id = $1;",
+            user_id,
+        )
+        assert remaining == 0
     finally:
         await conn.close()

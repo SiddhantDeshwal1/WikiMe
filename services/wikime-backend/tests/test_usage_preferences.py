@@ -11,7 +11,8 @@ import asyncpg
 import pytest
 from app.auth.schemas import UpdatePreferencesRequest, UserSummary
 from app.chat.router import _extract_usage_dict
-from app.chat.schemas import TokenUsageResponseDTO
+from app.chat.schemas import TokenLimitWindowDTO, TokenUsageResponseDTO
+from app.config import Settings
 from httpx import AsyncClient
 from wikime_db.repositories import TokenUsageRepository
 
@@ -84,6 +85,21 @@ def test_usage_and_preference_schema_units() -> None:
         days=[],
     )
     assert dto.period_days == 7
+    assert dto.five_hour_limit is None
+    assert dto.weekly_limit is None
+
+    win = TokenLimitWindowDTO(
+        limit=50_000,
+        used=12_500,
+        remaining=37_500,
+        window_seconds=18_000,
+        reset_at=datetime(2026, 12, 13, 21, 0, 0, tzinfo=UTC),
+        percent_remaining=75.0,
+    )
+    assert win.remaining == 37_500
+    default_cfg = Settings()
+    assert default_cfg.TOKEN_LIMIT_5H == 50_000
+    assert default_cfg.TOKEN_LIMIT_WEEKLY == 500_000
 
 
 @pytest.mark.asyncio
@@ -443,3 +459,161 @@ async def test_get_token_usage_endpoint_zero_fills_isolates_and_allows_knowledge
         "completion_tokens": 10,
         "request_count": 1,
     }
+    assert body["five_hour_limit"]["limit"] == 50_000
+    assert body["five_hour_limit"]["window_seconds"] == 18_000
+    assert body["weekly_limit"]["limit"] == 500_000
+    assert body["weekly_limit"]["window_seconds"] == 604_800
+
+
+@pytest.mark.asyncio
+async def test_get_token_usage_rolling_windows_and_non_blocking_chat(
+    client: AsyncClient,
+    db_pool: asyncpg.Pool,
+    seeded_user: dict[str, Any],
+    knowledge_harness: KnowledgeTestHarness,
+) -> None:
+    """GET /api/v1/usage/tokens computes 5h and 7d rolling windows and POST /chat remains non-blocking."""
+    token = knowledge_harness.issue_token(
+        user_id=seeded_user["user_id"],
+        email=seeded_user["email"],
+        org_id=seeded_user["org_id"],
+        workspace_id=seeded_user["workspace_id"],
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+    knowledge_harness.update_settings(TOKEN_LIMIT_5H=1000, TOKEN_LIMIT_WEEKLY=2500)
+
+    # 1. Empty user starts at 100% remaining and reset_at = now + window_seconds
+    before_empty = datetime.now(UTC)
+    empty_resp = await client.get("/api/v1/usage/tokens?days=7", headers=headers)
+    after_empty = datetime.now(UTC)
+    assert empty_resp.status_code == 200
+    empty_body = empty_resp.json()
+    empty_5h = empty_body["five_hour_limit"]
+    assert empty_5h["limit"] == 1000
+    assert empty_5h["used"] == 0
+    assert empty_5h["remaining"] == 1000
+    assert empty_5h["window_seconds"] == 18_000
+    assert empty_5h["percent_remaining"] == 100.0
+    empty_5h_reset = datetime.fromisoformat(empty_5h["reset_at"])
+    assert before_empty + timedelta(seconds=18_000) <= empty_5h_reset <= after_empty + timedelta(seconds=18_000)
+
+    # 2. Seed usage events across 10d ago, 2d ago, 2h ago, and 10m ago (plus another user)
+    bob = await create_user_with_workspace(db_pool, email="bob-window@wikime.dev")
+    repo = TokenUsageRepository(db_pool)
+    now = datetime.now(UTC).replace(microsecond=0)
+    t_10d = now - timedelta(days=10)
+    t_2d = now - timedelta(days=2)
+    t_2h = now - timedelta(hours=2)
+    t_10m = now - timedelta(minutes=10)
+
+    await repo.record_daily_usage(
+        user_id=seeded_user["user_id"],
+        usage_date=t_10d,
+        prompt_tokens=900,
+        completion_tokens=100,
+        total_tokens=1000,
+        request_increment=1,
+        now=t_10d,
+    )
+    await repo.record_daily_usage(
+        user_id=seeded_user["user_id"],
+        usage_date=t_2d,
+        prompt_tokens=500,
+        completion_tokens=200,
+        total_tokens=700,
+        request_increment=1,
+        now=t_2d,
+    )
+    await repo.record_daily_usage(
+        user_id=seeded_user["user_id"],
+        usage_date=t_2h,
+        prompt_tokens=200,
+        completion_tokens=100,
+        total_tokens=300,
+        request_increment=1,
+        now=t_2h,
+    )
+    await repo.record_daily_usage(
+        user_id=seeded_user["user_id"],
+        usage_date=t_10m,
+        prompt_tokens=75,
+        completion_tokens=25,
+        total_tokens=100,
+        request_increment=1,
+        now=t_10m,
+    )
+    await repo.record_daily_usage(
+        user_id=bob["user_id"],
+        usage_date=t_10m,
+        prompt_tokens=4000,
+        completion_tokens=1000,
+        total_tokens=5000,
+        request_increment=1,
+        now=t_10m,
+    )
+
+    from app.cache import get_cache
+
+    await get_cache().invalidate_token_usage(seeded_user["user_id"])
+
+    win_resp = await client.get("/api/v1/usage/tokens?days=14", headers=headers)
+    assert win_resp.status_code == 200
+    win_body = win_resp.json()
+
+    # 5h window: 300 + 100 = 400 used out of 1000 -> 600 remaining (60.0%)
+    five_h = win_body["five_hour_limit"]
+    assert five_h == {
+        "limit": 1000,
+        "used": 400,
+        "remaining": 600,
+        "window_seconds": 18_000,
+        "reset_at": (t_2h + timedelta(seconds=18_000)).isoformat().replace("+00:00", "Z")
+        if five_h["reset_at"].endswith("Z")
+        else (t_2h + timedelta(seconds=18_000)).isoformat(),
+        "percent_remaining": 60.0,
+    }
+    assert datetime.fromisoformat(five_h["reset_at"]) == t_2h + timedelta(seconds=18_000)
+
+    # Weekly window: 700 + 300 + 100 = 1100 used out of 2500 -> 1400 remaining (56.0%)
+    weekly = win_body["weekly_limit"]
+    assert weekly["limit"] == 2500
+    assert weekly["used"] == 1100
+    assert weekly["remaining"] == 1400
+    assert weekly["window_seconds"] == 604_800
+    assert weekly["percent_remaining"] == 56.0
+    assert datetime.fromisoformat(weekly["reset_at"]) == t_2d + timedelta(seconds=604_800)
+
+    # 3. Exceeding 5h & weekly limits clamps remaining=0 and percent_remaining=0.0,
+    #    and POST /api/v1/chat must remain non-blocking.
+    await repo.record_daily_usage(
+        user_id=seeded_user["user_id"],
+        usage_date=now,
+        prompt_tokens=2000,
+        completion_tokens=500,
+        total_tokens=2500,
+        request_increment=1,
+        now=now,
+    )
+    await get_cache().invalidate_token_usage(seeded_user["user_id"])
+
+    over_resp = await client.get("/api/v1/usage/tokens?days=14", headers=headers)
+    assert over_resp.status_code == 200
+    over_body = over_resp.json()
+    assert over_body["five_hour_limit"]["used"] == 2900
+    assert over_body["five_hour_limit"]["remaining"] == 0
+    assert over_body["five_hour_limit"]["percent_remaining"] == 0.0
+    assert over_body["weekly_limit"]["used"] == 3600
+    assert over_body["weekly_limit"]["remaining"] == 0
+    assert over_body["weekly_limit"]["percent_remaining"] == 0.0
+
+    knowledge_harness.ai_client.chat_events = [
+        {"event": "token", "data": {"token": "Still allowed"}},
+        {"event": "done", "data": {"finish_reason": "stop"}},
+    ]
+    chat_resp = await client.post(
+        "/api/v1/chat",
+        headers=headers,
+        json={"query": "Allowed even at 0 remaining", "temporary": True},
+    )
+    assert chat_resp.status_code == 200
+    assert "Still allowed" in chat_resp.text

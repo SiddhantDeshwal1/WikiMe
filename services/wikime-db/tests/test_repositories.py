@@ -50,6 +50,7 @@ from wikime_db.repositories import (
 
 ALL_MANAGED_TABLES = (
     "schema_migrations",
+    "ai_token_usage_events",
     "daily_ai_token_usage",
     "api_idempotency_keys",
     "conversation_messages",
@@ -1043,3 +1044,113 @@ async def test_token_usage_repository_upsert_accumulation_and_range_query(
     assert rows[1]["completion_tokens"] == 70
     assert rows[1]["total_tokens"] == 230
     assert rows[1]["request_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_token_usage_repository_rolling_window_events(
+    db_pool: asyncpg.Pool,
+) -> None:
+    """record_daily_usage emits events when req_inc > 0 or t_tokens > 0 and get_window_usage aggregates windows."""
+    tenant_a = await _seed_tenant(db_pool, email="window-a@wikime.dev")
+    tenant_b = await _seed_tenant(db_pool, email="window-b@wikime.dev")
+    repo = TokenUsageRepository(db_pool)
+
+    now = datetime(2026, 12, 13, 16, 0, 0, tzinfo=UTC)
+    t_8d_ago = now - timedelta(days=8)
+    t_2d_ago = now - timedelta(days=2)
+    t_4h_ago = now - timedelta(hours=4)
+    t_30m_ago = now - timedelta(minutes=30)
+
+    # Outside both 5h and 7d windows
+    await repo.record_daily_usage(
+        user_id=tenant_a["user_id"],
+        usage_date=t_8d_ago,
+        prompt_tokens=900,
+        completion_tokens=100,
+        total_tokens=1000,
+        request_increment=1,
+        now=t_8d_ago,
+    )
+    # Inside 7d window, outside 5h window
+    await repo.record_daily_usage(
+        user_id=tenant_a["user_id"],
+        usage_date=t_2d_ago,
+        prompt_tokens=300,
+        completion_tokens=100,
+        total_tokens=400,
+        request_increment=1,
+        now=t_2d_ago,
+    )
+    # Inside both 5h and 7d windows
+    await repo.record_daily_usage(
+        user_id=tenant_a["user_id"],
+        usage_date=t_4h_ago,
+        prompt_tokens=120,
+        completion_tokens=30,
+        total_tokens=150,
+        request_increment=1,
+        now=t_4h_ago,
+    )
+    await repo.record_daily_usage(
+        user_id=tenant_a["user_id"],
+        usage_date=t_30m_ago,
+        prompt_tokens=40,
+        completion_tokens=10,
+        total_tokens=50,
+        request_increment=1,
+        now=t_30m_ago,
+    )
+    # Zero request_increment AND zero total_tokens must NOT emit an event row
+    await repo.record_daily_usage(
+        user_id=tenant_a["user_id"],
+        usage_date=now,
+        prompt_tokens=0,
+        completion_tokens=0,
+        total_tokens=0,
+        request_increment=0,
+        now=now,
+    )
+    # Other user's events must remain isolated
+    await repo.record_daily_usage(
+        user_id=tenant_b["user_id"],
+        usage_date=t_30m_ago,
+        prompt_tokens=5000,
+        completion_tokens=5000,
+        total_tokens=10000,
+        request_increment=1,
+        now=t_30m_ago,
+    )
+
+    five_h = await repo.get_window_usage(
+        user_id=tenant_a["user_id"],
+        window_start=now - timedelta(hours=5),
+        now=now,
+    )
+    assert five_h == {
+        "used_tokens": 200,
+        "oldest_event_at": t_4h_ago,
+        "request_count": 2,
+    }
+
+    weekly = await repo.get_window_usage(
+        user_id=tenant_a["user_id"],
+        window_start=now - timedelta(days=7),
+        now=now,
+    )
+    assert weekly == {
+        "used_tokens": 600,
+        "oldest_event_at": t_2d_ago,
+        "request_count": 3,
+    }
+
+    # Empty window returns zeroed summary and None oldest_event_at
+    empty_win = await repo.get_window_usage(
+        user_id=tenant_a["user_id"],
+        window_start=now - timedelta(minutes=5),
+        now=now,
+    )
+    assert empty_win == {
+        "used_tokens": 0,
+        "oldest_event_at": None,
+        "request_count": 0,
+    }

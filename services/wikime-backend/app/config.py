@@ -115,6 +115,9 @@ class Settings(BaseSettings):
     CACHE_TOKEN_USAGE_TTL_SECONDS: int = Field(default=120, ge=1)
     CACHE_CONVERSATIONS_TTL_SECONDS: int = Field(default=60, ge=1)
 
+    TOKEN_LIMIT_5H: int = Field(default=50_000, ge=1)
+    TOKEN_LIMIT_WEEKLY: int = Field(default=500_000, ge=1)
+
     @field_validator("CORS_ALLOWED_ORIGINS", mode="before")
     @classmethod
     def _parse_cors_origins(cls, value: Any) -> list[str]:
