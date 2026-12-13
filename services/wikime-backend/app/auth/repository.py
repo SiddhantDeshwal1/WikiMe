@@ -19,6 +19,8 @@ async def get_user_auth_by_email(
             u.email,
             u.display_name,
             u.is_active,
+            u.share_testing_data,
+            u.privacy_notice_acknowledged_at,
             uc.password_hash,
             uc.failed_attempts,
             uc.locked_until,
@@ -56,6 +58,8 @@ async def get_user_with_workspace_by_id(
             u.email,
             u.display_name,
             u.is_active,
+            u.share_testing_data,
+            u.privacy_notice_acknowledged_at,
             w.id AS workspace_id,
             w.org_id AS org_id,
             w.name AS workspace_name,
@@ -171,6 +175,8 @@ async def get_refresh_session_by_hash(
             u.email,
             u.display_name,
             u.is_active,
+            u.share_testing_data,
+            u.privacy_notice_acknowledged_at,
             w.id AS workspace_id,
             w.org_id AS org_id,
             w.name AS workspace_name,
@@ -529,7 +535,8 @@ async def verify_and_consume_signup_challenge(
                     """
                     INSERT INTO users (email, display_name, is_active, email_verified_at)
                     VALUES ($1, $2, TRUE, NOW())
-                    RETURNING id, email, display_name, is_active
+                    RETURNING id, email, display_name, is_active,
+                              share_testing_data, privacy_notice_acknowledged_at
                     """,
                     email,
                     challenge["display_name"],
@@ -602,6 +609,8 @@ async def verify_and_consume_signup_challenge(
                 "email": user_row["email"],
                 "display_name": user_row["display_name"],
                 "is_active": user_row["is_active"],
+                "share_testing_data": bool(user_row["share_testing_data"]),
+                "privacy_notice_acknowledged_at": user_row["privacy_notice_acknowledged_at"],
                 "workspace_id": workspace_id,
                 "org_id": org_id,
                 "workspace_name": "Personal",
@@ -1039,3 +1048,35 @@ async def unlink_oauth_identity(
             "has_password": has_password,
             "identities": remaining,
         }
+
+
+async def update_user_preferences(
+    conn: asyncpg.Connection,
+    *,
+    user_id: UUID,
+    display_name: str | None = None,
+    share_testing_data: bool | None = None,
+    acknowledge_privacy_notice: bool = False,
+) -> None:
+    """Update user profile display_name, testing data opt-in, and privacy acknowledgement."""
+    if display_name is None and share_testing_data is None and not acknowledge_privacy_notice:
+        return
+
+    await conn.execute(
+        """
+        UPDATE users
+        SET
+            display_name = COALESCE($2, display_name),
+            share_testing_data = COALESCE($3, share_testing_data),
+            privacy_notice_acknowledged_at = CASE
+                WHEN $4 THEN COALESCE(privacy_notice_acknowledged_at, NOW())
+                ELSE privacy_notice_acknowledged_at
+            END,
+            updated_at = NOW()
+        WHERE id = $1
+        """,
+        user_id,
+        display_name,
+        share_testing_data,
+        acknowledge_privacy_notice,
+    )

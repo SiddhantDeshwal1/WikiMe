@@ -583,3 +583,118 @@ async def test_fastapi_rag_stream_healthz_semantic_search_and_disconnect_cancel(
                     break
         await asyncio.sleep(0.05)
         assert stream_closed is True
+
+
+@pytest.mark.asyncio
+async def test_pipeline_done_includes_upstream_and_fallback_token_usage() -> None:
+    ws_id = uuid.uuid4()
+    uid = uuid.uuid4()
+    store = InMemoryKnowledgeStore()
+    vec_index = FakeVectorIndex()
+    provider = FakeModelProvider()
+
+    pub = await store.publish_item_version(
+        workspace_id=ws_id,
+        user_id=uid,
+        title="Usage Tracking",
+        summary="Token usage summary.",
+        extracted_text="Token usage summary.",
+        chunks=[
+            {
+                "chunk_index": 0,
+                "token_count": 10,
+                "chunk_text": "Token usage is tracked accurately in done events.",
+            }
+        ],
+    )
+    await vec_index.upsert_version_points(
+        points=[
+            VectorPoint(
+                item_id=pub["item"]["id"],
+                item_version_id=pub["version"]["id"],
+                workspace_id=ws_id,
+                user_id=uid,
+                vector_role="chunk",
+                chunk_index=0,
+                vector=make_unit_vector(),
+                point_id=make_point_id(pub["version"]["id"], "chunk", 0),
+                payload={"chunk_id": str(pub["chunks"][0]["id"])},
+            )
+        ]
+    )
+
+    pipeline = RagPipeline(
+        condenser=QueryCondenser(provider),
+        retriever=HybridRetriever(
+            embedding_model=provider,
+            rerank_model=provider,
+            vector_index=vec_index,
+            memory_store=store,
+        ),
+        chat_model=provider,
+    )
+
+    # 1. FakeModelProvider omits upstream usage -> OfflineTiktokenOrFallback computes positive counts
+    events = [
+        ev
+        async for ev in pipeline.stream(
+            workspace_id=ws_id,
+            user_id=uid,
+            query="How is token usage tracked?",
+        )
+    ]
+    assert events[-1].event == "done"
+    fallback_usage = events[-1].data["usage"]
+    assert fallback_usage["prompt_tokens"] > 0
+    assert fallback_usage["completion_tokens"] > 0
+    assert (
+        fallback_usage["total_tokens"]
+        == fallback_usage["prompt_tokens"] + fallback_usage["completion_tokens"]
+    )
+
+    # 2. Upstream ChatModel providing .usage attribute on stream_iter overrides fallback
+    class _StreamWithUsage:
+        def __init__(self) -> None:
+            self.usage = {"prompt_tokens": 310, "completion_tokens": 45, "total_tokens": 355}
+            self._items = iter(["Tracked [E1]."])
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self) -> str:
+            try:
+                return next(self._items)
+            except StopIteration as exc:
+                raise StopAsyncIteration from exc
+
+    class _ChatWithUsage:
+        async def generate_structured(self, **_kwargs):
+            raise AssertionError("not used")
+
+        def stream_chat(self, **_kwargs):
+            return _StreamWithUsage()
+
+    pipeline_upstream = RagPipeline(
+        condenser=QueryCondenser(provider),
+        retriever=HybridRetriever(
+            embedding_model=provider,
+            rerank_model=provider,
+            vector_index=vec_index,
+            memory_store=store,
+        ),
+        chat_model=_ChatWithUsage(),
+    )
+    upstream_events = [
+        ev
+        async for ev in pipeline_upstream.stream(
+            workspace_id=ws_id,
+            user_id=uid,
+            query="How is token usage tracked?",
+        )
+    ]
+    assert upstream_events[-1].event == "done"
+    assert upstream_events[-1].data["usage"] == {
+        "prompt_tokens": 310,
+        "completion_tokens": 45,
+        "total_tokens": 355,
+    }

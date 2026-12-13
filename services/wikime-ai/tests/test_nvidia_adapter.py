@@ -484,3 +484,61 @@ async def test_readiness_probe_skips_cleanly_without_api_key(monkeypatch: pytest
         "EMBEDDING_MODEL",
         "RERANK_MODEL",
     }
+
+
+@pytest.mark.asyncio
+async def test_stream_chat_captures_usage_and_falls_back_on_400_422() -> None:
+    seen_payloads: list[dict] = []
+
+    async def usage_handler(request: httpx.Request) -> httpx.Response:
+        seen_payloads.append(json.loads(request.content.decode("utf-8")))
+        sse = (
+            b'data: {"choices":[{"delta":{"content":"Hello "}}]}\n\n'
+            b'data: {"choices":[{"delta":{"content":"usage!"}}]}\n\n'
+            b'data: {"choices":[],"usage":{"prompt_tokens":42,"completion_tokens":7,"total_tokens":49}}\n\n'
+            b"data: [DONE]\n\n"
+        )
+        return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=sse)
+
+    captured_callbacks: list[dict[str, int]] = []
+    async with httpx.AsyncClient(transport=httpx.MockTransport(usage_handler)) as async_client:
+        client = NvidiaHttpClient(api_key="nvapi-key", http_client=async_client)
+        chat = NvidiaChatAdapter(client)
+        stream = chat.stream_chat(
+            messages=[{"role": "user", "content": "Hi"}],
+            usage_callback=captured_callbacks.append,
+        )
+        tokens = [tok async for tok in stream]
+
+    assert "".join(tokens) == "Hello usage!"
+    assert seen_payloads[0]["stream_options"] == {"include_usage": True}
+    assert stream.usage == {"prompt_tokens": 42, "completion_tokens": 7, "total_tokens": 49}
+    assert captured_callbacks == [{"prompt_tokens": 42, "completion_tokens": 7, "total_tokens": 49}]
+
+    # Fallback when provider rejects stream_options with 400 or 422
+    fallback_payloads: list[dict] = []
+
+    async def reject_stream_options_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        fallback_payloads.append(body)
+        if "stream_options" in body:
+            return httpx.Response(422, json={"error": "stream_options unsupported"})
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "text/event-stream"},
+            content=b'data: {"choices":[{"delta":{"content":"Fallback ok"}}]}\n\ndata: [DONE]\n\n',
+        )
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(reject_stream_options_handler)
+    ) as async_client:
+        client = NvidiaHttpClient(api_key="nvapi-key", http_client=async_client)
+        chat = NvidiaChatAdapter(client, allow_stream_usage_fallback=True)
+        stream = chat.stream_chat(messages=[{"role": "user", "content": "Hi"}])
+        fallback_tokens = [tok async for tok in stream]
+
+    assert "".join(fallback_tokens) == "Fallback ok"
+    assert len(fallback_payloads) == 2
+    assert "stream_options" in fallback_payloads[0]
+    assert "stream_options" not in fallback_payloads[1]
+    assert stream.usage is None

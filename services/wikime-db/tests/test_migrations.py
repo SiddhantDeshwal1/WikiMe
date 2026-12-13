@@ -32,6 +32,7 @@ SAMPLE_ARGON2ID_HASH_B = (
 
 ALL_MANAGED_TABLES = (
     "schema_migrations",
+    "daily_ai_token_usage",
     "api_idempotency_keys",
     "conversation_messages",
     "conversations",
@@ -116,6 +117,7 @@ async def test_run_migrations_applies_initial_schema_and_records_version(
         "0002_signup_oauth_and_outbox.sql",
         "0003_outbox_worker_lease_and_delivery.sql",
         "0004_knowledge_ingestion_and_recall.sql",
+        "0005_user_preferences_and_token_usage.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -125,6 +127,7 @@ async def test_run_migrations_applies_initial_schema_and_records_version(
             "0002_signup_oauth_and_outbox.sql",
             "0003_outbox_worker_lease_and_delivery.sql",
             "0004_knowledge_ingestion_and_recall.sql",
+            "0005_user_preferences_and_token_usage.sql",
         ):
             migration_sql = (DEFAULT_MIGRATIONS_DIR / filename).read_text(
                 encoding="utf-8"
@@ -171,6 +174,7 @@ async def test_run_migrations_applies_initial_schema_and_records_version(
             "conversations",
             "conversation_messages",
             "api_idempotency_keys",
+            "daily_ai_token_usage",
         }.issubset(table_names)
     finally:
         await conn.close()
@@ -190,6 +194,7 @@ async def test_run_migrations_is_idempotent(clean_pg_url: str) -> None:
         "0002_signup_oauth_and_outbox.sql",
         "0003_outbox_worker_lease_and_delivery.sql",
         "0004_knowledge_ingestion_and_recall.sql",
+        "0005_user_preferences_and_token_usage.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -549,6 +554,7 @@ async def test_migration_0002_preserves_pre_existing_users_and_sessions_and_back
         "0002_signup_oauth_and_outbox.sql",
         "0003_outbox_worker_lease_and_delivery.sql",
         "0004_knowledge_ingestion_and_recall.sql",
+        "0005_user_preferences_and_token_usage.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -1066,7 +1072,22 @@ async def test_canonical_schema_sql_executes_idempotently(clean_pg_url: str) -> 
             "conversations",
             "conversation_messages",
             "api_idempotency_keys",
+            "daily_ai_token_usage",
         }.issubset(table_names)
+
+        user_columns = {
+            row["column_name"]
+            for row in await conn.fetch(
+                """
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'users';
+                """
+            )
+        }
+        assert {"share_testing_data", "privacy_notice_acknowledged_at"}.issubset(
+            user_columns
+        )
 
         outbox_columns = {
             row["column_name"]
@@ -1220,6 +1241,7 @@ async def test_migration_0003_preserves_existing_outbox_and_owner_rows_and_backf
     assert applied_0003 == [
         "0003_outbox_worker_lease_and_delivery.sql",
         "0004_knowledge_ingestion_and_recall.sql",
+        "0005_user_preferences_and_token_usage.sql",
     ]
 
     reapplied = await run_migrations(
@@ -1571,7 +1593,10 @@ async def test_migration_0004_preserves_pre_existing_users_items_and_audit_logs(
         max_retries=2,
         retry_delay_seconds=0.1,
     )
-    assert applied_0004 == ["0004_knowledge_ingestion_and_recall.sql"]
+    assert applied_0004 == [
+        "0004_knowledge_ingestion_and_recall.sql",
+        "0005_user_preferences_and_token_usage.sql",
+    ]
 
     conn = await asyncpg.connect(clean_pg_url)
     try:
@@ -1623,5 +1648,101 @@ async def test_migration_0004_preserves_pre_existing_users_items_and_audit_logs(
         )
         assert conv_req_idx is not None
         assert "client_request_id IS NOT NULL" in conv_req_idx
+    finally:
+        await conn.close()
+
+
+@pytest.mark.asyncio
+async def test_migration_0005_user_preferences_and_token_usage_constraints(
+    clean_pg_url: str, tmp_path: Path
+) -> None:
+    """Migration 0005 backfills pre-existing users, defaults new users NULL, and enforces usage constraints."""
+    pre_0005_dir = tmp_path / "migrations_0001_0004"
+    pre_0005_dir.mkdir()
+    for filename in (
+        "0001_initial_auth_schema.sql",
+        "0002_signup_oauth_and_outbox.sql",
+        "0003_outbox_worker_lease_and_delivery.sql",
+        "0004_knowledge_ingestion_and_recall.sql",
+    ):
+        (pre_0005_dir / filename).write_text(
+            (DEFAULT_MIGRATIONS_DIR / filename).read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+
+    await run_migrations(
+        clean_pg_url,
+        migrations_dir=pre_0005_dir,
+        max_retries=2,
+        retry_delay_seconds=0.1,
+    )
+
+    conn = await asyncpg.connect(clean_pg_url)
+    try:
+        existing_user = await conn.fetchrow(
+            """
+            INSERT INTO users (email, display_name, email_verified_at)
+            VALUES ('existing@wikime.dev', 'Existing User', CURRENT_TIMESTAMP)
+            RETURNING id, created_at;
+            """
+        )
+        assert existing_user is not None
+    finally:
+        await conn.close()
+
+    applied_0005 = await run_migrations(
+        clean_pg_url,
+        migrations_dir=DEFAULT_MIGRATIONS_DIR,
+        max_retries=2,
+        retry_delay_seconds=0.1,
+    )
+    assert applied_0005 == ["0005_user_preferences_and_token_usage.sql"]
+
+    conn = await asyncpg.connect(clean_pg_url)
+    try:
+        migrated_existing = await conn.fetchrow(
+            """
+            SELECT share_testing_data, privacy_notice_acknowledged_at, created_at
+            FROM users
+            WHERE id = $1;
+            """,
+            existing_user["id"],
+        )
+        assert migrated_existing is not None
+        assert migrated_existing["share_testing_data"] is False
+        assert migrated_existing["privacy_notice_acknowledged_at"] == existing_user["created_at"]
+
+        new_user = await conn.fetchrow(
+            """
+            INSERT INTO users (email, display_name, email_verified_at)
+            VALUES ('brandnew@wikime.dev', 'New User', CURRENT_TIMESTAMP)
+            RETURNING id, share_testing_data, privacy_notice_acknowledged_at;
+            """
+        )
+        assert new_user is not None
+        assert new_user["share_testing_data"] is False
+        assert new_user["privacy_notice_acknowledged_at"] is None
+
+        # Non-negative CHECK constraint on daily_ai_token_usage
+        with pytest.raises(asyncpg.CheckViolationError):
+            await conn.execute(
+                """
+                INSERT INTO daily_ai_token_usage (
+                    user_id, usage_date, prompt_tokens, completion_tokens, total_tokens, request_count
+                )
+                VALUES ($1, CURRENT_DATE, -1, 0, 0, 1);
+                """,
+                new_user["id"],
+            )
+
+        usage_idx = await conn.fetchval(
+            """
+            SELECT indexdef FROM pg_indexes
+            WHERE schemaname = 'public'
+              AND tablename = 'daily_ai_token_usage'
+              AND indexname = 'idx_daily_ai_token_usage_user_date';
+            """
+        )
+        assert usage_idx is not None
     finally:
         await conn.close()

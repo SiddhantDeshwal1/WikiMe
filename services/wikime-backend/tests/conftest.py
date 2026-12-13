@@ -93,6 +93,7 @@ async def _truncate_auth_tables(conn: asyncpg.Connection) -> None:
     await conn.execute(
         """
         TRUNCATE TABLE
+            daily_ai_token_usage,
             api_idempotency_keys,
             conversation_messages,
             conversations,

@@ -7,23 +7,25 @@ import json
 import logging
 import uuid
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any
 
 import asyncpg
 from fastapi import APIRouter, Depends, Query, Request, status
 from fastapi.responses import StreamingResponse
-from wikime_db.repositories import ConversationRepository
+from wikime_db.repositories import ConversationRepository, TokenUsageRepository
 
 from app.ai_client import AiClientProtocol, AiServiceError, get_ai_client
-from app.auth.deps import ApiError, KnowledgeAuthDep
+from app.auth.deps import ApiError, AuthContextDep, KnowledgeAuthDep
 from app.chat.schemas import (
     ChatMessageDTO,
     ChatRequest,
     ConversationDetailDTO,
     ConversationDTO,
     ConversationListResponse,
+    DailyTokenUsageItemDTO,
     DeleteConversationResponse,
+    TokenUsageResponseDTO,
 )
 from app.db import get_conn, get_db_pool
 
@@ -37,6 +39,28 @@ AiClientDep = Annotated[AiClientProtocol, Depends(get_ai_client)]
 
 def _format_sse(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data, separators=(',', ':'))}\n\n"
+
+
+def _extract_usage_dict(raw: Any) -> dict[str, int] | None:
+    if not isinstance(raw, dict):
+        return None
+    prompt = raw.get("prompt_tokens")
+    completion = raw.get("completion_tokens")
+    total = raw.get("total_tokens")
+    if prompt is None and completion is None and total is None:
+        return None
+    prompt_tokens = max(0, int(prompt or 0))
+    completion_tokens = max(0, int(completion or 0))
+    total_tokens = (
+        max(0, int(total)) if total is not None else prompt_tokens + completion_tokens
+    )
+    if total_tokens == 0 and (prompt_tokens + completion_tokens) > 0:
+        total_tokens = prompt_tokens + completion_tokens
+    return {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": total_tokens,
+    }
 
 
 def _row_to_conversation_dto(row: dict[str, Any]) -> ConversationDTO:
@@ -127,6 +151,7 @@ async def stream_chat(
 
     request_id = request.headers.get("x-request-id")
     conv_repo = ConversationRepository()
+    usage_repo = TokenUsageRepository()
     pool = get_db_pool()
 
     conv_id: uuid.UUID | None = payload.conversation_id
@@ -268,10 +293,35 @@ async def stream_chat(
                 assistant_msg_id,
             )
 
+    async def _persist_token_usage(
+        *,
+        usage_date: date,
+        prompt_tokens: int,
+        completion_tokens: int,
+        total_tokens: int,
+    ) -> None:
+        try:
+            async with pool.acquire() as usage_conn:
+                await usage_repo.record_daily_usage(
+                    user_id=auth.user_id,
+                    usage_date=usage_date,
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    total_tokens=total_tokens,
+                    request_increment=1,
+                    conn=usage_conn,
+                )
+        except Exception:
+            logger.exception(
+                "Failed to persist daily token usage for user %s",
+                auth.user_id,
+            )
+
     async def _event_stream() -> AsyncIterator[str]:
         tokens: list[str] = []
         citations: list[dict[str, Any]] = []
         retrieval_metadata: dict[str, Any] = {}
+        captured_usage: dict[str, int] | None = None
         final_status = "completed"
         finish_reason = "stop"
         no_answer_text = ""
@@ -338,9 +388,21 @@ async def stream_chat(
                             "retryable": bool(evt_data.get("retryable", True)),
                         },
                     )
+                elif evt_name == "usage":
+                    usage_candidate = (
+                        evt_data.get("usage")
+                        if isinstance(evt_data.get("usage"), dict)
+                        else evt_data
+                    )
+                    parsed_usage = _extract_usage_dict(usage_candidate)
+                    if parsed_usage is not None:
+                        captured_usage = parsed_usage
                 elif evt_name == "done":
                     if isinstance(evt_data.get("retrieval_metadata"), dict):
                         retrieval_metadata = dict(evt_data["retrieval_metadata"])
+                    parsed_usage = _extract_usage_dict(evt_data.get("usage"))
+                    if parsed_usage is not None:
+                        captured_usage = parsed_usage
                     if evt_data.get("finish_reason"):
                         finish_reason = str(evt_data["finish_reason"])
                     yield _format_sse(
@@ -436,6 +498,25 @@ async def stream_chat(
                     )
                 )
 
+            completion_text = "".join(tokens)
+            if captured_usage is not None:
+                prompt_tokens = captured_usage["prompt_tokens"]
+                completion_tokens = captured_usage["completion_tokens"]
+                total_tokens = captured_usage["total_tokens"]
+            else:
+                prompt_tokens = max(1, len(query) // 4)
+                completion_tokens = len(completion_text) // 4
+                total_tokens = prompt_tokens + completion_tokens
+
+            await asyncio.shield(
+                _persist_token_usage(
+                    usage_date=datetime.now(UTC).date(),
+                    prompt_tokens=prompt_tokens,
+                    completion_tokens=completion_tokens,
+                    total_tokens=total_tokens,
+                )
+            )
+
     return StreamingResponse(
         _event_stream(),
         media_type="text/event-stream",
@@ -525,3 +606,78 @@ async def delete_conversation(
             detail="Conversation not found.",
         )
     return DeleteConversationResponse(id=conversation_id, status="DELETED")
+
+
+@router.get(
+    "/usage/tokens",
+    response_model=TokenUsageResponseDTO,
+    summary="Get daily AI token usage ledger",
+)
+async def get_token_usage(
+    auth: AuthContextDep,
+    conn: DbConnDep,
+    days: int = Query(365, ge=7, le=366),
+) -> TokenUsageResponseDTO:
+    end_date = datetime.now(UTC).date()
+    start_date = end_date - timedelta(days=days - 1)
+    last_30_start = end_date - timedelta(days=29)
+
+    usage_repo = TokenUsageRepository()
+    rows = await usage_repo.get_daily_usage(
+        user_id=auth.user_id,
+        start_date=start_date,
+        end_date=end_date,
+        conn=conn,
+    )
+    by_date = {row["usage_date"]: row for row in rows}
+
+    day_items: list[DailyTokenUsageItemDTO] = []
+    total_tokens = 0
+    prompt_tokens = 0
+    completion_tokens = 0
+    total_requests = 0
+    active_days = 0
+    today_tokens = 0
+    last_30_days_tokens = 0
+
+    for offset in range(days):
+        cur_date = start_date + timedelta(days=offset)
+        row = by_date.get(cur_date)
+        p_tok = int(row["prompt_tokens"]) if row else 0
+        c_tok = int(row["completion_tokens"]) if row else 0
+        t_tok = int(row["total_tokens"]) if row else 0
+        req_cnt = int(row["request_count"]) if row else 0
+
+        day_items.append(
+            DailyTokenUsageItemDTO(
+                date=cur_date,
+                count=t_tok,
+                prompt_tokens=p_tok,
+                completion_tokens=c_tok,
+                request_count=req_cnt,
+            )
+        )
+        total_tokens += t_tok
+        prompt_tokens += p_tok
+        completion_tokens += c_tok
+        total_requests += req_cnt
+        if t_tok > 0:
+            active_days += 1
+        if cur_date == end_date:
+            today_tokens = t_tok
+        if cur_date >= last_30_start:
+            last_30_days_tokens += t_tok
+
+    return TokenUsageResponseDTO(
+        period_days=days,
+        start_date=start_date,
+        end_date=end_date,
+        total_tokens=total_tokens,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
+        total_requests=total_requests,
+        active_days=active_days,
+        today_tokens=today_tokens,
+        last_30_days_tokens=last_30_days_tokens,
+        days=day_items,
+    )

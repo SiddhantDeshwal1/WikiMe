@@ -43,12 +43,14 @@ from wikime_db.repositories import (
     JobRepository,
     MemoryRepository,
     RevisionConflictError,
+    TokenUsageRepository,
     compute_backoff_seconds,
     compute_request_hash,
 )
 
 ALL_MANAGED_TABLES = (
     "schema_migrations",
+    "daily_ai_token_usage",
     "api_idempotency_keys",
     "conversation_messages",
     "conversations",
@@ -962,3 +964,82 @@ async def test_cli_ensure_qdrant_parser_and_runner(monkeypatch: pytest.MonkeyPat
             max_retries=3,
             retry_delay_seconds=0.01,
         )
+
+
+@pytest.mark.asyncio
+async def test_token_usage_repository_upsert_accumulation_and_range_query(
+    db_pool: asyncpg.Pool,
+) -> None:
+    """TokenUsageRepository atomically accumulates daily usage and queries ascending ranges."""
+    from datetime import date
+
+    tenant_a = await _seed_tenant(db_pool, email="usage-a@wikime.dev")
+    tenant_b = await _seed_tenant(db_pool, email="usage-b@wikime.dev")
+    repo = TokenUsageRepository(db_pool)
+
+    day_1 = date(2026, 12, 10)
+    day_2 = date(2026, 12, 12)
+    day_out = date(2026, 12, 15)
+
+    first = await repo.record_daily_usage(
+        user_id=tenant_a["user_id"],
+        usage_date=day_2,
+        prompt_tokens=100,
+        completion_tokens=40,
+        total_tokens=140,
+        request_increment=1,
+    )
+    assert first["total_tokens"] == 140
+    assert first["request_count"] == 1
+
+    # Second call on same date accumulates atomically
+    second = await repo.record_daily_usage(
+        user_id=tenant_a["user_id"],
+        usage_date=day_2,
+        prompt_tokens=60,
+        completion_tokens=30,
+        total_tokens=90,
+        request_increment=1,
+    )
+    assert second["prompt_tokens"] == 160
+    assert second["completion_tokens"] == 70
+    assert second["total_tokens"] == 230
+    assert second["request_count"] == 2
+
+    await repo.record_daily_usage(
+        user_id=tenant_a["user_id"],
+        usage_date=day_1,
+        prompt_tokens=50,
+        completion_tokens=25,
+        total_tokens=75,
+        request_increment=1,
+    )
+    await repo.record_daily_usage(
+        user_id=tenant_a["user_id"],
+        usage_date=day_out,
+        prompt_tokens=999,
+        completion_tokens=1,
+        total_tokens=1000,
+        request_increment=1,
+    )
+    # Other user isolation check
+    await repo.record_daily_usage(
+        user_id=tenant_b["user_id"],
+        usage_date=day_2,
+        prompt_tokens=500,
+        completion_tokens=500,
+        total_tokens=1000,
+        request_increment=1,
+    )
+
+    rows = await repo.get_daily_usage(
+        user_id=tenant_a["user_id"],
+        start_date=date(2026, 12, 10),
+        end_date=date(2026, 12, 13),
+    )
+    assert [r["usage_date"] for r in rows] == [day_1, day_2]
+    assert rows[0]["total_tokens"] == 75
+    assert rows[1]["prompt_tokens"] == 160
+    assert rows[1]["completion_tokens"] == 70
+    assert rows[1]["total_tokens"] == 230
+    assert rows[1]["request_count"] == 2

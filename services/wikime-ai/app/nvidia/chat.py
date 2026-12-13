@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import re
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncGenerator, AsyncIterator, Callable, Mapping, Sequence
 from typing import Any, TypeVar
 
 from pydantic import BaseModel, ValidationError
@@ -120,6 +120,140 @@ class _StreamingThinkFilter:
         return 0
 
 
+def _normalize_usage(raw_usage: Any) -> dict[str, int] | None:
+    """Normalize an OpenAI/NIM usage dict into non-negative integer token counts."""
+    if not isinstance(raw_usage, Mapping):
+        return None
+    prompt = raw_usage.get("prompt_tokens")
+    completion = raw_usage.get("completion_tokens")
+    total = raw_usage.get("total_tokens")
+    if prompt is None and completion is None and total is None:
+        return None
+    prompt_tokens = max(0, int(prompt or 0))
+    completion_tokens = max(0, int(completion or 0))
+    total_tokens = (
+        max(0, int(total)) if total is not None else prompt_tokens + completion_tokens
+    )
+    if total_tokens == 0 and (prompt_tokens + completion_tokens) > 0:
+        total_tokens = prompt_tokens + completion_tokens
+    return {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": total_tokens,
+    }
+
+
+class _UsageTrackingChatStream:
+    """AsyncIterator[str] streaming answer tokens while capturing upstream usage metadata."""
+
+    def __init__(
+        self,
+        *,
+        client: NvidiaHttpClient,
+        payload: dict[str, Any],
+        include_usage: bool,
+        allow_stream_usage_fallback: bool,
+        usage_callback: Callable[[dict[str, int]], None] | None = None,
+    ) -> None:
+        self._client = client
+        self._payload = payload
+        self._include_usage = include_usage
+        self._allow_stream_usage_fallback = allow_stream_usage_fallback
+        self._usage_callback = usage_callback
+        self._think_filter = _StreamingThinkFilter()
+        self._gen: AsyncGenerator[str, None] | None = None
+        self.usage: dict[str, int] | None = None
+
+    def __aiter__(self) -> AsyncIterator[str]:
+        if self._gen is None:
+            self._gen = self._stream_tokens()
+        return self
+
+    async def __anext__(self) -> str:
+        if self._gen is None:
+            self._gen = self._stream_tokens()
+        return await self._gen.__anext__()
+
+    async def aclose(self) -> None:
+        if self._gen is not None:
+            await self._gen.aclose()
+
+    def _record_usage(self, raw_usage: Any) -> None:
+        normalized = _normalize_usage(raw_usage)
+        if normalized is None:
+            return
+        self.usage = normalized
+        if self._usage_callback is not None:
+            self._usage_callback(dict(normalized))
+
+    async def _consume_sse(
+        self,
+        request_payload: dict[str, Any],
+        *,
+        on_chunk_received: Callable[[], None] | None = None,
+    ) -> AsyncIterator[str]:
+        sse_iter = self._client.stream_sse_events("chat/completions", request_payload)
+        try:
+            async for event in sse_iter:
+                if on_chunk_received is not None:
+                    on_chunk_received()
+                self._record_usage(event.get("usage"))
+                choices = event.get("choices")
+                if not isinstance(choices, list) or not choices:
+                    continue
+                first = choices[0]
+                if not isinstance(first, dict):
+                    continue
+                delta = first.get("delta")
+                if not isinstance(delta, dict):
+                    continue
+                # Explicitly ignore delta["reasoning_content"]; only forward delta["content"].
+                content_piece = delta.get("content")
+                if not isinstance(content_piece, str) or not content_piece:
+                    continue
+                filtered = self._think_filter.feed(content_piece)
+                if filtered:
+                    yield filtered
+        finally:
+            aclose = getattr(sse_iter, "aclose", None)
+            if callable(aclose):
+                await aclose()
+
+    async def _stream_tokens(self) -> AsyncGenerator[str, None]:
+        initial_payload = copy.deepcopy(self._payload)
+        if self._include_usage:
+            initial_payload["stream_options"] = {"include_usage": True}
+
+        received_any_event = False
+
+        def _mark_received() -> None:
+            nonlocal received_any_event
+            received_any_event = True
+
+        try:
+            async for piece in self._consume_sse(
+                initial_payload, on_chunk_received=_mark_received
+            ):
+                yield piece
+        except NvidiaProviderError as exc:
+            if (
+                self._include_usage
+                and self._allow_stream_usage_fallback
+                and not received_any_event
+                and exc.status_code in (400, 422)
+            ):
+                fallback_payload = copy.deepcopy(self._payload)
+                fallback_payload.pop("stream_options", None)
+                async for piece in self._consume_sse(fallback_payload):
+                    yield piece
+            else:
+                raise
+
+        tail = self._think_filter.flush()
+        if tail:
+            yield tail
+
+
 class NvidiaChatAdapter:
     """ChatModel adapter for NVIDIA NIM /v1/chat/completions."""
 
@@ -129,10 +263,12 @@ class NvidiaChatAdapter:
         *,
         default_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b",
         allow_json_object_fallback: bool = True,
+        allow_stream_usage_fallback: bool = True,
     ) -> None:
         self._client = client
         self._default_model = default_model
         self._allow_json_object_fallback = allow_json_object_fallback
+        self._allow_stream_usage_fallback = allow_stream_usage_fallback
 
     def _build_structured_payload(
         self,
@@ -296,7 +432,7 @@ class NvidiaChatAdapter:
                     validation_detail=str(second_err)[:600],
                 ) from second_err
 
-    async def stream_chat(
+    def stream_chat(
         self,
         *,
         messages: Sequence[dict[str, Any]],
@@ -304,6 +440,8 @@ class NvidiaChatAdapter:
         temperature: float = 0.2,
         max_tokens: int | None = None,
         enable_thinking: bool = False,
+        include_usage: bool = True,
+        usage_callback: Callable[[dict[str, int]], None] | None = None,
     ) -> AsyncIterator[str]:
         """Stream answer tokens cleanly, filtering reasoning_content and <think> tags."""
         resolved_model = model or self._default_model
@@ -317,26 +455,10 @@ class NvidiaChatAdapter:
         if max_tokens is not None:
             payload["max_tokens"] = max_tokens
 
-        think_filter = _StreamingThinkFilter()
-
-        async for event in self._client.stream_sse_events("chat/completions", payload):
-            choices = event.get("choices")
-            if not isinstance(choices, list) or not choices:
-                continue
-            first = choices[0]
-            if not isinstance(first, dict):
-                continue
-            delta = first.get("delta")
-            if not isinstance(delta, dict):
-                continue
-            # Explicitly ignore delta["reasoning_content"]; only forward delta["content"].
-            content_piece = delta.get("content")
-            if not isinstance(content_piece, str) or not content_piece:
-                continue
-            filtered = think_filter.feed(content_piece)
-            if filtered:
-                yield filtered
-
-        tail = think_filter.flush()
-        if tail:
-            yield tail
+        return _UsageTrackingChatStream(
+            client=self._client,
+            payload=payload,
+            include_usage=include_usage,
+            allow_stream_usage_fallback=self._allow_stream_usage_fallback,
+            usage_callback=usage_callback,
+        )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import date as dt_date
 from datetime import datetime
 from typing import Any
 
@@ -48,3 +49,25 @@ class ConversationDetailDTO(ConversationDTO):
 class DeleteConversationResponse(BaseModel):
     id: uuid.UUID
     status: str = "DELETED"
+
+
+class DailyTokenUsageItemDTO(BaseModel):
+    date: dt_date
+    count: int
+    prompt_tokens: int
+    completion_tokens: int
+    request_count: int
+
+
+class TokenUsageResponseDTO(BaseModel):
+    period_days: int
+    start_date: dt_date
+    end_date: dt_date
+    total_tokens: int
+    prompt_tokens: int
+    completion_tokens: int
+    total_requests: int
+    active_days: int
+    today_tokens: int
+    last_30_days_tokens: int
+    days: list[DailyTokenUsageItemDTO] = Field(default_factory=list)

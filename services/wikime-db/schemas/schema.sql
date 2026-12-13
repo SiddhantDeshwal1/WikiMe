@@ -26,10 +26,15 @@ CREATE TABLE IF NOT EXISTS users (
     display_name TEXT NOT NULL,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     email_verified_at TIMESTAMPTZ,
+    share_testing_data BOOLEAN NOT NULL DEFAULT FALSE,
+    privacy_notice_acknowledged_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified_at TIMESTAMPTZ;
+ALTER TABLE users
+    ADD COLUMN IF NOT EXISTS share_testing_data BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS privacy_notice_acknowledged_at TIMESTAMPTZ;
 
 -- User Credentials (Argon2id hashes and lockout state)
 CREATE TABLE IF NOT EXISTS user_credentials (
@@ -610,3 +615,26 @@ CREATE INDEX IF NOT EXISTS idx_audit_logs_workspace_created
     WHERE workspace_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_audit_logs_sequence_num
     ON audit_logs (sequence_num DESC);
+
+-- ============================================================================
+-- Migration 0005: User Preferences & Daily AI Token Usage
+-- ============================================================================
+
+ALTER TABLE users
+    ADD COLUMN IF NOT EXISTS share_testing_data BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS privacy_notice_acknowledged_at TIMESTAMPTZ;
+
+CREATE TABLE IF NOT EXISTS daily_ai_token_usage (
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    usage_date DATE NOT NULL,
+    prompt_tokens BIGINT NOT NULL DEFAULT 0 CHECK (prompt_tokens >= 0),
+    completion_tokens BIGINT NOT NULL DEFAULT 0 CHECK (completion_tokens >= 0),
+    total_tokens BIGINT NOT NULL DEFAULT 0 CHECK (total_tokens >= 0),
+    request_count INTEGER NOT NULL DEFAULT 0 CHECK (request_count >= 0),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, usage_date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_daily_ai_token_usage_user_date
+    ON daily_ai_token_usage (user_id, usage_date DESC);

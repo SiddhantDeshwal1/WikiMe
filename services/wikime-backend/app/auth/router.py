@@ -42,6 +42,7 @@ from app.auth.schemas import (
     SignupStartRequest,
     SignupVerifyRequest,
     TokenResponse,
+    UpdatePreferencesRequest,
     UserSummary,
     WorkspaceSummary,
 )
@@ -145,14 +146,26 @@ def _extract_user_agent(request: Request) -> str | None:
     return user_agent[:512]
 
 
+def _record_field(row: Mapping[str, Any], key: str, default: Any = None) -> Any:
+    try:
+        return row[key]
+    except (KeyError, IndexError):
+        return default
+
+
 def _build_user_and_workspace(
     row: Mapping[str, Any],
 ) -> tuple[UserSummary, WorkspaceSummary | None]:
+    privacy_ack_at = _record_field(row, "privacy_notice_acknowledged_at")
+    share_testing_data = bool(_record_field(row, "share_testing_data", False))
     user = UserSummary(
         id=row["user_id"],
         email=row["email"],
         display_name=row["display_name"],
         is_active=row["is_active"],
+        share_testing_data=share_testing_data,
+        privacy_notice_acknowledged=privacy_ack_at is not None,
+        privacy_notice_acknowledged_at=privacy_ack_at,
     )
     workspace: WorkspaceSummary | None = None
     if row["workspace_id"] is not None:
@@ -1250,4 +1263,49 @@ async def me(
     """Validate the Bearer access token and return the active user and workspace."""
     record = await _require_authenticated_user(credentials, conn, cfg)
     user, workspace = _build_user_and_workspace(record)
+    return MeResponse(user=user, workspace=workspace)
+
+
+@router.patch(
+    "/preferences",
+    response_model=MeResponse,
+    summary="Update User Preferences",
+)
+async def update_preferences(
+    payload: UpdatePreferencesRequest,
+    credentials: BearerDep,
+    conn: DbConnDep,
+    cfg: SettingsDep,
+):
+    """Update authenticated user's display name, data-sharing opt-in, and privacy acknowledgement."""
+    record = await _require_authenticated_user(credentials, conn, cfg)
+
+    cleaned_display_name: str | None = None
+    if payload.display_name is not None:
+        cleaned_display_name = payload.display_name.strip()
+        if not cleaned_display_name:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Display name must not be blank.",
+            )
+
+    await repository.update_user_preferences(
+        conn,
+        user_id=record["user_id"],
+        display_name=cleaned_display_name,
+        share_testing_data=payload.share_testing_data,
+        acknowledge_privacy_notice=payload.acknowledge_privacy_notice,
+    )
+
+    updated = await repository.get_user_with_workspace_by_id(
+        conn, record["user_id"], record["workspace_id"]
+    )
+    if updated is None or not updated["is_active"]:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or missing authentication credentials.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    user, workspace = _build_user_and_workspace(updated)
     return MeResponse(user=user, workspace=workspace)

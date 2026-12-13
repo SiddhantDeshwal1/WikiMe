@@ -78,6 +78,17 @@ class UserSummary(BaseModel):
     email: str
     display_name: str | None = None
     is_active: bool
+    share_testing_data: bool = False
+    privacy_notice_acknowledged: bool = False
+    privacy_notice_acknowledged_at: datetime | None = None
+
+
+class UpdatePreferencesRequest(BaseModel):
+    """Payload to update user display name, testing data sharing, and privacy acknowledgement."""
+
+    display_name: str | None = Field(default=None, min_length=1, max_length=100)
+    share_testing_data: bool | None = None
+    acknowledge_privacy_notice: bool = False
 
 
 class WorkspaceSummary(BaseModel):

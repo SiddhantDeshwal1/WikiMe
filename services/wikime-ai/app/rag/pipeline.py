@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from app.chunking.chunker import OfflineTiktokenOrFallback, TokenCounter
 from app.nvidia.protocols import ChatModel
 from app.nvidia.schemas import NvidiaProviderError
 from app.rag.condenser import QueryCondenser
@@ -82,6 +83,49 @@ def _resolve_citations(
     ] or [passages[0].to_citation_dict("E1")]
 
 
+def _estimate_messages_tokens(
+    token_counter: TokenCounter,
+    messages: Sequence[Mapping[str, Any]],
+) -> int:
+    total = 0
+    for msg in messages:
+        content = str(msg.get("content") or "")
+        if content:
+            total += token_counter.count_tokens(content)
+        total += 4
+    return max(1, total)
+
+
+def _resolve_stream_usage(
+    *,
+    upstream_usage: Any,
+    token_counter: TokenCounter,
+    messages: Sequence[Mapping[str, Any]],
+    completion_text: str,
+) -> dict[str, int]:
+    if isinstance(upstream_usage, Mapping):
+        prompt_raw = int(upstream_usage.get("prompt_tokens") or 0)
+        completion_raw = int(upstream_usage.get("completion_tokens") or 0)
+        total_raw = int(upstream_usage.get("total_tokens") or 0)
+        if prompt_raw > 0 or completion_raw > 0 or total_raw > 0:
+            prompt_tokens = max(0, prompt_raw)
+            completion_tokens = max(0, completion_raw)
+            total_tokens = max(total_raw, prompt_tokens + completion_tokens)
+            return {
+                "prompt_tokens": prompt_tokens,
+                "completion_tokens": completion_tokens,
+                "total_tokens": total_tokens,
+            }
+
+    prompt_tokens = _estimate_messages_tokens(token_counter, messages)
+    completion_tokens = token_counter.count_tokens(completion_text) if completion_text else 0
+    return {
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "total_tokens": prompt_tokens + completion_tokens,
+    }
+
+
 class RagPipeline:
     """Orchestrates query condensation, hybrid retrieval, negative grounding, and streaming."""
 
@@ -92,11 +136,13 @@ class RagPipeline:
         retriever: HybridRetriever,
         chat_model: ChatModel,
         answer_model: str | None = None,
+        token_counter: TokenCounter | None = None,
     ) -> None:
         self._condenser = condenser
         self._retriever = retriever
         self._chat_model = chat_model
         self._answer_model = answer_model
+        self._token_counter: TokenCounter = token_counter or OfflineTiktokenOrFallback()
 
     async def stream(
         self,
@@ -152,6 +198,11 @@ class RagPipeline:
                     "condensed_query": condensed_query,
                     "retrieved_count": 0,
                     "citation_count": 0,
+                    "usage": {
+                        "prompt_tokens": 0,
+                        "completion_tokens": 0,
+                        "total_tokens": 0,
+                    },
                 },
             )
             return
@@ -213,7 +264,15 @@ class RagPipeline:
                 except Exception:  # noqa: BLE001
                     pass
 
-        full_answer = "".join(token_parts).strip()
+        raw_answer = "".join(token_parts)
+        usage_payload = _resolve_stream_usage(
+            upstream_usage=getattr(stream_iter, "usage", None),
+            token_counter=self._token_counter,
+            messages=messages,
+            completion_text=raw_answer,
+        )
+
+        full_answer = raw_answer.strip()
         if not full_answer or full_answer == NO_ANSWER_MESSAGE:
             yield RagEvent("no_answer", {"message": NO_ANSWER_MESSAGE})
             yield RagEvent(
@@ -223,6 +282,7 @@ class RagPipeline:
                     "condensed_query": condensed_query,
                     "retrieved_count": len(retrieval.passages),
                     "citation_count": 0,
+                    "usage": usage_payload,
                 },
             )
             return
@@ -238,5 +298,6 @@ class RagPipeline:
                 "condensed_query": condensed_query,
                 "retrieved_count": len(retrieval.passages),
                 "citation_count": len(citations),
+                "usage": usage_payload,
             },
         )

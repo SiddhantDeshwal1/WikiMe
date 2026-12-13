@@ -24,6 +24,7 @@ from wikime_db.repositories.ingest import (
 )
 from wikime_db.repositories.jobs import JobRepository, compute_backoff_seconds
 from wikime_db.repositories.memories import MemoryRepository
+from wikime_db.repositories.usage import TokenUsageRepository
 
 __all__ = [
     "ACTIVE_DRAFT_STATUSES",
@@ -40,6 +41,7 @@ __all__ = [
     "JobRepository",
     "MemoryRepository",
     "RevisionConflictError",
+    "TokenUsageRepository",
     "compute_audit_hash",
     "compute_backoff_seconds",
     "compute_request_hash",
