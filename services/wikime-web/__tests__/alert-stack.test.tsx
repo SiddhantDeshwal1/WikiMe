@@ -123,7 +123,7 @@ describe('AlertCard & ALERT_VARIANT_CONFIG', () => {
       );
 
       const card = screen.getByRole(expectedRole);
-      expect(card).toHaveClass('wm-alert-enter', expectedBorder, 'bg-background');
+      expect(card).toHaveClass('wm-alert-enter', 'rounded-2xl', expectedBorder, 'bg-background');
       expect(card).toHaveTextContent(`${variant} title`);
       expect(card).toHaveTextContent(`${variant} details`);
 
@@ -219,7 +219,7 @@ describe('AlertStack', () => {
     expect(onDismiss).toHaveBeenCalledWith('b');
     const emptyState = screen.getByText("You're all caught up.");
     expect(emptyState).toBeInTheDocument();
-    expect(emptyState).toHaveClass('wm-empty-enter', 'border-dashed');
+    expect(emptyState).toHaveClass('wm-empty-enter', 'rounded-2xl', 'border-dashed');
   });
 
   it('dismisses immediately without exit delay when prefers-reduced-motion is reduce', () => {
@@ -297,7 +297,7 @@ describe('AppShell Toaster configuration', () => {
     expect(toasterProps.toastOptions?.unstyled).toBe(true);
     expect(toasterProps.toastOptions?.classNames).toMatchObject({
       toast:
-        'flex w-full max-w-sm items-start gap-3 rounded-lg border border-foreground bg-background p-4 text-foreground shadow-sm relative',
+        'flex w-full max-w-sm items-start gap-3 rounded-2xl border border-foreground bg-black p-4 text-foreground shadow-sm relative transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
       success: '!border-success',
       info: '!border-foreground',
       warning: '!border-warning',

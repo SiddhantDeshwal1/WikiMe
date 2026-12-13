@@ -286,14 +286,32 @@ describe('V1_042 Settings routes, Profile cleanup, SettingsSidebarShell, and Dro
     expect(screen.queryByText(/Select a day on the calendar to inspect/i)).not.toBeInTheDocument();
   });
 
-  it('SettingsSidebarShell exposes strictly the 5 dedicated Settings sub-routes and Back to chat', () => {
+  it('SettingsSidebarShell exposes non-collapsible desktop sidebar, borderless Back to app, 5 routes, and live search filtering', async () => {
     mockPathname = '/settings/account';
+    const user = userEvent.setup();
     renderWithQuery(
       <SettingsSidebarShell>
         <div>Settings body</div>
       </SettingsSidebarShell>,
     );
 
+    const sidebarAside = screen.getByRole('complementary', { name: 'Settings navigation' });
+    expect(sidebarAside).toHaveAttribute('data-collapsible', 'none');
+    expect(sidebarAside).toHaveAttribute('data-state', 'expanded');
+
+    // Removed chrome: WikiMe mark, "Settings" heading, collapse trigger, and "Back to chat"
+    expect(screen.queryByText('WikiMe')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Settings' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Settings$/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /collapse/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /back to chat/i })).not.toBeInTheDocument();
+
+    // Borderless "Back to app" link
+    const backToAppLink = screen.getByRole('link', { name: 'Back to app' });
+    expect(backToAppLink).toHaveAttribute('href', '/chat');
+    expect(backToAppLink).toHaveClass('border-0', 'bg-transparent');
+
+    // All 5 dedicated Settings sub-routes
     expect(screen.getByRole('link', { name: 'Profile' })).toHaveAttribute(
       'href',
       '/settings/profile',
@@ -314,14 +332,28 @@ describe('V1_042 Settings routes, Profile cleanup, SettingsSidebarShell, and Dro
       'href',
       '/settings/data',
     );
-    const backToChatLinks = screen.getAllByRole('link', { name: 'Back to chat' });
-    expect(backToChatLinks.length).toBeGreaterThanOrEqual(1);
-    for (const link of backToChatLinks) {
-      expect(link).toHaveAttribute('href', '/chat');
-    }
+
+    // Live Search bar filters Settings sections and handles empty matches
+    const searchInput = screen.getByPlaceholderText('Search settings');
+    await user.type(searchInput, 'privacy');
+
+    expect(screen.getByRole('link', { name: 'Privacy' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Profile' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Accounts' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Manage subscriptions' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Export / import data' })).not.toBeInTheDocument();
+
+    await user.clear(searchInput);
+    await user.type(searchInput, 'nonexistent-query');
+    expect(screen.getByText('No matching sections')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Privacy' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Clear search' }));
+    expect(screen.getByRole('link', { name: 'Profile' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Privacy' })).toBeInTheDocument();
   });
 
-  it('UserAvatar DropdownMenu01 renders Profile, Subscription, Invoice, Account Settings, and Signout', async () => {
+  it('UserAvatar DropdownMenu01 renders Profile, Subscription, display-only Weekly limit pill + Gauge, Account Settings, and Signout without My Invoice', async () => {
     renderWithQuery(<UserAvatar circle />);
 
     const trigger = screen.getByRole('button');
@@ -335,10 +367,18 @@ describe('V1_042 Settings routes, Profile cleanup, SettingsSidebarShell, and Dro
       'href',
       '/settings/subscription',
     );
-    expect(screen.getByRole('menuitem', { name: /my invoice/i })).toHaveAttribute(
-      'href',
-      '/settings/subscription#invoices',
-    );
+    expect(screen.queryByRole('menuitem', { name: /my invoice/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/my invoice/i)).not.toBeInTheDocument();
+
+    // Display-only Weekly limit pill bar + circular Gauge (not a link or menuitem)
+    const weeklyCard = document.querySelector('[data-slot="weekly-limit-card"]');
+    expect(weeklyCard).not.toBeNull();
+    expect(screen.getByText('Weekly limit')).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: 'Weekly limit remaining' })).toBeInTheDocument();
+    expect(weeklyCard?.querySelector('[data-slot="gauge"] svg')).not.toBeNull();
+    expect(screen.queryByRole('link', { name: /weekly limit/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('menuitem', { name: /weekly limit/i })).not.toBeInTheDocument();
+
     expect(screen.getByRole('menuitem', { name: /account settings/i })).toHaveAttribute(
       'href',
       '/settings',

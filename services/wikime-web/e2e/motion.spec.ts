@@ -283,7 +283,8 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
       .poll(async () => Math.round((await expandedComposer.boundingBox())?.width ?? 0))
       .toBe(960);
 
-    await page.getByRole('button', { name: 'Expand sidebar' }).click();
+    await expect(page.getByRole('button', { name: 'Expand sidebar' })).toHaveCount(0);
+    await sidebar.click({ position: { x: 24, y: 400 } });
     await expect(sidebar).toHaveAttribute('data-state', 'expanded');
 
     // Submit message to enter active /chat view, pause planetary motion, and verify absence of legacy buttons

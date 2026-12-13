@@ -149,6 +149,22 @@ async function setupDashboardMocks(page: Page, state: DashboardMockState): Promi
         today_tokens: 350,
         last_30_days_tokens: 1400,
         days,
+        five_hour_limit: {
+          limit: 50_000,
+          used: 12_500,
+          remaining: 37_500,
+          window_seconds: 18_000,
+          reset_at: '2026-12-13T21:00:00Z',
+          percent_remaining: 75,
+        },
+        weekly_limit: {
+          limit: 500_000,
+          used: 100_000,
+          remaining: 400_000,
+          window_seconds: 604_800,
+          reset_at: '2026-12-20T00:00:00Z',
+          percent_remaining: 80,
+        },
       }),
     });
   });
@@ -204,8 +220,8 @@ async function setupDashboardMocks(page: Page, state: DashboardMockState): Promi
   });
 }
 
-test.describe('V1_042 Chat Sidebar, DropdownMenu01, Settings AnimatedSidebar Subroutes & Profile Heatmap', () => {
-  test('expands collapsed chat sidebar on rail click, opens DropdownMenu01, and navigates cleanly through /profile and all /settings/* routes', async ({
+test.describe('V1_043 OLED Theme, Rate-Limit Meters & Gauges, Settings Search Sidebar & Curvy Toaster', () => {
+  test('enforces OLED black surfaces, chat rail expansion + usage gauge submenu, display-only avatar weekly limit, /profile meters, non-collapsible settings search sidebar, and rounded-2xl toasts', async ({
     page,
   }) => {
     const state: DashboardMockState = {
@@ -228,37 +244,134 @@ test.describe('V1_042 Chat Sidebar, DropdownMenu01, Settings AnimatedSidebar Sub
     await expect(page.locator('[data-planetary-static="true"]')).toBeVisible();
     await expect(page.locator('[data-planetary-static="true"] svg')).toHaveCount(0);
 
-    // Chat Sidebar omits Settings link/button and expands when clicking collapsed aside
+    // OLED pure black dashboard shell & Chat sidebar
     const chatSidebar = page.getByRole('complementary', { name: 'Navigation sidebar' });
     await expect(chatSidebar).toBeVisible();
+    await expect(chatSidebar).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+    await expect(page.locator('main')).toHaveCSS('background-color', 'rgb(0, 0, 0)');
     await expect(chatSidebar.getByRole('link', { name: 'Settings' })).toHaveCount(0);
     await expect(chatSidebar.getByRole('button', { name: 'Settings' })).toHaveCount(0);
+    await expect(chatSidebar.getByRole('button', { name: /expand sidebar/i })).toHaveCount(0);
 
+    // Collapse sidebar, verify no Expand sidebar button, and open Usage limits Gauge submenu without expanding/navigating
     await page.getByRole('button', { name: 'Collapse sidebar' }).click();
     await expect(chatSidebar).toHaveAttribute('data-state', 'collapsed');
-    // Click lower rail spacer below icons so no modal drawer opens on top
-    await chatSidebar.click({ position: { x: 24, y: 500 } });
+    await expect(chatSidebar.getByRole('button', { name: /expand sidebar/i })).toHaveCount(0);
+
+    const usageGaugeTrigger = chatSidebar.getByRole('button', { name: 'Usage limits' });
+    const chatSidebarAside = page.locator('aside[aria-label="Navigation sidebar"]');
+    await usageGaugeTrigger.click();
+    const usageMenu = page.locator('[data-slot="dropdown-menu-content"]');
+    await expect(usageMenu).toBeVisible();
+    await expect(usageMenu).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+    await expect(usageMenu.getByText('5-hour limit')).toBeVisible();
+    await expect(usageMenu.getByText('75% left')).toBeVisible();
+    await expect(usageMenu.getByText('37,500 / 50,000 tokens left')).toBeVisible();
+    await expect(usageMenu.getByText('Weekly limit')).toBeVisible();
+    await expect(usageMenu.getByText('80% left')).toBeVisible();
+    await expect(usageMenu.getByText('400,000 / 500,000 tokens left')).toBeVisible();
+    await expect(
+      usageMenu.getByRole('menuitem', { name: /view full usage & heatmap/i }),
+    ).toHaveAttribute('href', '/profile');
+    await expect(chatSidebarAside).toHaveAttribute('data-state', 'collapsed');
+    await expect(page).toHaveURL(/\/chat$/);
+    await page.keyboard.press('Escape');
+    await expect(usageMenu).toHaveCount(0);
+    await expect(chatSidebar).toHaveAttribute('data-state', 'collapsed');
+
+    // Click collapsed <aside> rail spacer to smoothly expand
+    await chatSidebar.click({ position: { x: 24, y: 400 } });
     await expect(chatSidebar).toHaveAttribute('data-state', 'expanded');
 
-    // DropdownMenu01 via UserAvatar
+    // Open Usage limits Gauge submenu while expanded without unintended collapse or navigation
+    await usageGaugeTrigger.click();
+    await expect(usageMenu).toBeVisible();
+    await expect(usageMenu.getByText('5-hour limit')).toBeVisible();
+    await expect(usageMenu.getByText('Weekly limit')).toBeVisible();
+    await expect(chatSidebarAside).toHaveAttribute('data-state', 'expanded');
+    await expect(page).toHaveURL(/\/chat$/);
+    await page.keyboard.press('Escape');
+    await expect(usageMenu).toHaveCount(0);
+    await expect(chatSidebar).toHaveAttribute('data-state', 'expanded');
+
+    // DropdownMenu01 via UserAvatar: omits "My Invoice", shows display-only Weekly limit card
     const avatarTrigger = chatSidebar.getByRole('button', { name: 'User profile menu' });
     await avatarTrigger.click();
     await expect(page.getByRole('menuitem', { name: 'My Profile' })).toBeVisible();
     await expect(page.getByRole('menuitem', { name: 'My Subscription' })).toBeVisible();
-    await expect(page.getByRole('menuitem', { name: 'My Invoice' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'My Invoice' })).toHaveCount(0);
     await expect(page.getByRole('menuitem', { name: 'Account Settings' })).toBeVisible();
     await expect(page.getByRole('menuitem', { name: 'Signout' })).toBeVisible();
 
-    // Go to /profile -> verify cleaned UI (no Personal · owner pill, no calendar helper line)
+    const weeklyCard = page.locator('[data-slot="weekly-limit-card"]');
+    await expect(weeklyCard).toBeVisible();
+    await expect(weeklyCard).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+    await expect(weeklyCard.getByText('Weekly limit')).toBeVisible();
+    await expect(weeklyCard.getByText('80% left')).toBeVisible();
+    await expect(
+      weeklyCard.getByRole('progressbar', { name: 'Weekly limit remaining' }),
+    ).toHaveAttribute('aria-valuenow', '80');
+    await expect(weeklyCard.locator('[data-slot="gauge"]')).toBeVisible();
+
+    // Display-only card: clicking must not navigate or close the menu
+    await weeklyCard.click();
+    await expect(page).toHaveURL(/\/chat$/);
+    await expect(page.getByRole('menuitem', { name: 'My Profile' })).toBeVisible();
+
+    // Go to /profile -> omits "Open settings", displays 5-hour & Weekly meters above heatmap
     await page.getByRole('menuitem', { name: 'My Profile' }).click();
     await page.waitForURL('**/profile');
     await expect(page.getByRole('heading', { level: 1, name: 'Ada Lovelace' })).toBeVisible();
+    await expect(page.getByRole('link', { name: /open settings/i })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /open settings/i })).toHaveCount(0);
     await expect(page.getByText(/Personal · owner/i)).toHaveCount(0);
     await expect(page.getByText(/Select a day on the calendar to inspect/i)).toHaveCount(0);
 
-    // AnimatedSidebar replaces Chat sidebar inside /profile & /settings*
+    const usageLimitsRegion = page.getByRole('region', { name: 'Usage limits' });
+    await expect(usageLimitsRegion).toBeVisible();
+    await expect(usageLimitsRegion.locator('[data-slot="rate-limit-meter"]')).toHaveCount(2);
+    await expect(usageLimitsRegion.getByText('5-hour limit')).toBeVisible();
+    await expect(usageLimitsRegion.getByText('Weekly limit')).toBeVisible();
+    await expect(usageLimitsRegion.getByRole('meter', { name: '5-hour limit' })).toBeVisible();
+    await expect(usageLimitsRegion.getByRole('meter', { name: 'Weekly limit' })).toBeVisible();
+    await expect(usageLimitsRegion.getByText('37,500')).toBeVisible();
+    await expect(usageLimitsRegion.getByText('400,000')).toBeVisible();
+
+    const heatmapRegion = page.getByRole('region', { name: 'Daily AI chat token usage' });
+    await expect(heatmapRegion).toBeVisible();
+    const limitsBox = await usageLimitsRegion.boundingBox();
+    const heatmapBox = await heatmapRegion.boundingBox();
+    expect(limitsBox).not.toBeNull();
+    expect(heatmapBox).not.toBeNull();
+    expect(limitsBox!.y).toBeLessThan(heatmapBox!.y);
+
+    // Non-collapsible OLED Settings sidebar replaces Chat sidebar inside /profile & /settings*
     await expect(page.getByRole('complementary', { name: 'Navigation sidebar' })).toHaveCount(0);
-    const settingsNav = page.getByRole('navigation', { name: /settings sections/i });
+    const settingsSidebar = page.getByRole('complementary', { name: 'Settings navigation' });
+    await expect(settingsSidebar).toBeVisible();
+    await expect(settingsSidebar).toHaveCSS('background-color', 'rgb(0, 0, 0)');
+    await expect(settingsSidebar).toHaveAttribute('data-collapsible', 'none');
+    await expect(settingsSidebar).toHaveAttribute('data-state', 'expanded');
+    await expect(settingsSidebar.getByRole('heading')).toHaveCount(0);
+    await expect(settingsSidebar.getByText('Settings', { exact: true })).toHaveCount(0);
+    await expect(settingsSidebar.locator('[data-slot="sidebar-rail"]')).toHaveCount(0);
+    await expect(
+      page.getByRole('button', {
+        name: /collapse settings sidebar|expand settings sidebar|collapse sidebar|expand sidebar/i,
+      }),
+    ).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Toggle settings sidebar' })).toBeHidden();
+    await expect(page.getByRole('link', { name: /back to chat/i })).toHaveCount(0);
+
+    const backToAppLink = settingsSidebar.getByRole('link', { name: 'Back to app' });
+    await expect(backToAppLink).toBeVisible();
+    await expect(backToAppLink).toHaveAttribute('href', '/chat');
+    await expect(backToAppLink).toHaveCSS('border-top-width', '0px');
+    await expect(backToAppLink).toHaveCSS('border-right-width', '0px');
+    await expect(backToAppLink).toHaveCSS('border-bottom-width', '0px');
+    await expect(backToAppLink).toHaveCSS('border-left-width', '0px');
+
+    const settingsNav = settingsSidebar.getByRole('navigation', { name: /settings sections/i });
     await expect(settingsNav.getByRole('link', { name: 'Profile' })).toHaveAttribute(
       'href',
       '/settings/profile',
@@ -280,7 +393,23 @@ test.describe('V1_042 Chat Sidebar, DropdownMenu01, Settings AnimatedSidebar Sub
       '/settings/data',
     );
 
-    // Visit /settings via direct URL -> Connected accounts + Privacy testing data ONLY
+    // Live "Search settings" filter input
+    const searchSettingsInput = settingsSidebar.getByRole('searchbox', {
+      name: 'Search settings',
+    });
+    await expect(searchSettingsInput).toBeVisible();
+    await searchSettingsInput.fill('Privacy');
+    await expect(settingsNav.getByRole('link', { name: 'Privacy' })).toBeVisible();
+    await expect(settingsNav.getByRole('link', { name: 'Accounts' })).toHaveCount(0);
+
+    await searchSettingsInput.fill('xyz');
+    await expect(settingsSidebar.getByText('No matching sections')).toBeVisible();
+    await expect(settingsNav.getByRole('link')).toHaveCount(0);
+
+    await settingsSidebar.getByRole('button', { name: 'Clear search' }).click();
+    await expect(settingsNav.getByRole('link')).toHaveCount(5);
+
+    // Navigate all /settings/* routes
     await settingsNav.getByRole('link', { name: 'Privacy' }).click();
     await page.waitForURL('**/settings/privacy');
     await expect(page.getByRole('heading', { level: 1, name: 'Privacy' })).toBeVisible();
@@ -299,6 +428,12 @@ test.describe('V1_042 Chat Sidebar, DropdownMenu01, Settings AnimatedSidebar Sub
     await page.waitForURL('**/settings/data');
     await page.getByRole('button', { name: 'Export JSON' }).click();
     await expect(page.getByText(/Downloaded wikime-export-/i)).toBeVisible();
+
+    // Toaster card uses curvy rounded-2xl (16px) border radius and OLED black background
+    const toastCard = page.locator('[data-sonner-toast]').first();
+    await expect(toastCard).toBeVisible();
+    await expect(toastCard).toHaveCSS('border-radius', '16px');
+    await expect(toastCard).toHaveCSS('background-color', 'rgb(0, 0, 0)');
 
     // Navigate to /settings overview and toggle Privacy testing data
     await page.goto('/settings');

@@ -216,7 +216,10 @@ describe('ActivityHeatmap', () => {
 });
 
 describe('ProfileView', () => {
+  const originalMatchMedia = window.matchMedia;
+
   beforeEach(() => {
+    window.matchMedia = createMatchMedia(true);
     useAuthStore.setState({
       isAuthenticated: true,
       displayName: 'Ada Lovelace',
@@ -228,6 +231,7 @@ describe('ProfileView', () => {
   });
 
   afterEach(() => {
+    window.matchMedia = originalMatchMedia;
     vi.clearAllMocks();
   });
 
@@ -251,7 +255,7 @@ describe('ProfileView', () => {
     });
     const user = userEvent.setup();
 
-    render(
+    const { container } = render(
       <QueryClientProvider client={queryClient}>
         <ProfileView />
       </QueryClientProvider>,
@@ -259,14 +263,33 @@ describe('ProfileView', () => {
 
     expect(screen.getByRole('heading', { name: 'Ada Lovelace' })).toBeInTheDocument();
     expect(screen.getByText('AL')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /open settings/i })).toHaveAttribute(
-      'href',
-      '/settings',
-    );
+    expect(screen.queryByRole('link', { name: /open settings/i })).not.toBeInTheDocument();
+    expect(screen.queryByText(/open settings/i)).not.toBeInTheDocument();
 
     await waitFor(() => {
       expect(mockFetchTokenUsage).toHaveBeenCalledWith(365, expect.any(AbortSignal));
       expect(screen.getByText('tokens · AI chat tokens spent')).toBeInTheDocument();
+    });
+
+    // Both 5-hour limit and Weekly limit RateLimitMeter cards render with derived remaining counts
+    const meters = container.querySelectorAll('[data-slot="rate-limit-meter"]');
+    expect(meters).toHaveLength(2);
+    expect(screen.getByText('5-hour limit')).toBeInTheDocument();
+    expect(screen.getByText('Weekly limit')).toBeInTheDocument();
+
+    const fiveHourBar = screen.getByRole('meter', { name: '5-hour limit' });
+    expect(fiveHourBar).toHaveAttribute('aria-valuemin', '0');
+    expect(fiveHourBar).toHaveAttribute('aria-valuemax', '50000');
+    expect(fiveHourBar).toHaveAttribute('aria-valuenow', '46600');
+
+    const weeklyBar = screen.getByRole('meter', { name: 'Weekly limit' });
+    expect(weeklyBar).toHaveAttribute('aria-valuemin', '0');
+    expect(weeklyBar).toHaveAttribute('aria-valuemax', '500000');
+    expect(weeklyBar).toHaveAttribute('aria-valuenow', '494800');
+
+    await waitFor(() => {
+      expect(screen.getByText('46,600')).toBeInTheDocument();
+      expect(screen.getByText('494,800')).toBeInTheDocument();
     });
 
     expect(screen.getByText('3,400')).toBeInTheDocument();

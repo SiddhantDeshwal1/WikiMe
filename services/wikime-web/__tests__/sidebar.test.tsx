@@ -51,9 +51,28 @@ function mockSidebarEndpoints(options?: {
   conversations?: Array<{ id: string; title: string; timestamp: string }>;
   conflicts?: Array<{ conflict_id: string; resolution_status: string }>;
   deadReports?: Array<{ id: string }>;
+  todayTokens?: number;
 }) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = typeof input === 'string' ? input : input.toString();
+    if (url.startsWith('/api/v1/usage/tokens')) {
+      return new Response(
+        JSON.stringify({
+          period_days: 365,
+          start_date: '2026-01-01',
+          end_date: '2026-12-13',
+          total_tokens: 12000,
+          prompt_tokens: 8000,
+          completion_tokens: 4000,
+          total_requests: 20,
+          active_days: 5,
+          today_tokens: options?.todayTokens ?? 5000,
+          last_30_days_tokens: 12000,
+          days: [{ date: '2026-12-13', count: options?.todayTokens ?? 5000 }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }
     if (url.startsWith('/api/v1/conversations/conv_1')) {
       return new Response(
         JSON.stringify({
@@ -184,8 +203,14 @@ describe('Sidebar', () => {
     expect(aside).toHaveAttribute('data-state', 'collapsed');
     expect(screen.queryByText('Workspace')).not.toBeInTheDocument();
     expect(screen.queryByText('Architecture Patterns Deep Dive')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Expand sidebar' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Settings' })).not.toBeInTheDocument();
+
+    // Clicking anywhere on the collapsed aside expands it cleanly and restores Collapse sidebar
+    await user.click(aside);
+    expect(useUIStore.getState().isSidebarExpanded).toBe(true);
+    expect(aside).toHaveAttribute('data-state', 'expanded');
+    expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeInTheDocument();
   });
 
   it('expands the collapsed rail when clicking anywhere on the sidebar without keeping a Settings button', async () => {
@@ -196,6 +221,7 @@ describe('Sidebar', () => {
 
     const aside = screen.getByRole('complementary', { name: 'Navigation sidebar' });
     expect(aside).toHaveAttribute('data-state', 'collapsed');
+    expect(screen.queryByRole('button', { name: 'Expand sidebar' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Settings' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument();
 
@@ -269,5 +295,57 @@ describe('Sidebar', () => {
     expect(screen.getByRole('link', { name: 'Conflicts' })).toHaveAttribute('href', '/conflicts');
     expect(screen.queryByRole('button', { name: 'Settings' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument();
+  });
+
+  it('renders Usage Gauge submenu above UserAvatar in footer and opens 5-hour & Weekly limits without expanding collapsed rail', async () => {
+    mockSidebarEndpoints({ todayTokens: 5000 });
+    useUIStore.setState({ isSidebarExpanded: false });
+    const user = userEvent.setup();
+    renderWithQuery(<Sidebar />);
+
+    const aside = screen.getByRole('complementary', { name: 'Navigation sidebar' });
+    const usageButton = screen.getByRole('button', { name: 'Usage limits' });
+    const avatarButton = screen.getByRole('button', { name: 'User profile menu' });
+
+    // Usage button appears above UserAvatar in DOM order
+    expect(
+      usageButton.compareDocumentPosition(avatarButton) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(usageButton.querySelector('[data-slot="gauge"] svg')).not.toBeNull();
+
+    await user.click(usageButton);
+
+    // Submenu opens with 5-hour limit and Weekly limit without expanding collapsed rail
+    expect(aside).toHaveAttribute('data-state', 'collapsed');
+    expect(useUIStore.getState().isSidebarExpanded).toBe(false);
+    expect(await screen.findByText('5-hour limit')).toBeInTheDocument();
+    expect(screen.getByText('Weekly limit')).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: /view full usage & heatmap/i })).toHaveAttribute(
+      'href',
+      '/profile',
+    );
+  });
+
+  it('renders bigger/curvier sidebar icons with stroke-width >= 2 and 22px sizing', async () => {
+    mockSidebarEndpoints();
+    renderWithQuery(<Sidebar />);
+    await screen.findByText('No conversations yet.');
+
+    const searchBtnSvg = screen.getByRole('button', { name: 'Search' }).querySelector('svg');
+    const collapseBtnSvg = screen
+      .getByRole('button', { name: 'Collapse sidebar' })
+      .querySelector('svg');
+    const newChatSvg = screen.getByRole('link', { name: 'New chat' }).querySelector('svg');
+    const triageSvg = screen
+      .getByRole('link', { name: 'Dead reports triage' })
+      .querySelector('svg');
+    const conflictsSvg = screen.getByRole('link', { name: 'Conflicts' }).querySelector('svg');
+
+    for (const svg of [searchBtnSvg, collapseBtnSvg, newChatSvg, triageSvg, conflictsSvg]) {
+      expect(svg).not.toBeNull();
+      expect(svg).toHaveClass('w-[22px]', 'h-[22px]');
+      const strokeWidth = Number(svg?.getAttribute('stroke-width'));
+      expect(strokeWidth).toBeGreaterThanOrEqual(2);
+    }
   });
 });
