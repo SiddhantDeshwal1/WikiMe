@@ -251,6 +251,8 @@ Regression scenarios: Unicode round trips; case/indentation distinctions; negati
 
 ## 8. Implementation sequence and migration
 
+The detailed execution checklist is [AI_PLAN](../AI_PLAN.md): 13 strictly sequential phases with stage gates, typed contracts, test evidence, migration boundaries, and GitHub-dev-only delivery. Runtime checkboxes there remain unchecked until implemented and verified.
+
 The following runtime work remains pending; this documentation change does not load a sprint or implement it.
 
 1. Establish real-model baseline and focused reproductions; reconcile documentation.

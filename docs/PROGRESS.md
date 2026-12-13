@@ -291,4 +291,5 @@ The former multimodal blueprint, high-level specifications, and PHASE/STEP check
   - [x] Publish the approved text-only ingestion, retrieval, verification, prompt, storage, and evaluation design.
   - [x] Reconcile prior architecture, service contracts, frontend/database docs, and roadmaps; retain historical context.
   - [x] Validate links and documentation consistency; commit only this documentation change.
+  - [x] Expand the approved design into [AI_PLAN](AI_PLAN.md), with sequential phases/stages and explicit implementation gates; publish documentation on `dev` only. Runtime work remains unchecked in the plan.
   - **NOTE:** Documentation only; future runtime implementation remains pending. User explicitly requested no changes to `SPRINT.md`.
