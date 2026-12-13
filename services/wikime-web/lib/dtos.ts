@@ -377,6 +377,15 @@ export interface DailyTokenUsageItemDTO {
   request_count: number;
 }
 
+export interface TokenLimitWindowDTO {
+  limit: number;
+  used: number;
+  remaining: number;
+  window_seconds: number;
+  reset_at: string;
+  percent_remaining: number;
+}
+
 export interface TokenUsageResponseDTO {
   period_days: number;
   start_date: string;
@@ -389,6 +398,8 @@ export interface TokenUsageResponseDTO {
   today_tokens: number;
   last_30_days_tokens: number;
   days: DailyTokenUsageItemDTO[];
+  five_hour_limit?: TokenLimitWindowDTO;
+  weekly_limit?: TokenLimitWindowDTO;
 }
 
 export interface AuthWorkspaceDTO {

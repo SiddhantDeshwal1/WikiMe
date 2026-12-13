@@ -47,7 +47,7 @@ export function AppShell({ children }: AppShellProps) {
   };
 
   return (
-    <div className="flex h-[100dvh] w-screen overflow-hidden bg-[var(--gx-canvas)] text-[var(--gx-text)]">
+    <div className="flex h-[100dvh] w-screen overflow-hidden bg-black text-[var(--gx-text)]">
       {isSettingsShell ? (
         <SettingsSidebarShell>{children}</SettingsSidebarShell>
       ) : (
@@ -58,7 +58,7 @@ export function AppShell({ children }: AppShellProps) {
           {/* Main canvas */}
           <main
             ref={canvasRef}
-            className="relative flex flex-1 min-w-0 flex-col h-[100dvh] overflow-hidden bg-[var(--gx-canvas)]"
+            className="relative flex flex-1 min-w-0 flex-col h-[100dvh] overflow-hidden bg-black"
           >
             {/* Non-overlapping transparent utility bar */}
             <header className="relative z-20 flex h-14 shrink-0 items-center justify-between px-4 md:px-5 pointer-events-none">
@@ -117,7 +117,7 @@ export function AppShell({ children }: AppShellProps) {
           unstyled: true,
           classNames: {
             toast:
-              'flex w-full max-w-sm items-start gap-3 rounded-lg border border-foreground bg-background p-4 text-foreground shadow-sm relative',
+              'flex w-full max-w-sm items-start gap-3 rounded-2xl border border-foreground bg-black p-4 text-foreground shadow-sm relative transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
             success: '!border-success',
             info: '!border-foreground',
             warning: '!border-warning',

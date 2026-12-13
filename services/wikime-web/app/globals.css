@@ -31,16 +31,16 @@
 :root {
   color-scheme: dark;
 
-  /* Archival Graphite Surfaces */
-  --bg-rail: #0f0f10;
-  --bg-page: #141415;
-  --bg-card: #19191b;
-  --bg-raised: #232325;
-  --bg-hover: #2b2b2e;
+  /* OLED Pure Black Surfaces */
+  --bg-rail: #000000;
+  --bg-page: #000000;
+  --bg-card: #050505;
+  --bg-raised: #0d0d0f;
+  --bg-hover: #141418;
 
-  /* Quiet Hairlines (8% / 14% of primary text #ededed) */
-  --border-hairline: rgba(237, 237, 237, 0.08);
-  --border-strong: rgba(237, 237, 237, 0.14);
+  /* Quiet Hairlines */
+  --border-hairline: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.18);
 
   /* Text Roles */
   --text-primary: #ededed;
@@ -69,14 +69,14 @@
   --semantic-negative-soft: rgba(229, 72, 77, 0.12);
   --semantic-negative-border: rgba(229, 72, 77, 0.28);
 
-  /* Dashboard shell (Gemini-style): obsidian canvas, matte charcoals, one cobalt action */
-  --gx-canvas: #030308;
-  --gx-sidebar: #17181a;
-  --gx-composer: #1e1f22;
-  --gx-pill: #26282d;
-  --gx-active-row: #121315;
-  --gx-border: #2e3036;
-  --gx-pill-border: #42454e;
+  /* Dashboard shell (Gemini-style): OLED pure black canvas, matte charcoals, one cobalt action */
+  --gx-canvas: #000000;
+  --gx-sidebar: #000000;
+  --gx-composer: #0a0a0d;
+  --gx-pill: #141418;
+  --gx-active-row: #111114;
+  --gx-border: #1e1e24;
+  --gx-pill-border: #2c2c34;
   --gx-text: #e8eaed;
   --gx-hero: #eef0f3;
   --gx-hero-sub: #9ea4b2;
@@ -98,26 +98,30 @@
   --duration-panel: 300ms;
 
   /* Shadcn UI Tokens */
-  --background: #0b0b0b;
+  --background: #000000;
   --foreground: #f4f4f4;
-  --card: #0b0b0b;
+  --card: #000000;
   --card-foreground: #f4f4f4;
-  --popover: #0b0b0b;
+  --popover: #000000;
   --popover-foreground: #f4f4f4;
   --primary: #f4f4f4;
-  --primary-foreground: #0b0b0b;
-  --secondary: #171717;
+  --primary-foreground: #000000;
+  --secondary: #0f0f12;
   --secondary-foreground: #f4f4f4;
-  --muted: #171717;
+  --muted: #0f0f12;
   --muted-foreground: #8a8a8a;
-  --ui-accent: #171717;
+  --ui-accent: #141418;
   --accent-foreground: #f4f4f4;
   --destructive: #e5484d;
   --destructive-foreground: hsl(0 0% 100%);
+  --destructive-soft-foreground: #f87171;
   --success: #4cc38a;
   --warning: #f5a524;
-  --border: #262626;
-  --input: #262626;
+  --green: #22c55e;
+  --amber: #f59e0b;
+  --amber-soft-foreground: #fbbf24;
+  --border: #1f1f24;
+  --input: #1f1f24;
   --ring: #525252;
 }
 
@@ -1058,6 +1062,21 @@ body {
   animation: wm-alert-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+@keyframes wm-rate-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.wm-rate-enter {
+  animation: wm-rate-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 .wm-footer {
   font-family:
     var(--font-footer-sans),
@@ -1072,7 +1091,8 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .wm-alert-enter {
+  .wm-alert-enter,
+  .wm-rate-enter {
     animation: none !important;
     opacity: 1;
     transform: none;

@@ -74,7 +74,7 @@ export function AlertCard({
       data-variant={variant}
       data-exiting={exiting ? 'true' : undefined}
       className={cn(
-        'wm-alert-enter flex items-start gap-3 rounded-lg border bg-background p-4 shadow-sm transition-all duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+        'wm-alert-enter flex items-start gap-3 rounded-2xl border bg-background p-4 shadow-sm transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
         border,
         exiting && 'pointer-events-none opacity-0 scale-[0.98]',
         className,
@@ -205,7 +205,7 @@ export function AlertStack({
     }
     return (
       <div className={cn('flex w-full max-w-sm flex-col gap-3', className)}>
-        <p className="wm-empty-enter rounded-lg border border-dashed border-border py-10 text-center text-sm text-muted-foreground">
+        <p className="wm-empty-enter rounded-2xl border border-dashed border-border py-10 text-center text-sm text-muted-foreground">
           {emptyMessage}
         </p>
       </div>

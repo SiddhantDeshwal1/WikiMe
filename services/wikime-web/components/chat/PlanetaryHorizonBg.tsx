@@ -17,7 +17,7 @@ export function PlanetaryHorizonBg({ className, paused = false }: PlanetaryHoriz
       data-planetary-static="true"
       data-planetary-paused={paused ? 'true' : 'false'}
       className={cn(
-        'pointer-events-none select-none absolute inset-0 overflow-hidden bg-[#030308]',
+        'pointer-events-none select-none absolute inset-0 overflow-hidden bg-[#000000]',
         className,
       )}
     >
@@ -26,7 +26,7 @@ export function PlanetaryHorizonBg({ className, paused = false }: PlanetaryHoriz
         className="absolute inset-0"
         style={{
           backgroundImage:
-            'radial-gradient(86% 138% at 50% 169%, #0A081C 0%, #0A081C 62%, #161144 75%, rgba(46, 31, 130, 0.88) 84%, rgba(133, 125, 255, 0.44) 89.5%, rgba(46, 31, 130, 0.28) 93.5%, rgba(20, 14, 61, 0.08) 97.5%, rgba(3, 3, 8, 0) 100%)',
+            'radial-gradient(86% 138% at 50% 169%, #0A081C 0%, #0A081C 62%, #161144 75%, rgba(46, 31, 130, 0.88) 84%, rgba(133, 125, 255, 0.44) 89.5%, rgba(46, 31, 130, 0.28) 93.5%, rgba(20, 14, 61, 0.08) 97.5%, rgba(0, 0, 0, 0) 100%)',
           maskImage: 'radial-gradient(100% 96% at 50% 80%, #000 58%, transparent 100%)',
           WebkitMaskImage: 'radial-gradient(100% 96% at 50% 80%, #000 58%, transparent 100%)',
         }}
@@ -37,7 +37,7 @@ export function PlanetaryHorizonBg({ className, paused = false }: PlanetaryHoriz
         className="absolute inset-0"
         style={{
           backgroundImage:
-            'radial-gradient(82% 131% at 50% 169%, rgba(46, 31, 130, 0) 85.5%, rgba(46, 31, 130, 0.24) 90.5%, rgba(133, 125, 255, 0.34) 93.8%, rgba(46, 31, 130, 0.14) 97%, rgba(3, 3, 8, 0) 100%)',
+            'radial-gradient(82% 131% at 50% 169%, rgba(46, 31, 130, 0) 85.5%, rgba(46, 31, 130, 0.24) 90.5%, rgba(133, 125, 255, 0.34) 93.8%, rgba(46, 31, 130, 0.14) 97%, rgba(0, 0, 0, 0) 100%)',
         }}
       />
 

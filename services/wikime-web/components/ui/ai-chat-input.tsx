@@ -294,17 +294,17 @@ function MicIcon({ className }: { className?: string }) {
     <svg viewBox="0 0 16 16" fill="none" className={cn('h-4 w-4', className)} aria-hidden="true">
       <rect
         x="5.75"
-        y="2"
+        y="2.25"
         width="4.5"
-        height="7.5"
+        height="7"
         rx="2.25"
         stroke="currentColor"
-        strokeWidth="2"
+        strokeWidth="1.4"
       />
       <path
         d="M3.5 7.5C3.5 9.98528 5.51472 12 8 12C10.4853 12 12.5 9.98528 12.5 7.5M8 12V14.25"
         stroke="currentColor"
-        strokeWidth="2"
+        strokeWidth="1.4"
         strokeLinecap="round"
       />
     </svg>
