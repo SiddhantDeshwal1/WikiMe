@@ -1,5 +1,9 @@
 # Interface & Contract Specifications: `wikime-backend`
 
+## Approved additive API changes — not implemented
+
+The [canonical target](../../../docs/architecture/text-knowledge-design.md) retains existing ingest/chat endpoints. Planned draft responses add source revision, evidence-linked assertions, warnings, and analysis freshness; explicit correction operations create attributable evidence. Citation payloads add source revision, original spans, and answer-claim mappings. SSE adds `clarification` and `understanding` / `checking_evidence` / `verifying` stages while retaining existing event names. Emit answer text only after full verification. Distinguish service failure, verification failure, ambiguity, and missing evidence. **Schemas below are baseline contracts; no new wire fields are active merely because documented here.**
+
 This document defines all public HTTP REST/SSE contracts under `/api/v1`, PostgreSQL `knowledge_jobs` envelopes, and internal HTTP contracts between `wikime-backend` and `wikime-ai`.
 
 ---

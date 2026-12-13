@@ -1,5 +1,9 @@
 # WikiMe Database Architecture Hub
 
+## Approved text knowledge storage target
+
+The [text knowledge design](../architecture/text-knowledge-design.md) adds logical source revisions/blocks, source-backed assertions, relationships, and index-build manifests to the existing PostgreSQL model. Qdrant stays rebuildable. New builds become active only after validation; source corrections and deletions invalidate derived evidence. These are **planned forward-only migrations**, not changes to current schema or live deployment status. No migration number or new database service is reserved by this document.
+
 This document is the platform-level index for WikiMe's datastore topology, cloud migration lifecycle, and database credential hygiene. Service-level design details, SQL DDL, and retrieval schemas live in [`services/wikime-db/docs/`](../../services/wikime-db/docs/ARCHITECTURE.md).
 
 ---

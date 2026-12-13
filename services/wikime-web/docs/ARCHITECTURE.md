@@ -1,5 +1,9 @@
 # Architecture Specification: `wikime-web`
 
+## Approved text accuracy interaction target
+
+The [approved design](../../../docs/architecture/text-knowledge-design.md) keeps `/upload <text>` for saving and normal chat for questioning. Review every submission, optionally inspect assertions/source excerpts, and provide explicit factual correction controls. Preserve disagreements until the user resolves them. Render clarification and progress through understanding/searching/checking/verifying; display answer text progressively only after verification. **Implementation is pending; diagrams below describe the baseline.**
+
 **Presentation Edge & Web Client Architecture**
 
 This document specifies the technical architecture, component hierarchy, data-flow sequences, and boundary constraints for `wikime-web` — the client web application powering WikiMe.

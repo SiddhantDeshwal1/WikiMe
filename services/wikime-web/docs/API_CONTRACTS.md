@@ -1,5 +1,9 @@
 # API Contracts & Schemas: `wikime-web`
 
+## Approved additive text accuracy contracts — not implemented
+
+See the [canonical design](../../../docs/architecture/text-knowledge-design.md). Planned additions are source revision/assertion evidence and analysis freshness in review DTOs, explicit factual corrections, citation source spans and answer-claim IDs, and a `clarification` SSE event. Preserve existing event names and add understanding/checking-evidence/verifying stages. The backend resolves Unicode source excerpts; do not interpret Python code-point offsets directly as JavaScript UTF-16 offsets. No answer tokens arrive before verification in the target. **Existing DTOs below remain the implemented baseline until a compatible runtime rollout.**
+
 **Client-to-Gateway API Specifications & Data Transfer Objects**
 
 This document specifies the Data Transfer Objects (DTOs), REST protocols, and Server-Sent Events (SSE) contracts consumed by `wikime-web` when communicating with `wikime-backend` (`/api/v1/*`).

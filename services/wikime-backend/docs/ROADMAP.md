@@ -1,5 +1,11 @@
 # Development Roadmap & Implementation Checklists: `wikime-backend`
 
+## Approved text accuracy roadmap (implementation pending)
+
+The [canonical design](../../../docs/architecture/text-knowledge-design.md) and [prompt catalog](../../../docs/architecture/text-knowledge-prompts.md) supersede older target assumptions. Implement sequentially: baseline evaluation and correctness repairs; source provenance/verified assertions/correction and merge semantics; contextual hybrid retrieval and query planning; evidence sufficiency and pre-display verification; separate-generation backfill and gated rollout. No new runtime task is completed by this documentation update.
+
+Historical service milestones below must be read against the [master task registry](../../../docs/PROGRESS.md). V1_026–V1_032 are recorded complete there; older unchecked service checklists are historical detail, not evidence that the approved accuracy redesign has shipped. Future runtime work must be registered before execution.
+
 This roadmap defines the implementation deliverables and verification acceptance criteria for `wikime-backend` and its workers (`wikime-outbox-worker`, `wikime-knowledge-worker`), aligned with `V1_026`–`V1_032`.
 
 ---

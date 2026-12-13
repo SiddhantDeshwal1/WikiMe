@@ -1,5 +1,9 @@
 # `wikime-ai` Architectural Specification
 
+## Approved accuracy target and implemented baseline
+
+The [canonical design](../../../docs/architecture/text-knowledge-design.md) and [target prompt contracts](../../../docs/architecture/text-knowledge-prompts.md) specify the next iteration. Add verified source-linked assertions, contextual indexing, claim-based conflict candidates, bounded query planning/clarification, summary-to-child retrieval, evidence sufficiency, and full-answer verification before display. Add `QUERY_MODEL` and `VERIFY_MODEL` roles initially sharing the generation model. **Implementation is pending.** The numbered sections below document v1 baseline behavior, including its similarity gate, 20-result searches, 8-passage budget, and immediate token streaming. They are not target defaults or correctness guarantees.
+
 This document details the internal architecture, NVIDIA NIM model adapters, overlap/conflict evaluation, and hybrid RAG synthesis pipeline powering `wikime-ai`.
 
 ---
@@ -33,9 +37,9 @@ flowchart TD
         end
         QdrantSearch --> RRF["Reciprocal Rank Fusion (RRF)"]
         PGFTS --> RRF
-        RRF --> Rerank["NVIDIA Reranker\nnvidia/nemotron-3.5-rerank-1b"]
-        Rerank --> PGVerify["Authoritative PG Check\n(workspace_id, user_id, current_version_id, INDEXED)"]
-        PGVerify --> Budget["Up to 8 Passages / 8,000-Token Budget\n(+ Adjacent Chunk Expansion)"]
+        RRF --> PGVerify["Authoritative PG Check\n(workspace_id, user_id, current_version_id, INDEXED)"]
+        PGVerify --> Rerank["NVIDIA Reranker\nnvidia/nemotron-3.5-rerank-1b"]
+        Rerank --> Budget["Up to 8 Passages / 8,000-Token Budget\n(+ Adjacent Chunk Expansion)"]
         Budget -- "No Grounded Evidence" --> NoAnswer["SSE no_answer:\n'Nothing found in your saved knowledge.'"]
         Budget -- "Grounded Passages" --> AnswerLLM["ANSWER_MODEL SSE Stream\n(status, token, citation, done)"]
     end
@@ -84,11 +88,10 @@ Rather than running LiteLLM Proxy or gRPC, `wikime-ai` uses a direct pooled `htt
 1. **Parallel Hybrid Retrieval**:
    - **Qdrant (`limit=20`)**: Embeds query with `input_type="query"` (`nvidia/nemotron-3.5-embed-1b`, 2,048-dim) and searches `wikime_memories_v1_2048` pre-filtered by `workspace_id`, `user_id`, and `status = "INDEXED"`.
    - **PostgreSQL FTS (`limit=20`)**: Queries `memory_chunks.tsv` (weighted `'simple'` + `'english'` `tsvector`) joined to active `items` (`lifecycle_status = 'INDEXED'`, `deleted_at IS NULL`, `current_version_id`).
-2. **Reciprocal Rank Fusion (RRF) & Reranking**:
-   - Combines dense and lexical hit rankings via RRF.
-   - Reranks fused candidates with `nvidia/nemotron-3.5-rerank-1b`, normalizing raw logits via sigmoid into `[0.0, 1.0]`.
-3. **Authoritative PostgreSQL Ownership & Version Check**:
-   - Every surviving chunk is verified in PostgreSQL (`items.workspace_id`, `items.user_id`, `items.lifecycle_status = 'INDEXED'`, `items.deleted_at IS NULL`, `memory_chunks.item_version_id = items.current_version_id`).
+2. **Reciprocal Rank Fusion (RRF) & Authoritative Verification**:
+   - Combine dense and lexical hit rankings via RRF, then verify candidate chunks in PostgreSQL before reranking (`items.workspace_id`, `items.user_id`, `items.lifecycle_status = 'INDEXED'`, `items.deleted_at IS NULL`, `memory_chunks.item_version_id = items.current_version_id`).
+3. **Reranking**:
+   - Rerank verified candidates with `nvidia/nemotron-3.5-rerank-1b`. The adapter maps raw scores through sigmoid into `[0.0, 1.0]`; these values are not calibrated factual confidence.
 4. **Context Budget & Adjacent Chunk Expansion**:
    - Selects up to **8 passages** within an **8,000-token budget**, expanding adjacent chunks (`chunk_index - 1`, `chunk_index + 1`) when budget allows so citations retain surrounding context.
 5. **Strict Negative Grounding & Gap Reporting**:
@@ -115,7 +118,7 @@ Authenticated via `X-Internal-Service-Token: <AI_INTERNAL_TOKEN>`:
 The following capabilities from earlier architectural drafts are **deferred for later evaluation** and are not active in v1:
 - LiteLLM Proxy gateway and gRPC transport (`AIService.proto`).
 - Redis RediSearch semantic query cache (`idx:semantic_cache`) and `ebrain:cache:dep:*`. If evaluated later, Redis must run strictly as a single **disposable, non-canonical** per-application in-memory instance (no AOF/RDB durability guarantee; any cache cold-miss safely falls back to Qdrant and PostgreSQL/Neon).
-- HyDE (Hypothetical Document Embeddings) synthetic question vectors.
+- HyDE query-time hypothetical document generation and ingestion-time synthetic question vectors (distinct deferred experiments).
 - TypeSafe AI Jev discriminative filtering (replaced by RRF + `nvidia/nemotron-3.5-rerank-1b`).
 - Microsoft Presidio / Prompt Guard 86M / Meta Llama Guard 3 / reversible PII vault tokenization. If reversible PII vault tokenization for personal notes is ever added later, encrypted (`AES-256-GCM`) token mappings must live in a **canonical cloud store** (Neon PostgreSQL or future MongoDB Atlas per [`docs/database/atlas-contract.md`](../../../docs/database/atlas-contract.md))—**never** in disposable local Redis.
 
@@ -125,4 +128,4 @@ The following capabilities from earlier architectural drafts are **deferred for 
 
 - **No User Auth Minting**: Authentication and JWT/session checks happen in `wikime-backend`. `wikime-ai` validates `X-Internal-Service-Token` and trusts scoped tenant identifiers passed by `wikime-backend` / `wikime-knowledge-worker`.
 - **No Direct Internet Ingress**: Runs strictly on internal Podman bridge `wikime-net` (`:8080`, unpublished on host).
-- **No Raw SQL Schema Migrations**: DDL and Qdrant collection lifecycle are owned by `wikime-db` (`wikime-db-migrate`). Through `wikime_db`, `wikime-ai` connects as least-privilege `wikime_app` (target Neon `alpha-postgres-01` over direct TLS `sslmode=verify-full` post-`V1_033` cutover; `wikime-postgres` remains live until Phase 3 cutover) and uses `wikime-qdrant` (`wikime_memories_v1_2048`, gated on DataOps snapshot/restore verification for Qdrant Cloud).
+- **No Raw SQL Schema Migrations**: DDL and Qdrant collection lifecycle are owned by `wikime-db` (`wikime-db-migrate`). Through `wikime_db`, `wikime-ai` connects as least-privilege `wikime_app` (Neon `alpha-home-01-wikime-postgres` over direct TLS `sslmode=verify-full`, following the documented `V1_033` Phase 3 cutover) and uses `wikime-qdrant` (`wikime_memories_v1_2048`, gated on DataOps snapshot/restore verification for Qdrant Cloud).

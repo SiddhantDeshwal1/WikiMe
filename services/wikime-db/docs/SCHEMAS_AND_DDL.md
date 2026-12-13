@@ -1,5 +1,9 @@
 # WikiMe Database Schemas & DDL Specification
 
+## Approved logical schema additions — pending migrations
+
+See the [canonical design](../../../docs/architecture/text-knowledge-design.md) for source revisions, structural blocks, evidence-linked assertions, relationship records, index-build manifests, and approved-answer provenance. Use exact UTF-8 content hashes, separate approximate fingerprints, Unicode code-point half-open source spans, and versioned processing metadata. Proposed Qdrant metadata includes source revision and index-build IDs alongside tenant/version/chunk references. Use forward-only compatible migrations and separate rebuild generations. **The DDL below remains the implemented baseline; this update creates no tables or migration files.**
+
 This document provides the authoritative PostgreSQL DDL scripts (`0001`–`0004`) and Qdrant vector collection definitions (`wikime_memories_v1_2048`) for the WikiMe data layer. *(Redis RediSearch semantic query caching is deferred for later evaluation and not provisioned in v1.)*
 
 ---

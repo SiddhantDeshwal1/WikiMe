@@ -1,5 +1,9 @@
 # WikiMe Database Layer (`wikime-db`)
 
+## Approved text accuracy storage target (implementation pending)
+
+The [canonical design](../../docs/architecture/text-knowledge-design.md) adds logical source revisions, evidence-linked assertions, source spans, correction/conflict lineage, and validated index generations through future forward-only migrations. PostgreSQL stays canonical and Qdrant stays derived. New vector builds activate only after validation, with rollback to the prior active build. The schema and migration inventory below describe the implemented baseline, not these planned additions.
+
 `wikime-db` provides WikiMe's datastore schemas, forward-only migrations (`0001`–`0004`), Qdrant collection initialization (`wikime_memories_v1_2048`), and the installable shared Python data-access package (`wikime_db`) across **PostgreSQL 16** and **Qdrant**.
 
 > **Architectural Role:** `wikime-db` serves a dual role:

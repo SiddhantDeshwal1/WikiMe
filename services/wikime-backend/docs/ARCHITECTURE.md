@@ -1,5 +1,9 @@
 # System Architecture: `wikime-backend`
 
+## Approved text accuracy orchestration target
+
+Follow the [approved design](../../../docs/architecture/text-knowledge-design.md) for source revisions, analysis freshness, explicit user-authored corrections, safe merges, and index-build activation. The backend continues to enforce auth/tenant boundaries; workers checkpoint durable stages and rerun conflict checks before publication. PostgreSQL and Qdrant do not share a transaction: validate a build before switching the canonical active pointer, then clean old vectors. Chat relays progress while a complete answer is generated and verified, then delivers approved text. **Target behavior is pending; the sections below describe the implemented baseline.**
+
 This document outlines the internal architecture, component design, runtime workflows, and strict operational boundaries of `wikime-backend` and its companion worker processes (`wikime-outbox-worker`, `wikime-knowledge-worker`).
 
 ---

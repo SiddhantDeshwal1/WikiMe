@@ -1,5 +1,9 @@
 # WikiMe Platform Architecture Overview
 
+## Text knowledge accuracy: approved target
+
+The [canonical text design](text-knowledge-design.md) and [prompt contracts](text-knowledge-prompts.md) supersede older target descriptions. Preserve the services below: web owns review/display, backend owns auth and workflow, the worker owns durable processing, AI owns model calls, and the database package owns persistence/migrations. Target additions are immutable source revisions, evidence-linked assertions, conflict provenance, contextual chunk indexing, bounded query planning, child retrieval, and answer verification before SSE text delivery. **These additions are not implemented by the documentation update.** Deployment status below is independent of design approval.
+
 WikiMe is a decoupled, multi-service personal knowledge platform organized as a single monorepo under `services/`. Production runs on a single Oracle Linux 9 host (`alpha-home-01`) behind Caddy using rootless Podman.
 
 ## 1. Monorepo Services

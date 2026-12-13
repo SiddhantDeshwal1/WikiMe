@@ -1,5 +1,9 @@
 # WikiMe
 
+## Approved text accuracy design
+
+The [text knowledge design](docs/architecture/text-knowledge-design.md) and [system prompts](docs/architecture/text-knowledge-prompts.md) define the approved next iteration: immutable text, source-backed assertions, contextual hybrid retrieval, explicit corrections, and verified answers before display. **Runtime implementation is pending.** The workflow below describes the implemented v1 baseline; prompt grounding and attached citations alone are not guarantees of factual correctness. Reels and scraping remain outside this redesign.
+
 > **Personal Second Brain & Grounded Knowledge Loop**  
 > Upload, extract, review, and recall your documents and notes with strict source grounding and conflict checks.
 

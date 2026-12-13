@@ -1,147 +1,34 @@
-@startuml EBrain_System_Architecture
+@startuml WikiMe_Text_Knowledge_Target
 !theme plain
 skinparam componentStyle uml2
-skinparam BoxPadding 10
-skinparam ParticipantPadding 10
-skinparam defaultFontName Arial
-skinparam defaultFontSize 11
-skinparam roundCorner 8
-skinparam linetype ortho
-
-title E-Brain: Multi-Layer System Architecture Specification
-
-package "1. Presentation Layer (wikime-web Container :3000 & wikime-mobile)" as L1_Frontend {
-    [Web Chat & Stream View\n(ChatStreamView - SSE)\nwikime-web (Port 3000)] as FE_Chat
-    [Quick Capture Bar\n(QuickCaptureBar)\nwikime-web (Port 3000)] as FE_Note
-    [Dead Reports Dashboard\n(TriageDashboard)\nwikime-web] as FE_Triage
-    [Conflict Resolution Modal\n(ConflictResolutionModal)\nwikime-web] as FE_Conflict
-    [OS Share Sheet Target\n(ShareTargetModule)\nwikime-mobile (Stage 3)] as FE_Share
-}
-
-package "2. Backend / Broker Layer (wikime-backend Container :8000)" as L2_Backend {
-    [API Gateway\n(FastAPI / Uvicorn)] as BE_Gateway
-    [PII Scrubber & Vault\n(Microsoft Presidio)] as BE_PII
-    
-    database "Redis Engine" as BE_Redis {
-        queue "media-ingestion-queue" as Q_Ingest
-        queue "dlq-failed-ingestion" as Q_DLQ
-        queue "audit-events-queue" as Q_Audit
-        database "Session Store\n(chat:history:{uid}:{sid})" as R_Session
-        database "Semantic Query Cache\n(idx:semantic_cache - HNSW)" as R_Cache
-    }
-    
-    [Queue Task Dispatcher\n(queue-dispatcher)] as BE_Dispatcher
-}
-
-package "3. Microservice Layer (wikime-extractor - Stage 2)" as L3_Microservices {
-    interface "gRPC Server\n(MediaExtractor.proto)" as MS_gRPC
-    [YouTube Worker\n(yt-dlp Transcripts)] as W_YT
-    [Social Worker\n(IG / TikTok Scraper APIs)] as W_Social
-    [Web Article Worker\n(Firecrawl / Readability)] as W_Web
-    [DLQ Coordinator\n(dlq-handler)] as MS_DLQ
-}
-
-package "4. AI Layer (wikime-ai Container :8080)" as L4_AI {
-    [AI Gateway\n(LiteLLM Proxy Router)] as AI_Gateway
-    [AI Structurer &\nHyDE Generator] as AI_Structurer
-    [Conflict & Overlap Evaluator\n(k-NN Probe + NLI Contradiction)] as AI_Conflict
-    [Pre-Retrieval Intent Classifier\n(Tier 0 Regex + ONNX)] as AI_Intent
-    [Query Condenser\n(Coreference Resolver)] as AI_Condenser
-    [Jev Discriminative Filter\n(Noul Binary/Score)] as AI_Jev
-    [Dynamic Complexity Router\n(Fast SLM vs Frontier LLM)] as AI_Router
-    [Llama Guard 3 & Prompt Guard\n(Safety & Canary Gate)] as AI_Guard
-    [Streaming Synthesizer\n(SLM / vLLM / Groq)] as AI_Synthesizer
-}
-
-package "5. Database & Migration Layer (wikime-db Shared Library + One-Shot Migrate)" as L5_DB {
-    interface "VectorStore & Postgres DAL\n(Shared Python Library + RBAC Filter)" as DB_Repo
-    [wikime-db-migrate\n(One-Shot DDL & Index Job)] as DB_Migrate
-    database "Vector DB (Derived Index)\n(Qdrant Container :6333/6334)" as DB_Vector
-    database "Relational DB (System of Record)\n(PostgreSQL 16 Container :5432)" as DB_Audit
-}
-
-DB_Migrate ..> DB_Audit : Apply DDL / Alembic Migrations
-DB_Migrate ..> DB_Vector : Provision Collections & Indexes
-
-' --- FLOW A: INGESTION PIPELINE ---
-FE_Note --> BE_Gateway : 1. POST /api/v1/ingest (QuickCaptureBar / ManualNote)
-FE_Share ..> BE_Gateway : 1a. POST /api/v1/ingest (SharePayloadDTO - Mobile)
-BE_Gateway ..> DB_Repo : 2. Idempotency Check (canonical_url + user_id)
-BE_Gateway ..> FE_Note : 3. 202 Accepted (Instant confirmation)
-BE_Gateway --> Q_Ingest : 4. LPUSH QueueJobMessage (canonical_url)
-
-Q_Ingest --> BE_Dispatcher : 5. Pop Job
-BE_Dispatcher --> MS_gRPC : 6. rpc ExtractMedia() (Zero Video Download)
-
-MS_gRPC --> W_YT : Match youtube.com
-MS_gRPC --> W_Social : Match instagram.com / tiktok
-MS_gRPC --> W_Web : Default URL
-
-W_YT --> AI_Gateway : 7. Raw Transcripts (HTTP/2)
-W_Social --> AI_Gateway : 7. Captions & Scraped Text
-W_Web --> AI_Gateway : 7. Clean Markdown
-
-AI_Gateway --> AI_Structurer : 8. Normalize Schema + Overlapping Chunks (300-500t)
-AI_Structurer --> AI_Gateway : 9. Summary + Chunks + 3-5 HyDE Queries
-AI_Gateway --> DB_Repo : 10. Multi-Vector Embeddings (Summary, Chunks, HyDE)
-DB_Repo --> DB_Vector : 11. Upsert Child Vectors\n(linked by item_id, user_id isolation, status: INDEXED)
-
-' --- FLOW B: CHAT RETRIEVAL & SSE STREAMING ---
-FE_Chat --> BE_Gateway : 1. POST /api/v1/chat (Query + session_id)
-BE_Gateway <--> R_Session : 2. Fetch/Save Sliding History (Last 5)
-BE_Gateway --> AI_Gateway : 3. History + Query
-AI_Gateway --> AI_Condenser : 4. Coreference Resolution
-AI_Condenser --> DB_Repo : 5. Standalone Vector Query
-
-DB_Repo --> DB_Vector : 6. Search (Filter: user_id == uid)
-DB_Vector --> DB_Repo : 7. Top 20 Candidates
-DB_Repo --> DB_Repo : 8. Deduplicate hits by item_id & fetch Parent JSON
-DB_Repo --> AI_Jev : 9. Evaluate Parent Candidates (Top Chunks)
-AI_Jev --> AI_Gateway : 10. Filtered Valid Chunks (Top 5, score >= 0.8)
-
-AI_Gateway --> AI_Synthesizer : 10. Chunks + History Prompt
-AI_Synthesizer --> BE_Gateway : 11. Chunked Stream
-BE_Gateway --> FE_Chat : 12. SSE Stream (text/event-stream)
-
-' --- FLOW C: MEMORY DELETION TOOL CALL ---
-AI_Synthesizer ..> BE_Gateway : Tool Call: delete_memory(topic)
-BE_Gateway ..> FE_Chat : Confirm Dialog Prompt
-FE_Chat ..> BE_Gateway : POST /api/v1/actions/confirm
-BE_Gateway ..> DB_Repo : Delete by Metadata (user_id + search_term)
-DB_Repo ..> DB_Vector : Purge Vectors
-
-' --- FLOW D: SCRAPE FAILURE & DEAD REPORTS ---
-MS_gRPC --> Q_DLQ : Retries >= 3 (Rate-limit / 404)
-Q_DLQ --> MS_DLQ : Consume Failure
-MS_DLQ --> DB_Repo : Upsert Failure Stub
-DB_Repo --> DB_Vector : Save (status: SCRAPE_FAILED)
-FE_Triage <--> BE_Gateway : GET /api/v1/dead-reports
-FE_Triage --> BE_Gateway : POST /api/v1/dead-reports/:id/resolve\n(Manual text paste -> Re-index)
-
-' --- FLOW E: PRE-COMMIT CONFLICT & OVERLAP RESOLUTION ---
-AI_Structurer --> AI_Conflict : A. Candidate Summary Vector
-AI_Conflict ..> DB_Repo : B. k-NN Probe (user_id + summary)
-AI_Conflict --> BE_Gateway : C. Collision Detected (100% / 80-95% / Contradiction)
-BE_Gateway --> DB_Repo : D. Upsert Staged Record (status: PENDING_CONFLICT_RESOLUTION)
-FE_Conflict <--> BE_Gateway : E. GET /api/v1/conflicts (Review side-by-side)
-FE_Conflict --> BE_Gateway : F. POST /api/v1/conflicts/:id/resolve\n(OVERWRITE / DUPLICATE / MERGE / DISCARD)
-BE_Gateway --> DB_Repo : G. Apply Resolution Policy & Mark INDEXED
-
-' --- FLOW F: GUARDED, CACHED & DYNAMICALLY ROUTED RETRIEVAL ---
-FE_Chat --> BE_Gateway : 1. POST /api/v1/chat (Query + JWT + workspace_id)
-BE_Gateway --> AI_Guard : 2. Ingress Safety Check (Prompt Guard + Llama Guard 3)
-AI_Guard --> AI_Intent : 3. Intent Classification (<50ms)
-AI_Intent ..> R_Cache : 4. Probe Semantic Cache (Cosine >= 0.95)
-R_Cache ..> FE_Chat : 4a. [Cache Hit] Replay Instant Response (<15ms, $0)
-AI_Intent --> AI_Condenser : 4b. [Cache Miss] Condense Query
-AI_Condenser --> DB_Repo : 5. Vector Query with ACL Filter (org_id + workspace_id)
-DB_Repo --> AI_Jev : 6. Candidate Verification (Noul >= 0.80)
-AI_Jev --> AI_Router : 7. Compute Complexity Score C
-AI_Router --> AI_Synthesizer : 8a. Low/Med C -> Fast SLM (Groq / vLLM Llama 3.1 8B)
-AI_Router --> AI_Gateway : 8b. High C -> Frontier Model (Claude 3.5 Sonnet / GPT-4o)
-AI_Synthesizer --> AI_Guard : 9. Egress Canary & Safety Stream Interceptor
-AI_Guard --> FE_Chat : 10. Verified SSE Stream (text/event-stream)
-BE_Gateway --> Q_Audit : 11. Async Audit Event (SHA-256 Chained)
-Q_Audit --> DB_Audit : 12. Persist Audit Record
-
+title WikiMe Text Knowledge — Approved Target (Implementation Pending)
+actor User
+component "Web: capture, review, citations" as Web
+component "Backend: auth and workflow" as Backend
+component "Knowledge worker" as Worker
+component "AI: extract and verify assertions" as Extract
+component "AI: compare and merge with user decisions" as Compare
+component "AI: plan, retrieve, assess" as Retrieve
+component "AI: draft and verify answer" as Answer
+database "PostgreSQL: source, evidence, jobs, active builds" as PG
+database "Qdrant: derived summary/chunk vectors" as Q
+User --> Web
+Web --> Backend : HTTP / SSE
+Backend --> PG
+PG --> Worker : durable jobs
+Worker --> Extract
+Extract --> Compare
+Compare --> Backend : draft for user review
+Backend --> Worker : approved publication
+Worker --> Q : build and validate
+Worker --> PG : activate build
+Backend --> Retrieve : scoped question
+Retrieve --> PG : lexical search + source verification
+Retrieve --> Q : semantic search
+Retrieve --> Answer : sufficient evidence
+Answer --> Backend : verified answer only
+note bottom of Answer
+Progress first; approved text delivered progressively.
+No external-knowledge fallback; clarify or abstain.
+end note
 @enduml

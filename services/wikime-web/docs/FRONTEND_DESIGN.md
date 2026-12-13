@@ -1,5 +1,9 @@
 # Frontend Technical Design & Architecture Specification: `wikime-web`
 
+## Approved text knowledge accuracy UX — pending implementation
+
+The [approved target design](../../../docs/architecture/text-knowledge-design.md) adds assertion/source inspection and explicit factual corrections while retaining review-before-index for every note. Conflicting notes remain visible with dates and attribution until explicitly resolved. Chat supports concise clarification and status stages for understanding, retrieving, checking evidence, generating, and verifying. After full-answer verification, text is delivered progressively through existing SSE events; draft answer text is never shown. Citation cards link verified claims to original source spans. Keep temporary-chat behavior and distinguish provider errors from missing knowledge. **The UI specification below describes the current baseline; these additions are planned, not delivered by this documentation update.**
+
 > **Document Type:** Technical Design Document (TDD) & Architectural Specification  
 > **Target Audience:** Principal Engineers, Frontend Engineers, DevOps Engineers  
 > **Status:** Approved / Active Specification  

@@ -1,5 +1,9 @@
 # WikiMe Database Layer Architecture
 
+## Approved evidence and index-build architecture — target
+
+The [canonical design](../../../docs/architecture/text-knowledge-design.md) adds immutable source revisions/blocks, verified assertions with evidence spans, typed relationships and explicit supersession, and processing-version manifests. Qdrant summaries route to child retrieval; original evidence remains in PostgreSQL. Validate index builds before atomically switching the PostgreSQL active pointer; enforce tenant, version, deletion, and build checks on every lookup. **New records/build states are not deployed by this documentation update.** The sections below describe the existing baseline.
+
 This document defines the architectural principles, data access patterns, storage models, concurrency controls, and engine-level security mechanisms implemented by `wikime-db` (`wikime_db` package).
 
 ---
