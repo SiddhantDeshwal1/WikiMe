@@ -1,14 +1,14 @@
 'use client';
 
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { QueryClientContext } from '@tanstack/react-query';
 import {
   ChevronDown,
   CircleUserRound,
   CreditCard,
   LogOut,
-  ReceiptText,
   Settings,
   type LucideIcon,
 } from 'lucide-react';
@@ -23,6 +23,8 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { Gauge, getUsageLimitColor } from '@/components/ui/gauge';
+import { useTokenUsageSummary } from '@/hooks/useTokenUsageSummary';
 import { clearWorkspaceAndSessionCaches, logoutSession } from '@/lib/apiClient';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/authStore';
@@ -36,7 +38,6 @@ interface ProfileMenuItem {
 const PROFILE_ITEMS: readonly ProfileMenuItem[] = [
   { label: 'My Profile', href: '/profile', icon: CircleUserRound },
   { label: 'My Subscription', href: '/settings/subscription', icon: CreditCard },
-  { label: 'My Invoice', href: '/settings/subscription#invoices', icon: ReceiptText },
 ];
 
 export interface UserAvatarProps {
@@ -72,6 +73,78 @@ function computeInitials(displayName?: string | null, email?: string | null): st
   }
 
   return 'WM';
+}
+
+function WeeklyLimitCard({
+  percentRemaining,
+  isLoading = false,
+}: {
+  percentRemaining: number;
+  isLoading?: boolean;
+}) {
+  const clampedPercent = Number.isFinite(percentRemaining)
+    ? Math.max(0, Math.min(100, percentRemaining))
+    : 100;
+  const roundedPercent = Math.round(clampedPercent);
+  const limitColor = getUsageLimitColor(clampedPercent);
+
+  return (
+    <div
+      data-slot="weekly-limit-card"
+      aria-label={`Weekly limit: ${roundedPercent}% left`}
+      className="flex items-center justify-between gap-3 rounded-xl bg-black px-2.5 py-2 select-none"
+    >
+      <div className="min-w-0 flex-1 space-y-1.5">
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="font-medium text-popover-foreground">Weekly limit</span>
+          <span className="tabular-nums text-muted-foreground">
+            {isLoading ? '—' : `${roundedPercent}% left`}
+          </span>
+        </div>
+        <div
+          role="progressbar"
+          aria-label="Weekly limit remaining"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={roundedPercent}
+          className="h-1.5 w-full overflow-hidden rounded-full bg-white/10"
+        >
+          <div
+            className="h-full rounded-full transition-[width] duration-300 motion-reduce:transition-none"
+            style={{
+              width: `${clampedPercent}%`,
+              backgroundColor: limitColor,
+            }}
+          />
+        </div>
+      </div>
+
+      <Gauge
+        size={34}
+        strokeWidth={11}
+        value={clampedPercent}
+        showValue={false}
+        primary={limitColor}
+        secondary="rgba(255,255,255,0.16)"
+        aria-hidden="true"
+      />
+    </div>
+  );
+}
+
+function LiveWeeklyLimitRow() {
+  const { windows, isLoading } = useTokenUsageSummary();
+  return (
+    <WeeklyLimitCard percentRemaining={windows.weekly.percentRemaining} isLoading={isLoading} />
+  );
+}
+
+function WeeklyLimitSection() {
+  const queryClient = useContext(QueryClientContext);
+  if (!queryClient) {
+    return <WeeklyLimitCard percentRemaining={100} />;
+  }
+  return <LiveWeeklyLimitRow />;
 }
 
 export function UserAvatar({
@@ -187,7 +260,7 @@ export function UserAvatar({
         </button>
       </DropdownMenuTrigger>
 
-      <DropdownMenuContent side={side} align={align} sideOffset={sideOffset}>
+      <DropdownMenuContent side={side} align={align} sideOffset={sideOffset} className="bg-black">
         <DropdownMenuLabel className="flex items-center gap-3 px-2 py-2 font-normal">
           <div className="relative shrink-0">
             <Avatar className="size-10 border border-border bg-secondary">
@@ -224,6 +297,12 @@ export function UserAvatar({
               </DropdownMenuItem>
             );
           })}
+        </DropdownMenuGroup>
+
+        <DropdownMenuSeparator />
+
+        <DropdownMenuGroup>
+          <WeeklyLimitSection />
         </DropdownMenuGroup>
 
         <DropdownMenuSeparator />

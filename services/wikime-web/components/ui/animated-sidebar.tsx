@@ -26,6 +26,7 @@ export interface AnimatedSidebarContextValue {
 }
 
 const AnimatedSidebarContext = React.createContext<AnimatedSidebarContextValue | null>(null);
+const SidebarCollapsibleContext = React.createContext<'icon' | 'offcanvas' | 'none'>('icon');
 
 export function useAnimatedSidebar(): AnimatedSidebarContextValue {
   const ctx = React.useContext(AnimatedSidebarContext);
@@ -150,9 +151,11 @@ export function AnimatedSidebar({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [openMobile, setOpenMobile]);
 
-  const isCollapsed = collapsible === 'icon' && !open;
-  const targetWidth =
-    collapsible === 'offcanvas' && !open
+  const isNonCollapsible = collapsible === 'none';
+  const isCollapsed = !isNonCollapsible && collapsible === 'icon' && !open;
+  const targetWidth = isNonCollapsible
+    ? SIDEBAR_WIDTH_EXPANDED
+    : collapsible === 'offcanvas' && !open
       ? 0
       : isCollapsed
         ? SIDEBAR_WIDTH_COLLAPSED
@@ -163,13 +166,19 @@ export function AnimatedSidebar({
     : { duration: 0.24, ease: EASE_DRAWER };
 
   return (
-    <>
+    <SidebarCollapsibleContext.Provider value={collapsible}>
       <motion.aside
         aria-label={ariaLabel}
         data-slot="sidebar"
-        data-state={state}
+        data-state={isNonCollapsible ? 'expanded' : state}
         data-collapsible={
-          isCollapsed ? 'icon' : collapsible === 'offcanvas' && !open ? 'offcanvas' : ''
+          isNonCollapsible
+            ? 'none'
+            : isCollapsed
+              ? 'icon'
+              : collapsible === 'offcanvas' && !open
+                ? 'offcanvas'
+                : ''
         }
         data-side={side}
         initial={false}
@@ -181,7 +190,7 @@ export function AnimatedSidebar({
           }
         }}
         className={cn(
-          'relative hidden md:flex h-full shrink-0 flex-col bg-[var(--gx-sidebar)] text-[var(--text-primary)] select-none overflow-hidden',
+          'relative hidden md:flex h-full shrink-0 flex-col bg-[#000000] text-[var(--text-primary)] select-none overflow-hidden',
           side === 'left' ? 'border-r border-[var(--border)]' : 'border-l border-[var(--border)]',
           isCollapsed && 'cursor-pointer',
           className,
@@ -217,7 +226,7 @@ export function AnimatedSidebar({
               exit={shouldReduceMotion ? { opacity: 0 } : { x: side === 'left' ? '-100%' : '100%' }}
               transition={drawerTransition}
               className={cn(
-                'fixed inset-y-0 z-50 flex h-full w-[272px] max-w-[85vw] flex-col bg-[var(--gx-sidebar)] text-[var(--text-primary)] shadow-xl select-none',
+                'fixed inset-y-0 z-50 flex h-full w-[272px] max-w-[85vw] flex-col bg-[#000000] text-[var(--text-primary)] shadow-xl select-none',
                 side === 'left'
                   ? 'left-0 border-r border-[var(--border)]'
                   : 'right-0 border-l border-[var(--border)]',
@@ -229,7 +238,7 @@ export function AnimatedSidebar({
           </div>
         ) : null}
       </AnimatePresence>
-    </>
+    </SidebarCollapsibleContext.Provider>
   );
 }
 
@@ -372,6 +381,11 @@ export function AnimatedSidebarRail({
   ...props
 }: React.ButtonHTMLAttributes<HTMLButtonElement>) {
   const { open, toggleSidebar } = useAnimatedSidebar();
+  const collapsible = React.useContext(SidebarCollapsibleContext);
+
+  if (collapsible === 'none') {
+    return null;
+  }
 
   return (
     <button
@@ -457,18 +471,19 @@ export function AnimatedSidebarMenuButton({
   children,
 }: AnimatedSidebarMenuButtonProps) {
   const { open, setOpen, isMobile, setOpenMobile } = useAnimatedSidebar();
+  const collapsible = React.useContext(SidebarCollapsibleContext);
   const hoverCtx = React.useContext(MenuHoverContext);
   const itemId = React.useId();
   const shouldReduceMotion = useReducedMotion();
 
-  const isCollapsed = !isMobile && !open;
+  const isCollapsed = collapsible !== 'none' && !isMobile && !open;
   const isHovered = hoverCtx?.hoveredId === itemId;
 
   const handleInteractionClick: React.MouseEventHandler<HTMLElement> = (event) => {
     onClick?.(event);
     if (isMobile) {
       setOpenMobile(false);
-    } else if (!open && expandOnCollapsedClick) {
+    } else if (collapsible !== 'none' && !open && expandOnCollapsedClick) {
       setOpen(true);
     }
   };
@@ -503,7 +518,7 @@ export function AnimatedSidebarMenuButton({
         whileTap={shouldReduceMotion ? undefined : { scale: 0.985 }}
         transition={SPRING_PRESS}
         className={cn(
-          'relative z-10 flex w-full items-center [&_svg]:size-4 [&_svg]:shrink-0',
+          'relative z-10 flex w-full items-center [&_svg]:size-5 [&_svg]:shrink-0',
           isCollapsed ? 'justify-center' : 'gap-2.5 min-w-0',
         )}
       >

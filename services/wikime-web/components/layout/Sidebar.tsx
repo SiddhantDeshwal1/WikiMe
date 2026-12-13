@@ -4,18 +4,18 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
+import { motion, useReducedMotion } from 'motion/react';
 import {
-  AlertCircle,
+  CircleAlert,
   Filter,
   Folder,
   GitMerge,
   History,
   Library,
+  MessagesSquare,
   PanelLeftClose,
-  PanelLeftOpen,
   Plus,
   Search,
-  SquarePen,
   X,
   type LucideIcon,
 } from 'lucide-react';
@@ -23,6 +23,15 @@ import { toast } from 'sonner';
 import { Collapse } from '@/components/motion/Collapse';
 import { MotionDialog } from '@/components/motion/MotionDialog';
 import { WikiMeMark } from '@/components/brand/WikiMeMark';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import { Gauge, getUsageLimitColor, resolveTokenLimitWindows } from '@/components/ui/gauge';
+import { useTokenUsageSummary } from '@/hooks/useTokenUsageSummary';
 import {
   getConversation,
   listConflicts,
@@ -103,6 +112,10 @@ export function Sidebar({
   }, [isFilterOpen]);
 
   const mobileCloseBtnRef = useRef<HTMLButtonElement>(null);
+  const shouldReduceMotion = useReducedMotion();
+  const sidebarTransition = shouldReduceMotion
+    ? { duration: 0.01 }
+    : { duration: 0.28, ease: [0.22, 1, 0.36, 1] as const };
 
   // Eagerly prefetch primary routes for instant client-side navigation
   useEffect(() => {
@@ -128,6 +141,14 @@ export function Sidebar({
     queryFn: ({ signal }) => listDeadReports(signal),
     enabled: isAuthenticated,
   });
+
+  const { data: tokenUsageData } = useTokenUsageSummary();
+  const { fiveHour, weekly } = useMemo(
+    () => resolveTokenLimitWindows(tokenUsageData),
+    [tokenUsageData],
+  );
+  const fiveHourColor = getUsageLimitColor(fiveHour.percentRemaining);
+  const weeklyColor = getUsageLimitColor(weekly.percentRemaining);
 
   const conversations = useMemo(() => conversationsQuery.data ?? [], [conversationsQuery.data]);
 
@@ -213,7 +234,7 @@ export function Sidebar({
     {
       id: 'new-chat',
       label: 'New chat',
-      icon: SquarePen,
+      icon: MessagesSquare,
       href: '/chat',
       onClick: handleNewChatClick,
       isActive: isNewChatActive,
@@ -247,7 +268,7 @@ export function Sidebar({
     {
       id: 'triage',
       label: 'Dead reports triage',
-      icon: AlertCircle,
+      icon: CircleAlert,
       href: '/triage',
       onClick: handleRouteLinkClick,
       isActive: pathname === '/triage' && !isOverlayOpen,
@@ -269,20 +290,20 @@ export function Sidebar({
   ];
 
   const iconButton = cn(
-    'w-9 h-9 rounded-full flex items-center justify-center shrink-0 cursor-pointer text-[var(--gx-text-muted)] hover:text-[var(--gx-text)] hover:bg-[var(--gx-pill)] transition-[color,background-color] duration-150 motion-reduce:transition-none',
+    'w-10 h-10 rounded-full flex items-center justify-center shrink-0 cursor-pointer text-[var(--gx-text-muted)] hover:text-[var(--gx-text)] hover:bg-[var(--gx-pill)] transition-[color,background-color] duration-150 motion-reduce:transition-none',
     focusRing,
   );
 
   const navRow = (isActive: boolean) =>
     cn(
-      'group w-full h-9 px-3 rounded-xl flex items-center justify-between text-[14px] cursor-pointer text-left transition-[color,background-color] duration-150 motion-reduce:transition-none',
+      'group w-full h-10 px-3 rounded-xl flex items-center justify-between text-[14px] cursor-pointer text-left transition-[color,background-color] duration-150 motion-reduce:transition-none',
       focusRing,
       isActive
         ? 'bg-[var(--gx-active-row)] text-[var(--gx-text)]'
         : 'text-[var(--gx-text-nav)] hover:bg-[var(--gx-active-row)]/70',
     );
 
-  const navIcon = 'w-[18px] h-[18px] shrink-0 text-[var(--gx-text-muted)]';
+  const navIcon = 'w-[22px] h-[22px] shrink-0 text-[var(--gx-text-muted)]';
 
   const renderHeader = (expanded: boolean, isMobile: boolean) =>
     expanded ? (
@@ -299,10 +320,10 @@ export function Sidebar({
           title="Return to WikiMe chat"
         >
           <WikiMeMark size={22} />
-          <span className="text-[18px] font-medium">WikiMe</span>
+          <span className="text-[18px] font-medium whitespace-nowrap">WikiMe</span>
         </Link>
 
-        <div className="flex items-center">
+        <div className="flex items-center gap-0.5">
           <button
             type="button"
             onClick={handleSearchClick}
@@ -310,7 +331,13 @@ export function Sidebar({
             title="Search"
             className={iconButton}
           >
-            <Search className="w-[18px] h-[18px]" strokeWidth={2} aria-hidden="true" />
+            <Search
+              className="w-[22px] h-[22px]"
+              strokeWidth={2.4}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            />
           </button>
           {isMobile ? (
             <button
@@ -320,7 +347,13 @@ export function Sidebar({
               aria-label="Close navigation menu"
               className={iconButton}
             >
-              <X className="w-[18px] h-[18px]" strokeWidth={2} aria-hidden="true" />
+              <X
+                className="w-[22px] h-[22px]"
+                strokeWidth={2.4}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              />
             </button>
           ) : (
             <button
@@ -334,7 +367,13 @@ export function Sidebar({
               aria-expanded={true}
               className={iconButton}
             >
-              <PanelLeftClose className="w-[18px] h-[18px]" strokeWidth={2} aria-hidden="true" />
+              <PanelLeftClose
+                className="w-[22px] h-[22px]"
+                strokeWidth={2.4}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              />
             </button>
           )}
         </div>
@@ -365,7 +404,13 @@ export function Sidebar({
               const content = (
                 <>
                   <span className="flex items-center gap-3 min-w-0">
-                    <Icon className={navIcon} strokeWidth={2} aria-hidden="true" />
+                    <Icon
+                      className={navIcon}
+                      strokeWidth={2.4}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    />
                     <span className="truncate">{item.label}</span>
                   </span>
                   {item.badgeCount !== undefined && item.badgeCount > 0 && (
@@ -421,12 +466,24 @@ export function Sidebar({
             title="Coming soon"
           >
             <span className="flex items-center gap-3 min-w-0">
-              <Plus className={navIcon} strokeWidth={2} aria-hidden="true" />
+              <Plus
+                className={navIcon}
+                strokeWidth={2.4}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              />
               <span className="truncate">New workspace</span>
             </span>
           </button>
-          <div className="h-9 px-3 flex items-center gap-3 text-[14px] text-[var(--gx-text-nav)]">
-            <Folder className={navIcon} strokeWidth={2} aria-hidden="true" />
+          <div className="h-10 px-3 flex items-center gap-3 text-[14px] text-[var(--gx-text-nav)]">
+            <Folder
+              className={navIcon}
+              strokeWidth={2.4}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            />
             <span className="truncate">{workspaceName}</span>
           </div>
         </div>
@@ -443,14 +500,20 @@ export function Sidebar({
             aria-pressed={isFilterOpen}
             title="Filter conversations"
             className={cn(
-              'w-7 h-7 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--gx-pill)] transition-[color,background-color] duration-150 motion-reduce:transition-none',
+              'w-8 h-8 rounded-full flex items-center justify-center cursor-pointer hover:bg-[var(--gx-pill)] transition-[color,background-color] duration-150 motion-reduce:transition-none',
               focusRing,
               isFilterOpen
                 ? 'text-[var(--gx-text)] bg-[var(--gx-pill)]'
                 : 'text-[var(--gx-text-muted)] hover:text-[var(--gx-text)]',
             )}
           >
-            <Filter className="w-[18px] h-[18px]" strokeWidth={2} aria-hidden="true" />
+            <Filter
+              className="w-5 h-5"
+              strokeWidth={2.4}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            />
           </button>
         </div>
         <Collapse open={isFilterOpen}>
@@ -474,7 +537,13 @@ export function Sidebar({
                   focusRing,
                 )}
               >
-                <X className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
+                <X
+                  className="w-4 h-4"
+                  strokeWidth={2.4}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                />
               </button>
             )}
           </div>
@@ -510,7 +579,7 @@ export function Sidebar({
     ) : (
       <nav
         aria-label="Primary"
-        className="flex-1 min-h-0 flex flex-col items-center gap-4 pt-6 overflow-y-auto"
+        className="flex-1 min-h-0 flex flex-col items-center gap-3 pt-5 overflow-y-auto"
       >
         {primaryNavItems.map((item) => {
           const Icon = item.icon;
@@ -530,7 +599,13 @@ export function Sidebar({
               aria-current={item.ariaCurrent}
               className={classes}
             >
-              <Icon className="w-[18px] h-[18px]" strokeWidth={2} aria-hidden="true" />
+              <Icon
+                className="w-[22px] h-[22px]"
+                strokeWidth={2.4}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              />
             </Link>
           ) : (
             <button
@@ -543,72 +618,194 @@ export function Sidebar({
               aria-pressed={item.ariaPressed}
               className={classes}
             >
-              <Icon className="w-[18px] h-[18px]" strokeWidth={2} aria-hidden="true" />
+              <Icon
+                className="w-[22px] h-[22px]"
+                strokeWidth={2.4}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              />
             </button>
           );
         })}
-        <button
-          type="button"
-          onClick={(event) => {
-            event.stopPropagation();
-            useUIStore.getState().setSidebarExpanded(true);
-          }}
-          aria-label="Expand sidebar"
-          title="Expand sidebar"
-          aria-expanded={false}
-          className={iconButton}
-        >
-          <PanelLeftOpen className="w-[18px] h-[18px]" strokeWidth={2} aria-hidden="true" />
-        </button>
       </nav>
     );
 
-  // Keep <UserAvatar /> in the same tree position across collapsed <-> expanded so open dropdowns never unmount.
+  // Keep Usage Gauge <DropdownMenu> and <UserAvatar /> in the same tree position across collapsed <-> expanded so open dropdowns never unmount.
   const renderFooter = (expanded: boolean) => (
     <div
       className={cn(
-        'shrink-0 flex items-center',
-        expanded ? 'px-3 py-3 gap-3' : 'pb-4 justify-center',
+        'shrink-0 flex flex-col gap-2 border-t border-[var(--border)]',
+        expanded ? 'px-3 py-3' : 'px-2 py-3 items-center',
       )}
     >
-      <UserAvatar circle />
-      {expanded && (
-        <div className="min-w-0 flex-1">
-          <p className="text-[14px] text-[var(--gx-text)] truncate leading-5">{primaryLabel}</p>
-          <p className="text-xs text-[var(--gx-text-meta)] truncate leading-4">{workspaceName}</p>
-        </div>
-      )}
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+            }}
+            aria-label="Usage limits"
+            title="Usage limits"
+            className={cn(
+              'flex items-center rounded-xl cursor-pointer select-none transition-[color,background-color] duration-150 motion-reduce:transition-none hover:bg-[var(--gx-active-row)]/70',
+              focusRing,
+              expanded ? 'w-full gap-3 px-2 py-1.5 text-left' : 'w-10 h-10 justify-center',
+            )}
+          >
+            <Gauge
+              size={32}
+              strokeWidth={11}
+              value={weekly.percentRemaining}
+              primary={weeklyColor}
+              secondary="rgba(255,255,255,0.16)"
+              showValue={false}
+              aria-hidden="true"
+            />
+            {expanded && (
+              <div className="min-w-0 flex-1">
+                <p className="text-[13px] font-medium text-[var(--gx-text)] truncate leading-4">
+                  Usage limits
+                </p>
+                <p className="text-xs text-[var(--gx-text-meta)] tabular-nums truncate leading-4">
+                  {Math.round(weekly.percentRemaining)}% left
+                </p>
+              </div>
+            )}
+          </button>
+        </DropdownMenuTrigger>
+
+        <DropdownMenuContent
+          side={expanded ? 'top' : 'right'}
+          align={expanded ? 'start' : 'end'}
+          sideOffset={8}
+          className="w-72 rounded-2xl border border-[var(--border-strong)] bg-black p-3 space-y-3"
+        >
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium text-[var(--gx-text)]">5-hour limit</span>
+              <span className="tabular-nums text-[var(--gx-text-muted)]">
+                {Math.round(fiveHour.percentRemaining)}% left
+              </span>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+              <div
+                className="h-full rounded-full transition-[width,background-color] duration-300 motion-reduce:transition-none"
+                style={{
+                  width: `${Math.max(0, Math.min(100, fiveHour.percentRemaining))}%`,
+                  backgroundColor: fiveHourColor,
+                }}
+              />
+            </div>
+            <p className="text-[11px] tabular-nums text-[var(--gx-text-meta)]">
+              {fiveHour.remaining.toLocaleString()} / {fiveHour.limit.toLocaleString()} tokens left
+            </p>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-[var(--gx-text)]">Weekly limit</span>
+                <span className="tabular-nums text-[var(--gx-text-muted)]">
+                  {Math.round(weekly.percentRemaining)}% left
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                <div
+                  className="h-full rounded-full transition-[width,background-color] duration-300 motion-reduce:transition-none"
+                  style={{
+                    width: `${Math.max(0, Math.min(100, weekly.percentRemaining))}%`,
+                    backgroundColor: weeklyColor,
+                  }}
+                />
+              </div>
+              <p className="text-[11px] tabular-nums text-[var(--gx-text-meta)]">
+                {weekly.remaining.toLocaleString()} / {weekly.limit.toLocaleString()} tokens left
+              </p>
+            </div>
+            <Gauge
+              size={28}
+              strokeWidth={11}
+              value={weekly.percentRemaining}
+              primary={weeklyColor}
+              secondary="rgba(255,255,255,0.16)"
+              showValue={false}
+              aria-hidden="true"
+            />
+          </div>
+
+          <DropdownMenuSeparator />
+
+          <DropdownMenuItem asChild>
+            <Link href="/profile" prefetch onClick={handleRouteLinkClick}>
+              View full usage &amp; heatmap
+            </Link>
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      <div
+        className={cn('flex items-center', expanded ? 'w-full gap-3 px-2 py-1' : 'justify-center')}
+      >
+        <UserAvatar circle side={expanded ? 'top' : 'right'} align={expanded ? 'start' : 'end'} />
+        {expanded && (
+          <div className="min-w-0 flex-1">
+            <p className="text-[14px] text-[var(--gx-text)] truncate leading-5">{primaryLabel}</p>
+            <p className="text-xs text-[var(--gx-text-meta)] truncate leading-4">{workspaceName}</p>
+          </div>
+        )}
+      </div>
     </div>
   );
 
   return (
     <>
-      {/* Desktop rail <-> sidebar (md+). Width animates and pushes the canvas. */}
-      <aside
+      {/* Desktop rail <-> sidebar (md+). Smoothly animates width at 60fps and pushes the canvas. */}
+      <motion.aside
         aria-label="Navigation sidebar"
         data-state={isSidebarExpanded ? 'expanded' : 'collapsed'}
+        initial={false}
+        animate={{ width: isSidebarExpanded ? 272 : 64 }}
+        transition={sidebarTransition}
         onClick={(event) => {
-          if (!isSidebarExpanded && event.currentTarget.contains(event.target as Node)) {
-            useUIStore.getState().setSidebarExpanded(true);
+          if (isSidebarExpanded) return;
+          const target = event.target as HTMLElement | null;
+          if (!target || !event.currentTarget.contains(target)) return;
+          if (
+            target.closest(
+              '[data-slot="dropdown-menu-trigger"], [data-slot="dropdown-menu-content"]',
+            )
+          ) {
+            return;
           }
+          useUIStore.getState().setSidebarExpanded(true);
         }}
-        style={{ width: isSidebarExpanded ? 'var(--gx-sidebar-w)' : 'var(--gx-rail-w)' }}
         className={cn(
-          'hidden md:flex shrink-0 h-full flex-col select-none z-30 overflow-hidden transition-[background-color] duration-[220ms] ease-[var(--ease-out)] motion-reduce:transition-none',
-          isSidebarExpanded
-            ? 'bg-[var(--gx-sidebar)] border-r border-[var(--gx-border)]/60'
-            : 'bg-[var(--gx-canvas)] border-r border-transparent cursor-pointer',
+          'hidden md:flex shrink-0 h-full flex-col select-none z-30 overflow-hidden bg-black border-r border-[var(--border)]',
+          !isSidebarExpanded && 'cursor-pointer',
         )}
       >
         <div
-          className="wm-sidebar-content flex h-full min-h-0 flex-col"
+          className="flex h-full min-h-0 flex-col"
           style={{ width: isSidebarExpanded ? 272 : 64 }}
         >
-          {renderHeader(isSidebarExpanded, false)}
-          {renderNav(isSidebarExpanded)}
+          <motion.div
+            key={isSidebarExpanded ? 'expanded' : 'collapsed'}
+            initial={shouldReduceMotion ? false : { opacity: 0 }}
+            animate={{ opacity: 1 }}
+            transition={{
+              duration: shouldReduceMotion ? 0.01 : 0.18,
+              ease: [0.22, 1, 0.36, 1],
+            }}
+            className="flex flex-1 min-h-0 flex-col"
+          >
+            {renderHeader(isSidebarExpanded, false)}
+            {renderNav(isSidebarExpanded)}
+          </motion.div>
           {renderFooter(isSidebarExpanded)}
         </div>
-      </aside>
+      </motion.aside>
 
       {/* Mobile Collapsible Drawer (< md viewports) */}
       <MotionDialog
@@ -624,7 +821,7 @@ export function Sidebar({
           role="dialog"
           aria-modal="true"
           aria-label="Mobile navigation drawer"
-          className="fixed inset-y-0 left-0 z-50 w-[272px] max-w-[84vw] h-full bg-[var(--gx-sidebar)] border-r border-[var(--gx-border)]/60 flex flex-col select-none"
+          className="fixed inset-y-0 left-0 z-50 w-[272px] max-w-[84vw] h-full bg-black border-r border-[var(--border)] flex flex-col select-none"
         >
           {renderHeader(true, true)}
           {renderNav(true)}

@@ -1,35 +1,17 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
-import { AlertCircle, CalendarDays, Loader2, RefreshCw, Settings, X } from 'lucide-react';
+import { AlertCircle, CalendarDays, Loader2, RefreshCw, X } from 'lucide-react';
 import { fetchTokenUsage } from '@/lib/apiClient';
+import type { DailyTokenUsageItemDTO, TokenUsageResponseDTO } from '@/lib/dtos';
 import { useAuthStore } from '@/stores/authStore';
 import { cn } from '@/lib/utils';
 import { ActivityHeatmap, type ActivityDay } from '@/components/ui/activity-heatmap';
+import { resolveTokenLimitWindows } from '@/components/ui/gauge';
+import { RateLimitMeter } from '@/components/ui/rate-limit-meter';
 
-export interface TokenUsageDayDTO {
-  date: string;
-  count: number;
-  prompt_tokens: number;
-  completion_tokens: number;
-  request_count: number;
-}
-
-export interface TokenUsageResponseDTO {
-  period_days: number;
-  start_date: string;
-  end_date: string;
-  total_tokens: number;
-  prompt_tokens: number;
-  completion_tokens: number;
-  total_requests: number;
-  active_days: number;
-  today_tokens: number;
-  last_30_days_tokens: number;
-  days: TokenUsageDayDTO[];
-}
+export type { DailyTokenUsageItemDTO as TokenUsageDayDTO, TokenUsageResponseDTO };
 
 type PeriodDays = 90 | 180 | 365;
 
@@ -104,7 +86,7 @@ export function ProfileView() {
     return periodOption.longLabel;
   }, [data?.end_date, data?.start_date, periodOption.longLabel]);
 
-  const selectedDayDetail = useMemo<TokenUsageDayDTO | null>(() => {
+  const selectedDayDetail = useMemo<DailyTokenUsageItemDTO | null>(() => {
     if (!selectedDate || !data?.days) return null;
     const match = data.days.find((d) => d.date === selectedDate);
     if (match) return match;
@@ -118,6 +100,7 @@ export function ProfileView() {
   }, [data?.days, selectedDate]);
 
   const heatmapDays = useMemo<ActivityDay[]>(() => data?.days ?? [], [data?.days]);
+  const { fiveHour, weekly } = useMemo(() => resolveTokenLimitWindows(data), [data]);
 
   const rangeButtons = (
     <div
@@ -173,19 +156,6 @@ export function ProfileView() {
             ) : null}
           </div>
         </div>
-
-        <Link
-          href="/settings"
-          prefetch
-          className="inline-flex items-center justify-center gap-2 self-start sm:self-auto rounded-lg border border-[var(--border-strong)] bg-[var(--bg-raised)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-[color,background-color,border-color] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
-        >
-          <Settings
-            className="h-3.5 w-3.5 text-[var(--text-muted)]"
-            strokeWidth={2}
-            aria-hidden="true"
-          />
-          <span>Open settings</span>
-        </Link>
       </section>
 
       {/* Summary Stat Cards */}
@@ -227,6 +197,26 @@ export function ProfileView() {
             of {data?.period_days ?? periodDays} days
           </p>
         </div>
+      </section>
+
+      {/* Usage Limits */}
+      <section aria-label="Usage limits" className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <RateLimitMeter
+          label="5-hour limit"
+          limit={fiveHour.limit}
+          remaining={fiveHour.remaining}
+          resetAt={fiveHour.resetAt}
+          windowSeconds={fiveHour.windowSeconds}
+          remainingLabel="tokens left"
+        />
+        <RateLimitMeter
+          label="Weekly limit"
+          limit={weekly.limit}
+          remaining={weekly.remaining}
+          resetAt={weekly.resetAt}
+          windowSeconds={weekly.windowSeconds}
+          remainingLabel="tokens left"
+        />
       </section>
 
       {/* Main Heatmap Card */}
