@@ -16,6 +16,12 @@ import {
 } from '@/lib/apiClient';
 import { cn } from '@/lib/utils';
 
+export interface ConnectedAccountsSectionProps {
+  active?: boolean;
+  onNavigate?: (url: string) => void;
+  className?: string;
+}
+
 export interface ConnectedAccountsModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -83,11 +89,14 @@ const defaultNavigate = (url: string) => {
   window.location.assign(url);
 };
 
-export function ConnectedAccountsModal({
-  open,
-  onOpenChange,
+/**
+ * Reusable sign-in methods list (Email/Password summary + OAuth Connect / Confirmed Disconnect).
+ */
+export function ConnectedAccountsSection({
+  active = true,
   onNavigate = defaultNavigate,
-}: ConnectedAccountsModalProps) {
+  className,
+}: ConnectedAccountsSectionProps) {
   const [identitiesData, setIdentitiesData] = useState<AuthIdentitiesResponseDTO | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -119,7 +128,7 @@ export function ConnectedAccountsModal({
   }, []);
 
   useEffect(() => {
-    if (!open) return;
+    if (!active) return;
 
     let cancelled = false;
     setActionError(null);
@@ -133,7 +142,7 @@ export function ConnectedAccountsModal({
     return () => {
       cancelled = true;
     };
-  }, [open, loadIdentities]);
+  }, [active, loadIdentities]);
 
   const handleConnect = async (provider: OAuthProviderType, label: string) => {
     setActionError(null);
@@ -180,6 +189,310 @@ export function ConnectedAccountsModal({
   const isAnyActionInFlight = connectingProvider !== null || unlinkingProvider !== null;
 
   return (
+    <div className={className}>
+      {/* Polite Live Status Region */}
+      <div
+        role="status"
+        aria-live="polite"
+        className={cn(
+          statusMessage
+            ? 'mt-4 flex items-center gap-2 rounded-lg border border-[var(--semantic-positive-border,rgba(76,195,138,0.28))] bg-[var(--semantic-positive-soft,rgba(76,195,138,0.12))] px-3 py-2 text-xs text-[var(--text-primary,#EDEDED)]'
+            : 'sr-only',
+        )}
+      >
+        {statusMessage && (
+          <span
+            className="h-2 w-2 rounded-full bg-[var(--semantic-positive,#4CC38A)] shrink-0"
+            aria-hidden="true"
+          />
+        )}
+        <span>{statusMessage}</span>
+      </div>
+
+      {/* Inline Action Error Alert */}
+      {actionError && (
+        <div
+          role="alert"
+          className="mt-4 flex items-start gap-2 rounded-lg border border-[var(--semantic-negative-border,rgba(229,72,77,0.28))] bg-[var(--semantic-negative-soft,rgba(229,72,77,0.12))] px-3 py-2 text-xs text-[var(--text-primary,#EDEDED)]"
+        >
+          <span className="h-5 flex items-center shrink-0">
+            <AlertCircle
+              className="w-4 h-4 text-[var(--semantic-negative,#E5484D)]"
+              strokeWidth={1.5}
+              aria-hidden="true"
+            />
+          </span>
+          <span className="leading-5">{actionError}</span>
+        </div>
+      )}
+
+      {/* Body: Loading / Fetch Error / Loaded Rows */}
+      {isLoading ? (
+        <div
+          aria-busy="true"
+          aria-label="Loading connected accounts"
+          className="py-8 flex flex-col items-center justify-center gap-3 text-[var(--text-secondary,#A1A1A6)]"
+        >
+          <Loader2
+            className="w-4 h-4 animate-spin motion-reduce:animate-none text-[var(--text-secondary,#A1A1A6)]"
+            strokeWidth={1.5}
+            aria-hidden="true"
+          />
+          <p className="text-xs text-[var(--text-secondary,#A1A1A6)]">Loading sign-in methods</p>
+        </div>
+      ) : loadError ? (
+        <div
+          role="alert"
+          className="mt-4 rounded-lg border border-[var(--semantic-negative-border,rgba(229,72,77,0.28))] bg-[var(--semantic-negative-soft,rgba(229,72,77,0.12))] p-4 space-y-3"
+        >
+          <div className="flex items-start gap-2">
+            <span className="h-5 flex items-center shrink-0">
+              <AlertCircle
+                className="w-4 h-4 text-[var(--semantic-negative,#E5484D)]"
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
+            </span>
+            <p className="text-xs leading-5 text-[var(--text-primary,#EDEDED)]">{loadError}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              void loadIdentities();
+            }}
+            className={cn(
+              'inline-flex items-center gap-2 h-8 rounded-lg border border-[var(--border-hairline,rgba(237,237,237,0.08))] bg-[var(--bg-raised,#232325)] px-3 text-xs font-medium text-[var(--text-primary,#EDEDED)] cursor-pointer',
+              'hover:bg-[var(--bg-hover,#2B2B2E)] hover:border-[var(--border-strong,rgba(237,237,237,0.14))] transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)]',
+            )}
+          >
+            <RotateCcw
+              className="w-4 h-4 text-[var(--text-secondary,#A1A1A6)]"
+              strokeWidth={1.5}
+              aria-hidden="true"
+            />
+            <span>Retry</span>
+          </button>
+        </div>
+      ) : identitiesData ? (
+        <div className="divide-y divide-[var(--border-hairline,rgba(237,237,237,0.08))]">
+          {/* Primary Email & Password Summary Row */}
+          <div className="py-4 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-[var(--bg-raised,#232325)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] flex items-center justify-center shrink-0">
+                <Mail
+                  className="w-4 h-4 text-[var(--text-secondary,#A1A1A6)]"
+                  strokeWidth={1.5}
+                  aria-hidden="true"
+                />
+              </div>
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-[var(--text-primary,#EDEDED)] truncate">
+                  {identitiesData.email}
+                </p>
+                <p className="text-xs text-[var(--text-muted,#85858B)]">Email &amp; password</p>
+              </div>
+            </div>
+            <div className="shrink-0 flex items-center gap-2 text-xs">
+              {identitiesData.has_password ? (
+                <>
+                  <span
+                    className="h-2 w-2 rounded-full bg-[var(--semantic-positive,#4CC38A)] shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="text-[var(--text-secondary,#A1A1A6)]">Password configured</span>
+                </>
+              ) : (
+                <span className="text-[var(--text-muted,#85858B)]">No password set</span>
+              )}
+            </div>
+          </div>
+
+          {/* OAuth Provider Rows */}
+          {OAUTH_PROVIDERS.filter((provider) =>
+            identitiesData.enabled_providers.includes(provider.id),
+          ).map((provider) => {
+            const identity: ConnectedIdentityDTO | undefined = identitiesData.identities.find(
+              (item) => item.provider === provider.id,
+            );
+            const isConnected = Boolean(identity);
+            const isProviderEnabled =
+              !Array.isArray(identitiesData.enabled_providers) ||
+              identitiesData.enabled_providers.includes(provider.id);
+            const isConnectingThis = connectingProvider === provider.id;
+            const isConfirmingThis = confirmingProvider === provider.id;
+            const isUnlinkingThis = unlinkingProvider === provider.id;
+
+            return (
+              <div key={provider.id} className="py-4 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-8 h-8 rounded-lg bg-[var(--bg-raised,#232325)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] flex items-center justify-center shrink-0">
+                      <GoogleMark />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-medium text-[var(--text-primary,#EDEDED)]">
+                          {provider.label}
+                        </span>
+                        {isConnected ? (
+                          <span className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary,#A1A1A6)]">
+                            <span
+                              className="h-2 w-2 rounded-full bg-[var(--semantic-positive,#4CC38A)] shrink-0"
+                              aria-hidden="true"
+                            />
+                            <span>Connected</span>
+                          </span>
+                        ) : (
+                          <span className="text-xs text-[var(--text-muted,#85858B)]">
+                            Not connected
+                          </span>
+                        )}
+                      </div>
+                      {isConnected && identity?.provider_email && (
+                        <p className="text-xs text-[var(--text-secondary,#A1A1A6)] truncate mt-1">
+                          {identity.provider_email}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Row Action Control */}
+                  {!isConnected ? (
+                    <button
+                      type="button"
+                      aria-label={`Connect ${provider.label}`}
+                      disabled={isAnyActionInFlight || !isProviderEnabled}
+                      onClick={() => {
+                        void handleConnect(provider.id, provider.label);
+                      }}
+                      className={cn(
+                        'inline-flex items-center justify-center gap-2 h-8 rounded-lg bg-[var(--btn-primary-bg,#EDEDED)] px-3 text-xs font-medium text-[var(--btn-primary-ink,#141415)] shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] shrink-0 cursor-pointer',
+                        'hover:bg-[var(--btn-primary-hover,#FFFFFF)] transition-[color,background-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+                        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)]',
+                        'disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-[var(--btn-primary-bg,#EDEDED)]',
+                      )}
+                    >
+                      {isConnectingThis && (
+                        <Loader2
+                          className="w-4 h-4 animate-spin motion-reduce:animate-none"
+                          strokeWidth={1.5}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span>{isConnectingThis ? 'Connecting' : 'Connect'}</span>
+                    </button>
+                  ) : !identity?.can_unlink ? (
+                    <button
+                      type="button"
+                      aria-label={`Disconnect ${provider.label}`}
+                      disabled
+                      className={cn(
+                        'inline-flex items-center justify-center h-8 rounded-lg border border-[var(--border-hairline,rgba(237,237,237,0.08))] bg-[var(--bg-raised,#232325)] px-3 text-xs font-medium text-[var(--text-muted,#85858B)] shrink-0',
+                        'opacity-50 cursor-not-allowed',
+                      )}
+                    >
+                      Disconnect
+                    </button>
+                  ) : !isConfirmingThis ? (
+                    <button
+                      type="button"
+                      aria-label={`Disconnect ${provider.label}`}
+                      disabled={isAnyActionInFlight}
+                      onClick={() => {
+                        setActionError(null);
+                        setStatusMessage('');
+                        setConfirmingProvider(provider.id);
+                      }}
+                      className={cn(
+                        'inline-flex items-center justify-center h-8 rounded-lg border border-[var(--border-hairline,rgba(237,237,237,0.08))] bg-[var(--bg-raised,#232325)] px-3 text-xs font-medium text-[var(--text-secondary,#A1A1A6)] shrink-0 cursor-pointer',
+                        'hover:bg-[var(--bg-hover,#2B2B2E)] hover:border-[var(--border-strong,rgba(237,237,237,0.14))] hover:text-[var(--text-primary,#EDEDED)] transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+                        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)]',
+                        'disabled:opacity-50 disabled:cursor-not-allowed',
+                      )}
+                    >
+                      Disconnect
+                    </button>
+                  ) : null}
+                </div>
+
+                {!isConnected && !isProviderEnabled && (
+                  <p className="text-xs leading-relaxed text-[var(--text-muted,#85858B)] pl-11">
+                    {provider.label} sign-in is not enabled in this environment
+                  </p>
+                )}
+
+                {/* Last Active Sign-in Method Guardrail Helper */}
+                {isConnected && !identity?.can_unlink && (
+                  <p className="text-xs leading-relaxed text-[var(--text-muted,#85858B)] pl-11">
+                    Only active sign-in method — connect another account before disconnecting.
+                  </p>
+                )}
+
+                {/* Inline Disconnect Confirmation Bar */}
+                {isConnected && identity?.can_unlink && isConfirmingThis && (
+                  <div className="rounded-lg border border-[var(--semantic-negative-border,rgba(229,72,77,0.28))] bg-[var(--semantic-negative-soft,rgba(229,72,77,0.12))] px-3 py-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="text-xs text-[var(--text-primary,#EDEDED)]">
+                      Disconnect {provider.label} from your account?
+                    </p>
+                    <div className="flex items-center justify-end gap-2 shrink-0">
+                      <button
+                        type="button"
+                        disabled={isUnlinkingThis}
+                        onClick={() => setConfirmingProvider(null)}
+                        className={cn(
+                          'h-8 rounded-lg border border-[var(--border-hairline,rgba(237,237,237,0.08))] bg-[var(--bg-raised,#232325)] px-3 text-xs font-medium text-[var(--text-primary,#EDEDED)] cursor-pointer',
+                          'hover:bg-[var(--bg-hover,#2B2B2E)] hover:border-[var(--border-strong,rgba(237,237,237,0.14))] transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+                          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)]',
+                          'disabled:opacity-50 disabled:cursor-not-allowed',
+                        )}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Confirm disconnect ${provider.label}`}
+                        disabled={isUnlinkingThis}
+                        onClick={() => {
+                          void handleConfirmUnlink(provider.id, provider.label);
+                        }}
+                        className={cn(
+                          'inline-flex items-center gap-2 h-8 rounded-lg border border-[var(--semantic-negative-border,rgba(229,72,77,0.28))] bg-[var(--semantic-negative-soft,rgba(229,72,77,0.12))] px-3 text-xs font-medium text-[var(--semantic-negative-text,#F2A2A5)] cursor-pointer',
+                          'hover:bg-[var(--semantic-negative,#E5484D)]/20 hover:text-[var(--text-primary,#EDEDED)] transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
+                          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)]',
+                          'disabled:opacity-50 disabled:cursor-not-allowed',
+                        )}
+                      >
+                        {isUnlinkingThis && (
+                          <Loader2
+                            className="w-4 h-4 animate-spin motion-reduce:animate-none"
+                            strokeWidth={1.5}
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span>{isUnlinkingThis ? 'Disconnecting' : 'Confirm disconnect'}</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Radix Dialog wrapper around ConnectedAccountsSection for quick access from the UserAvatar menu.
+ */
+export function ConnectedAccountsModal({
+  open,
+  onOpenChange,
+  onNavigate = defaultNavigate,
+}: ConnectedAccountsModalProps) {
+  return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="wm-backdrop fixed inset-0 z-50 bg-[var(--bg-rail,#0F0F10)]/80 backdrop-blur-[2px] transition-opacity duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none" />
@@ -216,300 +529,7 @@ export function ConnectedAccountsModal({
             </Dialog.Close>
           </div>
 
-          {/* Polite Live Status Region */}
-          <div
-            role="status"
-            aria-live="polite"
-            className={cn(
-              statusMessage
-                ? 'mt-4 flex items-center gap-2 rounded-lg border border-[var(--semantic-positive-border,rgba(76,195,138,0.28))] bg-[var(--semantic-positive-soft,rgba(76,195,138,0.12))] px-3 py-2 text-xs text-[var(--text-primary,#EDEDED)]'
-                : 'sr-only',
-            )}
-          >
-            {statusMessage && (
-              <span
-                className="h-2 w-2 rounded-full bg-[var(--semantic-positive,#4CC38A)] shrink-0"
-                aria-hidden="true"
-              />
-            )}
-            <span>{statusMessage}</span>
-          </div>
-
-          {/* Inline Action Error Alert */}
-          {actionError && (
-            <div
-              role="alert"
-              className="mt-4 flex items-start gap-2 rounded-lg border border-[var(--semantic-negative-border,rgba(229,72,77,0.28))] bg-[var(--semantic-negative-soft,rgba(229,72,77,0.12))] px-3 py-2 text-xs text-[var(--text-primary,#EDEDED)]"
-            >
-              <span className="h-5 flex items-center shrink-0">
-                <AlertCircle
-                  className="w-4 h-4 text-[var(--semantic-negative,#E5484D)]"
-                  strokeWidth={1.5}
-                  aria-hidden="true"
-                />
-              </span>
-              <span className="leading-5">{actionError}</span>
-            </div>
-          )}
-
-          {/* Body: Loading / Fetch Error / Loaded Rows */}
-          {isLoading ? (
-            <div
-              aria-busy="true"
-              aria-label="Loading connected accounts"
-              className="py-8 flex flex-col items-center justify-center gap-3 text-[var(--text-secondary,#A1A1A6)]"
-            >
-              <Loader2
-                className="w-4 h-4 animate-spin motion-reduce:animate-none text-[var(--text-secondary,#A1A1A6)]"
-                strokeWidth={1.5}
-                aria-hidden="true"
-              />
-              <p className="text-xs text-[var(--text-secondary,#A1A1A6)]">
-                Loading sign-in methods
-              </p>
-            </div>
-          ) : loadError ? (
-            <div
-              role="alert"
-              className="mt-4 rounded-lg border border-[var(--semantic-negative-border,rgba(229,72,77,0.28))] bg-[var(--semantic-negative-soft,rgba(229,72,77,0.12))] p-4 space-y-3"
-            >
-              <div className="flex items-start gap-2">
-                <span className="h-5 flex items-center shrink-0">
-                  <AlertCircle
-                    className="w-4 h-4 text-[var(--semantic-negative,#E5484D)]"
-                    strokeWidth={1.5}
-                    aria-hidden="true"
-                  />
-                </span>
-                <p className="text-xs leading-5 text-[var(--text-primary,#EDEDED)]">{loadError}</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  void loadIdentities();
-                }}
-                className={cn(
-                  'inline-flex items-center gap-2 h-8 rounded-lg border border-[var(--border-hairline,rgba(237,237,237,0.08))] bg-[var(--bg-raised,#232325)] px-3 text-xs font-medium text-[var(--text-primary,#EDEDED)] cursor-pointer',
-                  'hover:bg-[var(--bg-hover,#2B2B2E)] hover:border-[var(--border-strong,rgba(237,237,237,0.14))] transition-[color,background-color,border-color] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
-                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)]',
-                )}
-              >
-                <RotateCcw
-                  className="w-4 h-4 text-[var(--text-secondary,#A1A1A6)]"
-                  strokeWidth={1.5}
-                  aria-hidden="true"
-                />
-                <span>Retry</span>
-              </button>
-            </div>
-          ) : identitiesData ? (
-            <div className="divide-y divide-[var(--border-hairline,rgba(237,237,237,0.08))]">
-              {/* Primary Email & Password Summary Row */}
-              <div className="py-4 flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-[var(--bg-raised,#232325)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] flex items-center justify-center shrink-0">
-                    <Mail
-                      className="w-4 h-4 text-[var(--text-secondary,#A1A1A6)]"
-                      strokeWidth={1.5}
-                      aria-hidden="true"
-                    />
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-[var(--text-primary,#EDEDED)] truncate">
-                      {identitiesData.email}
-                    </p>
-                    <p className="text-xs text-[var(--text-muted,#85858B)]">Email &amp; password</p>
-                  </div>
-                </div>
-                <div className="shrink-0 flex items-center gap-2 text-xs">
-                  {identitiesData.has_password ? (
-                    <>
-                      <span
-                        className="h-2 w-2 rounded-full bg-[var(--semantic-positive,#4CC38A)] shrink-0"
-                        aria-hidden="true"
-                      />
-                      <span className="text-[var(--text-secondary,#A1A1A6)]">
-                        Password configured
-                      </span>
-                    </>
-                  ) : (
-                    <span className="text-[var(--text-muted,#85858B)]">No password set</span>
-                  )}
-                </div>
-              </div>
-
-              {/* OAuth Provider Rows */}
-              {OAUTH_PROVIDERS.filter((provider) =>
-                identitiesData.enabled_providers.includes(provider.id),
-              ).map((provider) => {
-                const identity: ConnectedIdentityDTO | undefined = identitiesData.identities.find(
-                  (item) => item.provider === provider.id,
-                );
-                const isConnected = Boolean(identity);
-                const isProviderEnabled =
-                  !Array.isArray(identitiesData.enabled_providers) ||
-                  identitiesData.enabled_providers.includes(provider.id);
-                const isConnectingThis = connectingProvider === provider.id;
-                const isConfirmingThis = confirmingProvider === provider.id;
-                const isUnlinkingThis = unlinkingProvider === provider.id;
-
-                return (
-                  <div key={provider.id} className="py-4 space-y-3">
-                    <div className="flex items-center justify-between gap-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-8 h-8 rounded-lg bg-[var(--bg-raised,#232325)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] flex items-center justify-center shrink-0">
-                          <GoogleMark />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="text-sm font-medium text-[var(--text-primary,#EDEDED)]">
-                              {provider.label}
-                            </span>
-                            {isConnected ? (
-                              <span className="inline-flex items-center gap-2 text-xs text-[var(--text-secondary,#A1A1A6)]">
-                                <span
-                                  className="h-2 w-2 rounded-full bg-[var(--semantic-positive,#4CC38A)] shrink-0"
-                                  aria-hidden="true"
-                                />
-                                <span>Connected</span>
-                              </span>
-                            ) : (
-                              <span className="text-xs text-[var(--text-muted,#85858B)]">
-                                Not connected
-                              </span>
-                            )}
-                          </div>
-                          {isConnected && identity?.provider_email && (
-                            <p className="text-xs text-[var(--text-secondary,#A1A1A6)] truncate mt-1">
-                              {identity.provider_email}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Row Action Control */}
-                      {!isConnected ? (
-                        <button
-                          type="button"
-                          aria-label={`Connect ${provider.label}`}
-                          disabled={isAnyActionInFlight || !isProviderEnabled}
-                          onClick={() => {
-                            void handleConnect(provider.id, provider.label);
-                          }}
-                          className={cn(
-                            'inline-flex items-center justify-center gap-2 h-8 rounded-lg bg-[var(--btn-primary-bg,#EDEDED)] px-3 text-xs font-medium text-[var(--btn-primary-ink,#141415)] shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] shrink-0 cursor-pointer',
-                            'hover:bg-[var(--btn-primary-hover,#FFFFFF)] transition-[color,background-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
-                            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)]',
-                            'disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-[var(--btn-primary-bg,#EDEDED)]',
-                          )}
-                        >
-                          {isConnectingThis && (
-                            <Loader2
-                              className="w-4 h-4 animate-spin motion-reduce:animate-none"
-                              strokeWidth={1.5}
-                              aria-hidden="true"
-                            />
-                          )}
-                          <span>{isConnectingThis ? 'Connecting' : 'Connect'}</span>
-                        </button>
-                      ) : !identity?.can_unlink ? (
-                        <button
-                          type="button"
-                          aria-label={`Disconnect ${provider.label}`}
-                          disabled
-                          className={cn(
-                            'inline-flex items-center justify-center h-8 rounded-lg border border-[var(--border-hairline,rgba(237,237,237,0.08))] bg-[var(--bg-raised,#232325)] px-3 text-xs font-medium text-[var(--text-muted,#85858B)] shrink-0',
-                            'opacity-50 cursor-not-allowed',
-                          )}
-                        >
-                          Disconnect
-                        </button>
-                      ) : !isConfirmingThis ? (
-                        <button
-                          type="button"
-                          aria-label={`Disconnect ${provider.label}`}
-                          disabled={isAnyActionInFlight}
-                          onClick={() => {
-                            setActionError(null);
-                            setStatusMessage('');
-                            setConfirmingProvider(provider.id);
-                          }}
-                          className={cn(
-                            'inline-flex items-center justify-center h-8 rounded-lg border border-[var(--border-hairline,rgba(237,237,237,0.08))] bg-[var(--bg-raised,#232325)] px-3 text-xs font-medium text-[var(--text-secondary,#A1A1A6)] shrink-0 cursor-pointer',
-                            'hover:bg-[var(--bg-hover,#2B2B2E)] hover:border-[var(--border-strong,rgba(237,237,237,0.14))] hover:text-[var(--text-primary,#EDEDED)] transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
-                            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)]',
-                            'disabled:opacity-50 disabled:cursor-not-allowed',
-                          )}
-                        >
-                          Disconnect
-                        </button>
-                      ) : null}
-                    </div>
-
-                    {!isConnected && !isProviderEnabled && (
-                      <p className="text-xs leading-relaxed text-[var(--text-muted,#85858B)] pl-11">
-                        {provider.label} sign-in is not enabled in this environment
-                      </p>
-                    )}
-
-                    {/* Last Active Sign-in Method Guardrail Helper */}
-                    {isConnected && !identity?.can_unlink && (
-                      <p className="text-xs leading-relaxed text-[var(--text-muted,#85858B)] pl-11">
-                        Only active sign-in method — connect another account before disconnecting.
-                      </p>
-                    )}
-
-                    {/* Inline Disconnect Confirmation Bar */}
-                    {isConnected && identity?.can_unlink && isConfirmingThis && (
-                      <div className="rounded-lg border border-[var(--semantic-negative-border,rgba(229,72,77,0.28))] bg-[var(--semantic-negative-soft,rgba(229,72,77,0.12))] px-3 py-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                        <p className="text-xs text-[var(--text-primary,#EDEDED)]">
-                          Disconnect {provider.label} from your account?
-                        </p>
-                        <div className="flex items-center justify-end gap-2 shrink-0">
-                          <button
-                            type="button"
-                            disabled={isUnlinkingThis}
-                            onClick={() => setConfirmingProvider(null)}
-                            className={cn(
-                              'h-8 rounded-lg border border-[var(--border-hairline,rgba(237,237,237,0.08))] bg-[var(--bg-raised,#232325)] px-3 text-xs font-medium text-[var(--text-primary,#EDEDED)] cursor-pointer',
-                              'hover:bg-[var(--bg-hover,#2B2B2E)] hover:border-[var(--border-strong,rgba(237,237,237,0.14))] transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
-                              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)]',
-                              'disabled:opacity-50 disabled:cursor-not-allowed',
-                            )}
-                          >
-                            Cancel
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={`Confirm disconnect ${provider.label}`}
-                            disabled={isUnlinkingThis}
-                            onClick={() => {
-                              void handleConfirmUnlink(provider.id, provider.label);
-                            }}
-                            className={cn(
-                              'inline-flex items-center gap-2 h-8 rounded-lg border border-[var(--semantic-negative-border,rgba(229,72,77,0.28))] bg-[var(--semantic-negative-soft,rgba(229,72,77,0.12))] px-3 text-xs font-medium text-[var(--semantic-negative-text,#F2A2A5)] cursor-pointer',
-                              'hover:bg-[var(--semantic-negative,#E5484D)]/20 hover:text-[var(--text-primary,#EDEDED)] transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
-                              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring,#7CA6F8)]',
-                              'disabled:opacity-50 disabled:cursor-not-allowed',
-                            )}
-                          >
-                            {isUnlinkingThis && (
-                              <Loader2
-                                className="w-4 h-4 animate-spin motion-reduce:animate-none"
-                                strokeWidth={1.5}
-                                aria-hidden="true"
-                              />
-                            )}
-                            <span>{isUnlinkingThis ? 'Disconnecting' : 'Confirm disconnect'}</span>
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          ) : null}
+          <ConnectedAccountsSection active={open} onNavigate={onNavigate} />
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>

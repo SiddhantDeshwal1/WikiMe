@@ -9,10 +9,11 @@ import { useChatStore } from '@/stores/chatStore';
 import { useUIStore } from '@/stores/uiStore';
 
 const mockPush = vi.fn();
+let mockPathname = '/chat';
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace: vi.fn(), push: mockPush }),
-  usePathname: () => '/chat',
+  usePathname: () => mockPathname,
 }));
 
 beforeAll(() => {
@@ -104,6 +105,7 @@ function mockSidebarEndpoints(options?: {
 describe('Sidebar', () => {
   beforeEach(() => {
     mockPush.mockReset();
+    mockPathname = '/chat';
     useUIStore.setState({ isSidebarExpanded: true, isSearchModalOpen: false });
     useChatStore.getState().resetChat();
     seedAuthenticatedUser();
@@ -231,5 +233,33 @@ describe('Sidebar', () => {
     mockSidebarEndpoints({ conversations: [] });
     renderWithQuery(<Sidebar />);
     expect(await screen.findByText('No conversations yet.')).toBeInTheDocument();
+  });
+
+  it('navigates to /settings when clicking Settings in expanded sidebar and collapsed rail', async () => {
+    mockSidebarEndpoints();
+    const user = userEvent.setup();
+    renderWithQuery(<Sidebar />);
+    await screen.findByText('No conversations yet.');
+
+    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    expect(mockPush).toHaveBeenCalledWith('/settings');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+
+    mockPush.mockClear();
+    await user.click(screen.getByRole('button', { name: 'Collapse sidebar' }));
+    await user.click(screen.getByRole('button', { name: 'Settings' }));
+    expect(mockPush).toHaveBeenCalledWith('/settings');
+  });
+
+  it('marks Settings as current page when pathname is /settings', async () => {
+    mockPathname = '/settings';
+    mockSidebarEndpoints();
+    renderWithQuery(<Sidebar />);
+    await screen.findByText('No conversations yet.');
+
+    expect(screen.getByRole('button', { name: 'Settings' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
   });
 });

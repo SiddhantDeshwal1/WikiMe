@@ -3,12 +3,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu';
-import { Link2, LogOut, User, Folder, Mail } from 'lucide-react';
+import { Link2, LogOut, Settings, User, Folder, Mail } from 'lucide-react';
 import { toast } from 'sonner';
 import { useAuthStore } from '@/stores/authStore';
 import { clearWorkspaceAndSessionCaches, logoutSession } from '@/lib/apiClient';
 import { cn } from '@/lib/utils';
 import { ConnectedAccountsModal } from '@/components/auth/ConnectedAccountsModal';
+
+const dropdownMenuItemClass =
+  'flex items-center gap-2 px-3 py-2 text-sm text-[var(--text-primary)] rounded-lg cursor-pointer hover:bg-[var(--bg-raised)] focus:bg-[var(--bg-raised)] focus:outline-none transition-[color,background-color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none';
 
 interface UserAvatarProps {
   className?: string;
@@ -151,11 +154,39 @@ export function UserAvatar({ className, circle = false }: UserAvatarProps) {
 
             <DropdownMenu.Item
               onSelect={() => {
+                router.push('/profile');
+              }}
+              className={dropdownMenuItemClass}
+            >
+              <User
+                className="w-4 h-4 text-[var(--text-muted)]"
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
+              <span>Profile</span>
+            </DropdownMenu.Item>
+
+            <DropdownMenu.Item
+              onSelect={() => {
+                router.push('/settings');
+              }}
+              className={dropdownMenuItemClass}
+            >
+              <Settings
+                className="w-4 h-4 text-[var(--text-muted)]"
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
+              <span>Settings</span>
+            </DropdownMenu.Item>
+
+            <DropdownMenu.Item
+              onSelect={() => {
                 openingConnectedAccountsRef.current = true;
                 triggerRef.current?.focus();
                 setIsConnectedAccountsOpen(true);
               }}
-              className="flex items-center gap-2 px-3 py-2 text-sm text-[var(--text-primary)] rounded-lg cursor-pointer hover:bg-[var(--bg-raised)] focus:bg-[var(--bg-raised)] focus:outline-none transition-[color,background-color] ease-[cubic-bezier(0.22,1,0.36,1)] duration-150 motion-reduce:transition-none"
+              className={dropdownMenuItemClass}
             >
               <Link2
                 className="w-4 h-4 text-[var(--text-muted)]"

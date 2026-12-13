@@ -23,7 +23,6 @@ import { toast } from 'sonner';
 import { Collapse } from '@/components/motion/Collapse';
 import { MotionDialog } from '@/components/motion/MotionDialog';
 import { WikiMeMark } from '@/components/brand/WikiMeMark';
-import { ConnectedAccountsModal } from '@/components/auth/ConnectedAccountsModal';
 import {
   getConversation,
   listConflicts,
@@ -96,7 +95,6 @@ export function Sidebar({
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [filterText, setFilterText] = useState('');
   const [loadingConversationId, setLoadingConversationId] = useState<string | null>(null);
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
   const filterInputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -196,6 +194,7 @@ export function Sidebar({
 
   const isOverlayOpen = isLibraryDrawerOpen || isHistoryDrawerOpen;
   const isNewChatActive = pathname === '/chat' && !isOverlayOpen && activeConversationId === null;
+  const isSettingsActive = pathname === '/settings' && !isOverlayOpen;
 
   const primaryNavItems: NavItemConfig[] = [
     {
@@ -322,10 +321,14 @@ export function Sidebar({
       <div className="pb-4 flex flex-col items-center gap-3 shrink-0">
         <button
           type="button"
-          onClick={() => setIsSettingsOpen(true)}
+          onClick={() => navigateTo('/settings')}
           aria-label="Settings"
           title="Settings"
-          className={iconButton}
+          aria-current={pathname === '/settings' ? 'page' : undefined}
+          className={cn(
+            iconButton,
+            isSettingsActive && 'bg-[var(--gx-pill)] text-[var(--gx-text)] hover:brightness-125',
+          )}
         >
           <Settings className="w-[18px] h-[18px]" strokeWidth={1.5} aria-hidden="true" />
         </button>
@@ -528,10 +531,14 @@ export function Sidebar({
         </div>
         <button
           type="button"
-          onClick={() => setIsSettingsOpen(true)}
+          onClick={() => navigateTo('/settings')}
           aria-label="Settings"
           title="Settings"
-          className={iconButton}
+          aria-current={pathname === '/settings' ? 'page' : undefined}
+          className={cn(
+            iconButton,
+            isSettingsActive && 'bg-[var(--gx-pill)] text-[var(--gx-text)] hover:brightness-125',
+          )}
         >
           <Settings className="w-[18px] h-[18px]" strokeWidth={1.5} aria-hidden="true" />
         </button>
@@ -581,8 +588,6 @@ export function Sidebar({
           {renderFull(true)}
         </aside>
       </MotionDialog>
-
-      <ConnectedAccountsModal open={isSettingsOpen} onOpenChange={setIsSettingsOpen} />
     </>
   );
 }
