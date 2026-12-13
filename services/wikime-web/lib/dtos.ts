@@ -358,6 +358,37 @@ export interface AuthUserDTO {
   id: string;
   email: string;
   display_name: string;
+  share_testing_data?: boolean;
+  privacy_notice_acknowledged?: boolean;
+  privacy_notice_acknowledged_at?: string | null;
+}
+
+export interface UpdateUserPreferencesRequestDTO {
+  display_name?: string;
+  share_testing_data?: boolean;
+  acknowledge_privacy_notice?: boolean;
+}
+
+export interface DailyTokenUsageItemDTO {
+  date: string;
+  count: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  request_count: number;
+}
+
+export interface TokenUsageResponseDTO {
+  period_days: number;
+  start_date: string;
+  end_date: string;
+  total_tokens: number;
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_requests: number;
+  active_days: number;
+  today_tokens: number;
+  last_30_days_tokens: number;
+  days: DailyTokenUsageItemDTO[];
 }
 
 export interface AuthWorkspaceDTO {

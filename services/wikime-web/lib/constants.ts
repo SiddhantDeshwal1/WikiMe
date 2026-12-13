@@ -29,6 +29,8 @@ export const API_ENDPOINTS = {
   AUTH_OAUTH_EXCHANGE: '/api/v1/auth/oauth/exchange',
   AUTH_IDENTITIES: '/api/v1/auth/identities',
   AUTH_CAPABILITIES: '/api/v1/auth/capabilities',
+  AUTH_PREFERENCES: '/api/v1/auth/preferences',
+  USAGE_TOKENS: '/api/v1/usage/tokens',
 } as const;
 
 export const INGEST_LIMITS = {

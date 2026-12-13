@@ -3,6 +3,7 @@ import { API_ENDPOINTS, getIdentityUnlinkUrl, getOAuthLinkStartUrl } from '@/lib
 import type {
   AuthCapabilitiesDTO,
   AuthIdentitiesResponseDTO,
+  AuthMeResponseDTO,
   AuthSessionResponseDTO,
   ConfirmIngestPayloadDTO,
   ConflictListResponseDTO,
@@ -31,6 +32,8 @@ import type {
   SignupResendRequestDTO,
   SignupStartRequestDTO,
   SignupVerifyRequestDTO,
+  TokenUsageResponseDTO,
+  UpdateUserPreferencesRequestDTO,
 } from '@/lib/dtos';
 import {
   authStore,
@@ -547,6 +550,61 @@ export async function unlinkOAuthProvider(
   }
 
   return (await response.json()) as AuthIdentitiesResponseDTO;
+}
+
+export async function updateUserPreferences(
+  payload: UpdateUserPreferencesRequestDTO,
+): Promise<AuthMeResponseDTO> {
+  const response = await apiFetch(API_ENDPOINTS.AUTH_PREFERENCES, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+
+  if (!response.ok) {
+    throw await parseApiErrorResponse(response, 'Unable to update user preferences.');
+  }
+
+  const data = (await response.json()) as AuthMeResponseDTO;
+  if (data?.user) {
+    authStore.setUserProfileState({
+      displayName: data.user.display_name,
+      shareTestingData:
+        data.user.share_testing_data !== undefined
+          ? Boolean(data.user.share_testing_data)
+          : undefined,
+      privacyNoticeAcknowledged:
+        data.user.privacy_notice_acknowledged !== undefined
+          ? Boolean(data.user.privacy_notice_acknowledged)
+          : undefined,
+      privacyNoticeAcknowledgedAt:
+        data.user.privacy_notice_acknowledged_at !== undefined
+          ? data.user.privacy_notice_acknowledged_at
+          : undefined,
+    });
+  }
+  return data;
+}
+
+export async function fetchTokenUsage(
+  days: number = 365,
+  signal?: AbortSignal,
+): Promise<TokenUsageResponseDTO> {
+  const response = await apiFetch(
+    `${API_ENDPOINTS.USAGE_TOKENS}?days=${encodeURIComponent(String(days))}`,
+    {
+      method: 'GET',
+      signal,
+    },
+  );
+
+  if (!response.ok) {
+    throw await parseApiErrorResponse(response, 'Unable to load token usage.');
+  }
+
+  return (await response.json()) as TokenUsageResponseDTO;
 }
 
 /**

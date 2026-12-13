@@ -1,13 +1,14 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Menu } from 'lucide-react';
+import { CircleAlert, CircleCheck, Info, Menu, TriangleAlert, X } from 'lucide-react';
 import { Toaster } from 'sonner';
 import { useCanvasMotion } from '@/hooks/useCanvasMotion';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { TopActions } from '@/components/layout/TopActions';
 import { HistoryDrawer, SearchModal, LibraryDrawer } from '@/components/panels';
 import { QuickCaptureBar } from '@/components/capture/QuickCaptureBar';
+import { PrivacyConsentModal } from '@/components/auth/PrivacyConsentModal';
 import { useUIStore } from '@/stores/uiStore';
 
 interface AppShellProps {
@@ -81,18 +82,37 @@ export function AppShell({ children }: AppShellProps) {
       <SearchModal />
       <LibraryDrawer />
       <QuickCaptureBar />
+      <PrivacyConsentModal />
 
       {/* Toast notifications */}
       <Toaster
         position="bottom-right"
         theme="dark"
+        expand
         closeButton
+        icons={{
+          success: <CircleCheck className="size-5 text-success" aria-hidden="true" />,
+          info: <Info className="size-5 text-foreground" aria-hidden="true" />,
+          warning: <TriangleAlert className="size-5 text-warning" aria-hidden="true" />,
+          error: <CircleAlert className="size-5 text-destructive" aria-hidden="true" />,
+          close: <X className="size-4" aria-hidden="true" />,
+        }}
         toastOptions={{
-          style: {
-            background: 'var(--bg-card)',
-            borderColor: 'var(--border-strong)',
-            color: 'var(--text-primary)',
-            boxShadow: 'none',
+          unstyled: true,
+          classNames: {
+            toast:
+              'flex w-full max-w-sm items-start gap-3 rounded-lg border border-foreground bg-background p-4 text-foreground shadow-sm relative',
+            success: '!border-success',
+            info: '!border-foreground',
+            warning: '!border-warning',
+            error: '!border-destructive',
+            default: '!border-foreground',
+            icon: 'mt-0.5 size-5 shrink-0',
+            content: 'flex min-w-0 flex-1 flex-col gap-0.5',
+            title: 'text-sm font-semibold text-foreground',
+            description: 'text-xs text-muted-foreground',
+            closeButton:
+              'ml-auto shrink-0 text-muted-foreground hover:text-foreground cursor-pointer bg-transparent border-0 static order-last p-0.5',
           },
         }}
       />

@@ -64,12 +64,22 @@ export interface WorkspaceContext {
   role?: string;
 }
 
+export interface UserProfileStateUpdate {
+  displayName?: string | null;
+  shareTestingData?: boolean;
+  privacyNoticeAcknowledged?: boolean;
+  privacyNoticeAcknowledgedAt?: string | null;
+}
+
 export interface AuthState {
   accessToken: string | null;
   sessionId: string;
   userId: string | null;
   email: string | null;
   displayName: string | null;
+  shareTestingData: boolean;
+  privacyNoticeAcknowledged: boolean;
+  privacyNoticeAcknowledgedAt: string | null;
   workspaceId: string | null;
   workspaceName: string | null;
   orgId: string | null;
@@ -84,6 +94,7 @@ export interface AuthState {
     user?: Partial<UserProfile>,
     workspace?: Partial<WorkspaceContext>,
   ) => void;
+  setUserProfileState: (profile: UserProfileStateUpdate) => void;
   clearAuth: () => void;
   setBootstrapping: (val: boolean) => void;
   setAuthChecked: (val: boolean) => void;
@@ -98,6 +109,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   userId: null,
   email: null,
   displayName: null,
+  shareTestingData: false,
+  privacyNoticeAcknowledged: true,
+  privacyNoticeAcknowledgedAt: null,
   workspaceId: null,
   workspaceName: null,
   orgId: null,
@@ -117,6 +131,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       userId: payload.user.id,
       email: payload.user.email,
       displayName: payload.user.display_name,
+      shareTestingData: Boolean(payload.user.share_testing_data),
+      privacyNoticeAcknowledged:
+        payload.user.privacy_notice_acknowledged !== undefined
+          ? Boolean(payload.user.privacy_notice_acknowledged)
+          : true,
+      privacyNoticeAcknowledgedAt: payload.user.privacy_notice_acknowledged_at ?? null,
       workspaceId: payload.workspace.id,
       workspaceName: payload.workspace.name,
       orgId: payload.workspace.org_id,
@@ -160,12 +180,31 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
+  setUserProfileState: (profile: UserProfileStateUpdate) => {
+    set((state) => ({
+      displayName: profile.displayName !== undefined ? profile.displayName : state.displayName,
+      shareTestingData:
+        profile.shareTestingData !== undefined ? profile.shareTestingData : state.shareTestingData,
+      privacyNoticeAcknowledged:
+        profile.privacyNoticeAcknowledged !== undefined
+          ? profile.privacyNoticeAcknowledged
+          : state.privacyNoticeAcknowledged,
+      privacyNoticeAcknowledgedAt:
+        profile.privacyNoticeAcknowledgedAt !== undefined
+          ? profile.privacyNoticeAcknowledgedAt
+          : state.privacyNoticeAcknowledgedAt,
+    }));
+  },
+
   clearAuth: () => {
     set({
       accessToken: null,
       userId: null,
       email: null,
       displayName: null,
+      shareTestingData: false,
+      privacyNoticeAcknowledged: true,
+      privacyNoticeAcknowledgedAt: null,
       workspaceId: null,
       workspaceName: null,
       orgId: null,
@@ -211,6 +250,8 @@ export const authStore = {
   setSession: (payload: AuthSessionResponseDTO) => useAuthStore.getState().setSession(payload),
   setAuth: (token: string, user?: Partial<UserProfile>, workspace?: Partial<WorkspaceContext>) =>
     useAuthStore.getState().setAuth(token, user, workspace),
+  setUserProfileState: (profile: UserProfileStateUpdate) =>
+    useAuthStore.getState().setUserProfileState(profile),
   clearAuth: () => useAuthStore.getState().clearAuth(),
   setBootstrapping: (val: boolean) => useAuthStore.getState().setBootstrapping(val),
   setAuthChecked: (val: boolean) => useAuthStore.getState().setAuthChecked(val),
