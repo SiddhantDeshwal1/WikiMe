@@ -49,6 +49,22 @@ export interface PricingTierConfig {
   emphasized?: boolean;
 }
 
+export interface HomeFooterSectionLink {
+  id: string;
+  label: string;
+  href: `#${HomeSectionId}`;
+  sectionId: HomeSectionId;
+}
+
+export interface HomeFooterRouteLink {
+  id: string;
+  label: string;
+  href: string;
+  authHref?: string;
+}
+
+export type HomeFooterNavLink = HomeFooterSectionLink | HomeFooterRouteLink;
+
 export const HOME_NAV_ITEMS: readonly HomeNavItem[] = [
   { id: 'features', label: 'Features', href: '#features' },
   { id: 'how-it-works', label: 'How it works', href: '#how-it-works' },
@@ -354,6 +370,28 @@ export const PRICING_TIERS: readonly PricingTierConfig[] = [
   },
 ] as const;
 
+export const HOME_FOOTER_CONFIG = {
+  brandName: 'wikime',
+  tagline: 'Your personal second brain, built to answer.',
+  col1Title: 'NAVIGATION',
+  col1Links: [
+    { id: 'features', label: 'Features', href: '#features', sectionId: 'features' },
+    { id: 'how-it-works', label: 'How it works', href: '#how-it-works', sectionId: 'how-it-works' },
+    { id: 'sources', label: 'Sources', href: '#sources', sectionId: 'sources' },
+    { id: 'pricing', label: 'Pricing', href: '#pricing', sectionId: 'pricing' },
+    { id: 'try-wikime', label: 'Try WikiMe', href: '/login', authHref: '/chat' },
+  ] satisfies readonly HomeFooterNavLink[],
+  col2Title: 'WORKSPACE',
+  col2Links: [
+    { id: 'open-chat', label: 'Open Chat', href: '/chat' },
+    { id: 'create-account', label: 'Create Account', href: '/signup' },
+    { id: 'sign-in', label: 'Sign In', href: '/login' },
+  ] satisfies readonly HomeFooterRouteLink[],
+  accentLight: '#5B9BFF',
+  accentMid: '#2563EB',
+  accentDark: '#0B226B',
+} as const;
+
 const USD_CURRENCY_FORMATTER = new Intl.NumberFormat('en-US', {
   style: 'currency',
   currency: 'USD',
@@ -391,11 +429,18 @@ function easeInOutCubic(progress: number): number {
 }
 
 function getSectionScrollOffset(target: HTMLElement): number {
+  const header = document.querySelector('header');
+  const headerPosition = header ? window.getComputedStyle(header).position : '';
+  const isPinnedHeader = headerPosition === 'sticky' || headerPosition === 'fixed';
+  if (!isPinnedHeader) {
+    return 0;
+  }
+
   const scrollMargin = Number.parseFloat(window.getComputedStyle(target).scrollMarginTop);
   if (Number.isFinite(scrollMargin) && scrollMargin > 0) {
     return scrollMargin;
   }
-  const header = document.querySelector('header');
+
   if (header) {
     const height = header.getBoundingClientRect().height;
     if (Number.isFinite(height) && height > 0) {

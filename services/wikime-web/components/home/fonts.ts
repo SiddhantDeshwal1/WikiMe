@@ -26,3 +26,12 @@ export const marketingInter = localFont({
   display: 'swap',
   fallback: ['ui-sans-serif', 'system-ui', '-apple-system', 'sans-serif'],
 });
+
+export const marketingFooterOutfit = localFont({
+  src: '../../app/fonts/outfit-latin.woff2',
+  weight: '400 900',
+  style: 'normal',
+  variable: '--font-footer-sans',
+  display: 'swap',
+  fallback: ['Outfit', 'Poppins', 'Urbanist', 'sans-serif'],
+});

@@ -32,7 +32,7 @@ export function HomeNav({
   }, []);
 
   return (
-    <header className="wm-home-in-nav sticky top-0 z-40 w-full border-b border-[#121212]/[0.06] bg-[#fbfaf7]/95 backdrop-blur-md">
+    <header className="wm-home-in-nav relative z-40 w-full border-b border-[#121212]/[0.06] bg-[#fbfaf7]/95 backdrop-blur-md">
       <div className="mx-auto flex max-w-[1272px] flex-wrap items-center justify-between gap-x-4 gap-y-2.5 px-4 py-3 sm:px-6 md:h-[72px] md:flex-nowrap md:py-0 lg:px-8">
         <Link
           href="/"
