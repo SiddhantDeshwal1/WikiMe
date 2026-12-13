@@ -3,16 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
-import {
-  AlertCircle,
-  CalendarDays,
-  Folder,
-  Loader2,
-  RefreshCw,
-  Settings,
-  Sparkles,
-  X,
-} from 'lucide-react';
+import { AlertCircle, CalendarDays, Loader2, RefreshCw, Settings, X } from 'lucide-react';
 import { fetchTokenUsage } from '@/lib/apiClient';
 import { useAuthStore } from '@/stores/authStore';
 import { cn } from '@/lib/utils';
@@ -89,9 +80,7 @@ function formatIsoDateLabel(isoDate: string): string {
 export function ProfileView() {
   const displayName = useAuthStore((s) => s.displayName);
   const email = useAuthStore((s) => s.email);
-  const workspaceName = useAuthStore((s) => s.workspaceName) || 'Personal';
   const workspaceId = useAuthStore((s) => s.workspaceId);
-  const role = useAuthStore((s) => s.role);
 
   const [periodDays, setPeriodDays] = useState<PeriodDays>(365);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
@@ -99,6 +88,7 @@ export function ProfileView() {
   const usageQuery = useQuery<TokenUsageResponseDTO>({
     queryKey: ['token-usage', workspaceId, periodDays],
     queryFn: ({ signal }) => fetchTokenUsage(periodDays, signal),
+    staleTime: 5 * 60 * 1000,
   });
 
   const initials = computeInitials(displayName, email);
@@ -161,7 +151,7 @@ export function ProfileView() {
   );
 
   return (
-    <div className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 lg:px-8 space-y-6">
+    <div className="mx-auto w-full max-w-5xl px-4 py-6 sm:px-6 lg:px-8 space-y-6 font-sans">
       {/* Identity Header */}
       <section
         aria-label="Account profile"
@@ -175,20 +165,9 @@ export function ProfileView() {
             {initials}
           </div>
           <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-lg font-semibold tracking-tight text-[var(--text-primary)] truncate">
-                {primaryLabel}
-              </h1>
-              <span className="inline-flex items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 py-0.5 text-xs font-medium text-[var(--text-secondary)]">
-                <Folder
-                  className="h-3 w-3 text-[var(--text-muted)]"
-                  strokeWidth={1.5}
-                  aria-hidden="true"
-                />
-                <span>{workspaceName}</span>
-                {role ? <span className="text-[var(--text-muted)]">· {role}</span> : null}
-              </span>
-            </div>
+            <h1 className="text-lg font-semibold tracking-tight text-[var(--text-primary)] truncate">
+              {primaryLabel}
+            </h1>
             {email?.trim() ? (
               <p className="text-sm text-[var(--text-secondary)] truncate">{email.trim()}</p>
             ) : null}
@@ -197,11 +176,12 @@ export function ProfileView() {
 
         <Link
           href="/settings"
+          prefetch
           className="inline-flex items-center justify-center gap-2 self-start sm:self-auto rounded-lg border border-[var(--border-strong)] bg-[var(--bg-raised)] px-3.5 py-2 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-[color,background-color,border-color] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
         >
           <Settings
             className="h-3.5 w-3.5 text-[var(--text-muted)]"
-            strokeWidth={1.5}
+            strokeWidth={2}
             aria-hidden="true"
           />
           <span>Open settings</span>
@@ -260,6 +240,7 @@ export function ProfileView() {
               <div className="flex items-center gap-2 text-sm text-[var(--text-secondary)]">
                 <Loader2
                   className="h-4 w-4 animate-spin motion-reduce:animate-none text-[var(--text-muted)]"
+                  strokeWidth={2}
                   aria-hidden="true"
                 />
                 <span>Loading token usage history…</span>
@@ -274,11 +255,7 @@ export function ProfileView() {
             className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-[var(--semantic-negative-border)] bg-[var(--semantic-negative-soft)] p-4 text-sm text-[var(--semantic-negative-text)]"
           >
             <div className="flex items-start gap-2.5">
-              <AlertCircle
-                className="mt-0.5 h-4 w-4 shrink-0"
-                strokeWidth={1.5}
-                aria-hidden="true"
-              />
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" strokeWidth={2} aria-hidden="true" />
               <div>
                 <p className="font-medium">Unable to load token usage</p>
                 <p className="text-xs opacity-90">
@@ -295,7 +272,7 @@ export function ProfileView() {
               }}
               className="inline-flex items-center gap-1.5 self-start sm:self-auto rounded-lg border border-[var(--semantic-negative-border)] bg-[var(--bg-card)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-raised)] cursor-pointer transition-[color,background-color] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
             >
-              <RefreshCw className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+              <RefreshCw className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
               <span>Retry</span>
             </button>
           </div>
@@ -312,20 +289,20 @@ export function ProfileView() {
         )}
 
         {/* Selected Day Detail Strip */}
-        <div className="border-t border-[var(--border-hairline)] pt-4">
-          {selectedDayDetail ? (
+        {selectedDayDetail ? (
+          <div className="border-t border-[var(--border-hairline)] pt-4">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-4 py-3">
               <div className="flex items-center gap-2.5">
                 <CalendarDays
                   className="h-4 w-4 shrink-0 text-[#39d353]"
-                  strokeWidth={1.5}
+                  strokeWidth={2}
                   aria-hidden="true"
                 />
                 <div>
                   <p className="text-xs font-medium text-[var(--text-primary)]">
                     {formatIsoDateLabel(selectedDayDetail.date)}
                   </p>
-                  <p className="text-[11px] text-[var(--text-muted)] font-mono">
+                  <p className="text-[11px] font-sans text-[var(--text-muted)] tabular-nums">
                     {selectedDayDetail.date}
                   </p>
                 </div>
@@ -362,21 +339,13 @@ export function ProfileView() {
                   onClick={() => setSelectedDate(null)}
                   className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer transition-[color,background-color] duration-150 motion-reduce:transition-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                 >
-                  <X className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                  <X className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
                   <span>Clear</span>
                 </button>
               </div>
             </div>
-          ) : (
-            <p className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
-              <Sparkles className="h-3.5 w-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-              <span>
-                Select a day on the calendar to inspect total, prompt, completion tokens, and
-                request counts.
-              </span>
-            </p>
-          )}
-        </div>
+          </div>
+        ) : null}
       </section>
     </div>
   );

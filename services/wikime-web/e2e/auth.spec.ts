@@ -787,7 +787,7 @@ test.describe('Authentication E2E Flows', () => {
     const logoutPromise = page.waitForResponse(
       (res) => res.url().includes('/api/v1/auth/logout') && res.request().method() === 'POST',
     );
-    await page.getByRole('menuitem', { name: /log out/i }).click();
+    await page.getByRole('menuitem', { name: /signout/i }).click();
     const logoutResponse = await logoutPromise;
     expect(logoutResponse.status()).toBe(200);
 
@@ -929,52 +929,57 @@ test.describe('Authentication E2E Flows', () => {
     await page.waitForURL('**/chat');
 
     // Verify the last-method guard with Google as the only active identity.
-    await page.route(
-      '**/api/v1/auth/identities',
-      async (route) => {
-        await route.fulfill({
-          json: {
-            email: TEST_EMAIL,
-            has_password: false,
-            enabled_providers: ['google'],
-            identities: [
-              {
-                provider: 'google',
-                provider_email: 'owner.google@gmail.com',
-                connected_at: '2026-12-01T10:00:00Z',
-                can_unlink: false,
-              },
-            ],
-          },
-        });
-      },
-      { times: 1 },
-    );
+    const onlyGoogleHandler = async (route: import('@playwright/test').Route) => {
+      await route.fulfill({
+        json: {
+          email: TEST_EMAIL,
+          has_password: false,
+          enabled_providers: ['google'],
+          identities: [
+            {
+              provider: 'google',
+              provider_email: 'owner.google@gmail.com',
+              connected_at: '2026-12-01T10:00:00Z',
+              can_unlink: false,
+            },
+          ],
+        },
+      });
+    };
+    await page.route('**/api/v1/auth/identities', onlyGoogleHandler);
     await page.getByRole('button', { name: 'User profile menu' }).click();
-    await page.getByRole('menuitem', { name: /connected accounts/i }).click();
+    await page.getByRole('menuitem', { name: /account settings/i }).click();
+    await page.waitForURL('**/settings');
 
-    const dialog = page.getByRole('dialog');
-    await expect(dialog).toBeVisible();
-    await expect(dialog.getByText('owner.google@gmail.com')).toBeVisible();
-    await expect(dialog.getByText('owner-gh@users.noreply.github.com')).toHaveCount(0);
-    await expect(dialog.getByRole('button', { name: 'Disconnect Google' })).toBeDisabled();
+    const settingsConnected = page.getByRole('region', { name: 'Connected accounts' });
     await expect(
-      dialog.getByText(
+      settingsConnected.getByRole('heading', { name: 'Connected accounts' }),
+    ).toBeVisible();
+    await expect(settingsConnected.getByText('owner.google@gmail.com')).toBeVisible();
+    await expect(settingsConnected.getByText('owner-gh@users.noreply.github.com')).toHaveCount(0);
+    await expect(
+      settingsConnected.getByRole('button', { name: 'Disconnect Google' }),
+    ).toBeDisabled();
+    await expect(
+      settingsConnected.getByText(
         'Only active sign-in method — connect another account before disconnecting.',
       ),
     ).toBeVisible();
-    await page.keyboard.press('Escape');
-    await expect(dialog).toHaveCount(0);
-    await page.getByRole('button', { name: 'User profile menu' }).click();
-    await page.getByRole('menuitem', { name: /connected accounts/i }).click();
+
+    // Remove the single-method override so default mock fixture (has_password: true, can_unlink: true) loads fresh.
+    await page.unroute('**/api/v1/auth/identities', onlyGoogleHandler);
+    await page.reload();
+    await page.waitForURL('**/settings');
 
     // The default fixture also has a legacy GitHub identity, hidden by the current UI.
-    await dialog.getByRole('button', { name: 'Disconnect Google' }).click();
-    await expect(dialog.getByText('Disconnect Google from your account?')).toBeVisible();
-    await dialog.getByRole('button', { name: 'Confirm disconnect Google' }).click();
+    await settingsConnected.getByRole('button', { name: 'Disconnect Google' }).click();
+    await expect(settingsConnected.getByText('Disconnect Google from your account?')).toBeVisible();
+    await settingsConnected.getByRole('button', { name: 'Confirm disconnect Google' }).click();
 
-    await expect(dialog.getByRole('status')).toContainText('Disconnected Google.');
-    await expect(dialog.getByRole('button', { name: 'Disconnect GitHub' })).toHaveCount(0);
+    await expect(settingsConnected.getByRole('status')).toContainText('Disconnected Google.');
+    await expect(settingsConnected.getByRole('button', { name: 'Disconnect GitHub' })).toHaveCount(
+      0,
+    );
 
     // Link trigger on Google navigates through callback back to /chat
     const linkStartPromise = page.waitForResponse(
@@ -982,7 +987,7 @@ test.describe('Authentication E2E Flows', () => {
         res.url().includes('/api/v1/auth/oauth/google/link/start') &&
         res.request().method() === 'POST',
     );
-    await dialog.getByRole('button', { name: 'Connect Google' }).click();
+    await settingsConnected.getByRole('button', { name: 'Connect Google' }).click();
     const linkStartResponse = await linkStartPromise;
     expect(linkStartResponse.status()).toBe(200);
 

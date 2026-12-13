@@ -295,7 +295,7 @@ test.describe('WikiMe Knowledge Loop E2E (Mocked)', () => {
     const profileMenuBtn = page.getByRole('button', { name: 'User profile menu' });
     await profileMenuBtn.focus();
     await page.keyboard.press('Enter');
-    await page.getByRole('menuitem', { name: /log out/i }).click();
+    await page.getByRole('menuitem', { name: /signout/i }).click();
     await page.waitForURL('**/login');
   });
 

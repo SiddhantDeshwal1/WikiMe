@@ -1,231 +1,315 @@
 import { expect, test, type Page } from '@playwright/test';
 
-async function setupDashboardProfileAndSettingsRoutes(page: Page) {
-  let userState = {
-    id: 'usr_e2e_profile',
-    email: 'ada@wikime.dev',
-    display_name: 'Ada Lovelace',
-    share_testing_data: false,
-    privacy_notice_acknowledged: true,
-    privacy_notice_acknowledged_at: '2026-12-01T10:00:00Z',
-  };
+interface DashboardMockState {
+  displayName: string;
+  shareTestingData: boolean;
+  privacyNoticeAcknowledgedAt: string | null;
+  googleLinked: boolean;
+  identitiesRequests: number;
+  usageRequests: number;
+}
 
-  const workspace = {
-    id: 'ws_e2e_1',
-    org_id: 'org_e2e_1',
-    name: 'Personal',
-    role: 'owner',
-  };
+function buildHeatmapDays(daysCount: number) {
+  const days = [];
+  const start = Date.UTC(2026, 0, 1);
+  for (let i = 0; i < daysCount; i += 1) {
+    const dt = new Date(start + i * 86_400_000).toISOString().slice(0, 10);
+    const active = i % 7 === 0 || i === daysCount - 1;
+    const count = active ? 250 + (i % 5) * 100 : 0;
+    days.push({
+      date: dt,
+      count,
+      prompt_tokens: active ? Math.round(count * 0.65) : 0,
+      completion_tokens: active ? count - Math.round(count * 0.65) : 0,
+      request_count: active ? 2 : 0,
+    });
+  }
+  return days;
+}
 
-  const buildDays = (periodDays: number) => {
-    const end = new Date('2026-12-13T00:00:00Z');
-    const days: Array<{
-      date: string;
-      count: number;
-      prompt_tokens: number;
-      completion_tokens: number;
-      request_count: number;
-    }> = [];
-    for (let i = periodDays - 1; i >= 0; i -= 1) {
-      const d = new Date(end.getTime() - i * 86_400_000);
-      const iso = d.toISOString().slice(0, 10);
-      const count = i === 0 ? 2400 : i === 2 ? 1200 : i === 5 ? 600 : i === 10 ? 180 : 0;
-      days.push({
-        date: iso,
-        count,
-        prompt_tokens: Math.floor(count * 0.7),
-        completion_tokens: Math.ceil(count * 0.3),
-        request_count: count > 0 ? 2 : 0,
-      });
-    }
-    const total = days.reduce((sum, item) => sum + item.count, 0);
-    return {
-      period_days: periodDays,
-      start_date: days[0]?.date ?? '2026-12-13',
-      end_date: '2026-12-13',
-      total_tokens: total,
-      prompt_tokens: days.reduce((sum, item) => sum + item.prompt_tokens, 0),
-      completion_tokens: days.reduce((sum, item) => sum + item.completion_tokens, 0),
-      total_requests: days.reduce((sum, item) => sum + item.request_count, 0),
-      active_days: days.filter((item) => item.count > 0).length,
-      today_tokens: 2400,
-      last_30_days_tokens: total,
-      days,
+async function setupDashboardMocks(page: Page, state: DashboardMockState): Promise<void> {
+  await page.route('**/api/v1/auth/refresh', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        access_token: 'e2e_access_token_v1042',
+        token_type: 'bearer',
+        expires_in: 900,
+        user: {
+          id: 'usr_e2e_42',
+          email: 'ada@wikime.dev',
+          display_name: state.displayName,
+          share_testing_data: state.shareTestingData,
+          privacy_notice_acknowledged: Boolean(state.privacyNoticeAcknowledgedAt),
+          privacy_notice_acknowledged_at: state.privacyNoticeAcknowledgedAt,
+        },
+        workspace: {
+          id: 'ws_e2e_1',
+          name: 'Personal',
+          role: 'owner',
+        },
+      }),
+    });
+  });
+
+  await page.route('**/api/v1/auth/me', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        user: {
+          id: 'usr_e2e_42',
+          email: 'ada@wikime.dev',
+          display_name: state.displayName,
+          share_testing_data: state.shareTestingData,
+          privacy_notice_acknowledged: Boolean(state.privacyNoticeAcknowledgedAt),
+          privacy_notice_acknowledged_at: state.privacyNoticeAcknowledgedAt,
+        },
+        workspace: {
+          id: 'ws_e2e_1',
+          name: 'Personal',
+          role: 'owner',
+        },
+      }),
+    });
+  });
+
+  await page.route('**/api/v1/auth/identities', async (route) => {
+    state.identitiesRequests += 1;
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        email: 'ada@wikime.dev',
+        has_password: true,
+        enabled_providers: ['google'],
+        identities: state.googleLinked
+          ? [
+              {
+                provider: 'google',
+                provider_email: 'ada@gmail.com',
+                linked_at: '2026-12-01T00:00:00Z',
+                can_unlink: true,
+              },
+            ]
+          : [],
+      }),
+    });
+  });
+
+  await page.route('**/api/v1/auth/preferences', async (route) => {
+    const payload = route.request().postDataJSON() as {
+      display_name?: string;
+      share_testing_data?: boolean;
+      acknowledge_privacy_notice?: boolean;
     };
-  };
-
-  await page.route('**/api/v1/auth/**', async (route) => {
-    const request = route.request();
-    const url = new URL(request.url());
-    const pathname = url.pathname;
-
-    if (pathname.endsWith('/refresh') && request.method() === 'POST') {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          access_token: 'e2e.profile.jwt',
-          token_type: 'bearer',
-          expires_in: 900,
-          user: userState,
-          workspace,
-        }),
-      });
-      return;
+    if (typeof payload.display_name === 'string') {
+      state.displayName = payload.display_name;
     }
-
-    if (pathname.endsWith('/preferences') && request.method() === 'PATCH') {
-      const body = request.postDataJSON() as {
-        display_name?: string;
-        share_testing_data?: boolean;
-        acknowledge_privacy_notice?: boolean;
-      } | null;
-
-      userState = {
-        ...userState,
-        display_name:
-          typeof body?.display_name === 'string' && body.display_name.trim()
-            ? body.display_name.trim()
-            : userState.display_name,
-        share_testing_data:
-          typeof body?.share_testing_data === 'boolean'
-            ? body.share_testing_data
-            : userState.share_testing_data,
-        privacy_notice_acknowledged: true,
-      };
-
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ user: userState, workspace }),
-      });
-      return;
+    if (typeof payload.share_testing_data === 'boolean') {
+      state.shareTestingData = payload.share_testing_data;
     }
-
-    if (pathname.endsWith('/identities') && request.method() === 'GET') {
-      await route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          email: userState.email,
-          has_password: true,
-          enabled_providers: ['google'],
-          identities: [],
-        }),
-      });
-      return;
+    if (payload.acknowledge_privacy_notice) {
+      state.privacyNoticeAcknowledgedAt = '2026-12-13T18:00:00Z';
     }
-
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ user: userState, workspace }),
+      body: JSON.stringify({
+        user: {
+          id: 'usr_e2e_42',
+          email: 'ada@wikime.dev',
+          display_name: state.displayName,
+          share_testing_data: state.shareTestingData,
+          privacy_notice_acknowledged: Boolean(state.privacyNoticeAcknowledgedAt),
+          privacy_notice_acknowledged_at: state.privacyNoticeAcknowledgedAt,
+        },
+      }),
     });
   });
 
-  await page.route('**/api/v1/usage/tokens**', async (route) => {
+  await page.route('**/api/v1/usage/tokens*', async (route) => {
+    state.usageRequests += 1;
     const url = new URL(route.request().url());
-    const daysParam = Number(url.searchParams.get('days') || '365');
-    const normalized = Number.isFinite(daysParam) ? daysParam : 365;
+    const periodDays = Number(url.searchParams.get('days') || '365');
+    const days = buildHeatmapDays(periodDays);
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify(buildDays(normalized)),
+      body: JSON.stringify({
+        period_days: periodDays,
+        start_date: days[0]?.date ?? '2026-01-01',
+        end_date: days[days.length - 1]?.date ?? '2026-12-13',
+        total_tokens: 4200,
+        prompt_tokens: 2800,
+        completion_tokens: 1400,
+        total_requests: 12,
+        active_days: days.filter((d) => d.count > 0).length,
+        today_tokens: 350,
+        last_30_days_tokens: 1400,
+        days,
+      }),
     });
   });
 
-  await page.route('**/api/v1/conversations**', async (route) => {
-    await route.fulfill({ json: { items: [] } });
+  await page.route('**/api/v1/conversations', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([
+        {
+          id: 'conv_e2e_1',
+          title: 'Project kickoff',
+          updated_at: '2026-12-13T12:00:00Z',
+        },
+      ]),
+    });
   });
-  await page.route('**/api/v1/ingest**', async (route) => {
-    await route.fulfill({ json: { items: [] } });
+
+  await page.route('**/api/v1/conflicts/count*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ pending_count: 1 }),
+    });
   });
-  await page.route('**/api/v1/conflicts**', async (route) => {
-    await route.fulfill({ json: { conflicts: [] } });
+
+  await page.route('**/api/v1/ingest/dead*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ dead_count: 0 }),
+    });
   });
-  await page.route('**/api/v1/dead-reports**', async (route) => {
-    await route.fulfill({ json: { items: [] } });
+
+  await page.route('**/api/v1/memories*', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        items: [
+          {
+            id: 'mem_e2e_1',
+            title: 'Architecture decision',
+            content: 'Use Redis read-through cache for hot endpoints.',
+            created_at: '2026-12-12T08:00:00Z',
+          },
+        ],
+        total: 1,
+        limit: 100,
+        offset: 0,
+      }),
+    });
   });
 }
 
-test.describe('Profile token heatmap, Settings page & AlertStack E2E', () => {
-  test.beforeEach(async ({ page }) => {
-    await setupDashboardProfileAndSettingsRoutes(page);
-  });
-
-  test('navigates from profile menu to /profile green token heatmap and inspects daily cells', async ({
+test.describe('V1_042 Chat Sidebar, DropdownMenu01, Settings AnimatedSidebar Subroutes & Profile Heatmap', () => {
+  test('expands collapsed chat sidebar on rail click, opens DropdownMenu01, and navigates cleanly through /profile and all /settings/* routes', async ({
     page,
   }) => {
+    const state: DashboardMockState = {
+      displayName: 'Ada Lovelace',
+      shareTestingData: false,
+      privacyNoticeAcknowledgedAt: '2026-12-10T00:00:00Z',
+      googleLinked: false,
+      identitiesRequests: 0,
+      usageRequests: 0,
+    };
+
+    await setupDashboardMocks(page, state);
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/chat');
 
-    await page.getByRole('button', { name: 'User profile menu' }).click();
-    await page.getByRole('menuitem', { name: /^profile$/i }).click();
+    // Personalized typewriter hero & static planetary backdrop
+    await expect(page.getByRole('heading', { level: 1 })).toContainText(
+      /Hi Ada, what's on your mind\?/i,
+    );
+    await expect(page.locator('[data-planetary-static="true"]')).toBeVisible();
+    await expect(page.locator('[data-planetary-static="true"] svg')).toHaveCount(0);
+
+    // Chat Sidebar omits Settings link/button and expands when clicking collapsed aside
+    const chatSidebar = page.getByRole('complementary', { name: 'Navigation sidebar' });
+    await expect(chatSidebar).toBeVisible();
+    await expect(chatSidebar.getByRole('link', { name: 'Settings' })).toHaveCount(0);
+    await expect(chatSidebar.getByRole('button', { name: 'Settings' })).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Collapse sidebar' }).click();
+    await expect(chatSidebar).toHaveAttribute('data-state', 'collapsed');
+    // Click lower rail spacer below icons so no modal drawer opens on top
+    await chatSidebar.click({ position: { x: 24, y: 500 } });
+    await expect(chatSidebar).toHaveAttribute('data-state', 'expanded');
+
+    // DropdownMenu01 via UserAvatar
+    const avatarTrigger = chatSidebar.getByRole('button', { name: 'User profile menu' });
+    await avatarTrigger.click();
+    await expect(page.getByRole('menuitem', { name: 'My Profile' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'My Subscription' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'My Invoice' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Account Settings' })).toBeVisible();
+    await expect(page.getByRole('menuitem', { name: 'Signout' })).toBeVisible();
+
+    // Go to /profile -> verify cleaned UI (no Personal · owner pill, no calendar helper line)
+    await page.getByRole('menuitem', { name: 'My Profile' }).click();
     await page.waitForURL('**/profile');
+    await expect(page.getByRole('heading', { level: 1, name: 'Ada Lovelace' })).toBeVisible();
+    await expect(page.getByText(/Personal · owner/i)).toHaveCount(0);
+    await expect(page.getByText(/Select a day on the calendar to inspect/i)).toHaveCount(0);
 
-    await expect(page.getByRole('heading', { name: /ada lovelace/i })).toBeVisible();
-    const grid = page.getByRole('grid', { name: /ai chat tokens spent/i });
-    await expect(grid).toBeVisible();
-    await expect(grid.locator('[data-level="4"]')).toHaveCount(1);
+    // AnimatedSidebar replaces Chat sidebar inside /profile & /settings*
+    await expect(page.getByRole('complementary', { name: 'Navigation sidebar' })).toHaveCount(0);
+    const settingsNav = page.getByRole('navigation', { name: /settings sections/i });
+    await expect(settingsNav.getByRole('link', { name: 'Profile' })).toHaveAttribute(
+      'href',
+      '/settings/profile',
+    );
+    await expect(settingsNav.getByRole('link', { name: 'Accounts' })).toHaveAttribute(
+      'href',
+      '/settings/account',
+    );
+    await expect(settingsNav.getByRole('link', { name: 'Privacy' })).toHaveAttribute(
+      'href',
+      '/settings/privacy',
+    );
+    await expect(settingsNav.getByRole('link', { name: 'Manage subscriptions' })).toHaveAttribute(
+      'href',
+      '/settings/subscription',
+    );
+    await expect(settingsNav.getByRole('link', { name: 'Export / import data' })).toHaveAttribute(
+      'href',
+      '/settings/data',
+    );
 
-    // Check green RGB color on level-4 cell
-    const level4Bg = await grid
-      .locator('[data-level="4"]')
-      .first()
-      .evaluate((el) => getComputedStyle(el).backgroundColor);
-    expect(level4Bg).toBe('rgb(57, 211, 83)');
+    // Visit /settings via direct URL -> Connected accounts + Privacy testing data ONLY
+    await settingsNav.getByRole('link', { name: 'Privacy' }).click();
+    await page.waitForURL('**/settings/privacy');
+    await expect(page.getByRole('heading', { level: 1, name: 'Privacy' })).toBeVisible();
 
-    // Click level-4 cell and check breakdown text
-    await grid.locator('[data-level="4"]').first().click();
-    await expect(page.getByText(/2,400 tokens/i).first()).toBeVisible();
+    await settingsNav.getByRole('link', { name: 'Accounts' }).click();
+    await page.waitForURL('**/settings/account');
+    await expect(page.getByRole('heading', { level: 1, name: 'Accounts' })).toBeVisible();
+    await expect(page.getByText('Verified')).toBeVisible();
 
-    // Switch range to 90 days
-    await page.getByRole('button', { name: /90d/i }).click();
-    await expect(page.getByText(/4,380 tokens/i).first()).toBeVisible();
-  });
+    await settingsNav.getByRole('link', { name: 'Manage subscriptions' }).click();
+    await page.waitForURL('**/settings/subscription');
+    await expect(page.getByText('Personal Preview').first()).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Invoices' })).toBeVisible();
 
-  test('navigates via sidebar Settings button to /settings, updates info/privacy toggle, and exercises AlertStack', async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto('/chat');
+    await settingsNav.getByRole('link', { name: 'Export / import data' }).click();
+    await page.waitForURL('**/settings/data');
+    await page.getByRole('button', { name: 'Export JSON' }).click();
+    await expect(page.getByText(/Downloaded wikime-export-/i)).toBeVisible();
 
-    await page.getByRole('button', { name: 'Settings' }).click();
-    await page.waitForURL('**/settings');
+    // Navigate to /settings overview and toggle Privacy testing data
+    await page.goto('/settings');
+    await expect(page.getByRole('heading', { name: 'Connected accounts' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Privacy testing data' })).toBeVisible();
+    await expect(page.getByLabel('Display name')).toHaveCount(0);
 
-    await expect(page.getByRole('heading', { name: /^settings$/i })).toBeVisible();
-    await expect(page.getByText('ada@wikime.dev').first()).toBeVisible();
-
-    const nameInput = page.getByLabel(/display name/i);
-    await nameInput.fill('Grace Hopper');
-    await page.getByRole('button', { name: /save name/i }).click();
-    await expect(page.getByText('Grace Hopper').first()).toBeVisible();
-
-    const shareSwitch = page.getByRole('switch', { name: /share data for testing purposes/i });
-    await expect(shareSwitch).toHaveAttribute('aria-checked', 'false');
-    await shareSwitch.click();
-    await expect(shareSwitch).toHaveAttribute('aria-checked', 'true');
-
-    // Verify initial AlertStack cards & click "Send test alert" to show warning card with matching border-warning
-    await expect(
-      page.locator('[role="status"]').filter({ hasText: /preferences synced/i }),
-    ).toHaveClass(/border-success/);
-    const sendTestAlertBtn = page.getByRole('button', { name: /send test alert/i });
-    await sendTestAlertBtn.click();
-    await sendTestAlertBtn.click();
-    await sendTestAlertBtn.click();
-
-    const warningAlert = page
-      .locator('[role="alert"]')
-      .filter({ hasText: /claim review recommended/i });
-    await expect(warningAlert).toBeVisible();
-    await expect(warningAlert).toHaveClass(/border-warning/);
-
-    const dismissBtn = page.getByRole('button', { name: 'Dismiss' }).first();
-    while ((await page.getByRole('button', { name: 'Dismiss' }).count()) > 0) {
-      await dismissBtn.click();
-      await page.waitForTimeout(180);
-    }
-    await expect(page.getByText("You're all caught up.")).toBeVisible();
+    const testingSwitch = page.getByRole('switch', {
+      name: /share data for testing purposes/i,
+    });
+    await testingSwitch.click();
+    await expect(testingSwitch).toHaveAttribute('aria-checked', 'true');
   });
 });

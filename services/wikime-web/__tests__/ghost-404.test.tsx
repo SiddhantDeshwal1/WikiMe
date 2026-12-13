@@ -1,106 +1,50 @@
 import React from 'react';
-import { render, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
 import AppNotFound from '@/app/not-found';
-import { NotFound } from '@/components/ui/ghost-404-page';
+import { NotFound } from '@/components/ui/page-404';
 
-interface MockNextImageProps extends React.ImgHTMLAttributes<HTMLImageElement> {
-  src: string;
-  alt: string;
-  width?: number | string;
-  height?: number | string;
-  priority?: boolean;
-}
-
-vi.mock('next/image', () => ({
-  default: ({ priority, ...props }: MockNextImageProps) => {
-    void priority;
-    return React.createElement('img', props);
-  },
-}));
-
-describe('NotFound (ghost 404 page)', () => {
-  it('renders white full-viewport layout, accessible labels, decorative ghost illustration, and local asset', () => {
+describe('NotFound (page-404)', () => {
+  it('renders white full-viewport Arvo layout, local caveman GIF, and zero external CDN links', () => {
     const { container } = render(<NotFound />);
 
     const pageRoot = container.firstElementChild;
     expect(pageRoot).not.toBeNull();
-    expect(pageRoot).toHaveClass('bg-white', 'min-h-screen', 'w-full');
+    expect(pageRoot).toHaveClass('bg-white', 'min-h-screen', 'w-full', 'overflow-x-clip');
+    expect(pageRoot?.className).toContain('--font-arvo');
 
-    const heading = screen.getByRole('heading', { level: 1, name: 'Boo! Page missing!' });
-    expect(heading).toBeInTheDocument();
+    const h1 = screen.getByRole('heading', { level: 1, name: '404' });
+    expect(h1).toBeInTheDocument();
 
-    expect(screen.getByText(/Whoops! This page must be a ghost/)).toBeInTheDocument();
+    const h2 = screen.getByRole('heading', { level: 2, name: "Look like you're lost" });
+    expect(h2).toBeInTheDocument();
 
-    const srLabel = screen.getByText('404 — Page not found');
-    expect(srLabel).toBeInTheDocument();
-    expect(srLabel.closest('[aria-hidden="true"]')).toBeNull();
+    expect(screen.getByText('the page you are looking for not available!')).toBeInTheDocument();
 
-    const illustrationRow = container.querySelector('[aria-hidden="true"]');
-    expect(illustrationRow).not.toBeNull();
-    if (!(illustrationRow instanceof HTMLElement)) {
-      throw new Error('Expected decorative illustration row element');
-    }
-
-    const numerals = within(illustrationRow).getAllByText('4');
-    expect(numerals).toHaveLength(2);
-    for (const numeral of numerals) {
-      expect(numeral.className).toContain('--font-signika');
-    }
-
-    const ghostImage = illustrationRow.querySelector('img');
-    expect(ghostImage).not.toBeNull();
-    expect(ghostImage).toHaveAttribute('src', '/images/ghost-404.png');
-    expect(ghostImage).toHaveAttribute('alt', '');
+    const illustration = screen.getByTestId('not-found-illustration');
+    expect(illustration).toHaveStyle({
+      backgroundImage: "url('/images/404-caveman.gif')",
+    });
+    expect(container.innerHTML).not.toContain('cdn.dribbble.com');
     expect(container.innerHTML).not.toContain('cdn.21st.dev');
   });
 
-  it('links "Find shelter" strictly to "/" without external xubh.top link', () => {
-    const { container } = render(<NotFound />);
-
-    const link = screen.getByRole('link', { name: 'Find shelter' });
-    expect(link).toHaveAttribute('href', '/');
-    expect(link.getAttribute('href')).not.toContain('xubh.top');
-    expect(container.innerHTML).not.toContain('xubh.top');
-  });
-
-  it('toggles "What means 404?" native disclosure cleanly on click', async () => {
-    const user = userEvent.setup();
+  it('links "Go to Home" strictly to "/" with exact #39ac31 CTA styling', () => {
     render(<NotFound />);
 
-    const summary = screen.getByText('What means 404?');
-    const details = summary.closest('details');
-    expect(details).not.toBeNull();
-    if (!(details instanceof HTMLDetailsElement)) {
-      throw new Error('Expected native <details> disclosure element');
-    }
-
-    const explanation = screen.getByText(
-      'A 404 means this address does not point to an available page. The link may be incorrect, or the page may have moved or been removed.',
-    );
-
-    expect(details.open).toBe(false);
-    expect(explanation).not.toBeVisible();
-
-    await user.click(summary);
-    expect(details.open).toBe(true);
-    expect(explanation).toBeVisible();
-
-    await user.click(summary);
-    expect(details.open).toBe(false);
-    expect(explanation).not.toBeVisible();
+    const link = screen.getByRole('link', { name: 'Go to Home' });
+    expect(link).toHaveAttribute('href', '/');
+    expect(link).toHaveClass('bg-[#39ac31]', 'text-white', 'focus-visible:ring-2');
   });
 });
 
 describe('AppNotFound (app/not-found.tsx)', () => {
-  it('renders the ghost NotFound component cleanly', () => {
+  it('renders the Page404 NotFound component cleanly', () => {
     const { container } = render(<AppNotFound />);
 
     expect(container.firstElementChild).toHaveClass('bg-white');
-    expect(screen.getByText('404 — Page not found')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1, name: 'Boo! Page missing!' })).toBeVisible();
-    expect(screen.getByRole('link', { name: 'Find shelter' })).toHaveAttribute('href', '/');
-    expect(screen.getByText('What means 404?')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1, name: '404' })).toBeVisible();
+    expect(screen.getByRole('heading', { level: 2, name: "Look like you're lost" })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Go to Home' })).toHaveAttribute('href', '/');
   });
 });

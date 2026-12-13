@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { AnimatePresence, motion, useInView, useReducedMotion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { cn } from '@/lib/utils';
 import { motionTokens } from './activity-heatmap-utils/motion-tokens';
 import styles from './activity-heatmap-utils/activity-heatmap.module.css';
@@ -421,6 +421,61 @@ export function RiseText({ text, className }: RiseTextProps) {
   );
 }
 
+interface HeatmapGridCellProps {
+  cell: HeatmapCell;
+  ariaLabel: string;
+  isSelected: boolean;
+  isTabStop: boolean;
+  registerCellRef: (date: string, node: HTMLButtonElement | null) => void;
+  onCellMouseEnter: (el: HTMLButtonElement, cell: HeatmapCell) => void;
+  onCellFocus: (el: HTMLButtonElement, cell: HeatmapCell) => void;
+  onCellToggle: (cell: HeatmapCell, isSelected: boolean) => void;
+  onCellKeyDown: (e: React.KeyboardEvent<HTMLButtonElement>, cell: HeatmapCell) => void;
+}
+
+const HeatmapGridCell = React.memo(function HeatmapGridCell({
+  cell,
+  ariaLabel,
+  isSelected,
+  isTabStop,
+  registerCellRef,
+  onCellMouseEnter,
+  onCellFocus,
+  onCellToggle,
+  onCellKeyDown,
+}: HeatmapGridCellProps) {
+  const cellStyle = useMemo(
+    () =>
+      ({
+        '--col': cell.col,
+        '--row': cell.row,
+        '--wave': cell.wave,
+        '--wave-back': cell.waveBack,
+      }) as React.CSSProperties,
+    [cell.col, cell.row, cell.wave, cell.waveBack],
+  );
+
+  return (
+    <button
+      ref={(node) => registerCellRef(cell.date, node)}
+      type="button"
+      role="gridcell"
+      tabIndex={isTabStop ? 0 : -1}
+      aria-label={ariaLabel}
+      aria-selected={isSelected}
+      data-date={cell.date}
+      data-count={cell.count}
+      data-level={cell.level}
+      className={styles.cell}
+      style={cellStyle}
+      onMouseEnter={(e) => onCellMouseEnter(e.currentTarget, cell)}
+      onFocus={(e) => onCellFocus(e.currentTarget, cell)}
+      onClick={() => onCellToggle(cell, isSelected)}
+      onKeyDown={(e) => onCellKeyDown(e, cell)}
+    />
+  );
+});
+
 export function ActivityHeatmap({
   days,
   label = 'Activity',
@@ -436,10 +491,8 @@ export function ActivityHeatmap({
 }: ActivityHeatmapProps) {
   const reducedMotion = usePrefersReducedMotion();
   const headingId = useId();
-  const gridRef = useRef<HTMLDivElement>(null);
   const plotRef = useRef<HTMLDivElement>(null);
   const cellRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
-  const inView = useInView(gridRef, { once: true, amount: 0.1 });
 
   const [internalSelectedDate, setInternalSelectedDate] = useState<string | null>(null);
   const [focusedDate, setFocusedDate] = useState<string | null>(null);
@@ -477,6 +530,21 @@ export function ActivityHeatmap({
     },
     [dateFormatter],
   );
+
+  const cellLabels = useMemo(() => {
+    const formattedDates = new Map<string, string>();
+    const ariaLabels = new Map<string, string>();
+    for (const cell of model.cells) {
+      const formattedDate = formatCellDate(cell.date);
+      const cellUnit = formatUnit(cell.count, unit);
+      formattedDates.set(cell.date, formattedDate);
+      ariaLabels.set(
+        cell.date,
+        `${numberFormatter.format(cell.count)} ${cellUnit} on ${formattedDate}`,
+      );
+    }
+    return { formattedDates, ariaLabels };
+  }, [formatCellDate, model.cells, numberFormatter, unit]);
 
   const selectedCell = activeSelectedDate ? (model.byDate.get(activeSelectedDate) ?? null) : null;
   const tabStopDate =
@@ -606,12 +674,39 @@ export function ActivityHeatmap({
     [activeSelectedDate, focusCell, hideTip, model.cells, model.rows, updateSelection],
   );
 
+  const registerCellRef = useCallback((date: string, node: HTMLButtonElement | null) => {
+    if (node) {
+      cellRefs.current.set(date, node);
+    } else {
+      cellRefs.current.delete(date);
+    }
+  }, []);
+
+  const handleCellFocus = useCallback(
+    (el: HTMLButtonElement, cell: HeatmapCell) => {
+      setFocusedDate(cell.date);
+      showTipForElement(el, cell);
+    },
+    [showTipForElement],
+  );
+
+  const handleCellToggle = useCallback(
+    (cell: HeatmapCell, isSelected: boolean) => {
+      if (isSelected) {
+        updateSelection(null, null);
+      } else {
+        updateSelection(cell.date, cell.day);
+      }
+    },
+    [updateSelection],
+  );
+
   const unitText = formatUnit(model.total, unit);
   const totalSummarySr = `${numberFormatter.format(model.total)} ${unitText} — ${label}${period ? ` (${period})` : ''}`;
 
   return (
     <section
-      className={cn(styles.root, className)}
+      className={cn(styles.root, 'font-sans', className)}
       aria-labelledby={headingId}
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
@@ -670,64 +765,30 @@ export function ActivityHeatmap({
               }}
             >
               <div
-                ref={gridRef}
                 role="grid"
                 aria-label={`${label} calendar`}
                 className={styles.grid}
-                data-revealed={inView && !reducedMotion ? 'true' : undefined}
+                data-revealed={!reducedMotion ? 'true' : undefined}
                 data-highlight={activeHighlight !== null ? String(activeHighlight) : undefined}
               >
                 {model.rows.map((rowCells, rowIndex) => (
                   <div key={rowIndex} role="row" className={styles.row}>
-                    {rowCells.map((cell) => {
-                      const isSelected = activeSelectedDate === cell.date;
-                      const formattedDate = formatCellDate(cell.date);
-                      const cellUnit = formatUnit(cell.count, unit);
-                      const ariaLabel = `${numberFormatter.format(cell.count)} ${cellUnit} on ${formattedDate}`;
-
-                      return (
-                        <button
-                          key={cell.date}
-                          ref={(node) => {
-                            if (node) {
-                              cellRefs.current.set(cell.date, node);
-                            } else {
-                              cellRefs.current.delete(cell.date);
-                            }
-                          }}
-                          type="button"
-                          role="gridcell"
-                          tabIndex={tabStopDate === cell.date ? 0 : -1}
-                          aria-label={ariaLabel}
-                          aria-selected={isSelected}
-                          data-date={cell.date}
-                          data-count={cell.count}
-                          data-level={cell.level}
-                          className={styles.cell}
-                          style={
-                            {
-                              '--col': cell.col,
-                              '--row': cell.row,
-                              '--wave': cell.wave,
-                              '--wave-back': cell.waveBack,
-                            } as React.CSSProperties
-                          }
-                          onMouseEnter={(e) => showTipForElement(e.currentTarget, cell)}
-                          onFocus={(e) => {
-                            setFocusedDate(cell.date);
-                            showTipForElement(e.currentTarget, cell);
-                          }}
-                          onClick={() => {
-                            if (isSelected) {
-                              updateSelection(null, null);
-                            } else {
-                              updateSelection(cell.date, cell.day);
-                            }
-                          }}
-                          onKeyDown={(e) => handleCellKeyDown(e, cell)}
-                        />
-                      );
-                    })}
+                    {rowCells.map((cell) => (
+                      <HeatmapGridCell
+                        key={cell.date}
+                        cell={cell}
+                        ariaLabel={
+                          cellLabels.ariaLabels.get(cell.date) ?? `${cell.count} on ${cell.date}`
+                        }
+                        isSelected={activeSelectedDate === cell.date}
+                        isTabStop={tabStopDate === cell.date}
+                        registerCellRef={registerCellRef}
+                        onCellMouseEnter={showTipForElement}
+                        onCellFocus={handleCellFocus}
+                        onCellToggle={handleCellToggle}
+                        onCellKeyDown={handleCellKeyDown}
+                      />
+                    ))}
                   </div>
                 ))}
               </div>
@@ -768,7 +829,8 @@ export function ActivityHeatmap({
                               {formatUnit(hoveredCell.count, unit)}
                             </span>
                             <span className={styles.tipSecondary}>
-                              {formatCellDate(hoveredCell.date)}
+                              {cellLabels.formattedDates.get(hoveredCell.date) ??
+                                formatCellDate(hoveredCell.date)}
                             </span>
                           </div>
                         </div>

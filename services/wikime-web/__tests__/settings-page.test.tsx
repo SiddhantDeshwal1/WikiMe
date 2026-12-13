@@ -1,15 +1,37 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { toast } from 'sonner';
-import { SettingsView } from '@/components/settings/SettingsView';
-import { UserAvatar } from '@/components/layout/UserAvatar';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useAuthStore } from '@/stores/authStore';
 import { useUIStore } from '@/stores/uiStore';
+import { SettingsView } from '@/components/settings/SettingsView';
+import { AccountSettingsView } from '@/components/settings/AccountSettingsView';
+import { PrivacySettingsView } from '@/components/settings/PrivacySettingsView';
+import { SubscriptionSettingsView } from '@/components/settings/SubscriptionSettingsView';
+import { DataTransferView } from '@/components/settings/DataTransferView';
+import { SettingsSidebarShell } from '@/components/settings/SettingsSidebarShell';
+import { ProfileView } from '@/components/profile/ProfileView';
+import { UserAvatar } from '@/components/layout/UserAvatar';
 
 const mockPush = vi.fn();
 const mockReplace = vi.fn();
+const mockPrefetch = vi.fn();
+let mockPathname = '/settings';
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: mockPush, replace: mockReplace, prefetch: mockPrefetch }),
+  usePathname: () => mockPathname,
+}));
+
+vi.mock('sonner', () => ({
+  toast: {
+    success: vi.fn(),
+    error: vi.fn(),
+    info: vi.fn(),
+    warning: vi.fn(),
+  },
+}));
 
 const {
   mockUpdateUserPreferences,
@@ -18,6 +40,10 @@ const {
   mockUnlinkOAuthProvider,
   mockLogoutSession,
   mockClearWorkspaceAndSessionCaches,
+  mockFetchTokenUsage,
+  mockListMemories,
+  mockListConversations,
+  mockSubmitIngest,
 } = vi.hoisted(() => ({
   mockUpdateUserPreferences: vi.fn(),
   mockFetchConnectedIdentities: vi.fn(),
@@ -25,14 +51,10 @@ const {
   mockUnlinkOAuthProvider: vi.fn(),
   mockLogoutSession: vi.fn(),
   mockClearWorkspaceAndSessionCaches: vi.fn(),
-}));
-
-vi.mock('next/navigation', () => ({
-  useRouter: () => ({
-    push: mockPush,
-    replace: mockReplace,
-  }),
-  usePathname: () => '/settings',
+  mockFetchTokenUsage: vi.fn(),
+  mockListMemories: vi.fn(),
+  mockListConversations: vi.fn(),
+  mockSubmitIngest: vi.fn(),
 }));
 
 vi.mock('@/lib/apiClient', async (importOriginal) => {
@@ -45,241 +67,290 @@ vi.mock('@/lib/apiClient', async (importOriginal) => {
     unlinkOAuthProvider: mockUnlinkOAuthProvider,
     logoutSession: mockLogoutSession,
     clearWorkspaceAndSessionCaches: mockClearWorkspaceAndSessionCaches,
+    fetchTokenUsage: mockFetchTokenUsage,
+    listMemories: mockListMemories,
+    listConversations: mockListConversations,
+    submitIngest: mockSubmitIngest,
   };
 });
 
-function seedAuthenticatedUser(overrides?: {
-  shareTestingData?: boolean;
-  privacyNoticeAcknowledgedAt?: string | null;
-}) {
-  useAuthStore.getState().setSession({
-    access_token: 'test-access-token',
-    token_type: 'bearer',
-    expires_in: 900,
-    user: {
-      id: 'usr_42',
-      email: 'alex.mercer@wikime.dev',
-      display_name: 'Alex Mercer',
-      share_testing_data: overrides?.shareTestingData ?? false,
-      privacy_notice_acknowledged: true,
-      privacy_notice_acknowledged_at:
-        overrides?.privacyNoticeAcknowledgedAt !== undefined
-          ? overrides.privacyNoticeAcknowledgedAt
-          : '2026-12-10T12:00:00Z',
-    },
-    workspace: {
-      id: 'ws_99',
-      org_id: 'org_99',
-      name: 'Engineering',
-      role: 'owner',
+function renderWithQuery(ui: React.ReactElement) {
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false },
     },
   });
+  return render(<QueryClientProvider client={queryClient}>{ui}</QueryClientProvider>);
 }
 
-describe('SettingsView (/settings) & UserAvatar menu navigation', () => {
+describe('V1_042 Settings routes, Profile cleanup, SettingsSidebarShell, and DropdownMenu01 UserAvatar', () => {
   beforeEach(() => {
-    mockPush.mockReset();
-    mockReplace.mockReset();
-    mockUpdateUserPreferences.mockReset();
-    mockFetchConnectedIdentities.mockReset();
-    mockStartOAuthProviderLink.mockReset();
-    mockUnlinkOAuthProvider.mockReset();
-    mockLogoutSession.mockReset();
-    mockClearWorkspaceAndSessionCaches.mockReset();
-
+    vi.clearAllMocks();
+    mockPathname = '/settings';
+    useAuthStore.getState().clearAuth();
+    useAuthStore.getState().setAuth(
+      'tok_test',
+      {
+        userId: 'usr_42',
+        email: 'ada@wikime.dev',
+        displayName: 'Ada Lovelace',
+      },
+      {
+        workspaceId: 'org_99',
+        workspaceName: 'Personal',
+        role: 'owner',
+      },
+    );
+    useAuthStore.getState().setUserProfileState({
+      shareTestingData: false,
+      privacyNoticeAcknowledged: false,
+      privacyNoticeAcknowledgedAt: null,
+    });
     useUIStore.setState({
       isIncognitoMode: false,
-      isThinkModeActive: false,
     });
-
-    seedAuthenticatedUser();
-
     mockFetchConnectedIdentities.mockResolvedValue({
-      email: 'alex.mercer@wikime.dev',
+      email: 'ada@wikime.dev',
       has_password: true,
       enabled_providers: ['google'],
-      identities: [
-        {
-          provider: 'google',
-          provider_email: 'alex.gmail@gmail.com',
-          connected_at: '2026-12-01T10:00:00Z',
-          can_unlink: true,
-        },
-      ],
+      identities: [],
     });
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
-    useAuthStore.getState().clearAuth();
-  });
-
-  it('renders account info, embedded connected accounts, upload bounds, and quick links', async () => {
-    render(<SettingsView />);
-
-    expect(screen.getByRole('heading', { name: 'Settings' })).toBeInTheDocument();
-    expect(screen.getByDisplayValue('Alex Mercer')).toBeInTheDocument();
-    expect(screen.getByText('Verified')).toBeInTheDocument();
-    expect(screen.getByText('usr_42')).toBeInTheDocument();
-    expect(screen.getByText('Engineering')).toBeInTheDocument();
-    expect(screen.getByText('owner')).toBeInTheDocument();
-    expect(screen.getByText('org_99')).toBeInTheDocument();
-
-    expect(screen.getByRole('link', { name: /view ai token usage/i })).toHaveAttribute(
-      'href',
-      '/profile',
-    );
-
-    expect(await screen.findByText('Password configured')).toBeInTheDocument();
-    expect(screen.getByText('alex.gmail@gmail.com')).toBeInTheDocument();
-
-    expect(screen.getByText('Max 5 files per batch')).toBeInTheDocument();
-    expect(screen.getByText('10 MiB per file')).toBeInTheDocument();
-    expect(screen.getByText('25 MiB total')).toBeInTheDocument();
-    expect(screen.getByText('.txt, .md, .markdown, .pdf, .docx')).toBeInTheDocument();
-
-    expect(screen.getByRole('link', { name: /ai token usage & profile/i })).toHaveAttribute(
-      'href',
-      '/profile',
-    );
-    expect(screen.getByRole('link', { name: /knowledge chat/i })).toHaveAttribute('href', '/chat');
-    expect(screen.getByRole('link', { name: /dead reports triage/i })).toHaveAttribute(
-      'href',
-      '/triage',
-    );
-    expect(screen.getByRole('link', { name: /conflict resolution/i })).toHaveAttribute(
-      'href',
-      '/conflicts',
-    );
-  });
-
-  it('updates display name via updateUserPreferences and shows toast confirmation', async () => {
-    const user = userEvent.setup();
-    const toastSuccessSpy = vi.spyOn(toast, 'success').mockImplementation(() => 'toast-1');
-
-    mockUpdateUserPreferences.mockResolvedValueOnce({
+    mockUpdateUserPreferences.mockResolvedValue({
       user: {
         id: 'usr_42',
-        email: 'alex.mercer@wikime.dev',
-        display_name: 'Alex Updated',
-      },
-      workspace: {
-        id: 'ws_99',
-        org_id: 'org_99',
-        name: 'Engineering',
-        role: 'owner',
-      },
-    });
-
-    render(<SettingsView />);
-    await screen.findByText('Password configured');
-
-    const nameInput = screen.getByLabelText('Display name');
-    await user.clear(nameInput);
-    await user.type(nameInput, '  Alex Updated  ');
-    await user.click(screen.getByRole('button', { name: 'Save name' }));
-
-    await waitFor(() => {
-      expect(mockUpdateUserPreferences).toHaveBeenCalledWith({
-        display_name: 'Alex Updated',
-      });
-    });
-
-    expect(useAuthStore.getState().displayName).toBe('Alex Updated');
-    expect(toastSuccessSpy).toHaveBeenCalledWith('Profile updated');
-  });
-
-  it('toggles privacy testing data preference and temporary chat / think mode switches', async () => {
-    const user = userEvent.setup();
-    mockUpdateUserPreferences.mockResolvedValueOnce({
-      user: {
-        id: 'usr_42',
-        email: 'alex.mercer@wikime.dev',
-        display_name: 'Alex Mercer',
+        email: 'ada@wikime.dev',
+        display_name: 'Ada Byron',
         share_testing_data: true,
         privacy_notice_acknowledged: true,
-        privacy_notice_acknowledged_at: '2026-12-13T09:00:00Z',
-      },
-      workspace: {
-        id: 'ws_99',
-        org_id: 'org_99',
-        name: 'Engineering',
-        role: 'owner',
+        privacy_notice_acknowledged_at: '2026-12-13T10:30:00Z',
       },
     });
+    mockLogoutSession.mockResolvedValue({ logged_out: true });
+    mockFetchTokenUsage.mockResolvedValue({
+      period_days: 365,
+      start_date: '2026-01-01',
+      end_date: '2026-12-13',
+      total_tokens: 1200,
+      prompt_tokens: 800,
+      completion_tokens: 400,
+      total_requests: 6,
+      active_days: 3,
+      today_tokens: 200,
+      last_30_days_tokens: 1200,
+      days: [],
+    });
+    mockListMemories.mockResolvedValue({
+      items: [{ id: 'mem_1', title: 'Test note' }],
+      total: 1,
+      limit: 100,
+      offset: 0,
+    });
+    mockListConversations.mockResolvedValue([
+      { id: 'conv_1', title: 'First chat', updated_at: '2026-12-13T10:00:00Z' },
+    ]);
+    mockSubmitIngest.mockResolvedValue({
+      ingest_id: 'ing_1',
+      status: 'processing',
+      review_revision: 1,
+      message: 'Queued 1 file for processing.',
+    });
+  });
 
-    render(<SettingsView />);
-    await screen.findByText('Password configured');
+  it('SettingsView (/settings) renders ONLY Connected accounts and Privacy testing data', async () => {
+    renderWithQuery(<SettingsView />);
 
-    const privacySwitch = screen.getByRole('switch', {
+    await waitFor(() => {
+      expect(mockFetchConnectedIdentities).toHaveBeenCalledTimes(1);
+    });
+
+    expect(screen.getByRole('heading', { name: 'Connected accounts' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Privacy testing data' })).toBeInTheDocument();
+
+    const testingSwitch = screen.getByRole('switch', {
       name: /share data for testing purposes/i,
     });
-    expect(privacySwitch).toHaveAttribute('aria-checked', 'false');
-    expect(screen.getByText(/Privacy notice status: Acknowledged/i)).toBeInTheDocument();
+    expect(testingSwitch).toHaveAttribute('aria-checked', 'false');
 
-    await user.click(privacySwitch);
+    // Verify removed sections from V1_042 /settings overview are absent
+    expect(screen.queryByLabelText(/display name/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/usr_42/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/org_99/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/upload bounds/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/alertstack/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/think mode/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/temporary chat/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/quick navigation/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /log out/i })).not.toBeInTheDocument();
 
+    await userEvent.click(testingSwitch);
     await waitFor(() => {
       expect(mockUpdateUserPreferences).toHaveBeenCalledWith({
         share_testing_data: true,
         acknowledge_privacy_notice: true,
       });
     });
-    expect(privacySwitch).toHaveAttribute('aria-checked', 'true');
-
-    const temporaryChatSwitch = screen.getByRole('switch', { name: /temporary chat mode/i });
-    expect(temporaryChatSwitch).toHaveAttribute('aria-checked', 'false');
-    await user.click(temporaryChatSwitch);
-    expect(useUIStore.getState().isIncognitoMode).toBe(true);
-    expect(temporaryChatSwitch).toHaveAttribute('aria-checked', 'true');
-
-    const thinkSwitch = screen.getByRole('switch', { name: /think mode/i });
-    expect(thinkSwitch).toHaveAttribute('aria-checked', 'false');
-    await user.click(thinkSwitch);
-    expect(useUIStore.getState().isThinkModeActive).toBe(true);
-    expect(thinkSwitch).toHaveAttribute('aria-checked', 'true');
   });
 
-  it('previews AlertStack test alerts and logs out cleanly', async () => {
-    const user = userEvent.setup();
-    mockLogoutSession.mockResolvedValueOnce(undefined);
+  it('AccountSettingsView (/settings/account) supports display name updates, Verified badge, and Connected accounts', async () => {
+    renderWithQuery(<AccountSettingsView />);
 
-    render(<SettingsView />);
-    await screen.findByText('Password configured');
+    await waitFor(() => {
+      expect(mockFetchConnectedIdentities).toHaveBeenCalledTimes(1);
+    });
 
-    expect(screen.getByText('Preferences synced')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Send test alert' }));
-    expect(screen.getByText('Knowledge source indexed')).toBeInTheDocument();
+    expect(screen.getByText('Verified')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Connected accounts' })).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Log out' }));
+    const nameInput = screen.getByLabelText('Display name');
+    await userEvent.clear(nameInput);
+    await userEvent.type(nameInput, 'Ada Byron');
+    await userEvent.click(screen.getByRole('button', { name: 'Save name' }));
+
+    await waitFor(() => {
+      expect(mockUpdateUserPreferences).toHaveBeenCalledWith({
+        display_name: 'Ada Byron',
+      });
+    });
+  });
+
+  it('PrivacySettingsView (/settings/privacy) manages testing data and Temporary chat mode', async () => {
+    renderWithQuery(<PrivacySettingsView />);
+
+    const testingSwitch = screen.getByRole('switch', {
+      name: /share data for testing purposes/i,
+    });
+    const tempSwitch = screen.getByRole('switch', { name: /temporary chat mode/i });
+
+    expect(testingSwitch).toHaveAttribute('aria-checked', 'false');
+    expect(tempSwitch).toHaveAttribute('aria-checked', 'false');
+
+    await userEvent.click(tempSwitch);
+    expect(useUIStore.getState().isIncognitoMode).toBe(true);
+  });
+
+  it('SubscriptionSettingsView (/settings/subscription) shows Personal Preview, illustrative plans, and empty #invoices', () => {
+    renderWithQuery(<SubscriptionSettingsView />);
+
+    expect(screen.getByRole('heading', { name: 'Manage subscriptions' })).toBeInTheDocument();
+    expect(screen.getAllByText('Personal Preview').length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByRole('heading', { name: 'Invoices' })).toBeInTheDocument();
+    expect(screen.getByText(/no invoices yet/i)).toBeInTheDocument();
+  });
+
+  it('DataTransferView (/settings/data) exports real JSON bundle and uploads validated files', async () => {
+    const createObjectUrlSpy = vi.fn(() => 'blob:mock-export');
+    const revokeObjectUrlSpy = vi.fn();
+    Object.defineProperty(URL, 'createObjectURL', {
+      value: createObjectUrlSpy,
+      configurable: true,
+      writable: true,
+    });
+    Object.defineProperty(URL, 'revokeObjectURL', {
+      value: revokeObjectUrlSpy,
+      configurable: true,
+      writable: true,
+    });
+
+    renderWithQuery(<DataTransferView />);
+
+    await userEvent.click(screen.getByRole('button', { name: /export json/i }));
+
+    await waitFor(() => {
+      expect(mockListMemories).toHaveBeenCalledWith({ limit: 100 });
+      expect(mockListConversations).toHaveBeenCalledTimes(1);
+    });
+    expect(await screen.findByText(/downloaded wikime-export-/i)).toBeInTheDocument();
+
+    const fileInput = screen.getByLabelText(/choose documents or notes to import/i);
+    const noteFile = new File(['hello notes'], 'notes.md', { type: 'text/markdown' });
+    fireEvent.change(fileInput, { target: { files: [noteFile] } });
+
+    await userEvent.click(screen.getByRole('button', { name: /upload to queue/i }));
+    await waitFor(() => {
+      expect(mockSubmitIngest).toHaveBeenCalledWith({ files: [noteFile] });
+    });
+    expect(await screen.findByText(/queued 1 file for processing/i)).toBeInTheDocument();
+  });
+
+  it('ProfileView (/profile) omits Personal · owner badge and calendar helper line', async () => {
+    renderWithQuery(<ProfileView />);
+
+    await waitFor(() => {
+      expect(mockFetchTokenUsage).toHaveBeenCalled();
+    });
+
+    expect(screen.getByText('Ada Lovelace')).toBeInTheDocument();
+    expect(screen.queryByText(/Personal · owner/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^owner$/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Personal$/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Select a day on the calendar to inspect/i)).not.toBeInTheDocument();
+  });
+
+  it('SettingsSidebarShell exposes strictly the 5 dedicated Settings sub-routes and Back to chat', () => {
+    mockPathname = '/settings/account';
+    renderWithQuery(
+      <SettingsSidebarShell>
+        <div>Settings body</div>
+      </SettingsSidebarShell>,
+    );
+
+    expect(screen.getByRole('link', { name: 'Profile' })).toHaveAttribute(
+      'href',
+      '/settings/profile',
+    );
+    expect(screen.getByRole('link', { name: 'Accounts' })).toHaveAttribute(
+      'href',
+      '/settings/account',
+    );
+    expect(screen.getByRole('link', { name: 'Privacy' })).toHaveAttribute(
+      'href',
+      '/settings/privacy',
+    );
+    expect(screen.getByRole('link', { name: 'Manage subscriptions' })).toHaveAttribute(
+      'href',
+      '/settings/subscription',
+    );
+    expect(screen.getByRole('link', { name: 'Export / import data' })).toHaveAttribute(
+      'href',
+      '/settings/data',
+    );
+    const backToChatLinks = screen.getAllByRole('link', { name: 'Back to chat' });
+    expect(backToChatLinks.length).toBeGreaterThanOrEqual(1);
+    for (const link of backToChatLinks) {
+      expect(link).toHaveAttribute('href', '/chat');
+    }
+  });
+
+  it('UserAvatar DropdownMenu01 renders Profile, Subscription, Invoice, Account Settings, and Signout', async () => {
+    renderWithQuery(<UserAvatar circle />);
+
+    const trigger = screen.getByRole('button');
+    await userEvent.click(trigger);
+
+    expect(screen.getByRole('menuitem', { name: /my profile/i })).toHaveAttribute(
+      'href',
+      '/profile',
+    );
+    expect(screen.getByRole('menuitem', { name: /my subscription/i })).toHaveAttribute(
+      'href',
+      '/settings/subscription',
+    );
+    expect(screen.getByRole('menuitem', { name: /my invoice/i })).toHaveAttribute(
+      'href',
+      '/settings/subscription#invoices',
+    );
+    expect(screen.getByRole('menuitem', { name: /account settings/i })).toHaveAttribute(
+      'href',
+      '/settings',
+    );
+
+    const signoutItem = screen.getByRole('menuitem', { name: /signout/i });
+    await userEvent.click(signoutItem);
 
     await waitFor(() => {
       expect(mockLogoutSession).toHaveBeenCalledTimes(1);
-      expect(mockClearWorkspaceAndSessionCaches).toHaveBeenCalledTimes(1);
-      expect(mockReplace).toHaveBeenCalledWith('/login');
     });
-    expect(useAuthStore.getState().isAuthenticated).toBe(false);
-  });
-
-  it('adds Profile and Settings items before Connected accounts in UserAvatar menu', async () => {
-    const user = userEvent.setup();
-    render(<UserAvatar />);
-
-    await user.click(screen.getByRole('button', { name: 'User profile menu' }));
-
-    const menuItems = await screen.findAllByRole('menuitem');
-    expect(menuItems.map((item) => item.textContent?.trim())).toEqual([
-      'Profile',
-      'Settings',
-      'Connected accounts',
-      'Log out',
-    ]);
-
-    await user.click(screen.getByRole('menuitem', { name: 'Profile' }));
-    expect(mockPush).toHaveBeenCalledWith('/profile');
-
-    await user.click(screen.getByRole('button', { name: 'User profile menu' }));
-    await user.click(await screen.findByRole('menuitem', { name: 'Settings' }));
-    expect(mockPush).toHaveBeenCalledWith('/settings');
+    expect(mockClearWorkspaceAndSessionCaches).toHaveBeenCalledTimes(1);
+    expect(mockReplace).toHaveBeenCalledWith('/login');
   });
 });

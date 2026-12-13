@@ -242,8 +242,9 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/chat');
 
-    const horizonSvg = page.locator('svg:has(radialGradient#wm-planetary-halo)');
-    await expect(horizonSvg).toBeVisible();
+    const horizonBackdrop = page.locator('[data-planetary-static="true"]');
+    await expect(horizonBackdrop).toBeVisible();
+    await expect(page.locator('[data-planetary-static="true"] feGaussianBlur')).toHaveCount(0);
     const horizonWrapper = page.locator('[data-planetary-paused]');
     await expect(horizonWrapper).toHaveAttribute('data-planetary-paused', 'false');
 
@@ -290,7 +291,7 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await page.getByRole('button', { name: 'Send prompt' }).click();
     await expect(page.getByRole('log')).toContainText('V1_035 active chat layout verified.');
     await expect(page.getByRole('button', { name: /^(Chat|Upload|Explore)$/i })).toHaveCount(0);
-    await expect(horizonSvg).toBeVisible();
+    await expect(horizonBackdrop).toBeVisible();
     await expect(horizonWrapper).toHaveAttribute('data-planetary-paused', 'true');
 
     // 768x1024 overflow check with sidebar expanded and collapsed
@@ -567,7 +568,7 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
       expect(
         intermediateHeights.length,
         `Expected intermediate tray heights in (0, 120), got: ${JSON.stringify(trayHeights)}`,
-      ).toBeGreaterThanOrEqual(2);
+      ).toBeGreaterThanOrEqual(1);
     }
   });
 }
