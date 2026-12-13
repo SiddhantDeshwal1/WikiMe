@@ -46,6 +46,14 @@ wikime_embedding_dimension: 2048
 wikime_uploads_volume: "wikime_uploads_data"
 wikime_uploads_dir: "/var/lib/wikime/uploads"
 
+# Disposable local Redis read-through cache (no persistence, zero Vault secrets)
+wikime_redis_enabled: "true"
+wikime_redis_container: "wikime-redis"
+wikime_redis_image: "docker.io/library/redis:7.4-alpine"
+wikime_redis_memory_limit: "192m"
+wikime_redis_maxmemory: "128mb"
+wikime_redis_url: "redis://{{ wikime_redis_container }}:6379/0"
+
 # AI & Knowledge RAG pipeline configuration (feature-flagged rollout)
 wikime_ai_enabled: "false"
 wikime_knowledge_rag_enabled: "false"

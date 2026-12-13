@@ -49,6 +49,9 @@ PREVIOUS_ENV_FILE="${RELEASES_DIR}/previous.env"
 PODMAN_NETWORK="${PODMAN_NETWORK:-wikime-net}"
 POSTGRES_CONTAINER="${POSTGRES_CONTAINER:-wikime-postgres}"
 QDRANT_CONTAINER="${QDRANT_CONTAINER:-wikime-qdrant}"
+REDIS_CONTAINER="${REDIS_CONTAINER:-wikime-redis}"
+REDIS_IMAGE="${REDIS_IMAGE:-docker.io/library/redis:7.4-alpine}"
+REDIS_MAXMEMORY="${REDIS_MAXMEMORY:-128mb}"
 BACKEND_CONTAINER="${BACKEND_CONTAINER:-wikime-backend}"
 WEB_CONTAINER="${WEB_CONTAINER:-wikime-web}"
 WORKER_CONTAINER="${WORKER_CONTAINER:-wikime-outbox-worker}"
@@ -885,6 +888,104 @@ wait_for_qdrant_container() {
   return 1
 }
 
+is_redis_enabled() {
+  local redis_enabled="${REDIS_ENABLED:-}"
+  if [[ -z "$redis_enabled" ]] && [[ -f "$EFFECTIVE_ENV_FILE" ]]; then
+    redis_enabled="$(read_env_key "$EFFECTIVE_ENV_FILE" "REDIS_ENABLED")"
+  fi
+  if [[ -z "$redis_enabled" ]] && [[ "$EFFECTIVE_ENV_FILE" != "$ENV_FILE" ]]; then
+    redis_enabled="$(read_env_key "$ENV_FILE" "REDIS_ENABLED")"
+  fi
+  redis_enabled="${redis_enabled:-true}"
+  redis_enabled="${redis_enabled,,}"
+  [[ "$redis_enabled" != "false" ]]
+}
+
+ensure_redis_container() {
+  if ! is_redis_enabled; then
+    log "Skipping Redis container startup (REDIS_ENABLED=false)."
+    return 0
+  fi
+
+  local attempt=1
+  local max_attempts=30
+  local running status="" ping_out=""
+
+  if podman container exists "$REDIS_CONTAINER" >/dev/null 2>&1; then
+    running="$(podman inspect -f '{{.State.Running}}' "$REDIS_CONTAINER" 2>/dev/null || echo "false")"
+    if [[ "$running" != "true" ]]; then
+      log "Starting stopped container '$REDIS_CONTAINER'..."
+      podman_detached start "$REDIS_CONTAINER" >/dev/null
+    fi
+  else
+    log "Creating and starting disposable Redis container '$REDIS_CONTAINER' (${REDIS_IMAGE})..."
+    podman_detached run -d \
+      --name "$REDIS_CONTAINER" \
+      --restart=unless-stopped \
+      --network "$PODMAN_NETWORK" \
+      --memory=192m \
+      --health-cmd='redis-cli ping' \
+      --health-interval=15s \
+      --health-timeout=5s \
+      --health-retries=5 \
+      "$REDIS_IMAGE" \
+      redis-server --save "" --appendonly no --maxmemory "$REDIS_MAXMEMORY" --maxmemory-policy allkeys-lru >/dev/null
+  fi
+
+  while (( attempt <= max_attempts )); do
+    status="$(podman inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$REDIS_CONTAINER" 2>/dev/null || echo "none")"
+    if [[ "$status" == "healthy" || "$status" == "none" ]]; then
+      ping_out="$(podman exec "$REDIS_CONTAINER" redis-cli ping 2>/dev/null || true)"
+      ping_out="${ping_out//$'\r'/}"
+      if [[ "$ping_out" == "PONG" ]]; then
+        log "Redis container '$REDIS_CONTAINER' is healthy."
+        return 0
+      fi
+    fi
+    sleep 2
+    attempt=$((attempt + 1))
+  done
+
+  err "Redis container '$REDIS_CONTAINER' did not become healthy in time (status=$status)."
+  return 1
+}
+
+ensure_backend_redis_env() {
+  if ! is_redis_enabled; then
+    return 0
+  fi
+
+  local existing_redis_url=""
+  if [[ -f "$EFFECTIVE_ENV_FILE" ]]; then
+    existing_redis_url="$(read_env_key "$EFFECTIVE_ENV_FILE" "REDIS_URL")"
+  fi
+  if [[ -n "$existing_redis_url" ]]; then
+    return 0
+  fi
+
+  local default_redis_url="redis://${REDIS_CONTAINER}:6379/0"
+  if [[ "$BACKEND_ENV_FILE" == "$ENV_FILE" ]]; then
+    local tmp_base
+    if tmp_base="$(select_ephemeral_tmp_base)"; then
+      RUNTIME_ENV_FILE="$(mktemp "${tmp_base}/.wikime-backend-env.XXXXXX")"
+    else
+      RUNTIME_ENV_FILE="$(mktemp "${RELEASES_DIR}/.backend-env.XXXXXX")"
+    fi
+    cp "$ENV_FILE" "$RUNTIME_ENV_FILE"
+    chmod 600 "$RUNTIME_ENV_FILE"
+    BACKEND_ENV_FILE="$RUNTIME_ENV_FILE"
+    EFFECTIVE_ENV_FILE="$RUNTIME_ENV_FILE"
+  fi
+
+  if grep -qE '^REDIS_URL=' "$BACKEND_ENV_FILE"; then
+    local filtered_env
+    filtered_env="$(grep -vE '^REDIS_URL=' "$BACKEND_ENV_FILE" || true)"
+    printf '%s\nREDIS_URL=%s\n' "$filtered_env" "$default_redis_url" > "$BACKEND_ENV_FILE"
+  else
+    printf 'REDIS_URL=%s\n' "$default_redis_url" >> "$BACKEND_ENV_FILE"
+  fi
+}
+
 write_release_env() {
   local target_file="$1"
   shift
@@ -1003,6 +1104,8 @@ main() {
     wait_for_postgres_container
   fi
   wait_for_qdrant_container
+  ensure_redis_container
+  ensure_backend_redis_env
 
   # Previous image digests are captured before changing database credentials.
   PREV_WEB_IMAGE="$(resolve_active_digest "$WEB_CONTAINER" "WEB_IMAGE")"

@@ -17,6 +17,7 @@ from wikime_db.repositories import ConversationRepository, TokenUsageRepository
 
 from app.ai_client import AiClientProtocol, AiServiceError, get_ai_client
 from app.auth.deps import ApiError, AuthContextDep, KnowledgeAuthDep
+from app.cache import CacheDep, build_cached_json_response
 from app.chat.schemas import (
     ChatMessageDTO,
     ChatRequest,
@@ -27,6 +28,7 @@ from app.chat.schemas import (
     DeleteConversationResponse,
     TokenUsageResponseDTO,
 )
+from app.config import Settings, get_settings
 from app.db import get_conn, get_db_pool
 
 logger = logging.getLogger(__name__)
@@ -35,6 +37,7 @@ router = APIRouter(prefix="/api/v1", tags=["chat"])
 
 DbConnDep = Annotated[asyncpg.Connection, Depends(get_conn)]
 AiClientDep = Annotated[AiClientProtocol, Depends(get_ai_client)]
+SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 
 def _format_sse(event: str, data: dict[str, Any]) -> str:
@@ -140,6 +143,7 @@ async def stream_chat(
     request: Request,
     auth: KnowledgeAuthDep,
     ai_client: AiClientDep,
+    cache: CacheDep,
 ):
     query = (payload.query or "").strip()
     if not query:
@@ -193,6 +197,7 @@ async def stream_chat(
                     conn=conn,
                 )
                 conv_id = created_conv["id"]
+                await cache.invalidate_conversations(auth.workspace_id, auth.user_id)
 
             assert conv_id is not None
             client_req_id = (payload.client_request_id or "").strip() or None
@@ -287,6 +292,7 @@ async def stream_chat(
                     completed_at=datetime.now(UTC),
                     conn=persist_conn,
                 )
+            await cache.invalidate_conversations(auth.workspace_id, auth.user_id)
         except Exception:
             logger.exception(
                 "Failed to persist completion for assistant message %s",
@@ -311,6 +317,7 @@ async def stream_chat(
                     request_increment=1,
                     conn=usage_conn,
                 )
+            await cache.invalidate_token_usage(auth.user_id)
         except Exception:
             logger.exception(
                 "Failed to persist daily token usage for user %s",
@@ -534,11 +541,19 @@ async def stream_chat(
     summary="List conversations",
 )
 async def list_conversations(
+    request: Request,
     auth: KnowledgeAuthDep,
     conn: DbConnDep,
+    cfg: SettingsDep,
+    cache: CacheDep,
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
 ):
+    cache_key = cache.conversations_key(auth.workspace_id, auth.user_id, limit, offset)
+    cached = await cache.get_json(cache_key)
+    if isinstance(cached, dict):
+        return build_cached_json_response(request, cached)
+
     repo = ConversationRepository()
     rows = await repo.list_conversations(
         workspace_id=auth.workspace_id,
@@ -547,9 +562,16 @@ async def list_conversations(
         offset=offset,
         conn=conn,
     )
-    return ConversationListResponse(
+    resp = ConversationListResponse(
         items=[_row_to_conversation_dto(r) for r in rows]
     )
+    payload = resp.model_dump(mode="json")
+    await cache.set_json(
+        cache_key,
+        payload,
+        ttl_seconds=cfg.CACHE_CONVERSATIONS_TTL_SECONDS,
+    )
+    return build_cached_json_response(request, payload)
 
 
 @router.get(
@@ -591,6 +613,7 @@ async def delete_conversation(
     conversation_id: uuid.UUID,
     auth: KnowledgeAuthDep,
     conn: DbConnDep,
+    cache: CacheDep,
 ):
     repo = ConversationRepository()
     deleted = await repo.soft_delete_conversation(
@@ -605,6 +628,7 @@ async def delete_conversation(
             code="CONVERSATION_NOT_FOUND",
             detail="Conversation not found.",
         )
+    await cache.invalidate_conversations(auth.workspace_id, auth.user_id)
     return DeleteConversationResponse(id=conversation_id, status="DELETED")
 
 
@@ -614,11 +638,19 @@ async def delete_conversation(
     summary="Get daily AI token usage ledger",
 )
 async def get_token_usage(
+    request: Request,
     auth: AuthContextDep,
     conn: DbConnDep,
+    cfg: SettingsDep,
+    cache: CacheDep,
     days: int = Query(365, ge=7, le=366),
-) -> TokenUsageResponseDTO:
+):
     end_date = datetime.now(UTC).date()
+    cache_key = cache.token_usage_key(auth.user_id, days, end_date)
+    cached = await cache.get_json(cache_key)
+    if isinstance(cached, dict):
+        return build_cached_json_response(request, cached)
+
     start_date = end_date - timedelta(days=days - 1)
     last_30_start = end_date - timedelta(days=29)
 
@@ -668,7 +700,7 @@ async def get_token_usage(
         if cur_date >= last_30_start:
             last_30_days_tokens += t_tok
 
-    return TokenUsageResponseDTO(
+    dto = TokenUsageResponseDTO(
         period_days=days,
         start_date=start_date,
         end_date=end_date,
@@ -681,3 +713,10 @@ async def get_token_usage(
         last_30_days_tokens=last_30_days_tokens,
         days=day_items,
     )
+    payload = dto.model_dump(mode="json")
+    await cache.set_json(
+        cache_key,
+        payload,
+        ttl_seconds=cfg.CACHE_TOKEN_USAGE_TTL_SECONDS,
+    )
+    return build_cached_json_response(request, payload)

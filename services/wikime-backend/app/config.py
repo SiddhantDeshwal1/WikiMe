@@ -107,6 +107,14 @@ class Settings(BaseSettings):
     MAX_UPLOAD_FILE_BYTES: int = Field(default=10485760, ge=1)
     MAX_UPLOAD_TOTAL_BYTES: int = Field(default=26214400, ge=1)
 
+    REDIS_URL: str = ""
+    REDIS_ENABLED: bool = True
+    REDIS_SOCKET_TIMEOUT_SECONDS: float = Field(default=0.25, gt=0.0)
+    CACHE_AUTH_CONTEXT_TTL_SECONDS: int = Field(default=60, ge=1)
+    CACHE_IDENTITIES_TTL_SECONDS: int = Field(default=300, ge=1)
+    CACHE_TOKEN_USAGE_TTL_SECONDS: int = Field(default=120, ge=1)
+    CACHE_CONVERSATIONS_TTL_SECONDS: int = Field(default=60, ge=1)
+
     @field_validator("CORS_ALLOWED_ORIGINS", mode="before")
     @classmethod
     def _parse_cors_origins(cls, value: Any) -> list[str]:

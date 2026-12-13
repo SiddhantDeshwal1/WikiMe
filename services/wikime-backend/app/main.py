@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from app.ai_client import close_ai_client, init_ai_client
 from app.auth.deps import ApiError
 from app.auth.router import router as auth_router
+from app.cache import close_cache, init_cache
 from app.chat.router import router as chat_router
 from app.config import settings, validate_runtime_settings
 from app.db import check_db_health, close_db_pool, init_db_pool
@@ -17,13 +18,15 @@ from app.knowledge.service import close_qdrant_store
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Validate critical runtime settings and manage DB, AI, and Qdrant pools."""
+    """Validate critical runtime settings and manage DB, AI, Cache, and Qdrant pools."""
     validate_runtime_settings(settings)
     await init_db_pool(settings.POSTGRES_URL)
     init_ai_client(settings)
+    init_cache(settings)
     try:
         yield
     finally:
+        await close_cache()
         await close_ai_client()
         await close_qdrant_store()
         await close_db_pool()
@@ -48,7 +51,9 @@ app.add_middleware(
         "X-Org-Id",
         "Idempotency-Key",
         "X-Request-Id",
+        "If-None-Match",
     ],
+    expose_headers=["ETag"],
 )
 
 

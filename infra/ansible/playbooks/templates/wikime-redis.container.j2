@@ -1,0 +1,22 @@
+# Managed by Ansible - WikiMe Disposable Redis Cache Quadlet unit
+[Unit]
+Description=WikiMe Disposable Redis Cache
+After=network-online.target
+
+[Container]
+ContainerName={{ wikime_redis_container }}
+Image={{ wikime_redis_image }}
+Network={{ wikime_podman_network }}
+Exec=redis-server --save "" --appendonly no --maxmemory {{ wikime_redis_maxmemory }} --maxmemory-policy allkeys-lru
+HealthCmd=redis-cli ping
+HealthInterval=15s
+HealthTimeout=5s
+HealthRetries=5
+
+[Service]
+Restart=always
+RestartSec=5
+MemoryMax={{ wikime_redis_memory_limit | upper }}
+
+[Install]
+WantedBy=default.target

@@ -43,7 +43,13 @@ if [[ "$cmd" == "image" || "$cmd" == "container" || "$cmd" == "network" ]]; then
 fi
 
 case "$cmd" in
-  info|network_exists|container_exists|image_prune)
+  info|network_exists|image_prune)
+    exit 0
+    ;;
+  container_exists)
+    if [[ "${1:-}" == "wikime-redis" && ! -f "${STATE_DIR}/redis_created" ]]; then
+      exit 1
+    fi
     exit 0
     ;;
   inspect)
@@ -68,6 +74,8 @@ case "$cmd" in
   exec)
     if [[ "$*" == *" psql "* ]]; then
       cat >> "${STATE_DIR}/role_sql.log"
+    elif [[ "$*" == *"redis-cli ping"* ]]; then
+      printf 'PONG\n'
     fi
     exit 0
     ;;
@@ -85,6 +93,9 @@ case "$cmd" in
         env_file="${args[$((i+1))]:-}"
       fi
     done
+    if [[ "$name" == "wikime-redis" ]]; then
+      : > "${STATE_DIR}/redis_created"
+    fi
     if [[ -n "$env_file" && -f "$env_file" ]]; then
       label="${name:-oneshot}"
       if [[ -z "$name" ]]; then
@@ -260,15 +271,30 @@ EOF
   pass "Scenario 1 (OCI Vault fetch failure aborts in preflight before touching containers)"
 
   # Scenario 2: OCI Vault fetch succeeds -> scoped env files used, web gets zero secrets, tmpfs cleaned
-  rm -f "${state_dir}/podman_calls.log"
+  if grep -qi "redis" "$OCI_MAP"; then
+    fail "Scenario 2: oci-secrets.json must contain zero Redis secrets"
+  fi
+  rm -f "${state_dir}/podman_calls.log" "${state_dir}/redis_created"
   export MOCK_FETCH_MODE="ok"
   local ok_out
   ok_out="$("$DEPLOY_SCRIPT" "$web_img" "$backend_img" "$migrate_img" "$ai_img" 2>&1)"
   if printf '%s' "$ok_out" | grep -qE "super_secret_jwt_value|nvapi_test_secret_123|internal_ai_tok_123|qdrant_key_123"; then
     fail "Scenario 2: secret value leaked into deploy.sh stdout/stderr"
   fi
-  if grep -qE "JWT_SECRET|NVIDIA_API_KEY|AI_INTERNAL_TOKEN|QDRANT_API_KEY" "${state_dir}/seen_wikime-web.env"; then
-    fail "Scenario 2: wikime-web received secrets"
+  if ! grep -q -- "run -d --name wikime-redis " "${state_dir}/podman_calls.log" \
+    || ! grep -q -- "redis:7.4-alpine" "${state_dir}/podman_calls.log" \
+    || ! grep -q -- "--maxmemory 128mb --maxmemory-policy allkeys-lru" "${state_dir}/podman_calls.log"; then
+    fail "Scenario 2: wikime-redis container startup missing expected disposable cache flags"
+  fi
+  if ! grep -q -- "exec wikime-redis redis-cli ping" "${state_dir}/podman_calls.log" \
+    || ! printf '%s' "$ok_out" | grep -q "Redis container 'wikime-redis' is healthy."; then
+    fail "Scenario 2: wikime-redis health check did not run or pass"
+  fi
+  if ! grep -q "^REDIS_URL=redis://wikime-redis:6379/0$" "${state_dir}/seen_wikime-backend.env"; then
+    fail "Scenario 2: wikime-backend did not receive injected REDIS_URL"
+  fi
+  if grep -qE "JWT_SECRET|NVIDIA_API_KEY|AI_INTERNAL_TOKEN|QDRANT_API_KEY|REDIS_URL" "${state_dir}/seen_wikime-web.env"; then
+    fail "Scenario 2: wikime-web received unexpected secrets or REDIS_URL"
   fi
   if ! grep -q "JWT_SECRET" "${state_dir}/seen_wikime-backend.env" || ! grep -q "AI_INTERNAL_TOKEN" "${state_dir}/seen_wikime-backend.env"; then
     fail "Scenario 2: wikime-backend did not receive JWT_SECRET or AI_INTERNAL_TOKEN"
@@ -332,6 +358,15 @@ EOF
   AI_IMAGE="$ai_img" "$DEPLOY_SCRIPT" "$web_img" "$backend_img" "$migrate_img" >/dev/null 2>&1
   if ! grep -q "PUBLIC_WEB_URL=https://wikime.dev" "${state_dir}/seen_wikime-backend.env"; then
     fail "Scenario 4: prod.env fallback failed"
+  fi
+  if ! grep -q "^REDIS_URL=redis://wikime-redis:6379/0$" "${state_dir}/seen_wikime-backend.env"; then
+    fail "Scenario 4: REDIS_URL was not injected in prod.env fallback mode"
+  fi
+  if grep -q "^REDIS_URL=" "${deploy_root}/env/prod.env"; then
+    fail "Scenario 4: REDIS_URL mutated persistent prod.env on disk"
+  fi
+  if find "$runtime_dir" -mindepth 1 | grep -q .; then
+    fail "Scenario 4: temporary runtime files leaked after prod.env fallback deploy"
   fi
   pass "Scenario 4 (OCI_VAULT_ENABLED=false preserves prod.env rollback behavior)"
 
@@ -493,6 +528,26 @@ EOF
     fail "Scenario 9: temporary runtime files leaked after neon rollback"
   fi
   pass "Scenario 9 (live activation failure under neon rolls back images using neon env without reverting to local)"
+
+  # Scenario 10: REDIS_ENABLED=false skips wikime-redis startup/healthcheck and omits REDIS_URL
+  rm -f "${state_dir}/podman_calls.log" "${state_dir}/redis_created" "${state_dir}"/seen_*.env
+  export MOCK_POSTGRES_URL="postgresql://neondb_owner:neonpass@ep-test.neon.tech/wikime?sslmode=require"
+  local redis_off_out
+  redis_off_out="$(REDIS_ENABLED=false "$DEPLOY_SCRIPT" "$web_img" "$backend_img" "$migrate_img" "$ai_img" 2>&1)"
+  unset MOCK_POSTGRES_URL
+  if ! printf '%s' "$redis_off_out" | grep -q "Skipping Redis container startup (REDIS_ENABLED=false)."; then
+    fail "Scenario 10: expected skip log when REDIS_ENABLED=false"
+  fi
+  if grep -q "wikime-redis" "${state_dir}/podman_calls.log"; then
+    fail "Scenario 10: wikime-redis should not be touched when REDIS_ENABLED=false"
+  fi
+  if grep -q "^REDIS_URL=" "${state_dir}/seen_wikime-backend.env"; then
+    fail "Scenario 10: REDIS_URL should not be injected when REDIS_ENABLED=false"
+  fi
+  if find "$runtime_dir" -mindepth 1 | grep -q .; then
+    fail "Scenario 10: temporary runtime files leaked when REDIS_ENABLED=false"
+  fi
+  pass "Scenario 10 (REDIS_ENABLED=false skips wikime-redis startup/healthcheck and omits REDIS_URL)"
 }
 
 main "$@"

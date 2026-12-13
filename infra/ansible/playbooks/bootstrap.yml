@@ -642,6 +642,40 @@
             - wikime_pg_ctr_exists.rc == 0
           changed_when: true
 
+        - name: Check if Quadlet Redis systemd user unit is enabled
+          ansible.builtin.command:  # noqa: command-instead-of-module
+            cmd: "systemctl --user is-enabled {{ wikime_redis_container }}.service"
+          register: wikime_redis_unit_enabled
+          when: wikime_redis_enabled | bool
+          changed_when: false
+          failed_when: false
+
+        - name: Check if Redis container exists
+          ansible.builtin.command:
+            cmd: "podman container exists {{ wikime_redis_container }}"
+          register: wikime_redis_ctr_exists
+          when: wikime_redis_enabled | bool
+          changed_when: false
+          failed_when: false
+
+        - name: Stop imperative Redis container before Quadlet migration
+          ansible.builtin.command:
+            cmd: "podman stop {{ wikime_redis_container }}"
+          when:
+            - wikime_redis_enabled | bool
+            - wikime_redis_unit_enabled.rc != 0
+            - wikime_redis_ctr_exists.rc == 0
+          changed_when: true
+
+        - name: Remove imperative Redis container before Quadlet migration
+          ansible.builtin.command:
+            cmd: "podman rm {{ wikime_redis_container }}"
+          when:
+            - wikime_redis_enabled | bool
+            - wikime_redis_unit_enabled.rc != 0
+            - wikime_redis_ctr_exists.rc == 0
+          changed_when: true
+
         - name: Write production environment file
           ansible.builtin.template:
             src: templates/prod.env.j2
@@ -694,6 +728,15 @@
             group: "{{ wikime_deploy_group }}"
             mode: "0640"
           when: wikime_qdrant_enabled | bool
+
+        - name: Deploy Redis Quadlet unit
+          ansible.builtin.template:
+            src: templates/wikime-redis.container.j2
+            dest: "/home/{{ wikime_deploy_user }}/.config/containers/systemd/wikime-redis.container"
+            owner: "{{ wikime_deploy_user }}"
+            group: "{{ wikime_deploy_group }}"
+            mode: "0640"
+          when: wikime_redis_enabled | bool
 
         - name: Check existing GHCR login for deploy user
           ansible.builtin.command:
@@ -773,6 +816,14 @@
             enabled: true
             state: started
           when: wikime_qdrant_enabled | bool
+
+        - name: Ensure Quadlet Redis service is enabled and running
+          ansible.builtin.systemd:
+            name: "{{ wikime_redis_container }}.service"
+            scope: user
+            enabled: true
+            state: started
+          when: wikime_redis_enabled | bool
 
         - name: Check if podman-restart user service unit exists
           ansible.builtin.stat:

@@ -46,6 +46,7 @@ from app.auth.schemas import (
     UserSummary,
     WorkspaceSummary,
 )
+from app.cache import CacheDep, CacheService, build_cached_json_response
 from app.config import Settings, get_settings
 from app.db import get_conn
 from app.security import (
@@ -224,24 +225,25 @@ async def _issue_session_response(
     )
 
 
-async def _require_authenticated_user(
-    credentials: BearerDep,
-    conn: DbConnDep,
-    cfg: SettingsDep,
-) -> Mapping[str, Any]:
-    """Validate Bearer JWT credentials and load the active user and workspace."""
-    auth_error = HTTPException(
+def _unauthorized_bearer_error() -> HTTPException:
+    return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Invalid or missing authentication credentials.",
         headers={"WWW-Authenticate": "Bearer"},
     )
 
+
+def _decode_bearer_identity(
+    credentials: HTTPAuthorizationCredentials | None,
+    cfg: Settings,
+) -> tuple[uuid.UUID, uuid.UUID | None]:
+    """Decode Bearer JWT and return `(user_id, workspace_id)` or raise 401."""
     if (
         credentials is None
         or credentials.scheme.lower() != "bearer"
         or not credentials.credentials
     ):
-        raise auth_error
+        raise _unauthorized_bearer_error()
 
     try:
         claims = decode_access_token(credentials.credentials, cfg)
@@ -249,11 +251,21 @@ async def _require_authenticated_user(
         raw_workspace_id = claims.get("workspace_id")
         workspace_id = uuid.UUID(str(raw_workspace_id)) if raw_workspace_id else None
     except (jwt.PyJWTError, ValueError, KeyError) as exc:
-        raise auth_error from exc
+        raise _unauthorized_bearer_error() from exc
 
+    return user_id, workspace_id
+
+
+async def _require_authenticated_user(
+    credentials: BearerDep,
+    conn: DbConnDep,
+    cfg: SettingsDep,
+) -> Mapping[str, Any]:
+    """Validate Bearer JWT credentials and load the active user and workspace."""
+    user_id, workspace_id = _decode_bearer_identity(credentials, cfg)
     record = await repository.get_user_with_workspace_by_id(conn, user_id, workspace_id)
     if record is None or not record["is_active"]:
-        raise auth_error
+        raise _unauthorized_bearer_error()
 
     return record
 
@@ -806,6 +818,7 @@ async def _handle_oauth_callback(
     cfg: Settings,
     oauth_client: OAuthProviderClient,
     email_service: EmailService,
+    cache: CacheService,
     code: str | None,
     state: str | None,
     error: str | None,
@@ -911,6 +924,7 @@ async def _handle_oauth_callback(
                 intent="link",
                 clear_state_cookie=True,
             )
+        await cache.invalidate_identities(state_row["user_id"])
         return _build_web_callback_redirect(
             cfg,
             code=raw_exchange_code,
@@ -957,6 +971,7 @@ async def oauth_callback(
     cfg: SettingsDep,
     oauth_client: OAuthClientDep,
     email_service: EmailServiceDep,
+    cache: CacheDep,
     code: str | None = None,
     state: str | None = None,
     error: str | None = None,
@@ -969,6 +984,7 @@ async def oauth_callback(
         cfg=cfg,
         oauth_client=oauth_client,
         email_service=email_service,
+        cache=cache,
         code=code,
         state=state,
         error=error,
@@ -984,6 +1000,7 @@ async def oauth_link_callback(
     cfg: SettingsDep,
     oauth_client: OAuthClientDep,
     email_service: EmailServiceDep,
+    cache: CacheDep,
     code: str | None = None,
     state: str | None = None,
     error: str | None = None,
@@ -996,6 +1013,7 @@ async def oauth_link_callback(
         cfg=cfg,
         oauth_client=oauth_client,
         email_service=email_service,
+        cache=cache,
         code=code,
         state=state,
         error=error,
@@ -1054,16 +1072,43 @@ async def oauth_exchange(
     summary="List Connected Identities",
 )
 async def get_identities(
+    request: Request,
     credentials: BearerDep,
     conn: DbConnDep,
     cfg: SettingsDep,
+    cache: CacheDep,
 ):
     """Return password status, enabled OAuth providers, and linked identities."""
-    current_user = await _require_authenticated_user(credentials, conn, cfg)
+    user_id, workspace_id = _decode_bearer_identity(credentials, cfg)
+    cache_key = cache.identities_key(user_id)
+    cached = await cache.get_json(cache_key)
+    if isinstance(cached, dict):
+        cached_payload = dict(cached)
+        cached_payload["enabled_providers"] = [
+            provider
+            for provider, configured in (
+                ("google", cfg.is_google_configured),
+                ("github", cfg.is_github_configured),
+            )
+            if configured
+        ]
+        return build_cached_json_response(request, cached_payload)
+
+    record = await repository.get_user_with_workspace_by_id(conn, user_id, workspace_id)
+    if record is None or not record["is_active"]:
+        raise _unauthorized_bearer_error()
+
     has_password, rows = await repository.get_user_identities_state(
-        conn, current_user["user_id"]
+        conn, record["user_id"]
     )
-    return _build_identities_response(current_user["email"], has_password, rows, cfg)
+    ident_resp = _build_identities_response(record["email"], has_password, rows, cfg)
+    payload = ident_resp.model_dump(mode="json")
+    await cache.set_json(
+        cache_key,
+        payload,
+        ttl_seconds=cfg.CACHE_IDENTITIES_TTL_SECONDS,
+    )
+    return build_cached_json_response(request, payload)
 
 
 @router.delete(
@@ -1076,6 +1121,7 @@ async def delete_identity(
     credentials: BearerDep,
     conn: DbConnDep,
     cfg: SettingsDep,
+    cache: CacheDep,
 ):
     """Disconnect a linked OAuth provider if another sign-in method remains."""
     current_user = await _require_authenticated_user(credentials, conn, cfg)
@@ -1109,6 +1155,7 @@ async def delete_identity(
             },
         )
 
+    await cache.invalidate_identities(current_user["user_id"])
     return _build_identities_response(
         res["email"], res["has_password"], res["identities"], cfg
     )
@@ -1243,12 +1290,32 @@ async def logout(
     response: Response,
     conn: DbConnDep,
     cfg: SettingsDep,
+    cache: CacheDep,
 ):
     """Revoke the current refresh session if present and clear the refresh cookie."""
+    user_id_to_invalidate: uuid.UUID | None = None
+    auth_header = request.headers.get("authorization")
+    if auth_header and auth_header.lower().startswith("bearer "):
+        bearer_token = auth_header[7:].strip()
+        if bearer_token:
+            try:
+                claims = decode_access_token(bearer_token, cfg)
+                user_id_to_invalidate = uuid.UUID(str(claims["sub"]))
+            except (jwt.PyJWTError, ValueError, KeyError):
+                user_id_to_invalidate = None
+
     raw_token = request.cookies.get(cfg.REFRESH_COOKIE_NAME)
     if raw_token:
         token_hash = hash_refresh_token(raw_token)
+        if user_id_to_invalidate is None:
+            session_row = await repository.get_refresh_session_by_hash(conn, token_hash)
+            if session_row is not None:
+                user_id_to_invalidate = session_row["user_id"]
         await repository.revoke_refresh_session_by_hash(conn, token_hash)
+
+    if user_id_to_invalidate is not None:
+        await cache.invalidate_auth_context(user_id_to_invalidate)
+        await cache.invalidate_me(user_id_to_invalidate)
 
     _clear_refresh_cookie(response, cfg)
     return LogoutResponse(status="logged_out")
@@ -1259,11 +1326,30 @@ async def me(
     credentials: BearerDep,
     conn: DbConnDep,
     cfg: SettingsDep,
+    cache: CacheDep,
 ):
     """Validate the Bearer access token and return the active user and workspace."""
-    record = await _require_authenticated_user(credentials, conn, cfg)
+    user_id, workspace_id = _decode_bearer_identity(credentials, cfg)
+    cache_key = cache.me_key(user_id, workspace_id)
+    cached = await cache.get_json(cache_key)
+    if cached is not None:
+        try:
+            return MeResponse.model_validate(cached)
+        except ValueError:
+            pass
+
+    record = await repository.get_user_with_workspace_by_id(conn, user_id, workspace_id)
+    if record is None or not record["is_active"]:
+        raise _unauthorized_bearer_error()
+
     user, workspace = _build_user_and_workspace(record)
-    return MeResponse(user=user, workspace=workspace)
+    me_resp = MeResponse(user=user, workspace=workspace)
+    await cache.set_json(
+        cache_key,
+        me_resp.model_dump(mode="json"),
+        ttl_seconds=cfg.CACHE_AUTH_CONTEXT_TTL_SECONDS,
+    )
+    return me_resp
 
 
 @router.patch(
@@ -1276,6 +1362,7 @@ async def update_preferences(
     credentials: BearerDep,
     conn: DbConnDep,
     cfg: SettingsDep,
+    cache: CacheDep,
 ):
     """Update authenticated user's display name, data-sharing opt-in, and privacy acknowledgement."""
     record = await _require_authenticated_user(credentials, conn, cfg)
@@ -1296,6 +1383,8 @@ async def update_preferences(
         share_testing_data=payload.share_testing_data,
         acknowledge_privacy_notice=payload.acknowledge_privacy_notice,
     )
+    await cache.invalidate_auth_context(record["user_id"])
+    await cache.invalidate_me(record["user_id"])
 
     updated = await repository.get_user_with_workspace_by_id(
         conn, record["user_id"], record["workspace_id"]
