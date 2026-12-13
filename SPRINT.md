@@ -116,3 +116,19 @@
 - [x] Phase 3: Green `ActivityHeatmap` (`motion/react` + CSS module) & `/profile` token usage page, dedicated `/settings` page, and `Sidebar`/`UserAvatar` navigation updates
 - [x] Phase 4: Non-sticky `HomeNav` header (`relative z-40`) & Minimalist Dark Editorial `#000000` `HomeFooter` with cropped 3D satin-blue `wikime` wordmark
 - [x] Phase 5: Update `FRONTEND_DESIGN.md`, pass all unit/Python/build/E2E/visual screenshot checks, create feature-grouped commits, push to `origin main`, and watch CI until passing
+
+---
+
+- **Author/Assignee:** @siddhantdeshwal1
+- **Task:** V1_042 - Dashboard GPU Fix, Sidebar/Profile Submenu UX, Settings AnimatedSidebar & Sub-Routes, Personalized Hero, Typography/Icon Alignment & Redis + Browser Caching
+- **Started:** 2026-12-13 17:42:13
+- **Finished:** 2026-12-13 21:05:30
+
+## Sprint Checklist (`V1_042`)
+
+- [x] Phase 0: Register `V1_042` in `docs/PROGRESS.md`, add alongside `V1_033` in `SPRINT.md`, and create `plan_v1_042_dashboard_ux_cache.md`
+- [x] Phase 1: Backend single-query auth, `app/cache.py` Redis read-through/invalidation cache, `ETag`/`Cache-Control`, and disposable server-only `wikime-redis` deployment (`deploy.sh` + Ansible Quadlet)
+- [x] Phase 2: Eliminate idle `/chat` GPU load (`PlanetaryHorizonBg` static CSS radial gradients), add ~100-template personalized live typewriter `Hero`, align dashboard typography to `AlertStack` (`IBM Plex Sans`), and thicken UI icons (`strokeWidth={2}`)
+- [x] Phase 3: Build shadcn `Avatar` & `DropdownMenu` (`DropdownMenu01`), update `UserAvatar` & menus, remove `Sidebar` Settings button, enable click-anywhere-on-rail `Sidebar` expansion, and use `<Link prefetch>`
+- [x] Phase 4: Build BeUI `AnimatedSidebar` for Settings (`Profile`, `Accounts`, `Privacy`, `Manage subscriptions`, `Export / import data`), create `/settings/{profile,account,privacy,subscription,data}` routes, clean `/profile` & `/settings`, and add browser `sessionStorage` + TanStack Query caching
+- [x] Phase 5: Update `FRONTEND_DESIGN.md`, pass all frontend/backend/infra/E2E/visual checks, commit in feature-grouped commits, push to `origin/main`, and watch GitHub Actions until passing
