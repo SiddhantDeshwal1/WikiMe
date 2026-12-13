@@ -132,3 +132,18 @@
 - [x] Phase 3: Build shadcn `Avatar` & `DropdownMenu` (`DropdownMenu01`), update `UserAvatar` & menus, remove `Sidebar` Settings button, enable click-anywhere-on-rail `Sidebar` expansion, and use `<Link prefetch>`
 - [x] Phase 4: Build BeUI `AnimatedSidebar` for Settings (`Profile`, `Accounts`, `Privacy`, `Manage subscriptions`, `Export / import data`), create `/settings/{profile,account,privacy,subscription,data}` routes, clean `/profile` & `/settings`, and add browser `sessionStorage` + TanStack Query caching
 - [x] Phase 5: Update `FRONTEND_DESIGN.md`, pass all frontend/backend/infra/E2E/visual checks, commit in feature-grouped commits, push to `origin/main`, and watch GitHub Actions until passing
+
+---
+
+- **Author/Assignee:** @siddhantdeshwal1
+- **Task:** V1_043 - OLED Black Theme, 5h & Weekly Token RateLimitMeters & Gauges, Non-Collapsible Settings Search Sidebar, Smooth Chat Sidebar Motion & Curvy AlertStack
+- **Started:** 2026-12-13 21:55:44
+- **Finished:** 2026-12-13 22:16:04
+
+## Sprint Checklist (`V1_043`)
+
+- [x] Phase 0: Register `V1_043` in `docs/PROGRESS.md`, add alongside `V1_033` in `SPRINT.md`, and create `plan_v1_043_oled_limits_sidebar_polish.md`
+- [x] Phase 1 (Database & Backend Rolling Quota Windows): Add migration `0006_token_usage_windows.sql` (`ai_token_usage_events`), extend `TokenUsageRepository` & `GET /api/v1/usage/tokens` with Redis-cached 5h (`50,000`) & 7-day weekly (`500,000`) windows, and verify Python tests
+- [x] Phase 2 (OLED Theme, `RateLimitMeter`, `Gauge`, Curvy `AlertStack` & Thinner `MicIcon`): Shift dashboard/sidebar/settings/profile/submenu tokens to `#000000` OLED black, build `RateLimitMeter` & `Gauge`, update `AlertCard`/`Toaster` to `rounded-2xl`, and slim `MicIcon`
+- [x] Phase 3 (`ProfileView`, `UserAvatar`, `SettingsSidebarShell` & Chat `Sidebar`): Remove `"Open settings"` + add 5h/weekly `RateLimitMeter`s; replace `"My Invoice"` with display-only Weekly Limit pill+`Gauge`; make Settings sidebar non-collapsible with top curvy `"Back to app"` & search bar and no `"Back to chat"`; add Chat `Sidebar` footer `Gauge` submenu, bigger/thicker/curvier icons, remove `"Expand sidebar"`, and smooth 60fps expand/collapse
+- [x] Phase 4 (Docs, Tests, Screenshots, Feature Commits, Push & CI): Update `FRONTEND_DESIGN.md`, update Vitest & Playwright E2E tests, pass all quality gates & screenshots, archive `plan_*.md`/`GIT.md`, commit & push to `origin/main`, and watch GitHub Actions until passing

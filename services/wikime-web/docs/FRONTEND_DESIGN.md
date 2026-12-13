@@ -947,8 +947,8 @@ Use explicit transition properties, avoid permanent `will-change`, and keep back
   - `info`: `Info`, `text-foreground`, **`border-foreground`** (`role="status"`)
   - `warning`: `TriangleAlert`, `text-warning`, **`border-warning`** (`role="alert"`)
   - `error`: `CircleAlert`, `text-destructive`, **`border-destructive`** (`role="alert"`)
-- **Layout, Motion & Empty State**: Each card uses `flex items-start gap-3 rounded-lg border bg-background p-4 shadow-sm`, `.wm-alert-enter` (`200ms`), optional `X` dismiss (`150ms` smooth exit fade before removal; instant under `prefers-reduced-motion: reduce`), and `"You're all caught up."` empty state with `.wm-empty-enter`.
-- **App-Wide Toaster Alignment**: `AppShell.tsx` configures Sonner `<Toaster unstyled ... />` using `ALERT_VARIANT_CONFIG` class names (`!border-success`, `!border-foreground`, `!border-warning`, `!border-destructive`) and custom Lucide icons so every existing `toast.*` call across drawers, chat, and triage automatically matches `AlertStack`.
+- **Layout, Motion & Empty State (`V1_043` Mandatory Rule)**: Every alert card (`AlertCard`) and empty state in `AlertStack` MUST use curvy `rounded-2xl` (`16px`) borders, pure OLED `#000000` surface contrast (`bg-background` mapped to `--background: #000000` in `AlertCard` and explicit `bg-black` on Sonner `<Toaster>`), and smooth `200ms` transitions (`transition-all duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]` alongside `.wm-alert-enter` `200ms`), with `motion-reduce:transition-none` and optional `X` dismiss (`150ms` smooth exit fade before removal; instant under `prefers-reduced-motion: reduce`), plus `"You're all caught up."` empty state with `.wm-empty-enter`. Future alert implementations must preserve these `rounded-2xl`, `bg-black` / `#000000`, and `200ms` transition rules.
+- **App-Wide Toaster Alignment**: `AppShell.tsx` configures Sonner `<Toaster unstyled ... />` using `rounded-2xl`, `bg-black`, `duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]`, `ALERT_VARIANT_CONFIG` class names (`!border-success`, `!border-foreground`, `!border-warning`, `!border-destructive`), and custom Lucide icons so every `toast.*` call across drawers, chat, settings, and triage matches `AlertStack`.
 
 ```tsx
 import { AlertStack, type AlertStackItem } from '@/components/ui/alert-stack';
@@ -999,3 +999,42 @@ const items: AlertStackItem[] = [
 
 ### 15.6 `.page_404` Public Not-Found Page (`components/ui/page-404.tsx`)
 - Replaces the ghost illustration on `app/not-found.tsx` with the `.page_404` layout: pure white background (`bg-white`), `Arvo` serif font (`next/font/local` `arvo-400-latin.woff2` & `arvo-700-latin.woff2`), large `404` heading (`80px`), locally bundled caveman artwork (`public/images/404-caveman.gif`, zero external CDN dependency), `"Look like you're lost"`, `"the page you are looking for not available!"`, and green `#39ac31` `Go to Home` link pointing to `/`.
+
+---
+
+## 16. V1_043 OLED Black Theme, 5h & Weekly Rate-Limit Meters & Gauges, Non-Collapsible Settings Search Sidebar, Smooth Chat Sidebar Motion & Curvy AlertStack
+
+### 16.1 Pure OLED `#000000` Palette Tokens
+- **Global & Shell Surface Tokens (`app/globals.css`)**: Migrates authenticated dashboard surfaces (`/chat`, `/profile`, `/settings`, `/settings/*`), sidebars, and `DropdownMenu01` popovers to pure OLED black (`#000000`) with stepped obsidian card surfaces:
+  - `--bg-rail: #000000`, `--bg-page: #000000`, `--bg-card: #050505`, `--bg-raised: #0d0d0f`, `--bg-hover: #141418`.
+  - `--gx-canvas: #000000`, `--gx-sidebar: #000000`, `--gx-composer: #0a0a0d`, `--gx-pill: #141418`, `--gx-active-row: #111114`, `--gx-border: #1e1e24`, `--gx-pill-border: #2c2c34`.
+  - `--background: #000000`, `--card: #000000`, `--popover: #000000`, `--secondary: #0f0f12`, `--muted: #0f0f12`, `--ui-accent: #141418`, `--border: #1f1f24`, `--input: #1f1f24`.
+- **Component Alignment**: `AppShell.tsx` (`bg-black` root and `<main>`), `Sidebar.tsx` (`bg-black` desktop `<aside>` and mobile drawer), `AnimatedSidebar` (`bg-[#000000]`), `SettingsSidebarShell.tsx` (`bg-[#000000]` inset, header, and search input), and `DropdownMenuContent` (`bg-black rounded-2xl border-[var(--border-strong)]`) enforce uniform pure black contrast.
+
+### 16.2 `RateLimitMeter` & Rolling 5-Hour / Weekly Telemetry
+- **Backend & Database Windows**: Migration `0006_token_usage_windows.sql` adds `ai_token_usage_events` (indexed by `(user_id, created_at DESC)`) to compute rolling **5-hour (`50,000` tokens)** and **7-day weekly (`500,000` tokens)** usage quotas alongside daily totals. `GET /api/v1/usage/tokens*` exposes `five_hour_limit` and `weekly_limit` (`TokenLimitWindowDTO`) backed by Redis read-through caching.
+- **`RateLimitMeter` (`components/ui/rate-limit-meter.tsx`)**: Renders OLED surface cards (`bg-[#050505]`, `border-[var(--border-hairline)]`, `rounded-2xl`) using `rate-limit-meter-utils/{fmt,motion,styles}.ts`, displaying animated `Fmt` remaining/limit counters, a `role="progressbar"` fill bar, relative reset countdown, and optional burn-rate exhaustion projection.
+- **`ProfileView.tsx` Usage Limits**: Removes the `"Open settings"` button from `/profile` and displays both `"5-hour limit"` and `"Weekly limit"` `RateLimitMeter` cards inside `<section aria-label="Usage limits">` directly above the `ActivityHeatmap`.
+
+### 16.3 Slider-Free `Gauge` & Usage Limit Surfaces (`components/ui/gauge.tsx`)
+- **Pure SVG `Gauge` & Threshold Ramp**: Implements a slider-free circular SVG arc `Gauge` with `getUsageLimitColor(percentRemaining)` remaining-% thresholds:
+  - `> 75%` remaining $\rightarrow$ Green (`#22c55e`)
+  - `> 50%` remaining $\rightarrow$ Blue (`#3b82f6`)
+  - `> 25%` remaining $\rightarrow$ Yellow / Amber (`#f59e0b`)
+  - `<= 25%` remaining $\rightarrow$ Red (`#dc2626`)
+  - `resolveTokenLimitWindows` parses `five_hour_limit` / `weekly_limit` DTOs and falls back cleanly to `today_tokens` / trailing 7 entries of `days` when absent.
+- **`UserAvatar` `DropdownMenu01` (`WeeklyLimitCard`)**: Replaces the removed `"My Invoice"` menu item with a non-navigating, display-only `WeeklyLimitCard` (`data-slot="weekly-limit-card"`, `bg-black rounded-xl`) combining a `"Weekly limit"` + `% left` label and thin `h-1.5` pill `role="progressbar"` on the left with a `Gauge` (`size={34}`) on the right.
+- **Chat `Sidebar` Footer Usage Menu**: Places a clickable Usage limits `Gauge` (`aria-label="Usage limits"`, `size={32}`) directly above `<UserAvatar>` in the `Sidebar` footer (kept in a stable React tree position across collapsed/expanded rail states so open menus never unmount). Clicking opens an OLED `DropdownMenuContent` (`w-72 rounded-2xl bg-black`) displaying `"5-hour limit"` and `"Weekly limit"` progress bars + token counts (`tokens left`) alongside a `Gauge` and a `"View full usage & heatmap"` link to `/profile`.
+
+### 16.4 Non-Collapsible `SettingsSidebarShell` & Live Settings Search
+- **`collapsible="none"` Desktop Shell**: `SettingsSidebarShell.tsx` sets `collapsible="none"` on desktop `AnimatedSidebar` (omitting `AnimatedSidebarRail` and desktop collapse/expand buttons while preserving the `< md` mobile drawer trigger/close).
+- **Cleaned Header & Live Search**: Removes the `"WikiMe"` brand header, `"Settings"` sidebar heading, and `"Back to chat"` link. Replaces them with a borderless (`border-0 bg-transparent`) `"Back to app"` link (`Undo2` icon, `href="/chat"`) and a live `"Search settings"` `<input type="search">` (`bg-[#000000] rounded-xl`, clear `X` button) that filters the 5 settings routes by label and keyword and shows `"No matching sections"` when empty.
+
+### 16.5 Smooth Chat `Sidebar` Motion, Iconography & `MicIcon`
+- **Bolder Curvier Icons**: Upgrades Chat `Sidebar` header and nav icons to `w-[22px] h-[22px]`, `strokeWidth={2.4}`, `strokeLinecap="round"`, `strokeLinejoin="round"` (`Filter` at `w-5 h-5`, `strokeWidth={2.4}`).
+- **Rail Expansion & Collapse**: Removes the `PanelLeftOpen` `"Expand sidebar"` rail button while preserving click-anywhere-on-collapsed-`<aside>` expansion (ignoring clicks inside `[data-slot="dropdown-menu-trigger"]` and `[data-slot="dropdown-menu-content"]`) and the `"Collapse sidebar"` (`PanelLeftClose`) button when expanded.
+- **60fps `motion.aside` Width Transition**: Animates desktop `<aside>` width natively (`272px` $\leftrightarrow$ `64px` over `0.28s ease-[0.22, 1, 0.36, 1]`, `0.01s` under `prefers-reduced-motion: reduce`) paired with an `0.18s` opacity crossfade on inner rail/nav content. `flex-1` main canvas tracks width natively without FLIP transform jitter, retiring `useCanvasMotion` (`hooks/useCanvasMotion.ts`) to a lightweight `useRef<HTMLElement>(null)` hook.
+- **Thinner `MicIcon` (`components/ui/ai-chat-input.tsx`)**: Refines `MicIcon` stroke weight to `strokeWidth="1.4"` for lighter visual balance inside `PromptInput`.
+
+### 16.6 Curvy OLED `AlertStack` & `Toaster`
+- Standardizes `AlertCard` (`components/ui/alert-stack.tsx`) and Sonner `<Toaster>` (`AppShell.tsx`) on `rounded-2xl` (`16px` curvy corners), `#000000` OLED contrast (`bg-background` / `bg-black`), and `200ms` cubic-bezier transitions (`duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]`, `motion-reduce:transition-none`) as documented in Section 14.1.
