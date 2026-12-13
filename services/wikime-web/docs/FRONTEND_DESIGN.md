@@ -127,12 +127,17 @@ wikime-web/
 │       ├── layout.tsx                 # Authenticated layout with AppShell & Sidebar
 │       ├── template.tsx               # Dashboard-segment PageTransition preserving persistent Sidebar/AppShell
 │       ├── chat/page.tsx              # Authenticated workspace entry (PlanetaryHorizonBg, Hero, ChatMessageList, ChatComposer)
+│       ├── profile/page.tsx           # Profile overview & green daily AI token usage heatmap (ProfileView)
+│       ├── settings/page.tsx          # Dedicated full-page settings & workspace preferences (SettingsView)
 │       ├── triage/page.tsx            # TriageDashboard view for dead-letter scrapes
 │       └── conflicts/page.tsx         # Dedicated full-page conflict reconciliation
 │
 ├── components/
 │   ├── ui/                            # Owned interactive UI primitives (shadcn token surface)
+│   │   ├── activity-heatmap.tsx       # Contribution-style green AI token heatmap (RollingNumber, RiseText, spring tooltip, keyboard nav)
+│   │   ├── activity-heatmap-utils/    # CSS Module (.data-level 0..4 greens) & motion-tokens.ts
 │   │   ├── ai-chat-input.tsx          # PromptInput: 640px->960px spring composer (58px compact height), sibling z-0 120px tray, drag-drop multi-file stacking, FLIP modal
+│   │   ├── alert-stack.tsx            # Canonical AlertStack & AlertCard (matching variant border/icon colors, enter/exit motion, empty state)
 │   │   ├── badge.tsx                  # Status badge primitive (outline/secondary/destructive variants)
 │   │   ├── collapsible.tsx            # Controlled/uncontrolled disclosure backed by .wm-collapse + inert
 │   │   ├── ghost-404-page.tsx         # NotFound using local public/images/ghost-404.png, scoped Signika/DM_Sans, CSS-only layered motion, / shelter CTA, native <details> disclosure
@@ -163,20 +168,27 @@ wikime-web/
 │   │   ├── SignupFlow.tsx             # Email OTP signup initiation & verification flow
 │   │   ├── OtpVerificationForm.tsx    # 6-slot OTP entry, paste, and 60s resend countdown
 │   │   ├── SocialAuthButtons.tsx      # Capabilities-gated Google & GitHub OAuth actions
-│   │   ├── ConnectedAccountsModal.tsx # Authenticated OAuth linking / unlinking modal
+│   │   ├── ConnectedAccountsModal.tsx # ConnectedAccountsSection (shared inline + Radix dialog OAuth linking/unlinking)
+│   │   ├── PrivacyConsentModal.tsx    # Post-signup ModalCard ("We value your privacy" + testing data opt-in checkbox)
 │   │   └── fonts.ts                   # Scoped local Inter font (--font-auth-sans) for auth routes
 │   ├── brand/
 │   │   └── WikiMeMark.tsx             # Brand emblem SVG
 │   ├── home/
-│   │   ├── LandingPage.tsx            # Warm ivory (#fbfaf7) marketing entrypoint orchestrating active section observer & shared pause state
-│   │   ├── HomeNav.tsx                # Sticky capsule header (Features/How it works/Sources/Pricing) with active section inset pill & visitor/auth CTA
+│   │   ├── LandingPage.tsx            # Warm ivory (#fbfaf7) marketing entrypoint orchestrating active section observer
+│   │   ├── HomeNav.tsx                # Non-sticky top capsule header (Features/How it works/Sources/Pricing + Try WikiMe) scrolling hidden above when scrolling down
+│   │   ├── HomeFooter.tsx             # Minimalist Dark Editorial (#000000) footer with 2-col navigation & 3D centerpiece
+│   │   ├── HomeFooterWordmark.tsx     # Cropped satin-blue (#5B9BFF/#2563EB/#0B226B) Layered Precision Extruded SVG 'wikime' wordmark
 │   │   ├── OrbitHero.tsx              # Scaled 3D cylinder glass-orbit hero (339px radius, typed React slices, rAF outside state, mobile flow)
 │   │   ├── OrbitalGalleryHero.tsx     # 1,000px orbital workspace preview gallery (500px radius, 10 counter-rotating 16:9 tiles) + 3-step workflow strip
 │   │   ├── PricingSection.tsx         # Provisional USD plans (Pro/Pro Plus/Business), Monthly/Yearly Save 20% pill, disabled checkout CTA
 │   │   ├── AnimatedPrice.tsx          # Tabular right-aligned digit slot animator (only changed characters animate, sr-only complete announcement)
-│   │   ├── homeConfig.ts              # Typed homepage copy, orbit definitions, integer-cents illustrative pricing, single USD formatter
-│   │   ├── fonts.ts                   # Scoped Newsreader + Inter Google fonts isolated to marketing tree
+│   │   ├── homeConfig.ts              # Typed homepage copy, footer links/accent config, orbit definitions, integer-cents pricing, single USD formatter
+│   │   ├── fonts.ts                   # Scoped local Newsreader, Inter, and Outfit (--font-footer-sans) isolated to landing tree
 │   │   └── useMotionControl.ts        # Coordinates IntersectionObserver, document.visibilityState, prefers-reduced-motion, and pause toggle
+│   ├── profile/
+│   │   └── ProfileView.tsx            # User profile metrics + green ActivityHeatmap backed by /api/v1/usage/tokens
+│   ├── settings/
+│   │   └── SettingsView.tsx           # Dedicated /settings workspace page (account, ConnectedAccountsSection, privacy opt-in, chat/upload prefs, AlertStack preview)
 │   ├── capture/
 │   │   └── QuickCaptureBar.tsx        # Global MotionDialog omnibar (Cmd/Ctrl + Shift + K) for URL/note ingestion
 │   ├── ingest/
@@ -541,6 +553,7 @@ export function IndexingConsentDialog({
 | `ConflictResolutionDrawer` | `components/conflict/ConflictResolutionDrawer.tsx` | **Specialized exception** | Side-by-side reconciliation pane; do not replace with `ModalCard` |
 | `AttachmentGalleryModal` | `components/ui/ai-chat-input.tsx` | **Specialized exception** | FLIP attachment preview lightbox; do not replace with `ModalCard` |
 | Full-page auth routes (`/login`, `/signup`, `/auth/callback` via `AuthCard`) | `components/auth/AuthCard.tsx` | **Approved exception (`V1_038`)** | Dedicated full-page authentication surface; do not replace with `ModalCard` |
+| `PrivacyConsentModal` | `components/auth/PrivacyConsentModal.tsx` | **Active consumer (`V1_040`)** | Post-signup `"We value your privacy"` consent dialog built strictly on `ModalCard` |
 
 ---
 
@@ -858,7 +871,8 @@ Use explicit transition properties, avoid permanent `will-change`, and keep back
 
 ### 11.2 Components & Motion Budgets
 
-- **`HomeNav`**: Sticky capsule header (`max-w-[1272px]`) with `WikiMeMark`, section links (`Features`, `How it works`, `Sources`, `Pricing`) tracking the visible section via `IntersectionObserver` white inset pills and scrolling via 60fps `requestAnimationFrame` eased scroll (`scrollToHomeSection`), a single right pill (`Try WikiMe` $\rightarrow$ `/login` for visitors; `/chat` for authenticated users, without login or account badges), and mobile wrapping into a horizontally scrollable touch capsule (`min-h-[44px]`).
+- **`HomeNav`**: Non-sticky capsule header (`relative z-40`, `max-w-[1272px]`) anchored at the top of `/` so it scrolls naturally off-screen above when the user scrolls down (`getSectionScrollOffset` returns `0` for non-sticky headers). Features `WikiMeMark`, section links (`Features`, `How it works`, `Sources`, `Pricing`) with white inset pills and 60fps `scrollToHomeSection`, a single right pill (`Try WikiMe` $\rightarrow$ `/login` for visitors; `/chat` for authenticated users), and mobile horizontal touch capsule (`min-h-[44px]`).
+- **`HomeFooter` & `HomeFooterWordmark` (`V1_040`)**: Minimalist `#000000` dark editorial footer separated by a `1px solid rgba(255, 255, 255, 0.08)` top divider using local geometric sans-serif `Outfit` (`--font-footer-sans` via `next/font/local`). Pairs left-aligned lowercase `wikime` (`22px`/`26px`) and tagline (`clamp(40px,3.8vw,54px)` desktop / `clamp(32px,8.8vw,38px)` mobile) with a desktop right offset block (`pt-10`) and persistent 2-column mobile grid (`NAVIGATION`: 5 links; `WORKSPACE`: 3 links; zero copyright strips, newsletter inputs, social icons, or cookie rows), anchored above a monumental bottom-cropped (`translateY(34%)`, mobile bleed) 3D satin-blue `wikime` Layered Precision Extruded SVG (`#5B9BFF` $\rightarrow$ `#2563EB` $\rightarrow$ `#0B226B`).
 - **`OrbitHero`**: Single-DOM Newsreader heading (`Your second brain,` / italic `ready when you are.`) and subtitle above an independently scaled `1440px` desktop/tablet 3D stage (`339px` cylinder glass cards built from typed React slices with `requestAnimationFrame` rotation outside React state, `46s` ring loop, `6s`/`6.8s` floating cards, `22s` circular badge, `5.5s` connector pulses) and clean normal-flow mobile cards (with top `Get started` / `See how it works` CTAs and manual `Pause motion` button removed). Continuous motion still pauses automatically off-viewport, on hidden tabs, and under `prefers-reduced-motion: reduce`.
 - **`OrbitalGalleryHero` & Workflow Strip (`#sources`, `#how-it-works`)**: `~1,000px` desktop stage with `~500px` ring (`35s` synchronized clockwise ring + upright counter-rotating `213x120` 16:9 preview cards across 10 slots), ivory legibility mask (`max-w-[700px]`), mobile horizontal scroll-snap strip of the 5 unique workspace previews (`Illustrative workspace previews.`, without manual `Pause motion` toggle), and the 3-column `Capture` / `Review` / `Recall` strip.
 
@@ -913,4 +927,40 @@ Use explicit transition properties, avoid permanent `will-change`, and keep back
 | 8 | **Floating toolbars** | Bring contextual controls close to the user's text selection range rather than anchoring them far away. | **Not yet used** (standard `select-text` + static `CodeBlock` copy button). Apply anchored floating positioning if text-selection actions are introduced. |
 | 9 | **Particle feedback** | Give completed tasks a brief, restrained moment of celebration without cluttering the interface. | **Active** via `components/motion/CompletionBurst.tsx` (8 GPU-composited `.wm-particle-dot` particles, `520ms`, hidden under reduced motion) on `IngestReviewCard` (`INDEXED`), `CodeBlock` copy, and `ConflictResolutionDrawer` resolution. |
 | 10 | **Multi-selection stacking** | When dragging or staging multiple files, gather them visually into a cohesive stack rather than scattered cards. | **Active** in `PromptInput` (`components/ui/ai-chat-input.tsx`): drag-over renders a fanned multi-card stack (`data-drag-stacking="true"`, `data-drag-count`) and multi-file attachment trays show a `{count} files` stack pill (`data-attachment-stack-count`). |
-| 11 | **Empty states** | When the last item disappears or is filtered out, let the empty state enter smoothly and naturally in its place. | **Active** via `.wm-empty-enter` (`240ms` `opacity` + subtle scale/rise) on empty states in `HistoryDrawer`, `LibraryDrawer`, `SearchModal`, `TriageDashboard`, and `ConflictResolutionDrawer`. |
+| 11 | **Empty states** | When the last item disappears or is filtered out, let the empty state enter smoothly and naturally in its place. | **Active** via `.wm-empty-enter` (`240ms` `opacity` + subtle scale/rise) on empty states in `HistoryDrawer`, `LibraryDrawer`, `SearchModal`, `TriageDashboard`, `ConflictResolutionDrawer`, and `AlertStack`. |
+
+---
+
+## 14. Canonical Alert Stack Standard, `/profile` Token Heatmap, `/settings` & Privacy Onboarding (`V1_040`)
+
+> [!IMPORTANT]
+> **Mandatory Alert Stack Design Rule:** Whenever any developer or agent implements an alert stack, notification stack, or toast queue in `wikime-web`, **you MUST use `AlertStack` / `AlertCard` (`components/ui/alert-stack.tsx`) and `ALERT_VARIANT_CONFIG`**. Never invent ad-hoc stacked notification cards with mismatched border styles.
+
+### 14.1 Canonical Alert Stack (`components/ui/alert-stack.tsx` & `AppShell.tsx`)
+- **Semantic Tokens (`app/globals.css`)**: `--success` (`#4cc38a`) and `--warning` (`#f5a524`) bind cleanly to `--color-success` and `--color-warning` alongside `--color-destructive` (`#e5484d`) and `--color-foreground` (`#f4f4f4`).
+- **Matching Border Rule (`ALERT_VARIANT_CONFIG`)**: Every alert card border strictly matches its status/warning icon accent color:
+  - `success`: `CircleCheck`, `text-success`, **`border-success`** (`role="status"`)
+  - `info`: `Info`, `text-foreground`, **`border-foreground`** (`role="status"`)
+  - `warning`: `TriangleAlert`, `text-warning`, **`border-warning`** (`role="alert"`)
+  - `error`: `CircleAlert`, `text-destructive`, **`border-destructive`** (`role="alert"`)
+- **Layout, Motion & Empty State**: Each card uses `flex items-start gap-3 rounded-lg border bg-background p-4 shadow-sm`, `.wm-alert-enter` (`200ms`), optional `X` dismiss (`150ms` smooth exit fade before removal; instant under `prefers-reduced-motion: reduce`), and `"You're all caught up."` empty state with `.wm-empty-enter`.
+- **App-Wide Toaster Alignment**: `AppShell.tsx` configures Sonner `<Toaster unstyled ... />` using `ALERT_VARIANT_CONFIG` class names (`!border-success`, `!border-foreground`, `!border-warning`, `!border-destructive`) and custom Lucide icons so every existing `toast.*` call across drawers, chat, and triage automatically matches `AlertStack`.
+
+```tsx
+import { AlertStack, type AlertStackItem } from '@/components/ui/alert-stack';
+
+const items: AlertStackItem[] = [
+  { id: 1, variant: 'success', title: 'Changes saved', body: 'Your settings were updated.' },
+  { id: 2, variant: 'warning', title: 'Usage nearing limit', body: '85% of quota reached.' },
+];
+
+<AlertStack items={items} onDismiss={(id) => dismissItem(id)} />;
+```
+
+### 14.2 `/profile` Daily AI Token Usage Heatmap (`components/ui/activity-heatmap.tsx` & `ProfileView.tsx`)
+- **Backend & Database Ledger**: Migration `0005_user_preferences_and_token_usage.sql` creates `daily_ai_token_usage` (`(user_id, usage_date)` PK). `wikime-ai` captures upstream `usage` chunks via `stream_options: {"include_usage": true}` (with graceful HTTP 400/422 fallback and `OfflineTiktokenOrFallback` counting), and `wikime-backend` records prompt, completion, total tokens, and requests atomically in `POST /api/v1/chat` `finally:` (for both standard and `temporary=True` chats). `GET /api/v1/usage/tokens?days=365` returns continuously zero-filled daily entries for `ProfileView`.
+- **Green `ActivityHeatmap` UI**: Implements contribution-style grid with green intensity palette (`data-level="0..4"`: `#161b22`, `#0e4429`, `#006d32`, `#26a641`, `#39d353` in `activity-heatmap.module.css`), `RollingNumber` & `RiseText` summaries, spring-gliding tooltip (`motion/react`), legend level pinning, keyboard arrow/Home/End/Enter/Escape navigation, `90d`/`6m`/`1y` period selection, and selected-day prompt/completion breakdown.
+
+### 14.3 Dedicated `/settings` Page (`SettingsView.tsx`) & Post-Signup `PrivacyConsentModal`
+- **Dedicated `/settings` Route (`app/(dashboard)/settings/page.tsx`)**: Replaces the modal-only `Sidebar` Settings button (`navigateTo('/settings')`, active `aria-current="page"`) and is linked alongside `/profile` from `UserAvatar`. Consolidates editable `display_name` (`PATCH /api/v1/auth/preferences`), workspace/org metadata, shared `ConnectedAccountsSection`, `"Share data for testing purposes"` toggle, Temporary Chat / Think Mode toggles, ingestion bounds, `/profile`/`/triage`/`/conflicts` shortcuts, an interactive `AlertStack` notification preview, and Log out.
+- **Post-Signup Privacy Consent (`PrivacyConsentModal.tsx`)**: Rendered in `AppShell.tsx` whenever `isAuthenticated && !privacyNoticeAcknowledged` (set to `false` on new Email+OTP and first-time OAuth signups; backfilled for legacy users). Built strictly on `ModalCard` (`"We value your privacy"`, opt-in `"Share data for testing purposes"` checkbox), persisting to PostgreSQL `users.share_testing_data` and `users.privacy_notice_acknowledged_at` before closing.

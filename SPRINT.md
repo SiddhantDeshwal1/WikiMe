@@ -100,3 +100,19 @@
 - [x] Phase 2: Homepage UI updates via subagent (60fps smooth anchor scrolling, slower `AnimatedPrice` digits, remove top hero buttons / all pause motion buttons / bottom pricing CTA, header `Try WikiMe` only)
 - [x] Phase 3: 60fps page transitions (`app/template.tsx` + CSS) & applied motion principles via subagent (continuous `IngestReviewCard` progress track, live password requirements in `SignupFlow`, elastic overscroll, `CompletionBurst`, natural empty-state transitions)
 - [x] Phase 4: Document all 11 motion/interaction principles & `V1_039` changes in `services/wikime-web/docs/FRONTEND_DESIGN.md`, update Vitest & Playwright tests, run all gates, create feature-grouped commits, push to `origin main`, and verify CI passes
+
+---
+
+- **Author/Assignee:** @siddhantdeshwal1
+- **Task:** V1_040 - Alert Stacks, `/settings`, `/profile` AI Token Heatmap, Post-Signup Privacy ModalCard, Dark 3D Footer & Non-Sticky HomeNav
+- **Started:** 2026-12-13 15:18:36
+- **Finished:** 2026-12-13 15:45:40
+
+## Sprint Checklist (`V1_040`)
+
+- [x] Phase 0: Register `V1_040` in `docs/PROGRESS.md`, add alongside `V1_033` in `SPRINT.md`, create `plan_v1_040_ui_settings_profile_footer.md`, install `motion`, self-host local `Outfit` `.woff2`, and register semantic CSS tokens
+- [x] Phase 1: DB migration `0005_user_preferences_and_token_usage.sql`, `TokenUsageRepository`, `wikime-ai` token usage accounting + fallback, and `wikime-backend` `/api/v1/usage/tokens` & `/api/v1/auth/preferences`
+- [x] Phase 2: Canonical `AlertStack` (`border` matching variant sign color) + `AppShell` toaster styling, and post-signup `PrivacyConsentModal` (`ModalCard` + `"We value your privacy"` + testing-data checkbox)
+- [x] Phase 3: Green `ActivityHeatmap` (`motion/react` + CSS module) & `/profile` token usage page, dedicated `/settings` page, and `Sidebar`/`UserAvatar` navigation updates
+- [x] Phase 4: Non-sticky `HomeNav` header (`relative z-40`) & Minimalist Dark Editorial `#000000` `HomeFooter` with cropped 3D satin-blue `wikime` wordmark
+- [x] Phase 5: Update `FRONTEND_DESIGN.md`, pass all unit/Python/build/E2E/visual screenshot checks, create feature-grouped commits, push to `origin main`, and watch CI until passing

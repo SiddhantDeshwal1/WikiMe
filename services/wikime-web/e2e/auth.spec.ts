@@ -8,6 +8,9 @@ interface MockUser {
   id: string;
   email: string;
   display_name: string;
+  share_testing_data?: boolean;
+  privacy_notice_acknowledged?: boolean;
+  privacy_notice_acknowledged_at?: string | null;
 }
 
 interface MockIdentity {
@@ -56,6 +59,10 @@ function buildSessionPayload(userOverrides?: Partial<MockUser>) {
       id: userOverrides?.id || 'usr_e2e_1',
       email: userOverrides?.email || TEST_EMAIL,
       display_name: userOverrides?.display_name || 'WikiMe Owner',
+      share_testing_data: userOverrides?.share_testing_data ?? false,
+      privacy_notice_acknowledged: userOverrides?.privacy_notice_acknowledged ?? true,
+      privacy_notice_acknowledged_at:
+        userOverrides?.privacy_notice_acknowledged_at ?? '2026-12-01T10:00:00Z',
     },
     workspace: {
       id: 'ws_e2e_1',
@@ -173,6 +180,9 @@ async function setupMockAuthRoutes(page: Page, options?: { capabilities?: MockAu
         id: 'usr_e2e_signup',
         email,
         display_name: displayName,
+        share_testing_data: false,
+        privacy_notice_acknowledged: false,
+        privacy_notice_acknowledged_at: null,
       };
       hasPassword = true;
 
@@ -347,6 +357,51 @@ async function setupMockAuthRoutes(page: Page, options?: { capabilities?: MockAu
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({ status: 'ok' }),
+      });
+      return;
+    }
+
+    if (pathname.endsWith('/preferences') && request.method() === 'PATCH') {
+      if (!hasSession) {
+        await route.fulfill({
+          status: 401,
+          contentType: 'application/json',
+          body: JSON.stringify({ detail: 'Unauthorized' }),
+        });
+        return;
+      }
+
+      const body = request.postDataJSON() as {
+        display_name?: string;
+        share_testing_data?: boolean;
+        acknowledge_privacy_notice?: boolean;
+      } | null;
+
+      const acknowledged =
+        Boolean(body?.acknowledge_privacy_notice) ||
+        Boolean(currentUser.privacy_notice_acknowledged);
+
+      currentUser = {
+        ...currentUser,
+        display_name:
+          typeof body?.display_name === 'string' && body.display_name.trim()
+            ? body.display_name.trim()
+            : currentUser.display_name,
+        share_testing_data:
+          typeof body?.share_testing_data === 'boolean'
+            ? body.share_testing_data
+            : currentUser.share_testing_data,
+        privacy_notice_acknowledged: acknowledged,
+        privacy_notice_acknowledged_at: acknowledged
+          ? currentUser.privacy_notice_acknowledged_at || '2026-12-13T10:00:00Z'
+          : null,
+      };
+
+      const session = buildSessionPayload(currentUser);
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ user: session.user, workspace: session.workspace }),
       });
       return;
     }
@@ -797,10 +852,29 @@ test.describe('Authentication E2E Flows', () => {
     await page.getByRole('button', { name: /verify email/i }).click();
 
     await page.waitForURL('**/chat');
+
+    // Newly provisioned user sees post-signup ModalCard ("We value your privacy")
+    const privacyDialog = page.getByRole('dialog', { name: /we value your privacy/i });
+    await expect(privacyDialog).toBeVisible();
+    const testingCheckbox = privacyDialog.getByRole('checkbox', {
+      name: /share data for testing purposes/i,
+    });
+    await expect(testingCheckbox).not.toBeChecked();
+    await testingCheckbox.check();
+    await expect(testingCheckbox).toBeChecked();
+
+    const savePrefsPromise = page.waitForResponse(
+      (res) => res.url().includes('/api/v1/auth/preferences') && res.request().method() === 'PATCH',
+    );
+    await privacyDialog.getByRole('button', { name: /^continue$/i }).click();
+    const savePrefsResponse = await savePrefsPromise;
+    expect(savePrefsResponse.status()).toBe(200);
+    await expect(privacyDialog).toBeHidden();
+
     const avatarTrigger = page.getByRole('button', { name: 'User profile menu' });
     await expect(avatarTrigger).toBeVisible();
 
-    // Reloading /chat persists session via POST /api/v1/auth/refresh
+    // Reloading /chat persists session via POST /api/v1/auth/refresh and does not re-open onboarding modal
     const refreshPromise = page.waitForResponse(
       (res) => res.url().includes('/api/v1/auth/refresh') && res.request().method() === 'POST',
     );
@@ -809,6 +883,7 @@ test.describe('Authentication E2E Flows', () => {
     expect(refreshResponse.status()).toBe(200);
     await expect(page).toHaveURL(/\/chat/);
     await expect(avatarTrigger).toBeVisible();
+    await expect(page.getByRole('dialog', { name: /we value your privacy/i })).toHaveCount(0);
   });
 
   test('handles OAuth callback success with reload persistence and email_collision error recovery', async ({

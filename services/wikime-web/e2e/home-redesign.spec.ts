@@ -180,4 +180,71 @@ test.describe('Homepage redesign visual, responsive, pricing & motion behavior',
     await expect(pricing.getByText('$9,600 billed yearly', { exact: true })).toBeVisible();
     await expect(pricing.getByRole('button', { name: 'Subscriptions coming soon' })).toHaveCount(3);
   });
+
+  test('scrolls HomeNav out of viewport and renders dark editorial footer with 2-column mobile grid and clipped 3D wikime wordmark', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/');
+
+    const header = page.getByRole('banner');
+    const headerPos = await header.evaluate((el) => getComputedStyle(el).position);
+    expect(headerPos).toBe('relative');
+
+    await page.evaluate(() => window.scrollTo(0, 1200));
+    const headerBox = await header.boundingBox();
+    expect(headerBox).not.toBeNull();
+    expect(headerBox!.y).toBeLessThan(0);
+
+    const footer = page.getByRole('contentinfo');
+    await footer.scrollIntoViewIfNeeded();
+    await expect(footer).toBeVisible();
+
+    const footerStyle = await footer.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return { backgroundColor: style.backgroundColor, overflow: style.overflow };
+    });
+    expect(footerStyle.backgroundColor).toBe('rgb(0, 0, 0)');
+    expect(footerStyle.overflow).toBe('hidden');
+
+    await expect(footer.getByText('wikime', { exact: true })).toBeVisible();
+    await expect(
+      footer.getByText('Your personal second brain, built to answer.', { exact: true }),
+    ).toBeVisible();
+
+    const wordmark = footer.getByTestId('home-footer-wordmark');
+    await expect(wordmark).toBeAttached();
+    const clipCheck = await Promise.all([footer.boundingBox(), wordmark.boundingBox()]);
+    const [footerBox, wordmarkBox] = clipCheck;
+    expect(footerBox).not.toBeNull();
+    expect(wordmarkBox).not.toBeNull();
+    // Upper ~66% sits inside footer while bottom ~34% clips cleanly past footer bottom edge
+    expect(wordmarkBox!.y).toBeGreaterThan(footerBox!.y);
+    expect(wordmarkBox!.y).toBeLessThan(footerBox!.y + footerBox!.height);
+    expect(wordmarkBox!.y + wordmarkBox!.height).toBeGreaterThan(
+      footerBox!.y + footerBox!.height + 10,
+    );
+
+    // Mobile (375px): persistent 2-column nav grid, monumental bleeding wordmark, zero horizontal scroll
+    await page.setViewportSize({ width: 375, height: 812 });
+    const mobileOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    );
+    expect(mobileOverflow).toBe(false);
+
+    const footerNav = footer.getByRole('navigation', { name: 'Footer' });
+    const colTracks = await footerNav.evaluate((el) => {
+      const style = getComputedStyle(el);
+      return {
+        display: style.display,
+        columns: style.gridTemplateColumns.trim().split(/\s+/).length,
+      };
+    });
+    expect(colTracks.display).toBe('grid');
+    expect(colTracks.columns).toBe(2);
+
+    const mobileWordmarkBox = await wordmark.boundingBox();
+    expect(mobileWordmarkBox).not.toBeNull();
+    expect(mobileWordmarkBox!.width).toBeGreaterThan(375);
+  });
 });

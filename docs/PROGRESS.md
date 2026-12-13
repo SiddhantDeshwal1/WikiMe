@@ -1945,3 +1945,18 @@ A secure, collaborative enterprise second brain where organizations can create t
   - [x] Phase 2 (Homepage UI): Add buttery smooth 60fps anchor scrolling for header/footer section buttons, slightly slow `AnimatedPrice` digit transitions, remove top `Get started` / `See how it works` CTAs, remove all `Pause motion` buttons, remove bottom `Get started with WikiMe` button, and simplify `HomeNav` right CTA to only `Try WikiMe`
   - [x] Phase 3 (60fps Page Transitions & Applied Motion Principles): Add GPU-composited 60fps page transitions (`app/template.tsx` + CSS `@view-transition`), upgrade `IngestReviewCard` continuous step-connector progress (`ThoughtChain` untouched), live password requirement feedback in `SignupFlow`, elastic list overscroll (`useElasticOverscroll`), subtle completion particle burst (`CompletionBurst`), and natural empty-state transitions across drawers/pages
   - [x] Phase 4 (Docs & Verification): Document all 11 motion/interaction principles and `V1_039` updates in `services/wikime-web/docs/FRONTEND_DESIGN.md`, update/add Vitest & Playwright E2E tests, pass all checks (`format:check`, `lint`, `typecheck`, `test`, `build`, `test:e2e`), create feature-grouped commits, push to `origin main`, and monitor CI until passing
+
+- [x] **V1_040: Alert Stacks, `/settings`, `/profile` AI Token Heatmap, Post-Signup Privacy ModalCard, Dark 3D Footer & Non-Sticky HomeNav**
+  - [x] Phase 0: Register `V1_040` in `docs/PROGRESS.md`, add alongside `V1_033` in `SPRINT.md`, create `plan_v1_040_ui_settings_profile_footer.md`, install `motion`, self-host local `Outfit` `.woff2`, and register semantic CSS tokens
+  - [x] Phase 1 (DB, AI & Backend): Add migration `0005_user_preferences_and_token_usage.sql` (`users.share_testing_data`, `users.privacy_notice_acknowledged_at`, `daily_ai_token_usage`), capture token spend in `wikime-ai` + `wikime-backend`, expose `GET /api/v1/usage/tokens` and `PATCH /api/v1/auth/preferences`
+  - [x] Phase 2 (AlertStack & Privacy ModalCard): Build `components/ui/alert-stack.tsx` (matching icon & border colors) + wire `AppShell` Sonner toaster styling, build `PrivacyConsentModal` via `ModalCard` (`"We value your privacy"` + `"Share data for testing purposes"` checkbox) triggered after OTP & OAuth signup
+  - [x] Phase 3 (`/profile` Token Heatmap & `/settings` Page): Build green `ActivityHeatmap` (`motion/react` + CSS module) on `/profile` and dedicated `/settings` dashboard consolidating account, connected accounts, privacy toggle, preferences, and alerts with `Sidebar`/`UserAvatar` navigation
+  - [x] Phase 4 (Homepage Header & Dark Editorial 3D Footer): Remove sticky positioning from `HomeNav`, replace landing footer with `#000000` `HomeFooter` & cropped satin-blue 3D `wikime` wordmark (`HomeFooterWordmark`)
+  - [x] Phase 5 (Docs, Verification, Feature Commits & CI): Update `FRONTEND_DESIGN.md` (alert stack mandatory rule, `/profile`, `/settings`, `PrivacyConsentModal`, footer, header), pass all frontend/backend/AI/DB/E2E tests & screenshot inspection, create feature-grouped commits, push to `origin main`, and watch CI until passing
+
+
+- [ ] **V1_041: Text Knowledge Accuracy Design & Documentation Reconciliation**
+  - [ ] Publish the approved text-only ingestion, retrieval, verification, prompt, storage, and evaluation design.
+  - [ ] Reconcile prior architecture, service contracts, frontend/database docs, and roadmaps; retain historical context.
+  - [ ] Validate links and documentation consistency; commit only this documentation change.
+  - **NOTE:** Documentation only; future runtime implementation remains pending. User explicitly requested no changes to `SPRINT.md`.
