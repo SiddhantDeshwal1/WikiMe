@@ -21,12 +21,19 @@ export interface ChatQueryDTO {
   client_timestamp: string;
 }
 
+export interface ChatRequestHistoryTurnDTO {
+  role: 'user' | 'assistant';
+  content: string;
+  retrieval_metadata?: Record<string, unknown>;
+}
+
 export interface ChatRequestDTO {
   conversation_id?: string;
   query: string;
   client_request_id?: string;
   temporary?: boolean;
   think_mode?: boolean;
+  history?: ChatRequestHistoryTurnDTO[];
 }
 
 export type IngestStatus =
@@ -418,6 +425,12 @@ export interface ResolveDeadReportPayloadDTO {
   title?: string;
 }
 
+export interface ClarificationPromptDTO {
+  request_id: string;
+  question: string;
+  options?: string[];
+}
+
 export interface ChatMessageDTO {
   id: string;
   role: 'user' | 'assistant';
@@ -426,6 +439,7 @@ export interface ChatMessageDTO {
   timestamp: string;
   created_at?: string;
   citations?: CitationItemDTO[];
+  clarification?: ClarificationPromptDTO;
   retrieval_metadata?: Record<string, unknown> | null;
 }
 

@@ -5,9 +5,15 @@ from __future__ import annotations
 import uuid
 from datetime import date as dt_date
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+
+
+class ChatHistoryTurnDTO(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
+    retrieval_metadata: dict[str, Any] | None = None
 
 
 class ChatRequest(BaseModel):
@@ -16,6 +22,7 @@ class ChatRequest(BaseModel):
     client_request_id: str | None = Field(default=None, max_length=128)
     temporary: bool = False
     think_mode: bool = False
+    history: list[ChatHistoryTurnDTO] = Field(default_factory=list, max_length=20)
 
 
 class ChatMessageDTO(BaseModel):

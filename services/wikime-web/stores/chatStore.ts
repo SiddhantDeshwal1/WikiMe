@@ -1,5 +1,10 @@
 import { create } from 'zustand';
-import { ActionConfirmEventDTO, ChatMessageDTO, CitationItemDTO } from '@/lib/dtos';
+import {
+  ActionConfirmEventDTO,
+  ChatMessageDTO,
+  CitationItemDTO,
+  ClarificationPromptDTO,
+} from '@/lib/dtos';
 
 function generateId(): string {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -21,6 +26,7 @@ export interface ChatState {
   appendTokenChunk: (chunk: string) => void;
   addCitation: (citation: CitationItemDTO) => void;
   commitTurn: () => void;
+  commitClarification: (clarification: ClarificationPromptDTO) => void;
   setConfirmModal: (modal: ActionConfirmEventDTO | null) => void;
   setStreaming: (isStreaming: boolean) => void;
   resetChat: () => void;
@@ -98,6 +104,28 @@ export const useChatStore = create<ChatState>((set, get) => ({
       isStreaming: false,
       citations: [],
     });
+  },
+
+  commitClarification: (clarification: ClarificationPromptDTO) => {
+    const assistantMessage: ChatMessageDTO = {
+      id: generateId(),
+      role: 'assistant',
+      content: clarification.question,
+      status: 'clarification',
+      timestamp: new Date().toISOString(),
+      clarification,
+      retrieval_metadata: {
+        interaction_kind: 'clarification',
+        clarification,
+      },
+    };
+
+    set((state) => ({
+      messages: [...state.messages, assistantMessage],
+      streamBuffer: '',
+      isStreaming: false,
+      citations: [],
+    }));
   },
 
   setConfirmModal: (modal: ActionConfirmEventDTO | null) => {

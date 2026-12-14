@@ -6,7 +6,7 @@ import asyncio
 import json
 import logging
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any
 
@@ -234,6 +234,72 @@ async def _sanitize_message_citations(
     return sanitized_messages
 
 
+def _normalize_clarification_options(raw_options: Any) -> list[str] | None:
+    if not isinstance(raw_options, list):
+        return None
+    options = [
+        str(opt).strip()
+        for opt in raw_options
+        if isinstance(opt, str) and opt.strip()
+    ][:4]
+    return options or None
+
+
+def _normalize_clarification_payload(
+    raw_data: Mapping[str, Any],
+    *,
+    fallback_request_id: str,
+    fallback_question: str = "",
+) -> dict[str, Any]:
+    raw_req_id = raw_data.get("request_id")
+    clar_req_id = (
+        raw_req_id.strip()
+        if isinstance(raw_req_id, str)
+        else str(raw_req_id or "").strip()
+    ) or fallback_request_id
+    question = str(raw_data.get("question") or "").strip() or fallback_question
+    clar_payload: dict[str, Any] = {
+        "request_id": clar_req_id,
+        "question": question,
+    }
+    options = _normalize_clarification_options(raw_data.get("options"))
+    if options:
+        clar_payload["options"] = options
+    return clar_payload
+
+
+def _sanitize_clarification_history_metadata(
+    raw_meta: Mapping[str, Any] | None,
+) -> dict[str, Any] | None:
+    if not isinstance(raw_meta, Mapping):
+        return None
+    interaction_kind = raw_meta.get("interaction_kind")
+    if (
+        not isinstance(interaction_kind, str)
+        or interaction_kind.strip().lower() != "clarification"
+    ):
+        return None
+    sanitized: dict[str, Any] = {"interaction_kind": "clarification"}
+    raw_clar = raw_meta.get("clarification")
+    if isinstance(raw_clar, Mapping):
+        clar_entry: dict[str, Any] = {}
+        raw_req_id = raw_clar.get("request_id")
+        if isinstance(raw_req_id, str) and raw_req_id.strip():
+            clar_entry["request_id"] = raw_req_id.strip()[:128]
+        raw_question = raw_clar.get("question")
+        if isinstance(raw_question, str) and raw_question.strip():
+            clar_entry["question"] = raw_question.strip()
+        options = _normalize_clarification_options(raw_clar.get("options"))
+        if options:
+            clar_entry["options"] = options
+        if clar_entry:
+            sanitized["clarification"] = clar_entry
+    top_options = _normalize_clarification_options(raw_meta.get("options"))
+    if top_options:
+        sanitized["options"] = top_options
+    return sanitized
+
+
 async def _replay_existing_response_sse(
     *,
     conversation_id: uuid.UUID,
@@ -242,6 +308,12 @@ async def _replay_existing_response_sse(
     msg_status = str(assistant_msg.get("status") or "completed")
     content = str(assistant_msg.get("content") or "")
     citations = list(assistant_msg.get("citations") or [])
+    retrieval_meta = assistant_msg.get("retrieval_metadata")
+    is_clarification = (
+        isinstance(retrieval_meta, Mapping)
+        and str(retrieval_meta.get("interaction_kind") or "").strip().lower()
+        == "clarification"
+    )
 
     if msg_status == "no_answer":
         yield _format_sse(
@@ -259,6 +331,25 @@ async def _replay_existing_response_sse(
             },
         )
         finish_reason = "error"
+    elif is_clarification:
+        clar_meta = (
+            retrieval_meta.get("clarification")
+            if isinstance(retrieval_meta, Mapping)
+            else None
+        )
+        if isinstance(clar_meta, Mapping):
+            clar_payload = _normalize_clarification_payload(
+                clar_meta,
+                fallback_request_id=str(assistant_msg["id"]),
+                fallback_question=content,
+            )
+        else:
+            clar_payload = {
+                "request_id": str(assistant_msg["id"]),
+                "question": content,
+            }
+        yield _format_sse("clarification", clar_payload)
+        finish_reason = "clarification"
     else:
         if content:
             yield _format_sse("token", {"token": content})
@@ -301,9 +392,9 @@ async def stream_chat(
     usage_repo = TokenUsageRepository()
     pool = get_db_pool()
 
-    conv_id: uuid.UUID | None = payload.conversation_id
+    conv_id: uuid.UUID | None = None if payload.temporary else payload.conversation_id
     assistant_msg_id: uuid.UUID | None = None
-    history: list[dict[str, str]] = []
+    history: list[dict[str, Any]] = []
 
     if not payload.temporary:
         async with pool.acquire() as conn:
@@ -325,12 +416,21 @@ async def stream_chat(
                         "completed",
                         "no_answer",
                     }:
-                        history.append(
-                            {
-                                "role": str(msg["role"]),
-                                "content": str(msg.get("content") or ""),
-                            }
-                        )
+                        turn: dict[str, Any] = {
+                            "role": str(msg["role"]),
+                            "content": str(msg.get("content") or ""),
+                        }
+                        msg_meta = msg.get("retrieval_metadata")
+                        if (
+                            turn["role"] == "assistant"
+                            and isinstance(msg_meta, Mapping)
+                            and str(msg_meta.get("interaction_kind") or "")
+                            .strip()
+                            .lower()
+                            == "clarification"
+                        ):
+                            turn["retrieval_metadata"] = dict(msg_meta)
+                        history.append(turn)
                 history = history[-10:]
             else:
                 created_conv = await conv_repo.create_conversation(
@@ -422,6 +522,23 @@ async def stream_chat(
                     code="CLIENT_REQUEST_IN_PROGRESS",
                     detail="Duplicate client_request_id is already being processed.",
                 ) from exc
+    else:
+        for turn_dto in payload.history:
+            cleaned_content = (turn_dto.content or "").strip()
+            if not cleaned_content:
+                continue
+            turn: dict[str, Any] = {
+                "role": turn_dto.role,
+                "content": cleaned_content,
+            }
+            if turn_dto.role == "assistant":
+                sanitized_meta = _sanitize_clarification_history_metadata(
+                    turn_dto.retrieval_metadata
+                )
+                if sanitized_meta is not None:
+                    turn["retrieval_metadata"] = sanitized_meta
+            history.append(turn)
+        history = history[-10:]
 
     async def _persist_completion(
         *,
@@ -484,6 +601,8 @@ async def stream_chat(
         finish_reason = "stop"
         no_answer_text = ""
         error_text = ""
+        clarification_payload: dict[str, Any] | None = None
+        clarification_text = ""
         done_emitted = False
 
         ai_stream = ai_client.stream_rag_chat(
@@ -522,6 +641,27 @@ async def stream_chat(
                 elif evt_name == "citation":
                     citations.append(evt_data)
                     yield _format_sse("citation", evt_data)
+                elif evt_name == "clarification":
+                    fallback_req_id = (
+                        (
+                            request_id.strip()
+                            if isinstance(request_id, str) and request_id.strip()
+                            else ""
+                        )
+                        or (str(assistant_msg_id) if assistant_msg_id else "")
+                        or str(uuid.uuid4())
+                    )
+                    clar_payload = _normalize_clarification_payload(
+                        evt_data,
+                        fallback_request_id=fallback_req_id,
+                    )
+                    clarification_payload = clar_payload
+                    clarification_text = str(clar_payload["question"])
+                    finish_reason = "clarification"
+                    final_status = "completed"
+                    retrieval_metadata["interaction_kind"] = "clarification"
+                    retrieval_metadata["clarification"] = clar_payload
+                    yield _format_sse("clarification", clar_payload)
                 elif evt_name == "no_answer":
                     final_status = "no_answer"
                     finish_reason = "no_answer"
@@ -558,11 +698,15 @@ async def stream_chat(
                 elif evt_name == "done":
                     if isinstance(evt_data.get("retrieval_metadata"), dict):
                         retrieval_metadata = dict(evt_data["retrieval_metadata"])
+                    if clarification_payload is not None:
+                        retrieval_metadata["interaction_kind"] = "clarification"
+                        retrieval_metadata["clarification"] = clarification_payload
+                        finish_reason = "clarification"
+                    elif evt_data.get("finish_reason"):
+                        finish_reason = str(evt_data["finish_reason"])
                     parsed_usage = _extract_usage_dict(evt_data.get("usage"))
                     if parsed_usage is not None:
                         captured_usage = parsed_usage
-                    if evt_data.get("finish_reason"):
-                        finish_reason = str(evt_data["finish_reason"])
                     yield _format_sse(
                         "done",
                         {
@@ -645,6 +789,12 @@ async def stream_chat(
                     final_content = no_answer_text or "Nothing found in your saved knowledge."
                 elif final_status == "failed":
                     final_content = error_text
+                elif clarification_payload is not None:
+                    final_content = clarification_text
+                    citations = []
+                    final_status = "completed"
+                    retrieval_metadata["interaction_kind"] = "clarification"
+                    retrieval_metadata["clarification"] = clarification_payload
 
             if not payload.temporary and assistant_msg_id is not None:
                 await asyncio.shield(

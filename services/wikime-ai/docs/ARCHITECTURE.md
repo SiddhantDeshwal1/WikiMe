@@ -108,7 +108,7 @@ Rather than running LiteLLM Proxy or gRPC, `wikime-ai` uses a direct pooled `htt
 Authenticated via `X-Internal-Service-Token: <AI_INTERNAL_TOKEN>`:
 
 - `GET /healthz`: Process health check (and optional Qdrant/PG readiness check).
-- `POST /internal/v1/rag/stream`: Hybrid RAG pipeline streaming SSE events (`status`, `token`, `citation`, `no_answer`, `error`, `done`).
+- `POST /internal/v1/rag/stream`: Hybrid RAG pipeline streaming SSE events (`status`, `clarification` when `KNOWLEDGE_ACCURACY_V2_ENABLED=True` and `QueryPlanner` detects material ambiguity followed by `done` `finish_reason="clarification"`, `token`, `citation`, `no_answer`, `error`, `done`). When `KNOWLEDGE_ACCURACY_V2_ENABLED=False` (default), `RagPipeline` uses the baseline `QueryCondenser` path.
 - `POST /internal/v1/ingest/recheck`: Re-embeds an edited/confirming summary (`2048`-dim), checks Qdrant against memories indexed since `analyzed_at`, and runs `CONFLICT_MODEL` if `>= 0.90`.
 - `POST /internal/v1/conflicts/merge-draft`: Synthesizes merged `title`, `summary`, `topics`, `entities`, `claims`, and `merged_text` for user review before publishing.
 - `POST /internal/v1/search/semantic`: Optional semantic query embedding + Qdrant vector hits for `/api/v1/search`.

@@ -17,6 +17,7 @@ export interface ChatMessageListProps {
   streamingStatus?: string | null;
   thinkingStage?: ThinkingStage | null;
   streamError?: string | null;
+  onSelectClarificationOption?: (option: string) => void;
   className?: string;
 }
 
@@ -28,6 +29,7 @@ export function ChatMessageList({
   streamingStatus = null,
   thinkingStage = null,
   streamError = null,
+  onSelectClarificationOption,
   className = '',
 }: ChatMessageListProps) {
   // Read state from Zustand store as standard fallback
@@ -60,8 +62,14 @@ export function ChatMessageList({
     <div ref={containerRef} className={`w-full px-4 sm:px-6 pt-6 pb-8 ${className}`}>
       <div className="w-full max-w-[760px] mx-auto space-y-6" role="log" aria-live="polite">
         {/* Historical conversational turns */}
-        {activeMessages.map((msg) => (
-          <ChatMessage key={msg.id} message={msg} />
+        {activeMessages.map((msg, idx) => (
+          <ChatMessage
+            key={msg.id}
+            message={msg}
+            isStreaming={activeIsStreaming}
+            canSelectClarificationOptions={idx === activeMessages.length - 1 && !activeIsStreaming}
+            onSelectClarificationOption={onSelectClarificationOption}
+          />
         ))}
 
         {/* In-flight streaming message */}

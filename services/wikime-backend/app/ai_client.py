@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
 
@@ -89,7 +89,7 @@ class AiClientProtocol(Protocol):
         user_id: str,
         conversation_id: str | None,
         query: str,
-        history: Sequence[dict[str, str]] = (),
+        history: Sequence[Mapping[str, Any]] = (),
         think_mode: bool = False,
         request_id: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]: ...
@@ -294,7 +294,7 @@ class HttpAiServiceClient:
         user_id: str,
         conversation_id: str | None,
         query: str,
-        history: Sequence[dict[str, str]] = (),
+        history: Sequence[Mapping[str, Any]] = (),
         think_mode: bool = False,
         request_id: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
@@ -303,7 +303,7 @@ class HttpAiServiceClient:
             "user_id": user_id,
             "conversation_id": conversation_id,
             "query": query,
-            "history": list(history),
+            "history": [dict(turn) for turn in history],
             "think_mode": bool(think_mode),
         }
         headers = self._build_headers(

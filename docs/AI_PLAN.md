@@ -217,18 +217,18 @@ Use new v2 evidence tables alongside baseline tables to avoid breaking `memory_c
 
 ### Stage 7.1 — Query planner and bounded variants
 
-- [ ] **P07.S1.T1:** Implement `QueryPlanner` using the approved query prompt and `QUERY_MODEL`. Preserve original and standalone queries, exact terms, intent, optional temporal scope, and at most three subquestions. Default to current knowledge; explicit historical questions may select retained superseded assertions with their dates and historical status, never deleted sources. **Verify:** identifiers, numbers, negation, and quoted strings survive planning.
-- [ ] **P07.S1.T2:** Bound conversation input by token budget and preserve role metadata; use it only for reference resolution. Do not insert prior assistant facts into evidence. **Verify:** an incorrect earlier assistant message cannot become a factual source in the new answer.
-- [ ] **P07.S1.T3:** Produce at most four retrieval variants including the original. Include an English paraphrase for Hinglish when useful, but never translate filenames or symbols. Deduplicate identical variants. **Verify:** variants do not assert invented entities or silently remove temporal constraints.
-- [ ] **P07.S1.T4:** If planner output is invalid after format repair, use the original self-contained query only; if ambiguity remains material, ask clarification rather than silently picking an interpretation. Provider outage remains distinguishable from no saved evidence. **Verify:** raw-query preservation and ambiguity fallback cases.
-- [ ] **P07.S1.GATE:** English/Hinglish follow-up, exact-term, temporal, and ambiguity tests pass with bounded calls.
+- [x] **P07.S1.T1:** Implement `QueryPlanner` using the approved query prompt and `QUERY_MODEL`. Preserve original and standalone queries, exact terms, intent, optional temporal scope, and at most three subquestions. Default to current knowledge; explicit historical questions may select retained superseded assertions with their dates and historical status, never deleted sources. **Verify:** identifiers, numbers, negation, and quoted strings survive planning.
+- [x] **P07.S1.T2:** Bound conversation input by token budget and preserve role metadata; use it only for reference resolution. Do not insert prior assistant facts into evidence. **Verify:** an incorrect earlier assistant message cannot become a factual source in the new answer.
+- [x] **P07.S1.T3:** Produce at most four retrieval variants including the original. Include an English paraphrase for Hinglish when useful, but never translate filenames or symbols. Deduplicate identical variants. **Verify:** variants do not assert invented entities or silently remove temporal constraints.
+- [x] **P07.S1.T4:** If planner output is invalid after format repair, use the original self-contained query only; if ambiguity remains material, ask clarification rather than silently picking an interpretation. Provider outage remains distinguishable from no saved evidence. **Verify:** raw-query preservation and ambiguity fallback cases.
+- [x] **P07.S1.GATE:** English/Hinglish follow-up, exact-term, temporal, and ambiguity tests pass with bounded calls.
 
 ### Stage 7.2 — Clarification transport and continuation
 
-- [ ] **P07.S2.T1:** Add SSE `clarification` payload `{request_id, question, options?}` followed by `done` with `finish_reason="clarification"`. Never emit answer tokens for that turn. **Verify:** frontend and backend terminal-event handling are deterministic.
-- [ ] **P07.S2.T2:** For persistent conversations, save the clarification as an assistant interaction marked clarification, not a verified factual answer. For temporary chats, keep it in browser memory only. The next query carries the user's response in normal conversation context. **Verify:** continuation works without a new durable clarification table or leaking temporary turns.
-- [ ] **P07.S2.T3:** Render concise clarification and optional choices accessibly; retain the original question/context. Unknown additive SSE events must not crash old clients. **Verify:** keyboard/mobile flows, cancel, reload for persistent history, and temporary-mode non-persistence.
-- [ ] **P07.S2.GATE:** A genuinely ambiguous query is clarified and resumed end-to-end without guessed factual answers.
+- [x] **P07.S2.T1:** Add SSE `clarification` payload `{request_id, question, options?}` followed by `done` with `finish_reason="clarification"`. Never emit answer tokens for that turn. **Verify:** frontend and backend terminal-event handling are deterministic.
+- [x] **P07.S2.T2:** For persistent conversations, save the clarification as an assistant interaction marked clarification, not a verified factual answer. For temporary chats, keep it in browser memory only. The next query carries the user's response in normal conversation context. **Verify:** continuation works without a new durable clarification table or leaking temporary turns.
+- [x] **P07.S2.T3:** Render concise clarification and optional choices accessibly; retain the original question/context. Unknown additive SSE events must not crash old clients. **Verify:** keyboard/mobile flows, cancel, reload for persistent history, and temporary-mode non-persistence.
+- [x] **P07.S2.GATE:** A genuinely ambiguous query is clarified and resumed end-to-end without guessed factual answers.
 
 ## Phase 8 — Hybrid retrieval, routing, and relevance
 

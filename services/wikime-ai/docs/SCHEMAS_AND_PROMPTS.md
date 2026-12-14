@@ -123,7 +123,7 @@ All `/internal/v1/*` requests require header `X-Internal-Service-Token: <AI_INTE
 | Endpoint | Request Summary | Response |
 | :--- | :--- | :--- |
 | `GET /healthz` | — | `200 OK` `{"status": "ok"}` |
-| `POST /internal/v1/rag/stream` | `{ workspace_id, user_id, query, history[], think_mode? }` | `text/event-stream` (`status`, `token`, `citation`, `no_answer`, `error`, `done`) |
+| `POST /internal/v1/rag/stream` | `{ workspace_id, user_id, query, history[], think_mode?, request_id?, conversation_id? }` | `text/event-stream` (`status`, `clarification` `{request_id, question, options?}` -> `done` `finish_reason="clarification"`, `token`, `citation`, `no_answer`, `error`, `done`) |
 | `POST /internal/v1/ingest/recheck` | `{ workspace_id, user_id, ingest_id, title, summary, normalized_content_hash, analyzed_at }` | `200 OK` `{ warnings[], conflicts[], summary_embedding[] }` |
 | `POST /internal/v1/conflicts/merge-draft` | `{ existing_version, incoming_draft }` | `200 OK` `MergeDraftJSON` |
 | `POST /internal/v1/search/semantic` | `{ workspace_id, user_id, query, limit }` | `200 OK` `{ hits: [{ item_id, chunk_id, score }] }` |

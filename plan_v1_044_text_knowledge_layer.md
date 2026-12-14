@@ -115,6 +115,18 @@
 - [x] **P06.S3.T3:** Added dynamic authorization/deletion citation redaction on `get_conversation` and SSE replay (`source_unavailable=True`, stripping previews while keeping saved answer text) plus strict deleted-source checks in memory/download/draft access.
 - [x] **P06.S3.GATE:** Full `wikime-db` (`129 passed`), `wikime-backend` (`126 passed`), and `wikime-ai` (`358 passed, 3 xfailed`) suites pass on PG 18 + disposable Qdrant.
 
-## Phases 7–12
+## Phase 7 — Query understanding and clarification
 
-Track canonically in [`docs/AI_PLAN.md`](docs/AI_PLAN.md) (`P07` through `P12`). Phase details will be expanded/verified here sequentially only after user confirmation at each phase boundary.
+- [x] **P07.S1.T1:** Implemented `QueryPlanner` (`services/wikime-ai/app/rag/query_planner.py`) with `QUERY_PLANNER_PROMPT_VERSION = "query_planner_v1"` and `cfg.resolved_query_model` (`QUERY_MODEL`), preserving `original_query`, `standalone_query`, `exact_terms`, `intent`, optional `time_scope` (default `"current"`, explicit historical allowing retained superseded assertions, never deleted sources), and at most 3 `subquestions`.
+- [x] **P07.S1.T2:** Added role-preserving token-budgeted history truncation (`max_history_turns=6`, `max_history_tokens=800`) inside `<conversation_history>`/`<user_query>` XML delimiters for reference resolution only, blocking promotion of unverified assistant claims into evidence or `exact_terms`.
+- [x] **P07.S1.T3:** Produced at most 4 deduplicated `retrieval_variants` always containing verbatim `original_query`, supporting optional Hinglish-to-English search paraphrase while preserving filenames/symbols/numbers/negations/dates without inventing entities.
+- [x] **P07.S1.T4:** Implemented bounded format-repair retry (`1 + MAX_JSON_FORMAT_REPAIRS`), deterministic raw-query fallback on persistent invalid schema output, structured `clarification` (with up to 4 normalized options) on material ambiguity, and distinct `QueryPlannerProviderError` propagation on upstream outages.
+- [x] **P07.S1.GATE:** Passed Stage 7.1 suite (`test_v2_query_planner.py`, `test_v2_clarification_contract.py`, `test_rag_pipeline.py`: `29 passed`) and `ruff check`.
+- [x] **P07.S2.T1:** Wired `KNOWLEDGE_ACCURACY_V2_ENABLED`-gated clarification SSE transport in `app/rag/pipeline.py` & `app/main.py`, `wikime-backend/app/chat/{schemas,router}.py`, and `wikime-web` (`useChatStream.ts`, `chatStore.ts`, `dtos.ts`), emitting `{request_id, question, options?}` followed strictly by `done` (`finish_reason="clarification"`) with zero answer tokens.
+- [x] **P07.S2.T2:** Persisted clarifications on non-temporary conversations in existing `conversation_messages` (`status="completed"`, `retrieval_metadata.interaction_kind="clarification"`) with idempotent SSE replay and repeat-clarification loop suppression (`should_suppress_repeat_clarification`), while keeping temporary (`incognito`) clarifications in browser memory only and passing bounded `history` on temporary follow-ups.
+- [x] **P07.S2.T3:** Rendered concise accessible clarification cards and keyboard-selectable option buttons in `ChatMessage.tsx` / `ChatMessageList.tsx` / `app/(dashboard)/chat/page.tsx` while safely ignoring unknown additive SSE events in `useChatStream.ts`.
+- [x] **P07.S2.GATE:** Full `wikime-ai` (`386 passed, 3 xfailed`), `wikime-db` (`129 passed` on PG 18), `wikime-backend` (`129 passed` on PG 18), `wikime-web` (`28 files / 209 tests passed`, `tsc`, `eslint`), and `ruff check` pass cleanly.
+
+## Phases 8–12
+
+Track canonically in [`docs/AI_PLAN.md`](docs/AI_PLAN.md) (`P08` through `P12`). Phase details will be expanded/verified here sequentially only after user confirmation at each phase boundary.

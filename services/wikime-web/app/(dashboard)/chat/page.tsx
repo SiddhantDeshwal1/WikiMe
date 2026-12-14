@@ -186,6 +186,7 @@ export default function ChatPage() {
               streamingStatus={streamingStatus}
               thinkingStage={thinkingStage}
               streamError={streamError}
+              onSelectClarificationOption={handleSubmit}
             />
           </div>
 

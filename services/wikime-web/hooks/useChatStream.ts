@@ -9,7 +9,12 @@ import {
   getRegisteredQueryClient,
 } from '@/lib/apiClient';
 import { API_ENDPOINTS } from '@/lib/constants';
-import type { ChatRequestDTO, CitationItemDTO, ConversationDetailDTO } from '@/lib/dtos';
+import type {
+  ChatRequestDTO,
+  ChatRequestHistoryTurnDTO,
+  CitationItemDTO,
+  ConversationDetailDTO,
+} from '@/lib/dtos';
 import { useChatStore } from '@/stores/chatStore';
 import { useUIStore } from '@/stores/uiStore';
 
@@ -186,6 +191,7 @@ export function useChatStream(): UseChatStreamResult {
   const appendTokenChunk = useChatStore((s) => s.appendTokenChunk);
   const addCitation = useChatStore((s) => s.addCitation);
   const commitTurn = useChatStore((s) => s.commitTurn);
+  const commitClarification = useChatStore((s) => s.commitClarification);
   const setStreaming = useChatStore((s) => s.setStreaming);
   const clearStreamBuffer = useChatStore((s) => s.clearStreamBuffer);
   const setMessages = useChatStore((s) => s.setMessages);
@@ -327,6 +333,31 @@ export function useChatStream(): UseChatStreamResult {
       const conversationId = useChatStore.getState().conversationId;
       const { isIncognitoMode, isThinkModeActive } = useUIStore.getState();
 
+      // For temporary/incognito sessions, capture bounded recent browser-memory turns before
+      // appending the new user message so follow-up clarifications preserve context without DB persistence.
+      const temporaryHistory: ChatRequestHistoryTurnDTO[] | undefined = isIncognitoMode
+        ? useChatStore
+            .getState()
+            .messages.slice(-10)
+            .filter((msg) => msg.role === 'user' || msg.role === 'assistant')
+            .map((msg) => {
+              const isClarificationTurn =
+                msg.retrieval_metadata?.interaction_kind === 'clarification' ||
+                Boolean(msg.clarification);
+              const retrievalMetadata = isClarificationTurn
+                ? (msg.retrieval_metadata ??
+                  (msg.clarification
+                    ? { interaction_kind: 'clarification', clarification: msg.clarification }
+                    : undefined))
+                : undefined;
+              return {
+                role: msg.role,
+                content: msg.content,
+                ...(retrievalMetadata ? { retrieval_metadata: retrievalMetadata } : {}),
+              };
+            })
+        : undefined;
+
       isStreamingRef.current = true;
       abortedByUserRef.current = false;
       pendingTokensRef.current = '';
@@ -348,7 +379,8 @@ export function useChatStream(): UseChatStreamResult {
         client_request_id: requestId,
         temporary: isIncognitoMode,
         think_mode: isThinkModeActive,
-        ...(conversationId ? { conversation_id: conversationId } : {}),
+        ...(!isIncognitoMode && conversationId ? { conversation_id: conversationId } : {}),
+        ...(temporaryHistory && temporaryHistory.length > 0 ? { history: temporaryHistory } : {}),
       };
 
       let turnCommitted = false;
@@ -419,6 +451,34 @@ export function useChatStream(): UseChatStreamResult {
             clearStreamBuffer();
             appendTokenChunk(msg);
             commitTurn();
+            turnCommitted = true;
+            clearThinkingState();
+            invalidateChatCaches();
+            break;
+          }
+          case 'clarification': {
+            const question = typeof parsed?.question === 'string' ? parsed.question.trim() : '';
+            if (!question) {
+              break;
+            }
+            const clarificationRequestId =
+              typeof parsed?.request_id === 'string' && parsed.request_id.trim()
+                ? parsed.request_id.trim()
+                : requestId;
+            const rawOptions = Array.isArray(parsed?.options) ? parsed.options : [];
+            const options = rawOptions
+              .filter((opt): opt is string => typeof opt === 'string' && opt.trim().length > 0)
+              .map((opt) => opt.trim())
+              .slice(0, 4);
+
+            cancelScheduledFlush();
+            pendingTokensRef.current = '';
+            clearStreamBuffer();
+            commitClarification({
+              request_id: clarificationRequestId,
+              question,
+              ...(options.length > 0 ? { options } : {}),
+            });
             turnCommitted = true;
             clearThinkingState();
             invalidateChatCaches();
@@ -556,6 +616,7 @@ export function useChatStream(): UseChatStreamResult {
       cancelScheduledFlush,
       clearStreamBuffer,
       clearThinkingState,
+      commitClarification,
       commitTurn,
       flushPendingTokens,
       scheduleTokenAppend,

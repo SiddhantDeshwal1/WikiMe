@@ -163,7 +163,7 @@
 - [x] Phase 4: Assertion extraction and verification (Stage 4.1 versioned prompt execution & span matching; Stage 4.2 deterministic/semantic verification, faithful summaries & checkpointing)
 - [x] Phase 5: Review, corrections, and conflict resolution (Stage 5.1 additive review/correction APIs; Stage 5.2 assertion-level conflict retrieval & comparison; Stage 5.3 explicit decisions, merges & UI inspection)
 - [x] Phase 6: Crash-safe publication and derived indexing (Stage 6.1 build artifacts & Qdrant indexing; Stage 6.2 short advisory-locked activation; Stage 6.3 deletion & correction propagation)
-- [ ] Phase 7: Query understanding and clarification (Stage 7.1 `QueryPlanner` & bounded variants; Stage 7.2 SSE `clarification` transport & continuation)
+- [x] Phase 7: Query understanding and clarification (Stage 7.1 `QueryPlanner` & bounded variants; Stage 7.2 SSE `clarification` transport & continuation)
 - [ ] Phase 8: Hybrid retrieval, routing, and relevance (Stage 8.1 candidate generation, summary-to-child routing, RRF & PG scope check; Stage 8.2 calibrated reranking & ablations)
 - [ ] Phase 9: Evidence assembly and sufficiency (Stage 9.1 source-preserving evidence pack; Stage 9.2 sufficiency assessment, 1-round corrective retrieval & exhaustive scan)
 - [ ] Phase 10: Drafting, verification, and approved delivery (Stage 10.1 server-side composer; Stage 10.2 full-prose verification & 1-shot repair; Stage 10.3 pre-release PG check, progressive SSE & persistence)

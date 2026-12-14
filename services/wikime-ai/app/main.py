@@ -15,7 +15,7 @@ from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from wikime_db import QdrantVectorStore, close_pool, create_pool
 from wikime_db.repositories import MemoryRepository
 
@@ -23,7 +23,7 @@ from app.config import Settings, get_settings
 from app.conflicts import ConflictEvaluator, MergeDraftResult
 from app.nvidia import NvidiaModelProvider
 from app.nvidia.schemas import NvidiaProviderError
-from app.rag import HybridRetriever, QueryCondenser, RagPipeline
+from app.rag import HybridRetriever, QueryCondenser, QueryPlanner, RagPipeline
 
 logger = logging.getLogger(__name__)
 
@@ -31,8 +31,12 @@ logger = logging.getLogger(__name__)
 class HistoryTurn(BaseModel):
     """Single conversation turn passed into RAG stream."""
 
+    model_config = ConfigDict(extra="ignore")
+
     role: Literal["user", "assistant"]
     content: str = Field(..., min_length=1)
+    retrieval_metadata: dict[str, Any] | None = None
+    interaction_kind: str | None = None
 
 
 class RagStreamRequest(BaseModel):
@@ -43,6 +47,8 @@ class RagStreamRequest(BaseModel):
     query: str = Field(..., min_length=1, max_length=4000)
     history: list[HistoryTurn] = Field(default_factory=list)
     think_mode: bool = False
+    request_id: str | None = None
+    conversation_id: str | None = None
 
 
 class IngestRecheckRequest(BaseModel):
@@ -118,6 +124,10 @@ def _build_runtime_components(
         model_provider,
         model=cfg.ANSWER_MODEL,
     )
+    query_planner = QueryPlanner(
+        model_provider,
+        model=cfg.resolved_query_model,
+    )
     retriever = (
         HybridRetriever(
             embedding_model=model_provider,
@@ -137,6 +147,8 @@ def _build_runtime_components(
             retriever=retriever,
             chat_model=model_provider,
             answer_model=cfg.ANSWER_MODEL,
+            query_planner=query_planner,
+            v2_enabled=cfg.KNOWLEDGE_ACCURACY_V2_ENABLED,
         )
         if retriever is not None
         else None
@@ -382,6 +394,7 @@ def create_app(
             )
 
         history_dicts = [t.model_dump() for t in body.history]
+        resolved_request_id = body.request_id or request.headers.get("x-request-id")
 
         async def _event_generator() -> AsyncIterator[str]:
             stream_iter = pipeline.stream(
@@ -390,6 +403,7 @@ def create_app(
                 query=body.query,
                 history=history_dicts,
                 think_mode=body.think_mode,
+                request_id=resolved_request_id,
             )
             try:
                 async for event in stream_iter:

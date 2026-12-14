@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 import uuid
@@ -13,12 +14,23 @@ from typing import Any
 from app.chunking.chunker import OfflineTiktokenOrFallback, TokenCounter
 from app.nvidia.protocols import ChatModel
 from app.nvidia.schemas import NvidiaProviderError
+from app.rag.clarification import (
+    build_clarification_done_data,
+    build_clarification_event_data,
+    extract_prior_clarification_context,
+    should_suppress_repeat_clarification,
+)
 from app.rag.condenser import QueryCondenser
 from app.rag.prompts import (
     GROUNDED_ANSWER_SYSTEM_PROMPT,
     NO_ANSWER_MESSAGE,
     escape_evidence_tags,
     format_evidence_passages,
+)
+from app.rag.query_planner import (
+    QueryPlanner,
+    QueryPlannerProviderError,
+    QueryPlanResult,
 )
 from app.rag.retriever import HybridRetriever, RetrievedPassage
 
@@ -126,6 +138,60 @@ def _resolve_stream_usage(
     }
 
 
+def _build_answer_messages(
+    *,
+    raw_query: str,
+    evidence_block: str,
+    history: Sequence[Mapping[str, Any]],
+    v2_enabled: bool,
+) -> list[dict[str, Any]]:
+    """Assemble grounded answer messages while keeping history strictly non-factual."""
+    messages: list[dict[str, Any]] = [
+        {"role": "system", "content": GROUNDED_ANSWER_SYSTEM_PROMPT},
+    ]
+    prior_clarification = (
+        extract_prior_clarification_context(history) if v2_enabled else None
+    )
+    saw_clarification_turn = False
+    for turn in history[-4:]:
+        if not isinstance(turn, Mapping):
+            continue
+        role = str(turn.get("role", "")).strip().lower()
+        if v2_enabled:
+            clarification_label = extract_prior_clarification_context([turn])
+            if clarification_label is not None:
+                saw_clarification_turn = True
+                messages.append(
+                    {
+                        "role": "assistant",
+                        "content": escape_evidence_tags(clarification_label[:1000]),
+                    }
+                )
+                continue
+        content = str(turn.get("content", "")).strip()
+        if role in {"user", "assistant"} and content:
+            messages.append(
+                {"role": role, "content": escape_evidence_tags(content[:1000])}
+            )
+    if prior_clarification is not None and not saw_clarification_turn:
+        messages.append(
+            {
+                "role": "assistant",
+                "content": escape_evidence_tags(prior_clarification[:1000]),
+            }
+        )
+    messages.append(
+        {
+            "role": "user",
+            "content": (
+                f"Question: {escape_evidence_tags(raw_query)}\n\n"
+                f"Verified Knowledge Passages:\n{evidence_block}"
+            ),
+        }
+    )
+    return messages
+
+
 class RagPipeline:
     """Orchestrates query condensation, hybrid retrieval, negative grounding, and streaming."""
 
@@ -137,12 +203,16 @@ class RagPipeline:
         chat_model: ChatModel,
         answer_model: str | None = None,
         token_counter: TokenCounter | None = None,
+        query_planner: QueryPlanner | None = None,
+        v2_enabled: bool = False,
     ) -> None:
         self._condenser = condenser
         self._retriever = retriever
         self._chat_model = chat_model
         self._answer_model = answer_model
         self._token_counter: TokenCounter = token_counter or OfflineTiktokenOrFallback()
+        self._query_planner = query_planner
+        self._v2_enabled = bool(v2_enabled)
 
     async def stream(
         self,
@@ -152,8 +222,9 @@ class RagPipeline:
         query: str,
         history: Sequence[Mapping[str, Any]] = (),
         think_mode: bool = False,
+        request_id: str | None = None,
     ) -> AsyncIterator[RagEvent]:
-        """Yield status, token, citation, no_answer, error, and done events."""
+        """Yield status, clarification, token, citation, no_answer, error, and done events."""
         raw_query = (query or "").strip()
         if not raw_query:
             yield RagEvent(
@@ -171,7 +242,60 @@ class RagPipeline:
             {"stage": "retrieving", "message": "Retrieving saved knowledge..."},
         )
 
-        condensed_query = await self._condenser.condense(raw_query, history)
+        use_v2 = self._v2_enabled and self._query_planner is not None
+        if use_v2:
+            assert self._query_planner is not None
+            try:
+                plan_result: QueryPlanResult = await self._query_planner.plan(raw_query, history)
+            except asyncio.CancelledError:
+                raise
+            except QueryPlannerProviderError as exc:
+                logger.warning(
+                    "Query planner failed (%s)",
+                    exc.cause.__class__.__name__
+                    if isinstance(exc.cause, Exception)
+                    else exc.__class__.__name__,
+                )
+                error_payload = (
+                    _error_payload_from_exception(exc.cause or exc)
+                    if isinstance(exc.cause, Exception)
+                    else {
+                        "code": "PROVIDER_UNAVAILABLE",
+                        "message": str(exc),
+                        "retryable": True,
+                    }
+                )
+                yield RagEvent("error", error_payload)
+                return
+
+            repeat_suppressed = should_suppress_repeat_clarification(history)
+            if plan_result.plan.clarification and not repeat_suppressed:
+                clarification_data = build_clarification_event_data(
+                    question=plan_result.plan.clarification,
+                    options=plan_result.clarification_options or None,
+                    request_id=request_id,
+                )
+                yield RagEvent("clarification", clarification_data)
+
+                done_data = build_clarification_done_data(
+                    condensed_query=plan_result.plan.standalone_query,
+                    prompt_version=plan_result.prompt_version,
+                    request_id=clarification_data["request_id"],
+                )
+                done_data.setdefault(
+                    "usage",
+                    {
+                        "prompt_tokens": 0,
+                        "completion_tokens": 0,
+                        "total_tokens": 0,
+                    },
+                )
+                yield RagEvent("done", done_data)
+                return
+
+            condensed_query = plan_result.plan.standalone_query
+        else:
+            condensed_query = await self._condenser.condense(raw_query, history)
 
         try:
             retrieval = await self._retriever.retrieve(
@@ -213,25 +337,11 @@ class RagPipeline:
         )
 
         evidence_block = format_evidence_passages(retrieval.passages)
-        messages: list[dict[str, Any]] = [
-            {"role": "system", "content": GROUNDED_ANSWER_SYSTEM_PROMPT},
-        ]
-        for turn in history[-4:]:
-            role = str(turn.get("role", "")).strip().lower()
-            content = str(turn.get("content", "")).strip()
-            if role in {"user", "assistant"} and content:
-                messages.append(
-                    {"role": role, "content": escape_evidence_tags(content[:1000])}
-                )
-
-        messages.append(
-            {
-                "role": "user",
-                "content": (
-                    f"Question: {escape_evidence_tags(raw_query)}\n\n"
-                    f"Verified Knowledge Passages:\n{evidence_block}"
-                ),
-            }
+        messages = _build_answer_messages(
+            raw_query=raw_query,
+            evidence_block=evidence_block,
+            history=history,
+            v2_enabled=use_v2,
         )
 
         token_parts: list[str] = []
@@ -259,10 +369,8 @@ class RagPipeline:
         finally:
             aclose = getattr(stream_iter, "aclose", None)
             if callable(aclose):
-                try:
+                with contextlib.suppress(Exception):
                     await aclose()
-                except Exception:  # noqa: BLE001
-                    pass
 
         raw_answer = "".join(token_parts)
         usage_payload = _resolve_stream_usage(
