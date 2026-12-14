@@ -168,4 +168,4 @@
 - [x] Phase 9: Evidence assembly and sufficiency (Stage 9.1 source-preserving evidence pack; Stage 9.2 sufficiency assessment, 1-round corrective retrieval & exhaustive scan)
 - [x] Phase 10: Drafting, verification, and approved delivery (Stage 10.1 server-side composer; Stage 10.2 full-prose verification & 1-shot repair; Stage 10.3 pre-release PG check, progressive SSE & persistence)
 - [x] Phase 11: Frontend integration, observability, and reliability (Stage 11.1 chat/evidence/clarification UX; Stage 11.2 token accounting, redacted observability & worker bounds)
-- [ ] Phase 12: Legacy compatibility, backfill, and final acceptance (Stage 12.1 backfill & mixed-corpus behavior; Stage 12.2 held-out evaluation gates; Stage 12.3 release-readiness report & delivery boundary)
+- [ ] Phase 12: Legacy compatibility, backfill, and final acceptance (Stage 12.1 implemented & PG18-verified; Stage 12.2 frozen once-only held-out run executed & release-readiness report published — `gate_passed: false` blocker on `unanswerable_abstention_rate=3/9` + `A1`/`A2`; `P12.S3.T2` push to `origin/main` awaiting explicit user approval)

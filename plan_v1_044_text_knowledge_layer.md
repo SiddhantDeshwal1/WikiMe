@@ -186,4 +186,19 @@
 
 ## Phase 12
 
-Track canonically in [`docs/AI_PLAN.md`](docs/AI_PLAN.md) (`P12.S1` through `P12.S3`). Phase 12 execution & final once-only held-out evaluation will be completed and committed separately.
+Track canonically in [`docs/AI_PLAN.md`](docs/AI_PLAN.md) (`P12.S1` through `P12.S3`), with execution archive [`docs/history/ai-implementation/phase_12_release_readiness.md`](docs/history/ai-implementation/phase_12_release_readiness.md) and release report [`docs/history/ai-implementation/v2_release_readiness_report.md`](docs/history/ai-implementation/v2_release_readiness_report.md):
+
+- [x] **P12.S1.T1:** Implemented `classify_legacy_memory`, `LegacyProvenanceQuality`, `LegacyBackfillStore`, `list_legacy_items_for_backfill`, and `create_backfill_source_revision` (`legacy_backfill.py` + `evidence.py`) reconstructing pasted originals strictly from authoritative sources while never labeling old summaries as originals.
+- [x] **P12.S1.T2:** Implemented `LegacyBackfillRunner` with resumable version/manifest checkpoints (`get_backfill_checkpoint` / `save_backfill_checkpoint`) building v2 beside v1 without losing existing file memories.
+- [x] **P12.S1.T3:** Implemented `LegacyBaselineChunkAdapter`, `AdaptedMixedCandidate`, `merge_mixed_corpus_candidates`, and `verify_legacy_citation_for_release` (`legacy_mixed_adapter.py`) blocking unsupported or deleted legacy citations.
+- [x] **P12.S1.T4:** Implemented `rollback_generation` & `rollback_build_safely` preserving same-source manifests and deletion tombstones and blocking pre-correction rollbacks (`UnsafeBuildRollbackError`).
+- [x] **P12.S1.GATE:** Passed live PG 18 & mixed-corpus tests (`test_v2_legacy_backfill_repo.py` `4 passed`, `test_v2_legacy_backfill_and_mixed.py` `5 passed`, `test_v2_phase12_backfill_pg.py` `1 passed`).
+- [x] **P12.S2.T1:** Froze `bundle_sha256` + prompts/config/thresholds and executed the 150-question held-out set ONCE via `run_once_heldout_release_eval` into [`heldout_150_release_report.json`](docs/history/ai-implementation/heldout_150_release_report.json) with no held-out tuning.
+- [ ] **P12.S2.T2:** Verified explicit metrics & denominators (`source_loss=0/24`, `isolation=0/5784`, `direct_recall=42/42`, `multipart=56/57`, `supported_claims=178/183`, `citations=183/183`, `unnecessary_abstention=7/141=0.0496`); **blocker remaining:** `unanswerable_abstention_rate = 0.3333 (3/9) < 0.9500`.
+- [x] **P12.S2.T3:** Published end-to-end correctness/completeness, verifier false accept/reject, conflict/clarification slices, `Recall@80`/`Recall@12`/`nDCG@12` (`A3`), latency distributions, token/cost telemetry, and dev ablations.
+- [x] **P12.S2.T4:** Passed full live PG 18 + Qdrant cross-service suites (`wikime-db` `147`, `wikime-backend` `146`, `wikime-ai` `510, 3 xfailed`, `wikime-web` `29 files / 213 tests` + `typecheck`/`lint`/`build`), `ruff`, and `compileall`, and reconciled service docs.
+- [ ] **P12.S2.GATE:** Blocked on `unanswerable_abstention_rate = 3/9` (`gate_passed: false` recorded honestly in [`v2_release_readiness_report.md`](docs/history/ai-implementation/v2_release_readiness_report.md)).
+- [x] **P12.S3.T1:** Staged and committed verified Phase 12 implementation & docs locally on `main` under `V1_044`.
+- [ ] **P12.S3.T2:** Push to `origin/main` & CI monitoring — awaiting explicit user approval and blocker resolution.
+- [x] **P12.S3.T3:** Published release-readiness report with tested model versions, calibrated `0.8` threshold, known limitations (`A1`/`A2`, offline eval scope), and `KNOWLEDGE_ACCURACY_V2_ENABLED=False` preserved.
+- [ ] **P12.S3.GATE:** Blocked on `P12.S2.GATE` + explicit `P12.S3.T2` authorization.

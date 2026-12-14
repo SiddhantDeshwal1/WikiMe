@@ -2,6 +2,17 @@
 
 from __future__ import annotations
 
+from app.publication.legacy_backfill import (
+    LegacyBackfillItemResult,
+    LegacyBackfillReport,
+    LegacyBackfillRunner,
+    LegacyBackfillStore,
+    LegacyInventoryEntry,
+    LegacyProvenanceQuality,
+    UnsafeBuildRollbackError,
+    classify_legacy_memory,
+    make_backfill_source_revision_id,
+)
 from app.publication.v2_builder import (
     BuildValidationError,
     ChunkIdentifierInput,
@@ -22,12 +33,21 @@ __all__ = [
     "BuildValidationError",
     "ChunkIdentifierInput",
     "EmbeddedBuildVectors",
+    "LegacyBackfillItemResult",
+    "LegacyBackfillReport",
+    "LegacyBackfillRunner",
+    "LegacyBackfillStore",
+    "LegacyInventoryEntry",
+    "LegacyProvenanceQuality",
+    "UnsafeBuildRollbackError",
     "V2BuildArtifactBuilder",
     "V2BuildStageResult",
     "V2PublicationCoordinator",
     "V2PublicationRequest",
     "V2PublicationResult",
     "V2ReconciliationReport",
+    "classify_legacy_memory",
     "extract_chunk_identifiers",
+    "make_backfill_source_revision_id",
     "make_v2_point_id",
 ]
