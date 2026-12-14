@@ -124,18 +124,18 @@ Use new v2 evidence tables alongside baseline tables to avoid breaking `memory_c
 
 ### Stage 3.1 — Preserve source and build structure
 
-- [ ] **P03.S1.T1:** Replace the lossy fallback reconstruction path in `app/chunking/chunker.py`; use original-source slicing and the pinned lossless counter. Validate whitespace-only input without mutating saved text. **Verify:** Unicode/code/emoji round-trip fixtures and the baseline reproduction pass.
-- [ ] **P03.S1.T2:** Extend text/Markdown parsing into ordered paragraph, heading, list, code, and table blocks. Maintain original offsets even when rendering text differently. **Verify:** all block quotations match exact source slices; unknown syntax safely remains plain text.
-- [ ] **P03.S1.T3:** Record source section ancestry and parent links without resolving headings by global string matching. **Verify:** repeated headings/paragraphs and duplicate quotations keep correct locations.
-- [ ] **P03.S1.GATE:** Deterministic parsing tests prove coverage and exact provenance before any LLM enrichment runs.
+- [x] **P03.S1.T1:** Replace the lossy fallback reconstruction path in `app/chunking/chunker.py`; use original-source slicing and the pinned lossless counter. Validate whitespace-only input without mutating saved text. **Verify:** Unicode/code/emoji round-trip fixtures and the baseline reproduction pass.
+- [x] **P03.S1.T2:** Extend text/Markdown parsing into ordered paragraph, heading, list, code, and table blocks. Maintain original offsets even when rendering text differently. **Verify:** all block quotations match exact source slices; unknown syntax safely remains plain text.
+- [x] **P03.S1.T3:** Record source section ancestry and parent links without resolving headings by global string matching. **Verify:** repeated headings/paragraphs and duplicate quotations keep correct locations.
+- [x] **P03.S1.GATE:** Deterministic parsing tests prove coverage and exact provenance before any LLM enrichment runs.
 
 ### Stage 3.2 — Chunk and contextualize
 
-- [ ] **P03.S2.T1:** Keep notes fitting the hard limit whole; otherwise pack structural units toward 400 tokens without exceeding 600. Split oversized units losslessly. **Verify:** count includes separators, every chunk meets safe limits, no empty chunks or missing source intervals.
-- [ ] **P03.S2.T2:** Add up to 50 tokens of source-boundary overlap without crossing unrelated sections. Preserve necessary table headers/code context as separately referenced metadata. **Verify:** overlap is bounded and repeated text is identifiable by spans for later deduplication.
-- [ ] **P03.S2.T3:** Implement deterministic title/heading prefixes and optional contextualizer calls using source section plus bounded neighbors. Use the approved contextualizer prompt and verify factual additions. **Verify:** invented referents are rejected; the original chunk remains available without enrichment.
-- [ ] **P03.S2.T4:** Store original chunk, derived prefix, and final retrieval text separately, keyed by manifest. **Verify:** citations use source spans, never generated prefixes; rebuilding the same manifest yields stable identifiers.
-- [ ] **P03.S2.GATE:** Coverage, size, structure, and multilingual fixtures pass; contextualization failure does not silently fabricate evidence.
+- [x] **P03.S2.T1:** Keep notes fitting the hard limit whole; otherwise pack structural units toward 400 tokens without exceeding 600. Split oversized units losslessly. **Verify:** count includes separators, every chunk meets safe limits, no empty chunks or missing source intervals.
+- [x] **P03.S2.T2:** Add up to 50 tokens of source-boundary overlap without crossing unrelated sections. Preserve necessary table headers/code context as separately referenced metadata. **Verify:** overlap is bounded and repeated text is identifiable by spans for later deduplication.
+- [x] **P03.S2.T3:** Implement deterministic title/heading prefixes and optional contextualizer calls using source section plus bounded neighbors. Use the approved contextualizer prompt and verify factual additions. **Verify:** invented referents are rejected; the original chunk remains available without enrichment.
+- [x] **P03.S2.T4:** Store original chunk, derived prefix, and final retrieval text separately, keyed by manifest. **Verify:** citations use source spans, never generated prefixes; rebuilding the same manifest yields stable identifiers.
+- [x] **P03.S2.GATE:** Coverage, size, structure, and multilingual fixtures pass; contextualization failure does not silently fabricate evidence.
 
 ## Phase 4 — Assertion extraction and verification
 

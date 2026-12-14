@@ -56,6 +56,18 @@
 - [x] **P02.S2.T4:** Added `compute_exact_source_sha256` and separate `compute_approx_fingerprint` in `wikime_db.hashing` and reused across backend and AI.
 - [x] **P02.S2.GATE:** Full `wikime-db` (`107 passed` + `ruff`), `wikime-backend` (`111 passed`), and `wikime-ai` (`178 passed, 4 xfailed`) pass.
 
-## Phases 3–12
+## Phase 3 — Lossless parsing, chunking, and context
 
-Tracked canonically in [`docs/AI_PLAN.md`](docs/AI_PLAN.md) (`P03` through `P12`). Phase details will be expanded/verified here sequentially only after user confirmation at each phase boundary.
+- [x] **P03.S1.T1:** Replaced `_OFFLINE_TOKEN_RE` / `.strip()` splitting in `services/wikime-ai/app/chunking/chunker.py` with `LosslessCodePointSplitter` / `PinnedLosslessTokenizer` and exact `[start, end)` original-source slicing; fixed `test_repro_unicode_reconstruction_loss`.
+- [x] **P03.S1.T2:** Added `services/wikime-ai/app/extraction/lossless_parser.py` (`parse_lossless_blocks`, `LosslessBlock`, `LosslessParsedDocument`) preserving unmodified exact Unicode offsets (`source_text[start:end] == block.text`) for `heading`, `paragraph`, `list`, `code`, `table`, and `plain`.
+- [x] **P03.S1.T3:** Tracked `heading_path` and per-location `parent_block_id` / `block_id` via an explicit heading stack without global string matching.
+- [x] **P03.S1.GATE:** `test_lossless_parser.py`, `test_chunking.py`, `test_extraction.py`, and `test_baseline_defect_reproductions.py` pass (`24 passed, 3 xfailed`).
+- [x] **P03.S2.T1:** Added `services/wikime-ai/app/chunking/v2_chunker.py` (`V2BoundedChunker`) keeping notes `<= 600` tokens whole and packing/losslessly splitting larger documents toward `400` target / `600` hard-max including separator tokens.
+- [x] **P03.S2.T2:** Added `<= 50`-token section-scoped source-boundary overlap (`is_overlap` span tagging) plus separate `table_headers` / `code_languages` metadata without mutating `exact_text`.
+- [x] **P03.S2.T3:** Added `services/wikime-ai/app/chunking/contextualizer.py` (`ChunkContextualizer`, `CHUNK_CONTEXTUALIZER_PROMPT_VERSION = "chunk_contextualizer_v1"`) with deterministic prefixes and span-verified (`resolve_evidence_span`) optional `STRUCTURE_MODEL` enrichment + safe fallback.
+- [x] **P03.S2.T4:** Implemented `ManifestChunkArtifact` with separate `exact_text`, `deterministic_prefix`, `contextual_prefix`, `retrieval_text`, exact/retrieval token counts, `source_spans`, and deterministic UUIDv5 IDs keyed by `ProcessingManifest.manifest_fingerprint`.
+- [x] **P03.S2.GATE:** Full `wikime-ai` (`213 passed, 3 xfailed`), `wikime-db` (`107 passed`), `wikime-backend` (`111 passed`), and `ruff check` (`All checks passed!`) pass cleanly.
+
+## Phases 4–12
+
+Track canonically in [`docs/AI_PLAN.md`](docs/AI_PLAN.md) (`P04` through `P12`). Phase details will be expanded/verified here sequentially only after user confirmation at each phase boundary.

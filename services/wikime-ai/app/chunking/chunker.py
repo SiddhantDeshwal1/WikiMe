@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-import hashlib
-import os
+import itertools
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -11,10 +10,10 @@ from typing import Protocol
 
 from pydantic import BaseModel, Field
 
+from app.chunking.tokenizer import LosslessCodePointSplitter, PinnedLosslessTokenizer
 from app.extraction.protocols import ExtractedBlock, ExtractionResult
 from app.extraction.text_md import parse_structured_paragraphs
 
-_OFFLINE_TOKEN_RE = re.compile(r"\s*[^\s\w]|\s*[A-Za-z0-9_]+|\s+")
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
 
 
@@ -29,94 +28,40 @@ class TokenCounter(Protocol):
 
 
 class OfflineRegexTokenizer:
-    """Pure-Python deterministic BPE-like tokenizer with zero network dependencies."""
+    """Pure-Python deterministic lossless subword tokenizer with zero network dependencies."""
 
     def __init__(self, subword_chars: int = 4) -> None:
         self._subword_chars = max(2, subword_chars)
-
-    def _tokenize_pieces(self, text: str) -> list[str]:
-        if not text:
-            return []
-        pieces: list[str] = []
-        for match in _OFFLINE_TOKEN_RE.finditer(text):
-            tok = match.group(0)
-            if len(tok) <= self._subword_chars + 2:
-                pieces.append(tok)
-            else:
-                # Preserve leading whitespace on the first subword piece
-                idx = 0
-                while idx < len(tok):
-                    pieces.append(tok[idx : idx + self._subword_chars])
-                    idx += self._subword_chars
-        return pieces
+        self._splitter = LosslessCodePointSplitter()
 
     def count_tokens(self, text: str) -> int:
-        return len(self._tokenize_pieces(text))
+        if not text:
+            return 0
+        return len(self._splitter.split_text_lossless(text, self._subword_chars))
 
     def split_text_by_tokens(self, text: str, max_tokens: int) -> list[str]:
         if max_tokens < 1:
             raise ValueError("max_tokens must be >= 1")
-        pieces = self._tokenize_pieces(text)
-        if not pieces:
+        if not text:
             return []
-        chunks: list[str] = []
-        for start in range(0, len(pieces), max_tokens):
-            chunk_str = "".join(pieces[start : start + max_tokens]).strip()
-            if chunk_str:
-                chunks.append(chunk_str)
-        return chunks
+        pieces = self._splitter.split_text_lossless(text, self._subword_chars)
+        return [
+            "".join(pieces[start : start + max_tokens])
+            for start in range(0, len(pieces), max_tokens)
+        ]
 
 
 class OfflineTiktokenOrFallback:
     """Uses locally cached tiktoken cl100k_base if present on disk; never fetches over network."""
 
-    _CL100K_URL = "https://openaipublic.blob.core.windows.net/encodings/cl100k_base.tiktoken"
-
     def __init__(self, allow_cached_tiktoken: bool = True) -> None:
-        self._fallback = OfflineRegexTokenizer()
-        self._encoding = None
-        if allow_cached_tiktoken and self._is_tiktoken_cached_locally():
-            try:
-                import tiktoken
-
-                self._encoding = tiktoken.get_encoding("cl100k_base")
-            except Exception:
-                self._encoding = None
-
-    @classmethod
-    def _is_tiktoken_cached_locally(cls) -> bool:
-        cache_key = hashlib.sha1(cls._CL100K_URL.encode("utf-8")).hexdigest()
-        candidate_dirs = [
-            os.environ.get("TIKTOKEN_CACHE_DIR", ""),
-            os.environ.get("DATA_GYM_CACHE_DIR", ""),
-            "/tmp/data-gym-cache",
-        ]
-        for directory in candidate_dirs:
-            if directory and os.path.isfile(os.path.join(directory, cache_key)):
-                return True
-        return False
+        self._tokenizer = PinnedLosslessTokenizer(allow_cached_tiktoken=allow_cached_tiktoken)
 
     def count_tokens(self, text: str) -> int:
-        if not text:
-            return 0
-        if self._encoding is not None:
-            return len(self._encoding.encode(text, disallowed_special=()))
-        return self._fallback.count_tokens(text)
+        return self._tokenizer.count_tokens(text)
 
     def split_text_by_tokens(self, text: str, max_tokens: int) -> list[str]:
-        if max_tokens < 1:
-            raise ValueError("max_tokens must be >= 1")
-        if not text:
-            return []
-        if self._encoding is not None:
-            token_ids = self._encoding.encode(text, disallowed_special=())
-            parts: list[str] = []
-            for start in range(0, len(token_ids), max_tokens):
-                decoded = self._encoding.decode(token_ids[start : start + max_tokens]).strip()
-                if decoded:
-                    parts.append(decoded)
-            return parts
-        return self._fallback.split_text_by_tokens(text, max_tokens)
+        return self._tokenizer.split_text_by_tokens(text, max_tokens)
 
 
 class TextChunk(BaseModel):
@@ -164,9 +109,23 @@ class TokenAwareChunker:
         self._overlap_tokens = overlap_tokens
         self._tokenizer: TokenCounter = tokenizer or OfflineTiktokenOrFallback()
 
+    @staticmethod
+    def _sentence_spans(text: str) -> list[tuple[int, int]]:
+        """Return contiguous [start, end) sentence spans covering ``text``."""
+        spans: list[tuple[int, int]] = []
+        cursor = 0
+        for match in _SENTENCE_SPLIT_RE.finditer(text):
+            end = match.end()
+            if end > cursor:
+                spans.append((cursor, end))
+                cursor = end
+        if cursor < len(text):
+            spans.append((cursor, len(text)))
+        return spans
+
     def _split_block_into_units(self, block: ExtractedBlock) -> list[_AtomicUnit]:
-        text = block.text.strip()
-        if not text:
+        text = block.text
+        if not text.strip():
             return []
 
         tok_count = self._tokenizer.count_tokens(text)
@@ -184,18 +143,10 @@ class TokenAwareChunker:
                 )
             ]
 
-        # Paragraph exceeds target_tokens: split along sentence boundaries first
-        sentences = [s.strip() for s in _SENTENCE_SPLIT_RE.split(text) if s.strip()]
+        # Paragraph exceeds target_tokens: split along exact sentence [start, end) spans first
         units: list[_AtomicUnit] = []
-        search_cursor = 0
-
-        for sentence in sentences:
-            rel_start = text.find(sentence, search_cursor)
-            if rel_start == -1:
-                rel_start = search_cursor
-            rel_end = rel_start + len(sentence)
-            search_cursor = rel_end
-
+        for rel_start, rel_end in self._sentence_spans(text):
+            sentence = text[rel_start:rel_end]
             s_tokens = self._tokenizer.count_tokens(sentence)
             if s_tokens <= self._target_tokens:
                 units.append(
@@ -211,19 +162,22 @@ class TokenAwareChunker:
                     )
                 )
             else:
-                # Single sentence exceeds target_tokens: split by token slices
+                # Single sentence exceeds target_tokens: split into contiguous token slices
                 sub_parts = self._tokenizer.split_text_by_tokens(sentence, self._target_tokens)
+                if "".join(sub_parts) != sentence:
+                    sub_parts = LosslessCodePointSplitter().split_text_lossless(
+                        sentence, self._target_tokens
+                    )
                 sub_cursor = 0
                 for part in sub_parts:
-                    p_rel = sentence.find(part, sub_cursor)
-                    if p_rel == -1:
-                        p_rel = sub_cursor
-                    p_end = min(len(sentence), p_rel + len(part))
+                    p_rel = sub_cursor
+                    p_end = sub_cursor + len(part)
                     sub_cursor = p_end
+                    exact_part = text[rel_start + p_rel : rel_start + p_end]
                     units.append(
                         _AtomicUnit(
-                            text=part,
-                            token_count=self._tokenizer.count_tokens(part),
+                            text=exact_part,
+                            token_count=self._tokenizer.count_tokens(exact_part),
                             page_number=block.page_number,
                             section_heading=block.section_heading,
                             paragraph_index=block.paragraph_index,
@@ -261,8 +215,16 @@ class TokenAwareChunker:
             if not unit_list:
                 return ""
             parts: list[str] = [unit_list[0].text]
-            for prev_u, cur_u in zip(unit_list, unit_list[1:]):
-                sep = " " if prev_u.paragraph_index == cur_u.paragraph_index else "\n\n"
+            for prev_u, cur_u in itertools.pairwise(unit_list):
+                if (
+                    prev_u.paragraph_index == cur_u.paragraph_index
+                    and prev_u.char_end == cur_u.char_start
+                ):
+                    sep = ""
+                elif prev_u.paragraph_index == cur_u.paragraph_index:
+                    sep = " "
+                else:
+                    sep = "\n\n"
                 parts.append(sep)
                 parts.append(cur_u.text)
             return "".join(parts)

@@ -43,10 +43,6 @@ def _load_backend_normalize_text_hash():
     return ns["normalize_text_hash"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="P00.S2.T5 reproduction: OfflineRegexTokenizer drops non-ASCII/emoji characters",
-)
 def test_repro_unicode_reconstruction_loss() -> None:
     sample = "Café résumé — दैनिक स्नैपशॉट 🚀"
     tokenizer = OfflineRegexTokenizer()

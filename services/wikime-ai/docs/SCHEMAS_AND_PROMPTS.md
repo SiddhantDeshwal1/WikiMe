@@ -2,7 +2,7 @@
 
 ## Approved replacement prompt specification
 
-The [target prompt catalog](../../../docs/architecture/text-knowledge-prompts.md) defines shared evidence rules and nine specialized roles: structurer, assertion verifier, contextualizer, comparator, merge composer, query planner, evidence assessor, answer composer, and answer verifier. Each includes inputs, outputs, and code-enforced boundaries. The [design](../../../docs/architecture/text-knowledge-design.md) owns budgets, lifecycle, evaluation, and migration. **The prompts and schemas below remain the implemented baseline; target roles/contracts are not yet installed.** Valid JSON and prompting alone do not establish factual support.
+The [target prompt catalog](../../../docs/architecture/text-knowledge-prompts.md) defines shared evidence rules and nine specialized roles: structurer, assertion verifier, contextualizer, comparator, merge composer, query planner, evidence assessor, answer composer, and answer verifier. Each includes inputs, outputs, and code-enforced boundaries. The [design](../../../docs/architecture/text-knowledge-design.md) owns budgets, lifecycle, evaluation, and migration. Under `V1_044` Phase 3, `app/chunking/contextualizer.py` now installs `CHUNK_CONTEXTUALIZER_PROMPT_VERSION = "chunk_contextualizer_v1"`, `ChunkContextualizerOutput`, and `ManifestChunkArtifact` (validated deterministically via `resolve_evidence_span`, behind `KNOWLEDGE_ACCURACY_V2_ENABLED=false`); the remaining target roles below remain pending. Valid JSON and prompting alone do not establish factual support.
 
 This document defines the model roles, system prompts, structured JSON validation contracts (Pydantic v2), and internal HTTP/SSE schemas for **`wikime-ai`**.
 
