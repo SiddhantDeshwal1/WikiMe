@@ -4673,3 +4673,442 @@ class KnowledgeEvidenceRepository:
                 last = page_rows[-1]
                 next_cursor = f"{last['item_id']}:{last['assertion_id']}"
             return page_rows, next_cursor
+
+    # ------------------------------------------------------------------
+    # Stage 10.3 Pre-Release Lock-Free Evidence Revision Recheck (P10.S3.T1)
+    # ------------------------------------------------------------------
+
+    async def recheck_evidence_revisions(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        evidence_refs: Sequence[Mapping[str, Any]],
+        expected_knowledge_revision: int | None = None,
+        conn: asyncpg.Connection | None = None,
+    ) -> dict[str, Any]:
+        """Lock-free read-only pre-release check verifying evidence revisions against PostgreSQL."""
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+
+        normalized_refs: list[dict[str, Any]] = []
+        source_rev_ids: list[uuid.UUID] = []
+        item_ids: list[uuid.UUID] = []
+        item_version_ids: list[uuid.UUID] = []
+        build_ids: list[uuid.UUID] = []
+        chunk_ids: list[uuid.UUID] = []
+
+        for ref in evidence_refs:
+            src_rev_id = (
+                as_uuid(ref["source_revision_id"])
+                if ref.get("source_revision_id") is not None
+                else None
+            )
+            item_uuid = (
+                as_uuid(ref["item_id"]) if ref.get("item_id") is not None else None
+            )
+            item_ver_uuid = (
+                as_uuid(ref["item_version_id"])
+                if ref.get("item_version_id") is not None
+                else None
+            )
+            build_uuid = (
+                as_uuid(ref["build_id"]) if ref.get("build_id") is not None else None
+            )
+            chunk_uuid = (
+                as_uuid(ref["chunk_id"]) if ref.get("chunk_id") is not None else None
+            )
+            is_historical = bool(ref.get("is_historical", False))
+            normalized_refs.append(
+                {
+                    "source_revision_id": src_rev_id,
+                    "item_id": item_uuid,
+                    "item_version_id": item_ver_uuid,
+                    "build_id": build_uuid,
+                    "chunk_id": chunk_uuid,
+                    "is_historical": is_historical,
+                }
+            )
+            if src_rev_id is not None:
+                source_rev_ids.append(src_rev_id)
+            if item_uuid is not None:
+                item_ids.append(item_uuid)
+            if item_ver_uuid is not None:
+                item_version_ids.append(item_ver_uuid)
+            if build_uuid is not None:
+                build_ids.append(build_uuid)
+            if chunk_uuid is not None:
+                chunk_ids.append(chunk_uuid)
+
+        unique_source_rev_ids = list(dict.fromkeys(source_rev_ids))
+        unique_item_ids = list(dict.fromkeys(item_ids))
+        unique_item_version_ids = list(dict.fromkeys(item_version_ids))
+        unique_build_ids = list(dict.fromkeys(build_ids))
+        unique_chunk_ids = list(dict.fromkeys(chunk_ids))
+
+        async with borrow_conn(self._pool, conn) as db:
+            ws_rev_val = await db.fetchval(
+                "SELECT knowledge_revision FROM workspaces WHERE id = $1;",
+                ws_id,
+            )
+            if ws_rev_val is None:
+                raise LookupError(f"Workspace {ws_id} not found.")
+            current_knowledge_revision = int(ws_rev_val)
+
+            stale_reasons: list[dict[str, Any]] = []
+            if (
+                expected_knowledge_revision is not None
+                and current_knowledge_revision != int(expected_knowledge_revision)
+            ):
+                stale_reasons.append(
+                    {
+                        "reason": "WORKSPACE_REVISION_CHANGED",
+                        "expected": int(expected_knowledge_revision),
+                        "actual": current_knowledge_revision,
+                    }
+                )
+
+            active_source_rev_ids: set[uuid.UUID] = set()
+            if unique_source_rev_ids:
+                rev_rows = await db.fetch(
+                    """
+                    SELECT id
+                    FROM knowledge_source_revisions
+                    WHERE id = ANY($1::uuid[])
+                      AND workspace_id = $2
+                      AND user_id = $3
+                      AND deleted_at IS NULL;
+                    """,
+                    unique_source_rev_ids,
+                    ws_id,
+                    uid,
+                )
+                active_source_rev_ids = {row["id"] for row in rev_rows}
+
+            items_by_id: dict[uuid.UUID, dict[str, Any]] = {}
+            if unique_item_ids:
+                item_rows = await db.fetch(
+                    """
+                    SELECT
+                        i.id,
+                        i.deleted_at,
+                        i.lifecycle_status,
+                        i.current_version_id,
+                        i.active_knowledge_build_id,
+                        b.state AS active_build_state
+                    FROM items i
+                    LEFT JOIN knowledge_index_builds b
+                      ON b.id = i.active_knowledge_build_id
+                     AND b.workspace_id = i.workspace_id
+                     AND b.user_id = i.user_id
+                    WHERE i.id = ANY($1::uuid[])
+                      AND i.workspace_id = $2
+                      AND i.user_id = $3;
+                    """,
+                    unique_item_ids,
+                    ws_id,
+                    uid,
+                )
+                items_by_id = {row["id"]: dict(row) for row in item_rows}
+
+            versions_by_id: dict[uuid.UUID, dict[str, Any]] = {}
+            if unique_item_version_ids:
+                ver_rows = await db.fetch(
+                    """
+                    SELECT
+                        iv.id,
+                        iv.item_id,
+                        iv.status,
+                        i.deleted_at AS item_deleted_at,
+                        i.lifecycle_status AS item_lifecycle_status,
+                        i.current_version_id AS item_current_version_id
+                    FROM item_versions iv
+                    JOIN items i
+                      ON i.id = iv.item_id
+                     AND i.workspace_id = iv.workspace_id
+                     AND i.user_id = iv.user_id
+                    WHERE iv.id = ANY($1::uuid[])
+                      AND iv.workspace_id = $2
+                      AND iv.user_id = $3;
+                    """,
+                    unique_item_version_ids,
+                    ws_id,
+                    uid,
+                )
+                versions_by_id = {row["id"]: dict(row) for row in ver_rows}
+
+            builds_by_id: dict[uuid.UUID, dict[str, Any]] = {}
+            if unique_build_ids:
+                build_rows = await db.fetch(
+                    """
+                    SELECT
+                        b.id,
+                        b.item_id,
+                        b.item_version_id,
+                        b.state,
+                        i.deleted_at AS item_deleted_at,
+                        i.lifecycle_status AS item_lifecycle_status,
+                        i.active_knowledge_build_id
+                    FROM knowledge_index_builds b
+                    JOIN items i
+                      ON i.id = b.item_id
+                     AND i.workspace_id = b.workspace_id
+                     AND i.user_id = b.user_id
+                    WHERE b.id = ANY($1::uuid[])
+                      AND b.workspace_id = $2
+                      AND b.user_id = $3;
+                    """,
+                    unique_build_ids,
+                    ws_id,
+                    uid,
+                )
+                builds_by_id = {row["id"]: dict(row) for row in build_rows}
+
+            chunks_by_id: dict[uuid.UUID, dict[str, Any]] = {}
+            if unique_chunk_ids:
+                chunk_rows = await db.fetch(
+                    """
+                    SELECT
+                        kc.id,
+                        kc.build_id,
+                        kc.item_id,
+                        kc.item_version_id,
+                        kc.source_revision_id,
+                        b.state AS build_state,
+                        i.deleted_at AS item_deleted_at,
+                        i.lifecycle_status AS item_lifecycle_status,
+                        i.current_version_id AS item_current_version_id,
+                        i.active_knowledge_build_id AS item_active_build_id,
+                        ksr.deleted_at AS source_deleted_at
+                    FROM knowledge_chunks kc
+                    JOIN knowledge_index_builds b
+                      ON b.id = kc.build_id
+                     AND b.workspace_id = kc.workspace_id
+                     AND b.user_id = kc.user_id
+                    JOIN items i
+                      ON i.id = kc.item_id
+                     AND i.workspace_id = kc.workspace_id
+                     AND i.user_id = kc.user_id
+                    JOIN knowledge_source_revisions ksr
+                      ON ksr.id = kc.source_revision_id
+                     AND ksr.workspace_id = kc.workspace_id
+                     AND ksr.user_id = kc.user_id
+                    WHERE kc.id = ANY($1::uuid[])
+                      AND kc.workspace_id = $2
+                      AND kc.user_id = $3;
+                    """,
+                    unique_chunk_ids,
+                    ws_id,
+                    uid,
+                )
+                chunks_by_id = {row["id"]: dict(row) for row in chunk_rows}
+
+        for ref in normalized_refs:
+            src_rev_id = ref["source_revision_id"]
+            item_uuid = ref["item_id"]
+            item_ver_uuid = ref["item_version_id"]
+            build_uuid = ref["build_id"]
+            chunk_uuid = ref["chunk_id"]
+            is_historical = ref["is_historical"]
+
+            if src_rev_id is not None and src_rev_id not in active_source_rev_ids:
+                stale_reasons.append(
+                    {
+                        "reason": "SOURCE_UNAVAILABLE",
+                        "source_revision_id": str(src_rev_id),
+                    }
+                )
+
+            if not is_historical:
+                if item_uuid is not None:
+                    item_row = items_by_id.get(item_uuid)
+                    if (
+                        item_row is None
+                        or item_row["deleted_at"] is not None
+                        or item_row["lifecycle_status"] != "INDEXED"
+                    ):
+                        stale_reasons.append(
+                            {
+                                "reason": "ITEM_UNAVAILABLE",
+                                "item_id": str(item_uuid),
+                            }
+                        )
+                    else:
+                        if (
+                            item_ver_uuid is not None
+                            and item_row["current_version_id"] != item_ver_uuid
+                        ):
+                            actual_ver = item_row["current_version_id"]
+                            stale_reasons.append(
+                                {
+                                    "reason": "ITEM_VERSION_CHANGED",
+                                    "item_id": str(item_uuid),
+                                    "expected_item_version_id": str(item_ver_uuid),
+                                    "actual_item_version_id": (
+                                        str(actual_ver)
+                                        if actual_ver is not None
+                                        else None
+                                    ),
+                                }
+                            )
+                        if build_uuid is not None and (
+                            item_row["active_knowledge_build_id"] != build_uuid
+                            or item_row["active_build_state"] != "ACTIVE"
+                        ):
+                            actual_bid = item_row["active_knowledge_build_id"]
+                            stale_reasons.append(
+                                {
+                                    "reason": "BUILD_CHANGED",
+                                    "item_id": str(item_uuid),
+                                    "expected_build_id": str(build_uuid),
+                                    "actual_build_id": (
+                                        str(actual_bid)
+                                        if actual_bid is not None
+                                        else None
+                                    ),
+                                    "actual_build_state": item_row[
+                                        "active_build_state"
+                                    ],
+                                }
+                            )
+                else:
+                    if item_ver_uuid is not None:
+                        ver_row = versions_by_id.get(item_ver_uuid)
+                        if (
+                            ver_row is None
+                            or ver_row["item_deleted_at"] is not None
+                            or ver_row["item_lifecycle_status"] != "INDEXED"
+                            or ver_row["item_current_version_id"] != item_ver_uuid
+                        ):
+                            actual_ver = (
+                                ver_row["item_current_version_id"]
+                                if ver_row is not None
+                                else None
+                            )
+                            stale_reasons.append(
+                                {
+                                    "reason": "ITEM_VERSION_CHANGED",
+                                    "expected_item_version_id": str(item_ver_uuid),
+                                    "actual_item_version_id": (
+                                        str(actual_ver)
+                                        if actual_ver is not None
+                                        else None
+                                    ),
+                                }
+                            )
+                    if build_uuid is not None:
+                        b_row = builds_by_id.get(build_uuid)
+                        if (
+                            b_row is None
+                            or b_row["state"] != "ACTIVE"
+                            or b_row["active_knowledge_build_id"] != build_uuid
+                            or b_row["item_deleted_at"] is not None
+                            or b_row["item_lifecycle_status"] != "INDEXED"
+                            or (
+                                item_ver_uuid is not None
+                                and b_row["item_version_id"] != item_ver_uuid
+                            )
+                        ):
+                            actual_bid = (
+                                b_row["active_knowledge_build_id"]
+                                if b_row is not None
+                                else None
+                            )
+                            stale_reasons.append(
+                                {
+                                    "reason": "BUILD_CHANGED",
+                                    "expected_build_id": str(build_uuid),
+                                    "actual_build_id": (
+                                        str(actual_bid)
+                                        if actual_bid is not None
+                                        else None
+                                    ),
+                                    "actual_build_state": (
+                                        b_row["state"] if b_row is not None else None
+                                    ),
+                                }
+                            )
+
+                if chunk_uuid is not None:
+                    c_row = chunks_by_id.get(chunk_uuid)
+                    chunk_ok = (
+                        c_row is not None
+                        and c_row["source_deleted_at"] is None
+                        and c_row["item_deleted_at"] is None
+                        and c_row["item_lifecycle_status"] == "INDEXED"
+                        and c_row["build_state"] == "ACTIVE"
+                        and c_row["item_active_build_id"] == c_row["build_id"]
+                        and c_row["item_current_version_id"] == c_row["item_version_id"]
+                        and (src_rev_id is None or c_row["source_revision_id"] == src_rev_id)
+                        and (item_uuid is None or c_row["item_id"] == item_uuid)
+                        and (
+                            item_ver_uuid is None
+                            or c_row["item_version_id"] == item_ver_uuid
+                        )
+                        and (build_uuid is None or c_row["build_id"] == build_uuid)
+                    )
+                    if not chunk_ok:
+                        stale_reasons.append(
+                            {
+                                "reason": "CHUNK_UNAVAILABLE",
+                                "chunk_id": str(chunk_uuid),
+                            }
+                        )
+            else:
+                if item_uuid is not None:
+                    item_row = items_by_id.get(item_uuid)
+                    if (
+                        item_row is None
+                        or item_row["deleted_at"] is not None
+                        or item_row["lifecycle_status"] == "DELETED"
+                    ):
+                        stale_reasons.append(
+                            {
+                                "reason": "ITEM_UNAVAILABLE",
+                                "item_id": str(item_uuid),
+                            }
+                        )
+                if item_ver_uuid is not None:
+                    ver_row = versions_by_id.get(item_ver_uuid)
+                    if (
+                        ver_row is None
+                        or ver_row["status"] in ("DELETED", "DISCARDED")
+                        or ver_row["item_deleted_at"] is not None
+                        or ver_row["item_lifecycle_status"] == "DELETED"
+                        or (item_uuid is not None and ver_row["item_id"] != item_uuid)
+                    ):
+                        stale_reasons.append(
+                            {
+                                "reason": "ITEM_VERSION_UNAVAILABLE",
+                                "item_version_id": str(item_ver_uuid),
+                            }
+                        )
+                if chunk_uuid is not None:
+                    c_row = chunks_by_id.get(chunk_uuid)
+                    chunk_ok = (
+                        c_row is not None
+                        and c_row["source_deleted_at"] is None
+                        and c_row["item_deleted_at"] is None
+                        and c_row["item_lifecycle_status"] != "DELETED"
+                        and (src_rev_id is None or c_row["source_revision_id"] == src_rev_id)
+                        and (item_uuid is None or c_row["item_id"] == item_uuid)
+                        and (
+                            item_ver_uuid is None
+                            or c_row["item_version_id"] == item_ver_uuid
+                        )
+                        and (build_uuid is None or c_row["build_id"] == build_uuid)
+                    )
+                    if not chunk_ok:
+                        stale_reasons.append(
+                            {
+                                "reason": "CHUNK_UNAVAILABLE",
+                                "chunk_id": str(chunk_uuid),
+                            }
+                        )
+
+        return {
+            "valid": len(stale_reasons) == 0,
+            "stale_reasons": stale_reasons,
+            "checked_at": utc_now().isoformat(),
+            "workspace_knowledge_revision": current_knowledge_revision,
+        }

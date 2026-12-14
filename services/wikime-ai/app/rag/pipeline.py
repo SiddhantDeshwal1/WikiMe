@@ -9,7 +9,7 @@ import re
 import uuid
 from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from app.chunking.chunker import OfflineTiktokenOrFallback, TokenCounter
 from app.nvidia.protocols import ChatModel
@@ -33,6 +33,9 @@ from app.rag.query_planner import (
     QueryPlanResult,
 )
 from app.rag.retriever import HybridRetriever, RetrievedPassage
+
+if TYPE_CHECKING:
+    from app.rag.v2_pipeline import V2RagPipeline
 
 logger = logging.getLogger(__name__)
 
@@ -205,6 +208,7 @@ class RagPipeline:
         token_counter: TokenCounter | None = None,
         query_planner: QueryPlanner | None = None,
         v2_enabled: bool = False,
+        v2_pipeline: V2RagPipeline | None = None,
     ) -> None:
         self._condenser = condenser
         self._retriever = retriever
@@ -213,6 +217,7 @@ class RagPipeline:
         self._token_counter: TokenCounter = token_counter or OfflineTiktokenOrFallback()
         self._query_planner = query_planner
         self._v2_enabled = bool(v2_enabled)
+        self._v2_pipeline = v2_pipeline
 
     async def stream(
         self,
@@ -225,6 +230,18 @@ class RagPipeline:
         request_id: str | None = None,
     ) -> AsyncIterator[RagEvent]:
         """Yield status, clarification, token, citation, no_answer, error, and done events."""
+        if self._v2_enabled and self._v2_pipeline is not None:
+            async for event in self._v2_pipeline.stream(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                query=query,
+                history=history,
+                think_mode=think_mode,
+                request_id=request_id,
+            ):
+                yield event
+            return
+
         raw_query = (query or "").strip()
         if not raw_query:
             yield RagEvent(

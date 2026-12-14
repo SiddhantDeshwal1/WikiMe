@@ -154,6 +154,23 @@
 - [x] **P09.S2.T4:** Emitted typed `FinalSufficiencyOutcome` (`supported`, `partial`, `conflicting`, `clarification`, `unsupported`) and `SufficiencyProviderError` on upstream/DB outages.
 - [x] **P09.S2.GATE:** Passed full `wikime-db` (`138 passed` on PG 18), `wikime-ai` Phases 0–9 (`461 passed, 3 xfailed`), and `ruff check`.
 
-## Phases 10–12
+## Phase 10 — Drafting, verification, and approved delivery
 
-Track canonically in [`docs/AI_PLAN.md`](docs/AI_PLAN.md) (`P10` through `P12`). Phase details will be expanded/verified here sequentially only after user confirmation at each phase boundary.
+- [x] **P10.S1.T1:** Implemented `V2AnswerComposer` (`services/wikime-ai/app/rag/v2_answer_composer.py`, `answer_composer_v1`) producing structured `AnswerDraft` blocks/claims/evidence mappings/missing info/conflicts strictly from `EvidencePack` + `SufficiencyEvaluationResult` without raw conversation history or external knowledge.
+- [x] **P10.S1.T2:** Enforced user-language (`en`/`hi`/`hinglish`) preservation, exact technical identifiers/numbers/units/attribution, qualified personal-note scope, unresolved conflict attribution, and partial exhaustive scan disclaimers.
+- [x] **P10.S1.T3:** Kept all draft generation server-side (`zero` pre-verification `token` events or diagnostic draft text leaks) and rejected length truncation (`finish_reason="length"`) as `AnswerComposerIncompleteError` plus fast-path `ABSTAIN`/`no_answer` for unsupported empty packs.
+- [x] **P10.S1.GATE:** Passed `test_v2_answer_composer.py` (`13 passed`) and `ruff check`.
+- [x] **P10.S2.T1:** Implemented deterministic validation (`validate_answer_deterministically` in `v2_answer_verifier.py`) checking every `[E#]`/claim ID, `(build_id, source_revision_id, item_version_id)`, `source_spans`, and numeric/identifier support with zero arbitrary citation fallback.
+- [x] **P10.S2.T2:** Executed `VERIFY_MODEL` (`answer_verifier_v1`) over full rendered prose + `claims[]` so omitted assertions cannot evade checking.
+- [x] **P10.S2.T3:** Enforced bounded 1-shot repair (`MAX_ANSWER_SEMANTIC_REPAIRS=1`) over the same `EvidencePack` with deterministic supported-only claim list or typed `unable_to_verify` refusal on persistent failure.
+- [x] **P10.S2.T4:** Enforced code-side release overrides (never trusting self-reported `APPROVE`), adversarial `<retrieved_evidence>` injection blocking, and `AnswerVerifierProviderError` propagation.
+- [x] **P10.S2.GATE:** Passed `test_v2_answer_verifier.py` (`7 passed`) and `ruff check`.
+- [x] **P10.S3.T1:** Added lock-free `KnowledgeEvidenceRepository.recheck_evidence_revisions` (`evidence.py`) verifying active revisions/builds (and explicit non-deleted historical revisions) immediately prior to token emission, surfacing retryable `KNOWLEDGE_CHANGED` on concurrent changes.
+- [x] **P10.S3.T2:** Implemented `V2RagPipeline` (`app/rag/v2_pipeline.py`, wired in `pipeline.py` & `main.py` behind `KNOWLEDGE_ACCURACY_V2_ENABLED`) streaming progress stages, post-verification Unicode-safe approved text chunks, verified `citation` dicts, and single `done` with `snapshot_checked_at` & `snapshot_disclaimer`.
+- [x] **P10.S3.T3:** Extended `wikime-backend/app/chat/router.py` for atomic approved-answer/claim-map/disclaimer persistence, separate `delivery_status` (`delivered`/`interrupted`) + `generation_valid` tracking, and idempotent replay preservation.
+- [x] **P10.S3.T4:** Separated `KNOWLEDGE_CHANGED`, `VERIFICATION_FAILED`, `PROVIDER_UNAVAILABLE`, `RETRIEVAL_FAILED`, and `GENERATION_INCOMPLETE` error taxonomy from genuine `no_answer`; kept `think_mode` fully verification-gated with zero leaked reasoning.
+- [x] **P10.S3.GATE:** Full `wikime-db` (`143 passed` on PG 18), `wikime-backend` (`137 passed` on PG 18), `wikime-ai` (`491 passed, 3 xfailed`), and `ruff check` pass cleanly.
+
+## Phases 11–12
+
+Track canonically in [`docs/AI_PLAN.md`](docs/AI_PLAN.md) (`P11` through `P12`). Phase details will be expanded/verified here sequentially only after user confirmation at each phase boundary.

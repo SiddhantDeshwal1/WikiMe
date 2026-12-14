@@ -17,13 +17,27 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from wikime_db import QdrantVectorStore, close_pool, create_pool
-from wikime_db.repositories import MemoryRepository
+from wikime_db.repositories import KnowledgeEvidenceRepository, MemoryRepository
 
 from app.config import Settings, get_settings
 from app.conflicts import ConflictEvaluator, MergeDraftResult
 from app.nvidia import NvidiaModelProvider
 from app.nvidia.schemas import NvidiaProviderError
-from app.rag import HybridRetriever, QueryCondenser, QueryPlanner, RagPipeline
+from app.rag import (
+    EvidenceSufficiencyAssessor,
+    HybridRetriever,
+    PgV2PreReleaseRecheckStore,
+    QueryCondenser,
+    QueryPlanner,
+    RagPipeline,
+    V2AnswerComposer,
+    V2AnswerVerificationGate,
+    V2EvidencePackBuilder,
+    V2HybridRetriever,
+    V2RagPipeline,
+    V2Reranker,
+    load_calibrated_rerank_threshold,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +134,7 @@ def _build_runtime_components(
     model_provider: Any | None,
 ) -> dict[str, Any]:
     memory_repo = MemoryRepository(pg_pool) if pg_pool is not None else None
+    evidence_repo = KnowledgeEvidenceRepository(pg_pool) if pg_pool is not None else None
     condenser = QueryCondenser(
         model_provider,
         model=cfg.ANSWER_MODEL,
@@ -141,6 +156,73 @@ def _build_runtime_components(
         if vector_store is not None and memory_repo is not None
         else None
     )
+    v2_pipeline: V2RagPipeline | None = None
+    if evidence_repo is not None and vector_store is not None and model_provider is not None:
+        calibrated_threshold, threshold_source = load_calibrated_rerank_threshold()
+        v2_retriever = V2HybridRetriever(
+            embedding_model=model_provider,
+            vector_index=vector_store,
+            evidence_store=evidence_repo,
+            embedding_model_name=cfg.EMBEDDING_MODEL,
+            max_retrieval_variants=cfg.MAX_RETRIEVAL_VARIANTS,
+            max_subquestions=cfg.MAX_SUBQUESTIONS,
+            dense_limit=cfg.DENSE_CANDIDATES_PER_VARIANT,
+            lexical_limit=cfg.LEXICAL_CANDIDATES_PER_VARIANT,
+            identifier_limit=cfg.IDENTIFIER_CANDIDATES_PER_VARIANT,
+            summary_limit=cfg.SUMMARY_CANDIDATES_PER_VARIANT,
+            child_limit_per_summary=cfg.CHILD_CANDIDATES_PER_SUMMARY,
+            rrf_k=cfg.RRF_K,
+            max_candidates=cfg.MAX_RERANK_CANDIDATES,
+        )
+        v2_reranker = V2Reranker(
+            rerank_model=model_provider,
+            model=cfg.RERANK_MODEL,
+            max_candidates=cfg.MAX_RERANK_CANDIDATES,
+            relevance_threshold=calibrated_threshold,
+            threshold_source=threshold_source,
+        )
+        v2_evidence_pack_builder = V2EvidencePackBuilder(
+            expansion_store=evidence_repo,
+            max_passages=cfg.MAX_EVIDENCE_PASSAGES,
+            max_tokens=cfg.MAX_EVIDENCE_TOKENS,
+        )
+        v2_sufficiency_assessor = EvidenceSufficiencyAssessor(
+            chat_model=model_provider,
+            model=cfg.resolved_verify_model,
+            timeout_seconds=cfg.NVIDIA_REQUEST_TIMEOUT_SECONDS,
+            max_repairs=cfg.MAX_JSON_FORMAT_REPAIRS,
+            max_corrective_rounds=cfg.MAX_CORRECTIVE_ROUNDS,
+            max_corrective_queries=cfg.MAX_CORRECTIVE_QUERIES,
+            max_evidence_passages=cfg.MAX_EVIDENCE_PASSAGES,
+            max_evidence_tokens=cfg.MAX_EVIDENCE_TOKENS,
+        )
+        v2_answer_composer = V2AnswerComposer(
+            chat_model=model_provider,
+            model=cfg.ANSWER_MODEL,
+            timeout_seconds=cfg.NVIDIA_REQUEST_TIMEOUT_SECONDS,
+            max_repairs=cfg.MAX_JSON_FORMAT_REPAIRS,
+        )
+        v2_verification_gate = V2AnswerVerificationGate(
+            verify_model=model_provider,
+            model=cfg.resolved_verify_model,
+            timeout_seconds=cfg.NVIDIA_REQUEST_TIMEOUT_SECONDS,
+            max_repairs=cfg.MAX_ANSWER_SEMANTIC_REPAIRS,
+        )
+        v2_recheck_store = PgV2PreReleaseRecheckStore(
+            evidence_repo,
+            pg_pool=pg_pool,
+        )
+        v2_pipeline = V2RagPipeline(
+            query_planner=query_planner,
+            retriever=v2_retriever,
+            reranker=v2_reranker,
+            evidence_pack_builder=v2_evidence_pack_builder,
+            sufficiency_assessor=v2_sufficiency_assessor,
+            answer_composer=v2_answer_composer,
+            verification_gate=v2_verification_gate,
+            recheck_store=v2_recheck_store,
+            exhaustive_scan_store=evidence_repo,
+        )
     rag_pipeline = (
         RagPipeline(
             condenser=condenser,
@@ -149,6 +231,7 @@ def _build_runtime_components(
             answer_model=cfg.ANSWER_MODEL,
             query_planner=query_planner,
             v2_enabled=cfg.KNOWLEDGE_ACCURACY_V2_ENABLED,
+            v2_pipeline=v2_pipeline,
         )
         if retriever is not None
         else None
@@ -166,7 +249,9 @@ def _build_runtime_components(
     )
     return {
         "memory_repo": memory_repo,
+        "evidence_repo": evidence_repo,
         "rag_pipeline": rag_pipeline,
+        "v2_pipeline": v2_pipeline,
         "conflict_evaluator": conflict_evaluator,
     }
 

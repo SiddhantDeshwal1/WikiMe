@@ -300,6 +300,45 @@ def _sanitize_clarification_history_metadata(
     return sanitized
 
 
+def _build_done_payload(
+    *,
+    conversation_id: uuid.UUID | None,
+    message_id: uuid.UUID | None,
+    finish_reason: str,
+    error_code: str | None = None,
+    snapshot_disclaimer: str | None = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "conversation_id": str(conversation_id) if conversation_id else None,
+        "message_id": str(message_id) if message_id else None,
+        "finish_reason": finish_reason,
+    }
+    if error_code is not None:
+        payload["error_code"] = error_code
+    if snapshot_disclaimer:
+        payload["snapshot_disclaimer"] = snapshot_disclaimer
+    return payload
+
+
+def _extract_non_empty_disclaimer(raw_value: Any) -> str | None:
+    if not isinstance(raw_value, str):
+        return None
+    cleaned = raw_value.strip()
+    return cleaned or None
+
+
+_VERIFIED_DELIVERY_METADATA_KEYS = (
+    "pipeline_version",
+    "snapshot_checked_at",
+    "snapshot_disclaimer",
+    "verification_status",
+    "approved_answer",
+    "claim_evidence_map",
+    "outcome",
+    "prompt_versions",
+)
+
+
 async def _replay_existing_response_sse(
     *,
     conversation_id: uuid.UUID,
@@ -309,11 +348,12 @@ async def _replay_existing_response_sse(
     content = str(assistant_msg.get("content") or "")
     citations = list(assistant_msg.get("citations") or [])
     retrieval_meta = assistant_msg.get("retrieval_metadata")
+    meta_mapping = retrieval_meta if isinstance(retrieval_meta, Mapping) else {}
     is_clarification = (
-        isinstance(retrieval_meta, Mapping)
-        and str(retrieval_meta.get("interaction_kind") or "").strip().lower()
+        str(meta_mapping.get("interaction_kind") or "").strip().lower()
         == "clarification"
     )
+    replay_error_code: str | None = None
 
     if msg_status == "no_answer":
         yield _format_sse(
@@ -322,21 +362,27 @@ async def _replay_existing_response_sse(
         )
         finish_reason = "no_answer"
     elif msg_status == "failed":
-        yield _format_sse(
-            "error",
-            {
-                "code": "AI_SERVICE_ERROR",
-                "message": content or "Chat generation failed.",
-                "retryable": True,
-            },
-        )
+        replay_error_code = str(meta_mapping.get("error_code") or "AI_SERVICE_ERROR")
+        raw_retryable = meta_mapping.get("retryable")
+        retryable = True if raw_retryable is None else bool(raw_retryable)
+        error_payload: dict[str, Any] = {
+            "code": replay_error_code,
+            "message": content or "Chat generation failed.",
+            "retryable": retryable,
+        }
+        stale_reasons = meta_mapping.get("stale_reasons")
+        if isinstance(stale_reasons, list) and stale_reasons:
+            error_payload["stale_reasons"] = list(stale_reasons)
+        yield _format_sse("error", error_payload)
         finish_reason = "error"
+    elif msg_status == "stopped":
+        if content:
+            yield _format_sse("token", {"token": content})
+        for cit in citations:
+            yield _format_sse("citation", cit)
+        finish_reason = "stopped"
     elif is_clarification:
-        clar_meta = (
-            retrieval_meta.get("clarification")
-            if isinstance(retrieval_meta, Mapping)
-            else None
-        )
+        clar_meta = meta_mapping.get("clarification")
         if isinstance(clar_meta, Mapping):
             clar_payload = _normalize_clarification_payload(
                 clar_meta,
@@ -357,15 +403,26 @@ async def _replay_existing_response_sse(
             yield _format_sse("citation", cit)
         finish_reason = "stop" if msg_status == "completed" else msg_status
 
-    yield _format_sse(
-        "done",
-        {
-            "conversation_id": str(conversation_id),
-            "message_id": str(assistant_msg["id"]),
-            "finish_reason": finish_reason,
-            "replayed": True,
-        },
-    )
+    done_payload: dict[str, Any] = {
+        "conversation_id": str(conversation_id),
+        "message_id": str(assistant_msg["id"]),
+        "finish_reason": finish_reason,
+        "replayed": True,
+    }
+    if msg_status == "failed" and replay_error_code is not None:
+        done_payload["error_code"] = replay_error_code
+    if not is_clarification and meta_mapping:
+        done_payload["retrieval_metadata"] = dict(meta_mapping)
+        delivery_status = meta_mapping.get("delivery_status")
+        if isinstance(delivery_status, str) and delivery_status.strip():
+            done_payload["delivery_status"] = delivery_status.strip()
+        snapshot_disclaimer = _extract_non_empty_disclaimer(
+            meta_mapping.get("snapshot_disclaimer")
+        )
+        if snapshot_disclaimer is not None:
+            done_payload["snapshot_disclaimer"] = snapshot_disclaimer
+
+    yield _format_sse("done", done_payload)
 
 
 @router.post(
@@ -601,6 +658,7 @@ async def stream_chat(
         finish_reason = "stop"
         no_answer_text = ""
         error_text = ""
+        error_code: str | None = None
         clarification_payload: dict[str, Any] | None = None
         clarification_text = ""
         done_emitted = False
@@ -618,14 +676,18 @@ async def stream_chat(
         try:
             async for evt in ai_stream:
                 if await request.is_disconnected():
-                    final_status = "stopped"
-                    finish_reason = "client_disconnected"
+                    if not done_emitted and final_status not in {"failed", "no_answer"}:
+                        final_status = "stopped"
+                        finish_reason = "client_disconnected"
                     break
 
                 evt_name = str(evt.get("event") or "message")
                 evt_data = evt.get("data")
                 if not isinstance(evt_data, dict):
                     evt_data = {"value": evt_data}
+
+                if final_status == "failed" and evt_name not in {"done", "usage"}:
+                    continue
 
                 if evt_name == "status":
                     yield _format_sse("status", evt_data)
@@ -673,19 +735,37 @@ async def stream_chat(
                 elif evt_name == "error":
                     final_status = "failed"
                     finish_reason = "error"
+                    error_code = str(evt_data.get("code") or "AI_SERVICE_ERROR")
+                    raw_retryable = evt_data.get("retryable")
+                    error_retryable = (
+                        True if raw_retryable is None else bool(raw_retryable)
+                    )
                     error_text = str(
                         evt_data.get("message")
                         or evt_data.get("detail")
                         or "AI service failed while generating an answer."
                     )
-                    yield _format_sse(
-                        "error",
-                        {
-                            "code": str(evt_data.get("code") or "AI_SERVICE_ERROR"),
-                            "message": error_text,
-                            "retryable": bool(evt_data.get("retryable", True)),
-                        },
+                    raw_stale = evt_data.get("stale_reasons")
+                    stale_reasons = (
+                        list(raw_stale)
+                        if isinstance(raw_stale, list) and raw_stale
+                        else None
                     )
+                    if isinstance(evt_data.get("retrieval_metadata"), dict):
+                        retrieval_metadata.update(evt_data["retrieval_metadata"])
+                    retrieval_metadata["error_code"] = error_code
+                    retrieval_metadata["retryable"] = error_retryable
+                    if stale_reasons is not None:
+                        retrieval_metadata["stale_reasons"] = stale_reasons
+
+                    error_payload: dict[str, Any] = {
+                        "code": error_code,
+                        "message": error_text,
+                        "retryable": error_retryable,
+                    }
+                    if stale_reasons is not None:
+                        error_payload["stale_reasons"] = stale_reasons
+                    yield _format_sse("error", error_payload)
                 elif evt_name == "usage":
                     usage_candidate = (
                         evt_data.get("usage")
@@ -696,12 +776,34 @@ async def stream_chat(
                     if parsed_usage is not None:
                         captured_usage = parsed_usage
                 elif evt_name == "done":
-                    if isinstance(evt_data.get("retrieval_metadata"), dict):
-                        retrieval_metadata = dict(evt_data["retrieval_metadata"])
+                    incoming_meta = evt_data.get("retrieval_metadata")
+                    if isinstance(incoming_meta, dict):
+                        merged_meta = dict(incoming_meta)
+                        if final_status == "failed":
+                            merged_meta.update(retrieval_metadata)
+                        retrieval_metadata = merged_meta
+                    for verified_key in _VERIFIED_DELIVERY_METADATA_KEYS:
+                        if (
+                            verified_key not in retrieval_metadata
+                            and verified_key in evt_data
+                            and evt_data[verified_key] is not None
+                        ):
+                            retrieval_metadata[verified_key] = evt_data[verified_key]
+
+                    cleaned_disclaimer = _extract_non_empty_disclaimer(
+                        retrieval_metadata.get("snapshot_disclaimer")
+                    )
+                    if cleaned_disclaimer is not None:
+                        retrieval_metadata["snapshot_disclaimer"] = cleaned_disclaimer
+                    else:
+                        retrieval_metadata.pop("snapshot_disclaimer", None)
+
                     if clarification_payload is not None:
                         retrieval_metadata["interaction_kind"] = "clarification"
                         retrieval_metadata["clarification"] = clarification_payload
                         finish_reason = "clarification"
+                    elif final_status == "failed":
+                        finish_reason = "error"
                     elif evt_data.get("finish_reason"):
                         finish_reason = str(evt_data["finish_reason"])
                     parsed_usage = _extract_usage_dict(evt_data.get("usage"))
@@ -709,13 +811,17 @@ async def stream_chat(
                         captured_usage = parsed_usage
                     yield _format_sse(
                         "done",
-                        {
-                            "conversation_id": str(conv_id) if conv_id else None,
-                            "message_id": (
-                                str(assistant_msg_id) if assistant_msg_id else None
+                        _build_done_payload(
+                            conversation_id=conv_id,
+                            message_id=assistant_msg_id,
+                            finish_reason=finish_reason,
+                            error_code=error_code,
+                            snapshot_disclaimer=(
+                                cleaned_disclaimer
+                                if clarification_payload is None
+                                else None
                             ),
-                            "finish_reason": finish_reason,
-                        },
+                        ),
                     )
                     done_emitted = True
                     break
@@ -723,22 +829,26 @@ async def stream_chat(
             if not done_emitted and final_status != "stopped":
                 yield _format_sse(
                     "done",
-                    {
-                        "conversation_id": str(conv_id) if conv_id else None,
-                        "message_id": (
-                            str(assistant_msg_id) if assistant_msg_id else None
-                        ),
-                        "finish_reason": finish_reason,
-                    },
+                    _build_done_payload(
+                        conversation_id=conv_id,
+                        message_id=assistant_msg_id,
+                        finish_reason=finish_reason,
+                        error_code=error_code,
+                    ),
                 )
-        except asyncio.CancelledError:
-            final_status = "stopped"
-            finish_reason = "client_disconnected"
+                done_emitted = True
+        except (asyncio.CancelledError, GeneratorExit):
+            if not done_emitted and final_status not in {"failed", "no_answer"}:
+                final_status = "stopped"
+                finish_reason = "client_disconnected"
             raise
         except AiServiceError as exc:
             final_status = "failed"
             finish_reason = "error"
+            error_code = exc.code
             error_text = exc.detail
+            retrieval_metadata["error_code"] = exc.code
+            retrieval_metadata["retryable"] = exc.retryable
             yield _format_sse(
                 "error",
                 {
@@ -749,33 +859,40 @@ async def stream_chat(
             )
             yield _format_sse(
                 "done",
-                {
-                    "conversation_id": str(conv_id) if conv_id else None,
-                    "message_id": str(assistant_msg_id) if assistant_msg_id else None,
-                    "finish_reason": "error",
-                },
+                _build_done_payload(
+                    conversation_id=conv_id,
+                    message_id=assistant_msg_id,
+                    finish_reason="error",
+                    error_code=exc.code,
+                ),
             )
+            done_emitted = True
         except Exception:
             logger.exception("Unexpected chat streaming error")
             final_status = "failed"
             finish_reason = "error"
+            error_code = "CHAT_STREAM_ERROR"
             error_text = "Unexpected error while streaming chat response."
+            retrieval_metadata["error_code"] = error_code
+            retrieval_metadata["retryable"] = True
             yield _format_sse(
                 "error",
                 {
-                    "code": "CHAT_STREAM_ERROR",
+                    "code": error_code,
                     "message": error_text,
                     "retryable": True,
                 },
             )
             yield _format_sse(
                 "done",
-                {
-                    "conversation_id": str(conv_id) if conv_id else None,
-                    "message_id": str(assistant_msg_id) if assistant_msg_id else None,
-                    "finish_reason": "error",
-                },
+                _build_done_payload(
+                    conversation_id=conv_id,
+                    message_id=assistant_msg_id,
+                    finish_reason="error",
+                    error_code=error_code,
+                ),
             )
+            done_emitted = True
         finally:
             if hasattr(ai_stream, "aclose"):
                 try:
@@ -786,15 +903,29 @@ async def stream_chat(
             final_content = "".join(tokens)
             if not final_content:
                 if final_status == "no_answer":
-                    final_content = no_answer_text or "Nothing found in your saved knowledge."
+                    final_content = (
+                        no_answer_text or "Nothing found in your saved knowledge."
+                    )
                 elif final_status == "failed":
                     final_content = error_text
-                elif clarification_payload is not None:
+                elif clarification_payload is not None and final_status != "stopped":
                     final_content = clarification_text
                     citations = []
                     final_status = "completed"
                     retrieval_metadata["interaction_kind"] = "clarification"
                     retrieval_metadata["clarification"] = clarification_payload
+
+            if final_status == "stopped":
+                retrieval_metadata["delivery_status"] = "interrupted"
+                retrieval_metadata["generation_valid"] = bool(tokens)
+            elif final_status == "completed":
+                retrieval_metadata["delivery_status"] = "delivered"
+                retrieval_metadata["generation_valid"] = True
+            else:
+                retrieval_metadata["delivery_status"] = (
+                    "delivered" if done_emitted else "interrupted"
+                )
+                retrieval_metadata["generation_valid"] = final_status == "no_answer"
 
             if not payload.temporary and assistant_msg_id is not None:
                 await asyncio.shield(

@@ -319,6 +319,6 @@ The former multimodal blueprint, high-level specifications, and PHASE/STEP check
   - [x] Phase 7: Query understanding and clarification (`QueryPlanner` & bounded variants, SSE `clarification` transport & continuation)
   - [x] Phase 8: Hybrid retrieval, routing, and relevance (40/40/20 dense/lexical/identifier search, summary-to-child routing, RRF `k=60`, PG scope/version verification, calibrated reranking & ablations)
   - [x] Phase 9: Evidence assembly and sufficiency (12-passage/10,000-token source-preserving pack with 4 expansion slots, sufficiency assessor, 1-round corrective retrieval, scoped exhaustive scan)
-  - [ ] Phase 10: Drafting, verification, and approved delivery (server-side structured composer, full-prose verification & 1-shot repair, pre-release PG recheck, progressive verified SSE & atomic persistence)
+  - [x] Phase 10: Drafting, verification, and approved delivery (server-side structured composer, full-prose verification & 1-shot repair, pre-release PG recheck, progressive verified SSE & atomic persistence)
   - [ ] Phase 11: Frontend integration, observability, and reliability (`useChatStream`, waiting/verification UI, citation inspection, clarification/conflict UX, token accounting, redacted diagnostics & load bounds)
   - [ ] Phase 12: Legacy compatibility, backfill, and final acceptance (legacy backfill & mixed-corpus support, once-only 150-question held-out evaluation against acceptance targets, readiness report)

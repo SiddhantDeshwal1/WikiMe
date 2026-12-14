@@ -166,6 +166,6 @@
 - [x] Phase 7: Query understanding and clarification (Stage 7.1 `QueryPlanner` & bounded variants; Stage 7.2 SSE `clarification` transport & continuation)
 - [x] Phase 8: Hybrid retrieval, routing, and relevance (Stage 8.1 candidate generation, summary-to-child routing, RRF & PG scope check; Stage 8.2 calibrated reranking & ablations)
 - [x] Phase 9: Evidence assembly and sufficiency (Stage 9.1 source-preserving evidence pack; Stage 9.2 sufficiency assessment, 1-round corrective retrieval & exhaustive scan)
-- [ ] Phase 10: Drafting, verification, and approved delivery (Stage 10.1 server-side composer; Stage 10.2 full-prose verification & 1-shot repair; Stage 10.3 pre-release PG check, progressive SSE & persistence)
+- [x] Phase 10: Drafting, verification, and approved delivery (Stage 10.1 server-side composer; Stage 10.2 full-prose verification & 1-shot repair; Stage 10.3 pre-release PG check, progressive SSE & persistence)
 - [ ] Phase 11: Frontend integration, observability, and reliability (Stage 11.1 chat/evidence/clarification UX; Stage 11.2 token accounting, redacted observability & worker bounds)
 - [ ] Phase 12: Legacy compatibility, backfill, and final acceptance (Stage 12.1 backfill & mixed-corpus behavior; Stage 12.2 held-out evaluation gates; Stage 12.3 release-readiness report & delivery boundary)
