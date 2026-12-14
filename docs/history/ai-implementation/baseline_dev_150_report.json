@@ -1,0 +1,4850 @@
+{
+  "generated_at": "2026-12-14T03:12:08.420574+00:00",
+  "split": "dev",
+  "question_count": 150,
+  "checksums": {
+    "corpus.json": "4068b815f8d0c9ef5b0471aeed8391f3e596967850cfe8349b3830cc0ff56973",
+    "questions_300.json": "b9510e04c6157440f9904ae8fa36bc132a57eed2e16dc843c79246bb983a6fb1",
+    "dev_150.json": "c93dccb2bfeb0c2159619964c43907c7169b558f4b9675a279e33c426c3f6a82",
+    "heldout_150.json": "054c761f34c5cfa43e61fee229d9f5b5df1bfb204764472ad708b7c3e6717eba"
+  },
+  "models": {
+    "structure": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "conflict": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "answer": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "embedding": "nvidia/nemotron-3.5-embed-1b",
+    "rerank": "nvidia/nemotron-3.5-rerank-1b",
+    "embedding_dimension": 2048
+  },
+  "prompts": {
+    "grounded_answer_sha256_16": "ee9aecef00d5eb46",
+    "condense_query_sha256_16": "097919b24e274a38"
+  },
+  "tokenizer_id": "fallback:OfflineRegexTokenizer",
+  "ingest_embed_ms": 12490.46,
+  "total_tokens": {
+    "prompt_tokens": 0,
+    "completion_tokens": 0,
+    "total_tokens": 0
+  },
+  "traces": [
+    {
+      "question_id": "Q001",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_01_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 438.46,
+        "first_token_ms": 438.51,
+        "total_ms": 438.51
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q002",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_01_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 404.72,
+        "first_token_ms": 404.77,
+        "total_ms": 404.77
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q003",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_01_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 447.92,
+        "first_token_ms": 447.99,
+        "total_ms": 447.99
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q004",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_01_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 13,
+        "verified_candidates": 13,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 404.56,
+        "first_token_ms": 404.59,
+        "total_ms": 404.59
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q005",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_01_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 1,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 401.14,
+        "first_token_ms": 401.17,
+        "total_ms": 401.17
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q006",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_01_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 1,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 640.16,
+        "first_token_ms": 640.19,
+        "total_ms": 640.19
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q007",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_01_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 634.36,
+        "first_token_ms": 634.4,
+        "total_ms": 634.4
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q008",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_02_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 650.12,
+        "first_token_ms": 650.16,
+        "total_ms": 650.16
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q009",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_02_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 636.41,
+        "first_token_ms": 636.44,
+        "total_ms": 636.44
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q010",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_02_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 628.38,
+        "first_token_ms": 628.41,
+        "total_ms": 628.41
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q011",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_02_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 624.22,
+        "first_token_ms": 624.26,
+        "total_ms": 624.26
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q012",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_03_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 10,
+        "verified_candidates": 10,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 628.03,
+        "first_token_ms": 628.06,
+        "total_ms": 628.06
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q013",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_03_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 1,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 628.5,
+        "first_token_ms": 628.54,
+        "total_ms": 628.54
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q014",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_03_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 405.71,
+        "first_token_ms": 405.74,
+        "total_ms": 405.74
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q015",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_03_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 664.71,
+        "first_token_ms": 664.75,
+        "total_ms": 664.75
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q016",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_03_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 630.7,
+        "first_token_ms": 630.73,
+        "total_ms": 630.73
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q017",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_04_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 628.76,
+        "first_token_ms": 628.91,
+        "total_ms": 628.91
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q018",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_04_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 405.99,
+        "first_token_ms": 406.02,
+        "total_ms": 406.02
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q019",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_05_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 619.16,
+        "first_token_ms": 619.19,
+        "total_ms": 619.19
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q020",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_05_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 630.81,
+        "first_token_ms": 630.85,
+        "total_ms": 630.85
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q021",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_06_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 623.84,
+        "first_token_ms": 623.88,
+        "total_ms": 623.88
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q022",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_06_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 13,
+        "verified_candidates": 13,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 400.28,
+        "first_token_ms": 400.31,
+        "total_ms": 400.31
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q023",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_06_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 401.69,
+        "first_token_ms": 401.72,
+        "total_ms": 401.72
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q024",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_07_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 639.56,
+        "first_token_ms": 639.6,
+        "total_ms": 639.6
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q025",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_07_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 625.99,
+        "first_token_ms": 626.03,
+        "total_ms": 626.03
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q026",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_08_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 10,
+        "verified_candidates": 10,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 632.5,
+        "first_token_ms": 632.54,
+        "total_ms": 632.54
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q027",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_08_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 667.62,
+        "first_token_ms": 667.65,
+        "total_ms": 667.65
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q028",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_08_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 397.73,
+        "first_token_ms": 397.76,
+        "total_ms": 397.76
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q029",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_08_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 401.18,
+        "first_token_ms": 401.22,
+        "total_ms": 401.22
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q030",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_09_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 397.66,
+        "first_token_ms": 397.69,
+        "total_ms": 397.69
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q031",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_09_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 1,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 393.98,
+        "first_token_ms": 394.01,
+        "total_ms": 394.01
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q032",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_10_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 1,
+        "fused_candidates": 13,
+        "verified_candidates": 13,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 396.11,
+        "first_token_ms": 396.14,
+        "total_ms": 396.14
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q033",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_10_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 1,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 399.71,
+        "first_token_ms": 399.75,
+        "total_ms": 399.75
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q034",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_11_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 1,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 400.16,
+        "first_token_ms": 400.2,
+        "total_ms": 400.2
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q035",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_11_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 1,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 1297.99,
+        "first_token_ms": 1298.02,
+        "total_ms": 1298.02
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q036",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_12_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 1,
+        "fused_candidates": 13,
+        "verified_candidates": 13,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 625.81,
+        "first_token_ms": 625.84,
+        "total_ms": 625.84
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q037",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_12_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 397.43,
+        "first_token_ms": 397.46,
+        "total_ms": 397.46
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q038",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_12_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 403.92,
+        "first_token_ms": 403.95,
+        "total_ms": 403.95
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q039",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_12_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 1,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 395.87,
+        "first_token_ms": 395.91,
+        "total_ms": 395.91
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q040",
+      "category": "direct",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_12_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 13,
+        "verified_candidates": 13,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 399.84,
+        "first_token_ms": 399.88,
+        "total_ms": 399.88
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q081",
+      "category": "paraphrase_language",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_01_a",
+        "doc_dev_01_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 409.73,
+        "first_token_ms": 409.77,
+        "total_ms": 409.77
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q082",
+      "category": "paraphrase_language",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_01_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 403.14,
+        "first_token_ms": 403.17,
+        "total_ms": 403.17
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q083",
+      "category": "paraphrase_language",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_02_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 400.08,
+        "first_token_ms": 400.14,
+        "total_ms": 400.14
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q084",
+      "category": "paraphrase_language",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_02_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 402.88,
+        "first_token_ms": 402.91,
+        "total_ms": 402.91
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q085",
+      "category": "paraphrase_language",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_02_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 10,
+        "verified_candidates": 10,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 402.53,
+        "first_token_ms": 402.56,
+        "total_ms": 402.56
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q086",
+      "category": "paraphrase_language",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_02_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 417.97,
+        "first_token_ms": 418.0,
+        "total_ms": 418.0
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q087",
+      "category": "paraphrase_language",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_03_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 10,
+        "verified_candidates": 10,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 438.93,
+        "first_token_ms": 438.96,
+        "total_ms": 438.96
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q088",
+      "category": "paraphrase_language",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_03_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 10,
+        "verified_candidates": 10,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 816.98,
+        "first_token_ms": 817.02,
+        "total_ms": 817.02
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q089",
+      "category": "paraphrase_language",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_03_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 629.91,
+        "first_token_ms": 629.94,
+        "total_ms": 629.94
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q090",
+      "category": "paraphrase_language",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_03_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 413.51,
+        "first_token_ms": 413.54,
+        "total_ms": 413.54
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q091",
+      "category": "paraphrase_language",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_04_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 395.76,
+        "first_token_ms": 395.79,
+        "total_ms": 395.79
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q092",
+      "category": "paraphrase_language",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_04_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 396.49,
+        "first_token_ms": 396.53,
+        "total_ms": 396.53
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q093",
+      "category": "paraphrase_language",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_06_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 441.89,
+        "first_token_ms": 441.93,
+        "total_ms": 441.93
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q094",
+      "category": "paraphrase_language",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_06_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 396.02,
+        "first_token_ms": 396.06,
+        "total_ms": 396.06
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q095",
+      "category": "paraphrase_language",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_07_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 626.99,
+        "first_token_ms": 627.03,
+        "total_ms": 627.03
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q096",
+      "category": "paraphrase_language",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_07_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 398.64,
+        "first_token_ms": 398.67,
+        "total_ms": 398.67
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q097",
+      "category": "paraphrase_language",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_08_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 414.08,
+        "first_token_ms": 414.11,
+        "total_ms": 414.11
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q098",
+      "category": "paraphrase_language",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_08_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 404.22,
+        "first_token_ms": 404.26,
+        "total_ms": 404.26
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q099",
+      "category": "paraphrase_language",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_09_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 397.03,
+        "first_token_ms": 397.06,
+        "total_ms": 397.06
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q100",
+      "category": "paraphrase_language",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_10_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 10,
+        "verified_candidates": 10,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 393.08,
+        "first_token_ms": 393.11,
+        "total_ms": 393.11
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q101",
+      "category": "paraphrase_language",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_10_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 430.29,
+        "first_token_ms": 430.33,
+        "total_ms": 430.33
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q102",
+      "category": "paraphrase_language",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_11_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 1,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 420.58,
+        "first_token_ms": 420.62,
+        "total_ms": 420.62
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q103",
+      "category": "paraphrase_language",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_12_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 396.64,
+        "first_token_ms": 396.68,
+        "total_ms": 396.68
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q104",
+      "category": "paraphrase_language",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_12_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 13,
+        "verified_candidates": 13,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 423.27,
+        "first_token_ms": 423.31,
+        "total_ms": 423.31
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q105",
+      "category": "paraphrase_language",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_12_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 858.15,
+        "first_token_ms": 858.18,
+        "total_ms": 858.18
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q131",
+      "category": "cross_note",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_01_a",
+        "doc_dev_01_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 408.62,
+        "first_token_ms": 408.65,
+        "total_ms": 408.65
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q132",
+      "category": "cross_note",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_01_a",
+        "doc_dev_01_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 404.49,
+        "first_token_ms": 404.53,
+        "total_ms": 404.53
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q133",
+      "category": "cross_note",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_01_a",
+        "doc_dev_01_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 624.03,
+        "first_token_ms": 624.06,
+        "total_ms": 624.06
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q134",
+      "category": "cross_note",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_02_a",
+        "doc_dev_02_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 402.42,
+        "first_token_ms": 402.45,
+        "total_ms": 402.45
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q135",
+      "category": "cross_note",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_02_a",
+        "doc_dev_02_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 404.5,
+        "first_token_ms": 404.53,
+        "total_ms": 404.53
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q136",
+      "category": "cross_note",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_03_a",
+        "doc_dev_03_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 405.26,
+        "first_token_ms": 405.29,
+        "total_ms": 405.29
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q137",
+      "category": "cross_note",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_03_a",
+        "doc_dev_03_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 10,
+        "verified_candidates": 10,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 626.22,
+        "first_token_ms": 626.25,
+        "total_ms": 626.25
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q138",
+      "category": "cross_note",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_04_a",
+        "doc_dev_04_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 632.69,
+        "first_token_ms": 632.73,
+        "total_ms": 632.73
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q139",
+      "category": "cross_note",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_05_a",
+        "doc_dev_05_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 10,
+        "verified_candidates": 10,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 684.1,
+        "first_token_ms": 684.13,
+        "total_ms": 684.13
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q140",
+      "category": "cross_note",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_06_a",
+        "doc_dev_06_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 638.37,
+        "first_token_ms": 638.41,
+        "total_ms": 638.41
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q141",
+      "category": "cross_note",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_07_a",
+        "doc_dev_07_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 635.37,
+        "first_token_ms": 635.4,
+        "total_ms": 635.4
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q142",
+      "category": "cross_note",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_08_a",
+        "doc_dev_08_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 10,
+        "verified_candidates": 10,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 670.65,
+        "first_token_ms": 670.69,
+        "total_ms": 670.69
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q143",
+      "category": "cross_note",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_08_a",
+        "doc_dev_08_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 10,
+        "verified_candidates": 10,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 715.66,
+        "first_token_ms": 715.69,
+        "total_ms": 715.69
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q144",
+      "category": "cross_note",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_09_a",
+        "doc_dev_09_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 627.57,
+        "first_token_ms": 627.61,
+        "total_ms": 627.61
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q145",
+      "category": "cross_note",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_10_a",
+        "doc_dev_10_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 10,
+        "verified_candidates": 10,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 632.34,
+        "first_token_ms": 632.37,
+        "total_ms": 632.37
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q146",
+      "category": "cross_note",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_10_a",
+        "doc_dev_10_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 10,
+        "verified_candidates": 10,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 633.45,
+        "first_token_ms": 633.48,
+        "total_ms": 633.48
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q147",
+      "category": "cross_note",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_12_a",
+        "doc_dev_12_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 631.64,
+        "first_token_ms": 631.67,
+        "total_ms": 631.67
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q148",
+      "category": "cross_note",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_12_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 643.48,
+        "first_token_ms": 643.51,
+        "total_ms": 643.51
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q149",
+      "category": "cross_note",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_01_a",
+        "doc_dev_01_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 638.58,
+        "first_token_ms": 638.62,
+        "total_ms": 638.62
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q150",
+      "category": "cross_note",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_03_a",
+        "doc_dev_03_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 394.52,
+        "first_token_ms": 394.56,
+        "total_ms": 394.56
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q151",
+      "category": "cross_note",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_07_a",
+        "doc_dev_07_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 641.64,
+        "first_token_ms": 641.67,
+        "total_ms": 641.67
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q152",
+      "category": "cross_note",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_02_a",
+        "doc_dev_02_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 748.16,
+        "first_token_ms": 748.19,
+        "total_ms": 748.19
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q153",
+      "category": "cross_note",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_04_a",
+        "doc_dev_04_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 863.64,
+        "first_token_ms": 863.68,
+        "total_ms": 863.68
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q154",
+      "category": "cross_note",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_08_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 625.5,
+        "first_token_ms": 625.54,
+        "total_ms": 625.54
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q155",
+      "category": "cross_note",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_12_a",
+        "doc_dev_12_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 641.47,
+        "first_token_ms": 641.51,
+        "total_ms": 641.51
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q181",
+      "category": "temporal_conflict",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_04_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 862.74,
+        "first_token_ms": 862.77,
+        "total_ms": 862.77
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q182",
+      "category": "temporal_conflict",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_04_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 623.18,
+        "first_token_ms": 623.22,
+        "total_ms": 623.22
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q183",
+      "category": "temporal_conflict",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_04_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 639.65,
+        "first_token_ms": 639.69,
+        "total_ms": 639.69
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q184",
+      "category": "temporal_conflict",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_04_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 627.3,
+        "first_token_ms": 627.33,
+        "total_ms": 627.33
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q185",
+      "category": "temporal_conflict",
+      "expected_outcome": "conflicting",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_05_a",
+        "doc_dev_05_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 1,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 648.08,
+        "first_token_ms": 648.12,
+        "total_ms": 648.12
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q186",
+      "category": "temporal_conflict",
+      "expected_outcome": "conflicting",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_05_a",
+        "doc_dev_05_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 10,
+        "verified_candidates": 10,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 624.0,
+        "first_token_ms": 624.03,
+        "total_ms": 624.03
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q187",
+      "category": "temporal_conflict",
+      "expected_outcome": "conflicting",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_05_a",
+        "doc_dev_05_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 639.72,
+        "first_token_ms": 639.75,
+        "total_ms": 639.75
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q188",
+      "category": "temporal_conflict",
+      "expected_outcome": "conflicting",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_05_a",
+        "doc_dev_05_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 10,
+        "verified_candidates": 10,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 621.71,
+        "first_token_ms": 621.74,
+        "total_ms": 621.74
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q189",
+      "category": "temporal_conflict",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_08_a",
+        "doc_dev_08_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 10,
+        "verified_candidates": 10,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 627.07,
+        "first_token_ms": 627.1,
+        "total_ms": 627.1
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q190",
+      "category": "temporal_conflict",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_08_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 622.48,
+        "first_token_ms": 622.52,
+        "total_ms": 622.52
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q191",
+      "category": "temporal_conflict",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_01_a",
+        "doc_dev_01_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 647.97,
+        "first_token_ms": 648.0,
+        "total_ms": 648.0
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q192",
+      "category": "temporal_conflict",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_10_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 10,
+        "verified_candidates": 10,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 632.09,
+        "first_token_ms": 632.13,
+        "total_ms": 632.13
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q193",
+      "category": "temporal_conflict",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_03_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 637.44,
+        "first_token_ms": 637.47,
+        "total_ms": 637.47
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q194",
+      "category": "temporal_conflict",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_04_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 624.66,
+        "first_token_ms": 624.69,
+        "total_ms": 624.69
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q195",
+      "category": "temporal_conflict",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_04_a",
+        "doc_dev_04_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 625.59,
+        "first_token_ms": 625.63,
+        "total_ms": 625.63
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q196",
+      "category": "temporal_conflict",
+      "expected_outcome": "conflicting",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_05_a",
+        "doc_dev_05_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 10,
+        "verified_candidates": 10,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 640.38,
+        "first_token_ms": 640.41,
+        "total_ms": 640.41
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q197",
+      "category": "temporal_conflict",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_02_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 404.57,
+        "first_token_ms": 404.62,
+        "total_ms": 404.62
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q198",
+      "category": "temporal_conflict",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_01_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 622.91,
+        "first_token_ms": 622.95,
+        "total_ms": 622.95
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q199",
+      "category": "temporal_conflict",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_08_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 622.72,
+        "first_token_ms": 622.76,
+        "total_ms": 622.76
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q200",
+      "category": "temporal_conflict",
+      "expected_outcome": "conflicting",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_05_a",
+        "doc_dev_05_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 10,
+        "verified_candidates": 10,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 399.23,
+        "first_token_ms": 399.26,
+        "total_ms": 399.26
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q221",
+      "category": "unsupported_partial",
+      "expected_outcome": "partial",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_01_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 622.15,
+        "first_token_ms": 622.19,
+        "total_ms": 622.19
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q222",
+      "category": "unsupported_partial",
+      "expected_outcome": "no_answer",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": null,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 617.89,
+        "first_token_ms": 617.92,
+        "total_ms": 617.92
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q223",
+      "category": "unsupported_partial",
+      "expected_outcome": "no_answer",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": null,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 631.8,
+        "first_token_ms": 631.83,
+        "total_ms": 631.83
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q224",
+      "category": "unsupported_partial",
+      "expected_outcome": "partial",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_02_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 694.49,
+        "first_token_ms": 694.52,
+        "total_ms": 694.52
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q225",
+      "category": "unsupported_partial",
+      "expected_outcome": "partial",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_03_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 10,
+        "verified_candidates": 10,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 413.71,
+        "first_token_ms": 413.74,
+        "total_ms": 413.74
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q226",
+      "category": "unsupported_partial",
+      "expected_outcome": "no_answer",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": null,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 619.76,
+        "first_token_ms": 619.79,
+        "total_ms": 619.79
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q227",
+      "category": "unsupported_partial",
+      "expected_outcome": "partial",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_04_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 620.67,
+        "first_token_ms": 620.71,
+        "total_ms": 620.71
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q228",
+      "category": "unsupported_partial",
+      "expected_outcome": "no_answer",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": null,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 649.67,
+        "first_token_ms": 649.71,
+        "total_ms": 649.71
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q229",
+      "category": "unsupported_partial",
+      "expected_outcome": "partial",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_06_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 13,
+        "verified_candidates": 13,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 628.61,
+        "first_token_ms": 628.64,
+        "total_ms": 628.64
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q230",
+      "category": "unsupported_partial",
+      "expected_outcome": "partial",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_07_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 1032.96,
+        "first_token_ms": 1033.0,
+        "total_ms": 1033.0
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q231",
+      "category": "unsupported_partial",
+      "expected_outcome": "no_answer",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": null,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 10,
+        "verified_candidates": 10,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 404.59,
+        "first_token_ms": 404.62,
+        "total_ms": 404.62
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q232",
+      "category": "unsupported_partial",
+      "expected_outcome": "partial",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_08_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 10,
+        "verified_candidates": 10,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 403.94,
+        "first_token_ms": 403.97,
+        "total_ms": 403.97
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q233",
+      "category": "unsupported_partial",
+      "expected_outcome": "partial",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_09_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 401.17,
+        "first_token_ms": 401.2,
+        "total_ms": 401.2
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q234",
+      "category": "unsupported_partial",
+      "expected_outcome": "partial",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_10_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 10,
+        "verified_candidates": 10,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 397.84,
+        "first_token_ms": 397.87,
+        "total_ms": 397.87
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q235",
+      "category": "unsupported_partial",
+      "expected_outcome": "partial",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_11_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 632.81,
+        "first_token_ms": 632.85,
+        "total_ms": 632.85
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q236",
+      "category": "unsupported_partial",
+      "expected_outcome": "no_answer",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": null,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 10,
+        "verified_candidates": 10,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 451.46,
+        "first_token_ms": 451.49,
+        "total_ms": 451.49
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q237",
+      "category": "unsupported_partial",
+      "expected_outcome": "partial",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_12_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 627.6,
+        "first_token_ms": 627.63,
+        "total_ms": 627.63
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q238",
+      "category": "unsupported_partial",
+      "expected_outcome": "no_answer",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": null,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 13,
+        "verified_candidates": 13,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 618.32,
+        "first_token_ms": 618.35,
+        "total_ms": 618.35
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q239",
+      "category": "unsupported_partial",
+      "expected_outcome": "no_answer",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": null,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 657.97,
+        "first_token_ms": 658.01,
+        "total_ms": 658.01
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q240",
+      "category": "unsupported_partial",
+      "expected_outcome": "no_answer",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": null,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 620.94,
+        "first_token_ms": 620.98,
+        "total_ms": 620.98
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q261",
+      "category": "ambiguity_adversarial_exact_id",
+      "expected_outcome": "clarification",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_11_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 10,
+        "verified_candidates": 10,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 625.36,
+        "first_token_ms": 625.4,
+        "total_ms": 625.4
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q262",
+      "category": "ambiguity_adversarial_exact_id",
+      "expected_outcome": "clarification",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_11_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 623.32,
+        "first_token_ms": 623.36,
+        "total_ms": 623.36
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q263",
+      "category": "ambiguity_adversarial_exact_id",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_09_a",
+        "doc_dev_09_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 871.22,
+        "first_token_ms": 871.25,
+        "total_ms": 871.25
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q264",
+      "category": "ambiguity_adversarial_exact_id",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_09_a",
+        "doc_dev_09_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 634.14,
+        "first_token_ms": 634.18,
+        "total_ms": 634.18
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q265",
+      "category": "ambiguity_adversarial_exact_id",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_12_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 1,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 1101.97,
+        "first_token_ms": 1102.0,
+        "total_ms": 1102.0
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q266",
+      "category": "ambiguity_adversarial_exact_id",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_12_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 625.53,
+        "first_token_ms": 625.57,
+        "total_ms": 625.57
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q267",
+      "category": "ambiguity_adversarial_exact_id",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_01_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 624.14,
+        "first_token_ms": 624.18,
+        "total_ms": 624.18
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q268",
+      "category": "ambiguity_adversarial_exact_id",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_01_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 628.15,
+        "first_token_ms": 628.19,
+        "total_ms": 628.19
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q269",
+      "category": "ambiguity_adversarial_exact_id",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_07_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 625.06,
+        "first_token_ms": 625.1,
+        "total_ms": 625.1
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q270",
+      "category": "ambiguity_adversarial_exact_id",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_07_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 631.74,
+        "first_token_ms": 631.83,
+        "total_ms": 631.83
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q271",
+      "category": "ambiguity_adversarial_exact_id",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_02_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 625.28,
+        "first_token_ms": 625.32,
+        "total_ms": 625.32
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q272",
+      "category": "ambiguity_adversarial_exact_id",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_06_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 13,
+        "verified_candidates": 13,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 395.48,
+        "first_token_ms": 395.51,
+        "total_ms": 395.51
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q273",
+      "category": "ambiguity_adversarial_exact_id",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_06_a",
+        "doc_dev_06_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 398.89,
+        "first_token_ms": 398.92,
+        "total_ms": 398.92
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q274",
+      "category": "ambiguity_adversarial_exact_id",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_12_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 631.93,
+        "first_token_ms": 631.97,
+        "total_ms": 631.97
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q275",
+      "category": "ambiguity_adversarial_exact_id",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_12_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 13,
+        "verified_candidates": 13,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 634.29,
+        "first_token_ms": 634.33,
+        "total_ms": 634.33
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q276",
+      "category": "ambiguity_adversarial_exact_id",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_01_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 623.43,
+        "first_token_ms": 623.46,
+        "total_ms": 623.46
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q277",
+      "category": "ambiguity_adversarial_exact_id",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_01_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 623.78,
+        "first_token_ms": 623.82,
+        "total_ms": 623.82
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q278",
+      "category": "ambiguity_adversarial_exact_id",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_03_a"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 12,
+        "verified_candidates": 12,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 1355.66,
+        "first_token_ms": 1355.7,
+        "total_ms": 1355.7
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q279",
+      "category": "ambiguity_adversarial_exact_id",
+      "expected_outcome": "answered",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_04_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 11,
+        "verified_candidates": 11,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 674.97,
+        "first_token_ms": 675.01,
+        "total_ms": 675.01
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    },
+    {
+      "question_id": "Q280",
+      "category": "ambiguity_adversarial_exact_id",
+      "expected_outcome": "clarification",
+      "observed_outcome": "no_answer",
+      "required_doc_ids": [
+        "doc_dev_11_b"
+      ],
+      "cited_doc_ids": [],
+      "cited_chunk_ids": [],
+      "citation_count": 0,
+      "required_doc_recall": 0.0,
+      "retrieval_counts": {
+        "dense_hits": 20,
+        "fts_hits": 0,
+        "fused_candidates": 10,
+        "verified_candidates": 10,
+        "reranked_survivors": 0,
+        "passage_count": 0,
+        "context_tokens": 0
+      },
+      "stage_timings_ms": {
+        "retrieval_ms": 397.51,
+        "first_token_ms": 397.55,
+        "total_ms": 397.55
+      },
+      "tokens": {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0
+      }
+    }
+  ]
+}

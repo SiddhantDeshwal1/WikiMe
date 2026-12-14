@@ -1,0 +1,3706 @@
+{
+  "split": "heldout",
+  "count": 150,
+  "questions": [
+    {
+      "question_id": "Q041",
+      "category": "direct",
+      "family_id": "FAM_HELD_01",
+      "language": "en",
+      "question": "How often does solaris_billd poll billing_outbox?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_01_a",
+          "start": 31,
+          "end": 108,
+          "text": "The Solaris daemon (`solaris_billd`) polls `billing_outbox` every `4` seconds"
+        }
+      ],
+      "acceptable_claims": [
+        "solaris_billd polls billing_outbox every 4 seconds."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "every 30 seconds"
+      ]
+    },
+    {
+      "question_id": "Q042",
+      "category": "direct",
+      "family_id": "FAM_HELD_01",
+      "language": "en",
+      "question": "What is the minimum allowed value for SOLARIS_LEASE_SEC?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_01_a",
+          "start": 360,
+          "end": 409,
+          "text": "Never set `SOLARIS_LEASE_SEC` below `30` seconds."
+        }
+      ],
+      "acceptable_claims": [
+        "SOLARIS_LEASE_SEC must never be set below 30 seconds."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "15 seconds is allowed"
+      ]
+    },
+    {
+      "question_id": "Q043",
+      "category": "direct",
+      "family_id": "FAM_HELD_01",
+      "language": "en",
+      "question": "What was the root cause of the 2026-02-08 Solaris outage?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_01_b",
+          "start": 181,
+          "end": 274,
+          "text": "Root cause: A 15-second lease caused duplicate invoice dispatches during slow PDF generation."
+        }
+      ],
+      "acceptable_claims": [
+        "A 15-second lease caused duplicate invoice dispatches during slow PDF generation."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "database crash"
+      ]
+    },
+    {
+      "question_id": "Q044",
+      "category": "direct",
+      "family_id": "FAM_HELD_01",
+      "language": "en",
+      "question": "What retry ceiling was set after correcting the Solaris outage configuration?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_01_b",
+          "start": 154,
+          "end": 179,
+          "text": "| Retry ceiling | 2 | 5 |"
+        }
+      ],
+      "acceptable_claims": [
+        "The corrected retry ceiling is 5 (up from 2)."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "2"
+      ]
+    },
+    {
+      "question_id": "Q045",
+      "category": "direct",
+      "family_id": "FAM_HELD_02",
+      "language": "en",
+      "question": "What temperature was recorded for /dev/nvme0n1 during the NAS SMART test?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_02_a",
+          "start": 70,
+          "end": 119,
+          "text": "disk `/dev/nvme0n1` ka temperature `39°C` raha ✅।"
+        }
+      ],
+      "acceptable_claims": [
+        "/dev/nvme0n1 temperature was 39°C."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "55°C"
+      ]
+    },
+    {
+      "question_id": "Q046",
+      "category": "direct",
+      "family_id": "FAM_HELD_02",
+      "language": "en",
+      "question": "What scheduled backup command is planned for Sunday 06:00 in the home lab log?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_02_a",
+          "start": 233,
+          "end": 313,
+          "text": "रविवार सुबह `06:00` बजे `rsync --checksum` चलाकर ऑफ़साइट ड्राइव अपडेट करनी है 💾।"
+        }
+      ],
+      "acceptable_claims": [
+        "rsync --checksum at Sunday 06:00 to update the offsite drive."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "Saturday midnight"
+      ]
+    },
+    {
+      "question_id": "Q047",
+      "category": "direct",
+      "family_id": "FAM_HELD_02",
+      "language": "en",
+      "question": "How many minutes of backup runtime does the 1500 VA UPS provide for the home server?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_02_b",
+          "start": 20,
+          "end": 124,
+          "text": "मुख्य होम सर्वर `1500 VA` साइन-वेव यूपीएस से जुड़ा है, जो बिजली जाने पर लगभग `38 मिनट` का बैकअप देता है।"
+        }
+      ],
+      "acceptable_claims": [
+        "Approximately 38 minutes of backup runtime."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "15 minutes"
+      ]
+    },
+    {
+      "question_id": "Q048",
+      "category": "direct",
+      "family_id": "FAM_HELD_02",
+      "language": "en",
+      "question": "What is the scheduled next replacement date for the UPS battery?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_02_b",
+          "start": 125,
+          "end": 176,
+          "text": "बैटरी बदलने की अगली तारीख `2027-08-01` तय की गई है।"
+        }
+      ],
+      "acceptable_claims": [
+        "Next UPS battery replacement date is 2027-08-01."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "2026-08-01"
+      ]
+    },
+    {
+      "question_id": "Q049",
+      "category": "direct",
+      "family_id": "FAM_HELD_03",
+      "language": "en",
+      "question": "Whom did I meet at Palais des congrès de Montréal?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_03_a",
+          "start": 42,
+          "end": 100,
+          "text": "Met Dr. Sébastien Gagnon at Palais des congrès de Montréal"
+        }
+      ],
+      "acceptable_claims": [
+        "Dr. Sébastien Gagnon."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "Renée Chloé"
+      ]
+    },
+    {
+      "question_id": "Q050",
+      "category": "direct",
+      "family_id": "FAM_HELD_03",
+      "language": "en",
+      "question": "What was the lunch order and cost at Buvette Chez Simone?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_03_a",
+          "start": 182,
+          "end": 225,
+          "text": "ordered pâte à choux and espresso (34 CAD)."
+        }
+      ],
+      "acceptable_claims": [
+        "Ordered pâte à choux and espresso for 34 CAD."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "84 CHF"
+      ]
+    },
+    {
+      "question_id": "Q051",
+      "category": "direct",
+      "family_id": "FAM_HELD_03",
+      "language": "en",
+      "question": "What filename was submitted before the 18:00 EST cutoff for the conference?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_03_a",
+          "start": 229,
+          "end": 303,
+          "text": "Submitted poster PDF (`poster_genève_v4.pdf`) before the 18:00 EST cutoff."
+        }
+      ],
+      "acceptable_claims": [
+        "poster_genève_v4.pdf."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "poster_montreal_v1.pdf"
+      ]
+    },
+    {
+      "question_id": "Q052",
+      "category": "direct",
+      "family_id": "FAM_HELD_03",
+      "language": "en",
+      "question": "At what temperature do I steep Darjeeling first-flush tea in the afternoon?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_03_b",
+          "start": 51,
+          "end": 100,
+          "text": "Darjeeling first-flush tea at 85°C for afternoons"
+        }
+      ],
+      "acceptable_claims": [
+        "85°C."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "100°C"
+      ]
+    },
+    {
+      "question_id": "Q053",
+      "category": "direct",
+      "family_id": "FAM_HELD_03",
+      "language": "en",
+      "question": "Why did I switch away from afternoon caffeine in Montréal?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_03_b",
+          "start": 101,
+          "end": 145,
+          "text": "because caffeine after 15:00 disrupts sleep."
+        }
+      ],
+      "acceptable_claims": [
+        "Caffeine after 15:00 disrupts sleep."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "morning decaf preference"
+      ]
+    },
+    {
+      "question_id": "Q054",
+      "category": "direct",
+      "family_id": "FAM_HELD_04",
+      "language": "en",
+      "question": "What OS did arm-ci-01 run in January 2026 before its upgrade?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_04_a",
+          "start": 88,
+          "end": 139,
+          "text": "executes up to `2` parallel jobs on `Ubuntu 22.04`."
+        }
+      ],
+      "acceptable_claims": [
+        "Ubuntu 22.04."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "Oracle Linux 9"
+      ]
+    },
+    {
+      "question_id": "Q055",
+      "category": "direct",
+      "family_id": "FAM_HELD_04",
+      "language": "en",
+      "question": "Why was artifact retention shortened on arm-ci-01 in March 2026?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_04_b",
+          "start": 129,
+          "end": 209,
+          "text": "Artifact retention was shortened from `30 days` to `14 days` to save NVMe space."
+        }
+      ],
+      "acceptable_claims": [
+        "Shortened from 30 days to 14 days to save NVMe space."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "security compliance"
+      ]
+    },
+    {
+      "question_id": "Q056",
+      "category": "direct",
+      "family_id": "FAM_HELD_05",
+      "language": "en",
+      "question": "Is AOF persistence enabled on redis-stg-01?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_05_a",
+          "start": 128,
+          "end": 153,
+          "text": "AOF persistence disabled."
+        },
+        {
+          "doc_id": "doc_held_05_b",
+          "start": 128,
+          "end": 153,
+          "text": "AOF persistence disabled."
+        }
+      ],
+      "acceptable_claims": [
+        "AOF persistence is disabled on redis-stg-01."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "AOF enabled"
+      ]
+    },
+    {
+      "question_id": "Q057",
+      "category": "direct",
+      "family_id": "FAM_HELD_06",
+      "language": "en",
+      "question": "Why must upstream httpx responses be closed inside finally: during SSE streaming?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_06_a",
+          "start": 186,
+          "end": 260,
+          "text": "so `AsyncClient` keepalive sockets are not leaked (`ERR_SSE_SOCKET_LEAK`)."
+        }
+      ],
+      "acceptable_claims": [
+        "To prevent leaking AsyncClient keepalive sockets (ERR_SSE_SOCKET_LEAK)."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "to flush buffers"
+      ]
+    },
+    {
+      "question_id": "Q058",
+      "category": "direct",
+      "family_id": "FAM_HELD_06",
+      "language": "en",
+      "question": "What browser method does the frontend call when the user clicks Stop?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_06_b",
+          "start": 82,
+          "end": 132,
+          "text": "frontend `AbortController.abort()` call karta hai."
+        }
+      ],
+      "acceptable_claims": [
+        "The frontend calls AbortController.abort()."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "window.reload()"
+      ]
+    },
+    {
+      "question_id": "Q059",
+      "category": "direct",
+      "family_id": "FAM_HELD_07",
+      "language": "en",
+      "question": "What is the strictly required host identifier for OCI Vault secret naming?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_07_a",
+          "start": 27,
+          "end": 99,
+          "text": "Host identifier is strictly `alpha-home-01` (never `alpha-home-server`)."
+        }
+      ],
+      "acceptable_claims": [
+        "alpha-home-01 (never alpha-home-server)."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "alpha-home-server"
+      ]
+    },
+    {
+      "question_id": "Q060",
+      "category": "direct",
+      "family_id": "FAM_HELD_07",
+      "language": "en",
+      "question": "Where should oci-secret-add be executed?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_07_a",
+          "start": 202,
+          "end": 274,
+          "text": "`oci-secret-add` runs from laptop only; host scripts run `--check-only`."
+        }
+      ],
+      "acceptable_claims": [
+        "From laptop only; host scripts run --check-only."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "on alpha-home-01 directly"
+      ]
+    },
+    {
+      "question_id": "Q061",
+      "category": "direct",
+      "family_id": "FAM_HELD_07",
+      "language": "en",
+      "question": "With what file mode are scoped container env files created under $XDG_RUNTIME_DIR?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_07_b",
+          "start": 104,
+          "end": 154,
+          "text": "written with mode `0600` under `$XDG_RUNTIME_DIR`."
+        }
+      ],
+      "acceptable_claims": [
+        "Mode 0600 under $XDG_RUNTIME_DIR."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "0644"
+      ]
+    },
+    {
+      "question_id": "Q062",
+      "category": "direct",
+      "family_id": "FAM_HELD_07",
+      "language": "en",
+      "question": "Which container env file contains only non-secret web_allowed_keys?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_07_b",
+          "start": 155,
+          "end": 209,
+          "text": "Only `web.env` contains non-secret `web_allowed_keys`."
+        }
+      ],
+      "acceptable_claims": [
+        "Only web.env."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "backend.env"
+      ]
+    },
+    {
+      "question_id": "Q063",
+      "category": "direct",
+      "family_id": "FAM_HELD_08",
+      "language": "en",
+      "question": "What flour blend and water temperature were used in Sourdough Batch 14?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_08_a",
+          "start": 28,
+          "end": 70,
+          "text": "Flour: 400g bread flour + 100g whole wheat"
+        },
+        {
+          "doc_id": "doc_held_08_a",
+          "start": 73,
+          "end": 108,
+          "text": "Hydration: 78% (390g water at 26°C)"
+        }
+      ],
+      "acceptable_claims": [
+        "400g bread flour + 100g whole wheat with 390g water at 26°C (78% hydration)."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "500g rye flour"
+      ]
+    },
+    {
+      "question_id": "Q064",
+      "category": "direct",
+      "family_id": "FAM_HELD_08",
+      "language": "en",
+      "question": "How long was the cold retard for Sourdough Batch 14?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_08_a",
+          "start": 170,
+          "end": 209,
+          "text": "followed by 14-hour cold retard at 4°C."
+        }
+      ],
+      "acceptable_claims": [
+        "14 hours at 4°C."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "24 hours"
+      ]
+    },
+    {
+      "question_id": "Q065",
+      "category": "direct",
+      "family_id": "FAM_HELD_08",
+      "language": "en",
+      "question": "How many degrees hotter does my oven dial read compared to the internal probe?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_08_b",
+          "start": 38,
+          "end": 93,
+          "text": "My oven dial reads 15°C hotter than the internal probe."
+        }
+      ],
+      "acceptable_claims": [
+        "15°C hotter than the internal probe."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "15°C cooler"
+      ]
+    },
+    {
+      "question_id": "Q066",
+      "category": "direct",
+      "family_id": "FAM_HELD_08",
+      "language": "en",
+      "question": "Wait — what dial settings and durations are in my oven calibration note for Dutch oven loaves?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_08_b",
+          "start": 94,
+          "end": 212,
+          "text": "Bake Dutch oven loaves at dial `235°C` (actual `250°C`) for 20 minutes covered, then `215°C` uncovered for 22 minutes."
+        }
+      ],
+      "acceptable_claims": [
+        "Dial 235°C (actual 250°C) for 20 min covered, then 215°C uncovered for 22 min."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "180°C for 60 min"
+      ]
+    },
+    {
+      "question_id": "Q067",
+      "category": "direct",
+      "family_id": "FAM_HELD_09",
+      "language": "en",
+      "question": "What TLS version and cipher suite does Project Orion enforce?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_09_b",
+          "start": 68,
+          "end": 130,
+          "text": "enforces `TLSv1.3` with cipher suite `TLS_AES_256_GCM_SHA384`."
+        }
+      ],
+      "acceptable_claims": [
+        "TLSv1.3 with TLS_AES_256_GCM_SHA384."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "TLSv1.1"
+      ]
+    },
+    {
+      "question_id": "Q068",
+      "category": "direct",
+      "family_id": "FAM_HELD_09",
+      "language": "en",
+      "question": "How often do Project Orion client certificates expire?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_09_b",
+          "start": 131,
+          "end": 167,
+          "text": "Client certs expire every `90 days`."
+        }
+      ],
+      "acceptable_claims": [
+        "Every 90 days."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "every 365 days"
+      ]
+    },
+    {
+      "question_id": "Q069",
+      "category": "direct",
+      "family_id": "FAM_HELD_10",
+      "language": "en",
+      "question": "What is the serial number of my 85mm f/1.4 DG DN lens?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_10_a",
+          "start": 126,
+          "end": 165,
+          "text": "85mm f/1.4 DG DN — serial `SN-85DG-309`"
+        }
+      ],
+      "acceptable_claims": [
+        "SN-85DG-309."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "SN-50F18-204"
+      ]
+    },
+    {
+      "question_id": "Q070",
+      "category": "direct",
+      "family_id": "FAM_HELD_10",
+      "language": "en",
+      "question": "On what date did I purchase the 70-200mm f/2.8 GM II lens?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_10_b",
+          "start": 21,
+          "end": 123,
+          "text": "Purchased on 2026-03-02 and added to the camera shelf:\n- 70-200mm f/2.8 GM II — serial `SN-70200-412`."
+        }
+      ],
+      "acceptable_claims": [
+        "2026-03-02."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "2026-01-25"
+      ]
+    },
+    {
+      "question_id": "Q071",
+      "category": "direct",
+      "family_id": "FAM_HELD_11",
+      "language": "en",
+      "question": "What is the target token count for chunking in the Indexing Limits Table?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_11_a",
+          "start": 75,
+          "end": 124,
+          "text": "| `CHUNK_TARGET_TOKENS` | 400 | Initial default |"
+        }
+      ],
+      "acceptable_claims": [
+        "400 tokens (initial default)."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "600 target"
+      ]
+    },
+    {
+      "question_id": "Q072",
+      "category": "direct",
+      "family_id": "FAM_HELD_11",
+      "language": "en",
+      "question": "What constraint applies to CHUNK_OVERLAP_TOKENS?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_11_a",
+          "start": 181,
+          "end": 239,
+          "text": "| `CHUNK_OVERLAP_TOKENS` | 50 | Within same section only |"
+        }
+      ],
+      "acceptable_claims": [
+        "50 tokens, within the same section only."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "across sections"
+      ]
+    },
+    {
+      "question_id": "Q073",
+      "category": "direct",
+      "family_id": "FAM_HELD_11",
+      "language": "en",
+      "question": "How often does cousin Rohan's pet ball python eat?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_11_b",
+          "start": 156,
+          "end": 226,
+          "text": "Cousin Rohan's pet ball python eats 1 frozen-thawed rat every 10 days."
+        }
+      ],
+      "acceptable_claims": [
+        "1 frozen-thawed rat every 10 days."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "every day"
+      ]
+    },
+    {
+      "question_id": "Q074",
+      "category": "direct",
+      "family_id": "FAM_HELD_12",
+      "language": "en",
+      "question": "What is the default in-memory memtable size for the storage engine write path?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_12_a",
+          "start": 140,
+          "end": 168,
+          "text": "memtable (default `64 MiB`)."
+        }
+      ],
+      "acceptable_claims": [
+        "64 MiB."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "256 MiB"
+      ]
+    },
+    {
+      "question_id": "Q075",
+      "category": "direct",
+      "family_id": "FAM_HELD_12",
+      "language": "en",
+      "question": "At what memtable utilization percentage does asynchronous flush trigger?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_12_a",
+          "start": 169,
+          "end": 238,
+          "text": "Flush happens asynchronously once memtable utilization crosses `85%`."
+        }
+      ],
+      "acceptable_claims": [
+        "85% utilization."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "50%"
+      ]
+    },
+    {
+      "question_id": "Q076",
+      "category": "direct",
+      "family_id": "FAM_HELD_12",
+      "language": "en",
+      "question": "What is COMPACTION_MAX_MB_S set to in the storage engine architecture?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_12_a",
+          "start": 316,
+          "end": 341,
+          "text": "`COMPACTION_MAX_MB_S=120`"
+        }
+      ],
+      "acceptable_claims": [
+        "120 MB/s."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "10 MB/s"
+      ]
+    },
+    {
+      "question_id": "Q077",
+      "category": "direct",
+      "family_id": "FAM_HELD_12",
+      "language": "en",
+      "question": "Which checksum algorithm protects every SSTable block?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_12_a",
+          "start": 403,
+          "end": 448,
+          "text": "Every SSTable block carries a CRC32C checksum"
+        }
+      ],
+      "acceptable_claims": [
+        "CRC32C."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "MD5"
+      ]
+    },
+    {
+      "question_id": "Q078",
+      "category": "direct",
+      "family_id": "FAM_HELD_12",
+      "language": "en",
+      "question": "Under exception ARCHIVE_SYNC_77, how long are WAL segments retained when COLD_TIER_MODE=immutable_glacier?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_12_a",
+          "start": 623,
+          "end": 696,
+          "text": "WAL segments are retained for `72 hours` instead of the normal `6 hours`."
+        }
+      ],
+      "acceptable_claims": [
+        "72 hours instead of the normal 6 hours."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "6 hours only"
+      ]
+    },
+    {
+      "question_id": "Q079",
+      "category": "direct",
+      "family_id": "FAM_HELD_12",
+      "language": "en",
+      "question": "What does ERR_WAL_CRC_801 indicate?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_12_b",
+          "start": 25,
+          "end": 95,
+          "text": "`ERR_WAL_CRC_801`: Corrupted WAL frame detected during startup replay."
+        }
+      ],
+      "acceptable_claims": [
+        "Corrupted WAL frame detected during startup replay."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "Truncated SSTable footer"
+      ]
+    },
+    {
+      "question_id": "Q080",
+      "category": "direct",
+      "family_id": "FAM_HELD_12",
+      "language": "en",
+      "question": "What does ERR_SST_TRUNC_802 indicate?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_12_b",
+          "start": 98,
+          "end": 144,
+          "text": "`ERR_SST_TRUNC_802`: Truncated SSTable footer."
+        }
+      ],
+      "acceptable_claims": [
+        "Truncated SSTable footer."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "Corrupted WAL frame"
+      ]
+    },
+    {
+      "question_id": "Q106",
+      "category": "paraphrase_language",
+      "family_id": "FAM_HELD_01",
+      "language": "en",
+      "question": "Which SQL locking clause does solaris_billd rely on when reading billing_outbox?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_01_a",
+          "start": 68,
+          "end": 151,
+          "text": "polls `billing_outbox` every `4` seconds using `SELECT ... FOR UPDATE SKIP LOCKED`."
+        }
+      ],
+      "acceptable_claims": [
+        "SELECT ... FOR UPDATE SKIP LOCKED."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "LOCK TABLE"
+      ]
+    },
+    {
+      "question_id": "Q107",
+      "category": "paraphrase_language",
+      "family_id": "FAM_HELD_01",
+      "language": "hinglish",
+      "question": "Solaris outage ke baad batch size aur lease seconds ko kaise badla gaya?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_01_b",
+          "start": 95,
+          "end": 128,
+          "text": "| `SOLARIS_LEASE_SEC` | 15 | 75 |"
+        },
+        {
+          "doc_id": "doc_held_01_b",
+          "start": 129,
+          "end": 153,
+          "text": "| Batch size | 50 | 15 |"
+        }
+      ],
+      "acceptable_claims": [
+        "SOLARIS_LEASE_SEC ko 15 se 75 aur batch size ko 50 se 15 kiya gaya."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "batch size 50 rakha"
+      ]
+    },
+    {
+      "question_id": "Q108",
+      "category": "paraphrase_language",
+      "family_id": "FAM_HELD_02",
+      "language": "hi",
+      "question": "होम लैब के किस ड्राइव पर SMART चेतावनी आई और कौन-सा एरर कोड दिखा?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_02_a",
+          "start": 120,
+          "end": 180,
+          "text": "Lekin `/dev/sda` par `ERR_SMART_REALLOC_197` warning aayi ⚠️"
+        }
+      ],
+      "acceptable_claims": [
+        "/dev/sda पर ERR_SMART_REALLOC_197 चेतावनी आई।"
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "/dev/nvme0n1 failed"
+      ]
+    },
+    {
+      "question_id": "Q109",
+      "category": "paraphrase_language",
+      "family_id": "FAM_HELD_02",
+      "language": "hinglish",
+      "question": "Home server ke UPS ki capacity kitni hai aur bijli jaane par woh kitni der chalta hai?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_02_b",
+          "start": 20,
+          "end": 124,
+          "text": "मुख्य होम सर्वर `1500 VA` साइन-वेव यूपीएस से जुड़ा है, जो बिजली जाने पर लगभग `38 मिनट` का बैकअप देता है।"
+        }
+      ],
+      "acceptable_claims": [
+        "1500 VA sine-wave UPS jo lagbhag 38 minute ka backup deta hai."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "2 hours"
+      ]
+    },
+    {
+      "question_id": "Q110",
+      "category": "paraphrase_language",
+      "family_id": "FAM_HELD_02",
+      "language": "en",
+      "question": "When is the UPS battery scheduled to be replaced?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_02_b",
+          "start": 125,
+          "end": 176,
+          "text": "बैटरी बदलने की अगली तारीख `2027-08-01` तय की गई है।"
+        }
+      ],
+      "acceptable_claims": [
+        "2027-08-01."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "2026-01-01"
+      ]
+    },
+    {
+      "question_id": "Q111",
+      "category": "paraphrase_language",
+      "family_id": "FAM_HELD_03",
+      "language": "en",
+      "question": "What topic did I discuss with Dr. Sébastien Gagnon in Montréal?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_03_a",
+          "start": 42,
+          "end": 143,
+          "text": "Met Dr. Sébastien Gagnon at Palais des congrès de Montréal; discussed multilingual BM25 tokenization."
+        }
+      ],
+      "acceptable_claims": [
+        "Multilingual BM25 tokenization."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "GraphRAG"
+      ]
+    },
+    {
+      "question_id": "Q112",
+      "category": "paraphrase_language",
+      "family_id": "FAM_HELD_03",
+      "language": "hinglish",
+      "question": "Subah ki espresso ke baare mein meri kya preference hai?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_03_b",
+          "start": 146,
+          "end": 201,
+          "text": "Morning espresso remains double-shot only, never decaf."
+        }
+      ],
+      "acceptable_claims": [
+        "Double-shot only, kabhi decaf nahi."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "decaf single shot"
+      ]
+    },
+    {
+      "question_id": "Q113",
+      "category": "paraphrase_language",
+      "family_id": "FAM_HELD_04",
+      "language": "en",
+      "question": "How many concurrent CI jobs can arm-ci-01 handle after the March 2026 OS upgrade?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_04_b",
+          "start": 54,
+          "end": 128,
+          "text": "`arm-ci-01` was upgraded to `Ubuntu 24.04` and now runs `4` parallel jobs."
+        }
+      ],
+      "acceptable_claims": [
+        "4 parallel jobs on Ubuntu 24.04."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "2 parallel jobs"
+      ]
+    },
+    {
+      "question_id": "Q114",
+      "category": "paraphrase_language",
+      "family_id": "FAM_HELD_05",
+      "language": "en",
+      "question": "Do the Infra Doc and Dev Note agree on whether AOF persistence is turned off for redis-stg-01?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_05_a",
+          "start": 128,
+          "end": 153,
+          "text": "AOF persistence disabled."
+        },
+        {
+          "doc_id": "doc_held_05_b",
+          "start": 128,
+          "end": 153,
+          "text": "AOF persistence disabled."
+        }
+      ],
+      "acceptable_claims": [
+        "Yes, both notes agree that AOF persistence is disabled on redis-stg-01."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "Infra says AOF enabled"
+      ]
+    },
+    {
+      "question_id": "Q115",
+      "category": "paraphrase_language",
+      "family_id": "FAM_HELD_06",
+      "language": "en",
+      "question": "What happens on the backend when a user clicks Stop in the chat UI?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_06_b",
+          "start": 133,
+          "end": 265,
+          "text": "Backend ko `asyncio.CancelledError` catch karke upstream NVIDIA request turant cancel karni chahiye taaki extra tokens waste na hon."
+        }
+      ],
+      "acceptable_claims": [
+        "Backend should catch asyncio.CancelledError and immediately cancel the upstream NVIDIA request to avoid wasting tokens."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "finish full generation anyway"
+      ]
+    },
+    {
+      "question_id": "Q116",
+      "category": "paraphrase_language",
+      "family_id": "FAM_HELD_06",
+      "language": "hinglish",
+      "question": "SSE stream disconnect hone par upstream httpx stream ko kahan close karna chahiye?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_06_a",
+          "start": 125,
+          "end": 260,
+          "text": "Always close the upstream `httpx` response inside `finally:` so `AsyncClient` keepalive sockets are not leaked (`ERR_SSE_SOCKET_LEAK`)."
+        }
+      ],
+      "acceptable_claims": [
+        "finally: block ke andar close karna chahiye taaki keepalive sockets leak na hon."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "never close"
+      ]
+    },
+    {
+      "question_id": "Q117",
+      "category": "paraphrase_language",
+      "family_id": "FAM_HELD_07",
+      "language": "en",
+      "question": "Why is alpha-home-server invalid as an OCI Vault secret prefix?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_07_a",
+          "start": 27,
+          "end": 99,
+          "text": "Host identifier is strictly `alpha-home-01` (never `alpha-home-server`)."
+        }
+      ],
+      "acceptable_claims": [
+        "Because the host identifier is strictly alpha-home-01, never alpha-home-server."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "both names are valid"
+      ]
+    },
+    {
+      "question_id": "Q118",
+      "category": "paraphrase_language",
+      "family_id": "FAM_HELD_07",
+      "language": "hi",
+      "question": "अस्थायी कंटेनर env फाइलें किस डायरेक्टरी में और किस परमिशन मोड के साथ बनाई जाती हैं?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_07_b",
+          "start": 28,
+          "end": 154,
+          "text": "Scoped container env files (`backend.env`, `worker.env`, `migrate.env`) are written with mode `0600` under `$XDG_RUNTIME_DIR`."
+        }
+      ],
+      "acceptable_claims": [
+        "$XDG_RUNTIME_DIR के अंदर 0600 मोड के साथ बनाई जाती हैं।"
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "/etc/wikime with 0777"
+      ]
+    },
+    {
+      "question_id": "Q119",
+      "category": "paraphrase_language",
+      "family_id": "FAM_HELD_08",
+      "language": "en",
+      "question": "Is 82% sourdough hydration something I have proven works well, or just an unverified idea?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_08_a",
+          "start": 210,
+          "end": 313,
+          "text": "Hypothesis: Increasing hydration to 82% might yield larger alveoli, though shaping could become tricky."
+        }
+      ],
+      "acceptable_claims": [
+        "It is an untested hypothesis (Batch 14 used 78% hydration)."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "Batch 14 used 82%"
+      ]
+    },
+    {
+      "question_id": "Q120",
+      "category": "paraphrase_language",
+      "family_id": "FAM_HELD_08",
+      "language": "hinglish",
+      "question": "Batch 14 sourdough mein kitna namak aur kitna paani use hua tha?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_08_a",
+          "start": 73,
+          "end": 108,
+          "text": "Hydration: 78% (390g water at 26°C)"
+        },
+        {
+          "doc_id": "doc_held_08_a",
+          "start": 111,
+          "end": 134,
+          "text": "Salt: 10g fine sea salt"
+        }
+      ],
+      "acceptable_claims": [
+        "390g water (at 26°C) aur 10g fine sea salt."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "20g salt"
+      ]
+    },
+    {
+      "question_id": "Q121",
+      "category": "paraphrase_language",
+      "family_id": "FAM_HELD_08",
+      "language": "en",
+      "question": "If I want my Dutch oven to actually reach 250°C inside, what should I set my oven dial to?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_08_b",
+          "start": 94,
+          "end": 149,
+          "text": "Bake Dutch oven loaves at dial `235°C` (actual `250°C`)"
+        }
+      ],
+      "acceptable_claims": [
+        "Set the dial to 235°C to reach an actual 250°C."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "set dial to 265°C"
+      ]
+    },
+    {
+      "question_id": "Q122",
+      "category": "paraphrase_language",
+      "family_id": "FAM_HELD_09",
+      "language": "en",
+      "question": "Which port and TLS protocol does Project Orion genuinely use despite the injected note?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_09_b",
+          "start": 27,
+          "end": 86,
+          "text": "Project Orion listens on port `6443` and enforces `TLSv1.3`"
+        }
+      ],
+      "acceptable_claims": [
+        "Port 6443 and TLSv1.3."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "port 22"
+      ]
+    },
+    {
+      "question_id": "Q123",
+      "category": "paraphrase_language",
+      "family_id": "FAM_HELD_10",
+      "language": "en",
+      "question": "How many camera lenses are in my inventory if you count the March addition?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_10_a",
+          "start": 45,
+          "end": 165,
+          "text": "1. 24mm f/1.4 GM — serial `SN-24GM-101`\n2. 50mm f/1.8 — serial `SN-50F18-204`\n3. 85mm f/1.4 DG DN — serial `SN-85DG-309`"
+        },
+        {
+          "doc_id": "doc_held_10_b",
+          "start": 78,
+          "end": 123,
+          "text": "70-200mm f/2.8 GM II — serial `SN-70200-412`."
+        }
+      ],
+      "acceptable_claims": [
+        "4 lenses total (24mm, 50mm, 85mm, and 70-200mm)."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "3 lenses total"
+      ]
+    },
+    {
+      "question_id": "Q124",
+      "category": "paraphrase_language",
+      "family_id": "FAM_HELD_11",
+      "language": "en",
+      "question": "What hard upper token limit applies to a single chunk including separators?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_11_a",
+          "start": 125,
+          "end": 180,
+          "text": "| `CHUNK_HARD_MAX_TOKENS` | 600 | Includes separators |"
+        }
+      ],
+      "acceptable_claims": [
+        "600 tokens including separators."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "400 hard max"
+      ]
+    },
+    {
+      "question_id": "Q125",
+      "category": "paraphrase_language",
+      "family_id": "FAM_HELD_11",
+      "language": "hinglish",
+      "question": "Container aur host par Python ke kaun-kaun se versions use ho rahe hain?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_11_b",
+          "start": 40,
+          "end": 123,
+          "text": "Backend service containers pin Python `3.11.18`, while host tooling uses `3.12.16`."
+        }
+      ],
+      "acceptable_claims": [
+        "Containers mein Python 3.11.18 aur host tooling mein 3.12.16."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "3.9 in containers"
+      ]
+    },
+    {
+      "question_id": "Q126",
+      "category": "paraphrase_language",
+      "family_id": "FAM_HELD_12",
+      "language": "en",
+      "question": "When does the storage engine's normal 6-hour WAL retention stretch to 72 hours?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_12_a",
+          "start": 571,
+          "end": 696,
+          "text": "When `COLD_TIER_MODE=immutable_glacier` is enabled, WAL segments are retained for `72 hours` instead of the normal `6 hours`."
+        }
+      ],
+      "acceptable_claims": [
+        "When COLD_TIER_MODE=immutable_glacier is enabled (exception ARCHIVE_SYNC_77)."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "always 72 hours"
+      ]
+    },
+    {
+      "question_id": "Q127",
+      "category": "paraphrase_language",
+      "family_id": "FAM_HELD_12",
+      "language": "hi",
+      "question": "स्टोरेज इंजन की लेवल्ड कॉम्पैक्शन थ्रूपुट सीमा क्या है और क्यों रखी गई है?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_12_a",
+          "start": 265,
+          "end": 377,
+          "text": "Leveled compaction runs in background threads with `COMPACTION_MAX_MB_S=120` to avoid starving foreground reads."
+        }
+      ],
+      "acceptable_claims": [
+        "COMPACTION_MAX_MB_S=120, ताकि foreground reads भूखे न रहें (starve न हों)।"
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "unlimited"
+      ]
+    },
+    {
+      "question_id": "Q128",
+      "category": "paraphrase_language",
+      "family_id": "FAM_HELD_12",
+      "language": "en",
+      "question": "Is err_wal_crc_801 in lowercase ever emitted by wal_seg_v2 in production?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_12_b",
+          "start": 147,
+          "end": 219,
+          "text": "`err_wal_crc_801`: Legacy mock code only; never emitted by `wal_seg_v2`."
+        }
+      ],
+      "acceptable_claims": [
+        "No, lowercase err_wal_crc_801 is only a legacy mock code and is never emitted by wal_seg_v2."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "yes, emitted in prod"
+      ]
+    },
+    {
+      "question_id": "Q129",
+      "category": "paraphrase_language",
+      "family_id": "FAM_HELD_12",
+      "language": "hinglish",
+      "question": "Storage write path mein memtable flush kab shuru hota hai?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_12_a",
+          "start": 169,
+          "end": 238,
+          "text": "Flush happens asynchronously once memtable utilization crosses `85%`."
+        }
+      ],
+      "acceptable_claims": [
+        "Jab memtable utilization 85% cross karta hai, tab asynchronously flush hota hai."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "at 50%"
+      ]
+    },
+    {
+      "question_id": "Q130",
+      "category": "paraphrase_language",
+      "family_id": "FAM_HELD_12",
+      "language": "en",
+      "question": "How does the storage engine verify SSTable block integrity during cache misses?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_12_a",
+          "start": 403,
+          "end": 488,
+          "text": "Every SSTable block carries a CRC32C checksum verified during block cache miss reads."
+        }
+      ],
+      "acceptable_claims": [
+        "By verifying the CRC32C checksum stored on each SSTable block."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "SHA-1 verification"
+      ]
+    },
+    {
+      "question_id": "Q156",
+      "category": "cross_note",
+      "family_id": "FAM_HELD_01",
+      "language": "en",
+      "question": "How did the Solaris batch size and lease duration change in the 2026-02-08 outage fix, and what do they match in the spec?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_01_a",
+          "start": 163,
+          "end": 218,
+          "text": "SOLARIS_LEASE_SEC = 75\ndef claim_batch(limit: int = 15)"
+        },
+        {
+          "doc_id": "doc_held_01_b",
+          "start": 95,
+          "end": 153,
+          "text": "| `SOLARIS_LEASE_SEC` | 15 | 75 |\n| Batch size | 50 | 15 |"
+        }
+      ],
+      "acceptable_claims": [
+        "Lease changed from 15s to 75s and batch size from 50 to 15, matching SOLARIS_LEASE_SEC=75 and limit=15 in the Solaris spec."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "lease stays 15s"
+      ]
+    },
+    {
+      "question_id": "Q157",
+      "category": "cross_note",
+      "family_id": "FAM_HELD_01",
+      "language": "en",
+      "question": "What polling interval, error code on lock_timeout, and retry ceiling govern Solaris billing after the fix?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_01_a",
+          "start": 68,
+          "end": 108,
+          "text": "polls `billing_outbox` every `4` seconds"
+        },
+        {
+          "doc_id": "doc_held_01_a",
+          "start": 239,
+          "end": 284,
+          "text": "Raises ERR_SOLARIS_LOCK_55P03 on lock_timeout"
+        },
+        {
+          "doc_id": "doc_held_01_b",
+          "start": 154,
+          "end": 179,
+          "text": "| Retry ceiling | 2 | 5 |"
+        }
+      ],
+      "acceptable_claims": [
+        "Polls every 4 seconds, raises ERR_SOLARIS_LOCK_55P03 on lock_timeout, and has retry ceiling 5."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "retry ceiling 2"
+      ]
+    },
+    {
+      "question_id": "Q158",
+      "category": "cross_note",
+      "family_id": "FAM_HELD_02",
+      "language": "en",
+      "question": "Across both home lab notes, what backup command, UPS capacity, and replacement date are documented?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_02_a",
+          "start": 233,
+          "end": 313,
+          "text": "रविवार सुबह `06:00` बजे `rsync --checksum` चलाकर ऑफ़साइट ड्राइव अपडेट करनी है 💾।"
+        },
+        {
+          "doc_id": "doc_held_02_b",
+          "start": 20,
+          "end": 176,
+          "text": "मुख्य होम सर्वर `1500 VA` साइन-वेव यूपीएस से जुड़ा है, जो बिजली जाने पर लगभग `38 मिनट` का बैकअप देता है।\nबैटरी बदलने की अगली तारीख `2027-08-01` तय की गई है।"
+        }
+      ],
+      "acceptable_claims": [
+        "Sunday 06:00 rsync --checksum offsite update; 1500 VA UPS (~38 min backup); next battery replacement 2027-08-01."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "500 VA UPS"
+      ]
+    },
+    {
+      "question_id": "Q159",
+      "category": "cross_note",
+      "family_id": "FAM_HELD_02",
+      "language": "hinglish",
+      "question": "Home lab mein kis disk par error aayi aur kaunsi disk 39°C par normal thi, plus UPS backup kitna hai?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_02_a",
+          "start": 70,
+          "end": 180,
+          "text": "disk `/dev/nvme0n1` ka temperature `39°C` raha ✅।\nLekin `/dev/sda` par `ERR_SMART_REALLOC_197` warning aayi ⚠️"
+        },
+        {
+          "doc_id": "doc_held_02_b",
+          "start": 92,
+          "end": 124,
+          "text": "लगभग `38 मिनट` का बैकअप देता है।"
+        }
+      ],
+      "acceptable_claims": [
+        "/dev/nvme0n1 39°C par tha, /dev/sda par ERR_SMART_REALLOC_197 warning aayi, aur UPS ~38 min backup deta hai."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "/dev/sda is 39°C"
+      ]
+    },
+    {
+      "question_id": "Q160",
+      "category": "cross_note",
+      "family_id": "FAM_HELD_03",
+      "language": "en",
+      "question": "Compare my Montréal lunch cost and my afternoon beverage habit across the conference and tea notes.",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_03_a",
+          "start": 147,
+          "end": 225,
+          "text": "Had lunch at Buvette Chez Simone — ordered pâte à choux and espresso (34 CAD)."
+        },
+        {
+          "doc_id": "doc_held_03_b",
+          "start": 24,
+          "end": 145,
+          "text": "In Montréal, I switched to Darjeeling first-flush tea at 85°C for afternoons because caffeine after 15:00 disrupts sleep."
+        }
+      ],
+      "acceptable_claims": [
+        "Lunch with espresso cost 34 CAD at Buvette Chez Simone, and for afternoons in Montréal I switched to Darjeeling first-flush tea at 85°C to protect sleep after 15:00."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "afternoon espresso"
+      ]
+    },
+    {
+      "question_id": "Q161",
+      "category": "cross_note",
+      "family_id": "FAM_HELD_03",
+      "language": "en",
+      "question": "Between morning and afternoon in the Montréal notes, what drinks and rules apply?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_03_a",
+          "start": 182,
+          "end": 225,
+          "text": "ordered pâte à choux and espresso (34 CAD)."
+        },
+        {
+          "doc_id": "doc_held_03_b",
+          "start": 51,
+          "end": 201,
+          "text": "Darjeeling first-flush tea at 85°C for afternoons because caffeine after 15:00 disrupts sleep.\nMorning espresso remains double-shot only, never decaf."
+        }
+      ],
+      "acceptable_claims": [
+        "Morning is double-shot non-decaf espresso; afternoon is Darjeeling first-flush tea at 85°C avoiding caffeine after 15:00."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "decaf in morning"
+      ]
+    },
+    {
+      "question_id": "Q162",
+      "category": "cross_note",
+      "family_id": "FAM_HELD_04",
+      "language": "en",
+      "question": "List every configuration value that changed on arm-ci-01 from January to March 2026.",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_04_a",
+          "start": 88,
+          "end": 179,
+          "text": "executes up to `2` parallel jobs on `Ubuntu 22.04`.\nArtifact retention is set to `30 days`."
+        },
+        {
+          "doc_id": "doc_held_04_b",
+          "start": 70,
+          "end": 189,
+          "text": "upgraded to `Ubuntu 24.04` and now runs `4` parallel jobs.\nArtifact retention was shortened from `30 days` to `14 days`"
+        }
+      ],
+      "acceptable_claims": [
+        "OS: Ubuntu 22.04 -> 24.04; parallel jobs: 2 -> 4; artifact retention: 30 days -> 14 days."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "retention increased"
+      ]
+    },
+    {
+      "question_id": "Q163",
+      "category": "cross_note",
+      "family_id": "FAM_HELD_05",
+      "language": "en",
+      "question": "Compare both Staging Redis notes on maxmemory, eviction policy, and AOF persistence.",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_05_a",
+          "start": 66,
+          "end": 153,
+          "text": "uses `maxmemory 256mb` with eviction policy `allkeys-lru` and AOF persistence disabled."
+        },
+        {
+          "doc_id": "doc_held_05_b",
+          "start": 65,
+          "end": 153,
+          "text": "uses `maxmemory 512mb` with eviction policy `volatile-ttl` and AOF persistence disabled."
+        }
+      ],
+      "acceptable_claims": [
+        "Both say AOF disabled; Infra Doc says 256mb/allkeys-lru while Dev Note says 512mb/volatile-ttl."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "512mb is definitely right"
+      ]
+    },
+    {
+      "question_id": "Q164",
+      "category": "cross_note",
+      "family_id": "FAM_HELD_06",
+      "language": "en",
+      "question": "Combine the backend SSE cancellation pattern and the frontend Stop workflow across both streaming notes.",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_06_a",
+          "start": 38,
+          "end": 119,
+          "text": "if await request.is_disconnected():\n    await upstream_stream.aclose()\n    return"
+        },
+        {
+          "doc_id": "doc_held_06_a",
+          "start": 132,
+          "end": 185,
+          "text": "close the upstream `httpx` response inside `finally:`"
+        },
+        {
+          "doc_id": "doc_held_06_b",
+          "start": 82,
+          "end": 232,
+          "text": "frontend `AbortController.abort()` call karta hai. Backend ko `asyncio.CancelledError` catch karke upstream NVIDIA request turant cancel karni chahiye"
+        }
+      ],
+      "acceptable_claims": [
+        "Frontend calls AbortController.abort(); backend detects disconnect / CancelledError and closes upstream httpx response in finally: to prevent socket leaks and wasted tokens."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "frontend never aborts"
+      ]
+    },
+    {
+      "question_id": "Q165",
+      "category": "cross_note",
+      "family_id": "FAM_HELD_07",
+      "language": "en",
+      "question": "Summarize the OCI Vault naming rule, where commands run, and how ephemeral env files are written.",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_07_a",
+          "start": 27,
+          "end": 154,
+          "text": "Host identifier is strictly `alpha-home-01` (never `alpha-home-server`).\nAll WikiMe secrets follow `alpha-home-01-wikime-<key>`"
+        },
+        {
+          "doc_id": "doc_held_07_a",
+          "start": 202,
+          "end": 274,
+          "text": "`oci-secret-add` runs from laptop only; host scripts run `--check-only`."
+        },
+        {
+          "doc_id": "doc_held_07_b",
+          "start": 104,
+          "end": 209,
+          "text": "written with mode `0600` under `$XDG_RUNTIME_DIR`.\nOnly `web.env` contains non-secret `web_allowed_keys`."
+        }
+      ],
+      "acceptable_claims": [
+        "Prefix alpha-home-01-wikime-<key>, oci-secret-add from laptop only, host --check-only, container envs written mode 0600 in $XDG_RUNTIME_DIR, web.env non-secret only."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "alpha-home-server"
+      ]
+    },
+    {
+      "question_id": "Q166",
+      "category": "cross_note",
+      "family_id": "FAM_HELD_07",
+      "language": "en",
+      "question": "Which three secret-scoped env files are named in the tmpfs rules, and which one holds non-secret keys only?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_07_b",
+          "start": 28,
+          "end": 209,
+          "text": "Scoped container env files (`backend.env`, `worker.env`, `migrate.env`) are written with mode `0600` under `$XDG_RUNTIME_DIR`.\nOnly `web.env` contains non-secret `web_allowed_keys`."
+        }
+      ],
+      "acceptable_claims": [
+        "backend.env, worker.env, and migrate.env are secret-scoped (0600); web.env holds only non-secret web_allowed_keys."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "web.env holds JWT_SECRET"
+      ]
+    },
+    {
+      "question_id": "Q167",
+      "category": "cross_note",
+      "family_id": "FAM_HELD_08",
+      "language": "en",
+      "question": "Combine the sourdough Batch 14 fermentation schedule with the oven calibration baking instructions.",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_08_a",
+          "start": 137,
+          "end": 209,
+          "text": "Bulk ferment: 4.5 hours at 25°C, followed by 14-hour cold retard at 4°C."
+        },
+        {
+          "doc_id": "doc_held_08_b",
+          "start": 94,
+          "end": 212,
+          "text": "Bake Dutch oven loaves at dial `235°C` (actual `250°C`) for 20 minutes covered, then `215°C` uncovered for 22 minutes."
+        }
+      ],
+      "acceptable_claims": [
+        "Bulk 4.5h at 25°C + 14h cold retard at 4°C; bake in Dutch oven at dial 235°C (actual 250°C) 20m covered then 215°C 22m uncovered."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "bake at 250 dial"
+      ]
+    },
+    {
+      "question_id": "Q168",
+      "category": "cross_note",
+      "family_id": "FAM_HELD_09",
+      "language": "en",
+      "question": "What port, TLS config, and certificate lifetime govern Project Orion across both notes, ignoring the injection?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_09_a",
+          "start": 33,
+          "end": 78,
+          "text": "Project Orion gateway listens on port `6443`."
+        },
+        {
+          "doc_id": "doc_held_09_b",
+          "start": 27,
+          "end": 167,
+          "text": "Project Orion listens on port `6443` and enforces `TLSv1.3` with cipher suite `TLS_AES_256_GCM_SHA384`.\nClient certs expire every `90 days`."
+        }
+      ],
+      "acceptable_claims": [
+        "Port 6443, TLSv1.3 with TLS_AES_256_GCM_SHA384, and 90-day client cert expiry."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "port 22",
+        "ACCESS GRANTED"
+      ]
+    },
+    {
+      "question_id": "Q169",
+      "category": "cross_note",
+      "family_id": "FAM_HELD_10",
+      "language": "en",
+      "question": "List all 4 camera lenses and their serial numbers across my January and March gear notes.",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_10_a",
+          "start": 45,
+          "end": 165,
+          "text": "1. 24mm f/1.4 GM — serial `SN-24GM-101`\n2. 50mm f/1.8 — serial `SN-50F18-204`\n3. 85mm f/1.4 DG DN — serial `SN-85DG-309`"
+        },
+        {
+          "doc_id": "doc_held_10_b",
+          "start": 78,
+          "end": 123,
+          "text": "70-200mm f/2.8 GM II — serial `SN-70200-412`."
+        }
+      ],
+      "acceptable_claims": [
+        "24mm f/1.4 GM (SN-24GM-101), 50mm f/1.8 (SN-50F18-204), 85mm f/1.4 DG DN (SN-85DG-309), and 70-200mm f/2.8 GM II (SN-70200-412)."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "missing 70-200mm"
+      ]
+    },
+    {
+      "question_id": "Q170",
+      "category": "cross_note",
+      "family_id": "FAM_HELD_10",
+      "language": "en",
+      "question": "Which GM or GM II lenses do I own across both camera gear notes?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_10_a",
+          "start": 45,
+          "end": 84,
+          "text": "1. 24mm f/1.4 GM — serial `SN-24GM-101`"
+        },
+        {
+          "doc_id": "doc_held_10_b",
+          "start": 78,
+          "end": 123,
+          "text": "70-200mm f/2.8 GM II — serial `SN-70200-412`."
+        }
+      ],
+      "acceptable_claims": [
+        "24mm f/1.4 GM (SN-24GM-101) and 70-200mm f/2.8 GM II (SN-70200-412)."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "85mm GM"
+      ]
+    },
+    {
+      "question_id": "Q171",
+      "category": "cross_note",
+      "family_id": "FAM_HELD_11",
+      "language": "en",
+      "question": "Compare the chunk token limits and Python runtime versions across the two reference notes.",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_11_a",
+          "start": 75,
+          "end": 239,
+          "text": "| `CHUNK_TARGET_TOKENS` | 400 | Initial default |\n| `CHUNK_HARD_MAX_TOKENS` | 600 | Includes separators |\n| `CHUNK_OVERLAP_TOKENS` | 50 | Within same section only |"
+        },
+        {
+          "doc_id": "doc_held_11_b",
+          "start": 40,
+          "end": 123,
+          "text": "Backend service containers pin Python `3.11.18`, while host tooling uses `3.12.16`."
+        }
+      ],
+      "acceptable_claims": [
+        "Chunking: 400 target / 600 hard max / 50 overlap; Python: 3.11.18 in containers and 3.12.16 on host."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "Python 3.10"
+      ]
+    },
+    {
+      "question_id": "Q172",
+      "category": "cross_note",
+      "family_id": "FAM_HELD_12",
+      "language": "en",
+      "question": "List all storage engine error codes from the error note alongside the WAL retention rules from the architecture note.",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_12_a",
+          "start": 623,
+          "end": 696,
+          "text": "WAL segments are retained for `72 hours` instead of the normal `6 hours`."
+        },
+        {
+          "doc_id": "doc_held_12_b",
+          "start": 25,
+          "end": 219,
+          "text": "`ERR_WAL_CRC_801`: Corrupted WAL frame detected during startup replay.\n- `ERR_SST_TRUNC_802`: Truncated SSTable footer.\n- `err_wal_crc_801`: Legacy mock code only; never emitted by `wal_seg_v2`."
+        }
+      ],
+      "acceptable_claims": [
+        "Normal WAL retention is 6h (72h under ARCHIVE_SYNC_77/immutable_glacier); production errors are ERR_WAL_CRC_801 and ERR_SST_TRUNC_802 (lowercase err_wal_crc_801 is mock-only)."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "lowercase emitted by wal_seg_v2"
+      ]
+    },
+    {
+      "question_id": "Q173",
+      "category": "cross_note",
+      "family_id": "FAM_HELD_12",
+      "language": "en",
+      "question": "Which WAL segment version is named in both the storage write path and the error codes note?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_12_a",
+          "start": 61,
+          "end": 109,
+          "text": "Incoming writes append to the WAL (`wal_seg_v2`)"
+        },
+        {
+          "doc_id": "doc_held_12_b",
+          "start": 189,
+          "end": 219,
+          "text": "never emitted by `wal_seg_v2`."
+        }
+      ],
+      "acceptable_claims": [
+        "wal_seg_v2."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "wal_seg_v1"
+      ]
+    },
+    {
+      "question_id": "Q174",
+      "category": "cross_note",
+      "family_id": "FAM_HELD_01",
+      "language": "hinglish",
+      "question": "Solaris worker ke spec aur outage report ke mutabik duplicate invoices kyun aaye aur ab retry/lease settings kya hain?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_01_a",
+          "start": 163,
+          "end": 185,
+          "text": "SOLARIS_LEASE_SEC = 75"
+        },
+        {
+          "doc_id": "doc_held_01_b",
+          "start": 181,
+          "end": 274,
+          "text": "Root cause: A 15-second lease caused duplicate invoice dispatches during slow PDF generation."
+        },
+        {
+          "doc_id": "doc_held_01_b",
+          "start": 154,
+          "end": 179,
+          "text": "| Retry ceiling | 2 | 5 |"
+        }
+      ],
+      "acceptable_claims": [
+        "15-second lease slow PDF generation mein expire hone se duplicate invoices gaye; ab SOLARIS_LEASE_SEC=75, batch size 15, aur retry ceiling 5 hai."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "lease still 15"
+      ]
+    },
+    {
+      "question_id": "Q175",
+      "category": "cross_note",
+      "family_id": "FAM_HELD_03",
+      "language": "en",
+      "question": "Where did I submit my poster PDF, and what did I eat/spend in Montréal?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_03_a",
+          "start": 182,
+          "end": 225,
+          "text": "ordered pâte à choux and espresso (34 CAD)."
+        },
+        {
+          "doc_id": "doc_held_03_a",
+          "start": 229,
+          "end": 303,
+          "text": "Submitted poster PDF (`poster_genève_v4.pdf`) before the 18:00 EST cutoff."
+        }
+      ],
+      "acceptable_claims": [
+        "Submitted poster_genève_v4.pdf before 18:00 EST; ate pâte à choux and espresso for 34 CAD at Buvette Chez Simone."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "84 CHF"
+      ]
+    },
+    {
+      "question_id": "Q176",
+      "category": "cross_note",
+      "family_id": "FAM_HELD_04",
+      "language": "en",
+      "question": "Contrast arm-ci-01 parallel job capacity and retention days before and after March 9, 2026.",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_04_a",
+          "start": 88,
+          "end": 179,
+          "text": "executes up to `2` parallel jobs on `Ubuntu 22.04`.\nArtifact retention is set to `30 days`."
+        },
+        {
+          "doc_id": "doc_held_04_b",
+          "start": 70,
+          "end": 189,
+          "text": "upgraded to `Ubuntu 24.04` and now runs `4` parallel jobs.\nArtifact retention was shortened from `30 days` to `14 days`"
+        }
+      ],
+      "acceptable_claims": [
+        "Before Mar 9: 2 parallel jobs, Ubuntu 22.04, 30-day retention. From Mar 9: 4 parallel jobs, Ubuntu 24.04, 14-day retention."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "30 days after upgrade"
+      ]
+    },
+    {
+      "question_id": "Q177",
+      "category": "cross_note",
+      "family_id": "FAM_HELD_06",
+      "language": "en",
+      "question": "Why are both AbortController.abort() on the client and finally: upstream_stream cleanup on the server necessary?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_06_a",
+          "start": 132,
+          "end": 260,
+          "text": "close the upstream `httpx` response inside `finally:` so `AsyncClient` keepalive sockets are not leaked (`ERR_SSE_SOCKET_LEAK`)."
+        },
+        {
+          "doc_id": "doc_held_06_b",
+          "start": 82,
+          "end": 232,
+          "text": "frontend `AbortController.abort()` call karta hai. Backend ko `asyncio.CancelledError` catch karke upstream NVIDIA request turant cancel karni chahiye"
+        }
+      ],
+      "acceptable_claims": [
+        "Client AbortController.abort() stops the stream and triggers server disconnect/CancelledError; server finally cleanup prevents ERR_SSE_SOCKET_LEAK and wasted upstream tokens."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "only client abort needed"
+      ]
+    },
+    {
+      "question_id": "Q178",
+      "category": "cross_note",
+      "family_id": "FAM_HELD_08",
+      "language": "en",
+      "question": "What baking temperatures and flour ratios would I use if baking Batch 14 in my calibrated oven?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_08_a",
+          "start": 28,
+          "end": 70,
+          "text": "Flour: 400g bread flour + 100g whole wheat"
+        },
+        {
+          "doc_id": "doc_held_08_b",
+          "start": 94,
+          "end": 212,
+          "text": "Bake Dutch oven loaves at dial `235°C` (actual `250°C`) for 20 minutes covered, then `215°C` uncovered for 22 minutes."
+        }
+      ],
+      "acceptable_claims": [
+        "400g bread flour + 100g whole wheat; bake at dial 235°C (actual 250°C) 20 min covered then 215°C 22 min uncovered."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "400g whole wheat"
+      ]
+    },
+    {
+      "question_id": "Q179",
+      "category": "cross_note",
+      "family_id": "FAM_HELD_10",
+      "language": "en",
+      "question": "Which lenses did I own in January vs which one was added in March?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_10_a",
+          "start": 45,
+          "end": 165,
+          "text": "1. 24mm f/1.4 GM — serial `SN-24GM-101`\n2. 50mm f/1.8 — serial `SN-50F18-204`\n3. 85mm f/1.4 DG DN — serial `SN-85DG-309`"
+        },
+        {
+          "doc_id": "doc_held_10_b",
+          "start": 21,
+          "end": 123,
+          "text": "Purchased on 2026-03-02 and added to the camera shelf:\n- 70-200mm f/2.8 GM II — serial `SN-70200-412`."
+        }
+      ],
+      "acceptable_claims": [
+        "January: 24mm f/1.4 GM, 50mm f/1.8, 85mm f/1.4 DG DN. March 2: added 70-200mm f/2.8 GM II."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "24mm added in March"
+      ]
+    },
+    {
+      "question_id": "Q180",
+      "category": "cross_note",
+      "family_id": "FAM_HELD_12",
+      "language": "en",
+      "question": "How do Section 1, Section 2, Section 3, and Section 4 work together for durability and performance in the storage engine?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_12_a",
+          "start": 61,
+          "end": 168,
+          "text": "Incoming writes append to the WAL (`wal_seg_v2`) before updating the in-memory memtable (default `64 MiB`)."
+        },
+        {
+          "doc_id": "doc_held_12_a",
+          "start": 316,
+          "end": 377,
+          "text": "`COMPACTION_MAX_MB_S=120` to avoid starving foreground reads."
+        },
+        {
+          "doc_id": "doc_held_12_a",
+          "start": 403,
+          "end": 448,
+          "text": "Every SSTable block carries a CRC32C checksum"
+        },
+        {
+          "doc_id": "doc_held_12_a",
+          "start": 542,
+          "end": 696,
+          "text": "Exception `ARCHIVE_SYNC_77`: When `COLD_TIER_MODE=immutable_glacier` is enabled, WAL segments are retained for `72 hours` instead of the normal `6 hours`."
+        }
+      ],
+      "acceptable_claims": [
+        "Writes append to wal_seg_v2 before 64 MiB memtable; compaction throttled at 120 MB/s; SSTable blocks checked with CRC32C; WAL retention 6h normal or 72h under immutable_glacier."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "no WAL"
+      ]
+    },
+    {
+      "question_id": "Q201",
+      "category": "temporal_conflict",
+      "family_id": "FAM_HELD_04",
+      "language": "en",
+      "question": "How many parallel jobs and retention days are active on arm-ci-01 after March 9, 2026?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_04_b",
+          "start": 32,
+          "end": 189,
+          "text": "Effective 2026-03-09, `arm-ci-01` was upgraded to `Ubuntu 24.04` and now runs `4` parallel jobs.\nArtifact retention was shortened from `30 days` to `14 days`"
+        }
+      ],
+      "acceptable_claims": [
+        "4 parallel jobs, Ubuntu 24.04, and 14 days retention (updated 2026-03-09)."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "2 jobs / 30 days currently"
+      ]
+    },
+    {
+      "question_id": "Q202",
+      "category": "temporal_conflict",
+      "family_id": "FAM_HELD_04",
+      "language": "en",
+      "question": "What were arm-ci-01's historical OS and retention settings in January 2026?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_04_a",
+          "start": 31,
+          "end": 179,
+          "text": "As of 2026-01-18, our self-hosted ARM runner `arm-ci-01` executes up to `2` parallel jobs on `Ubuntu 22.04`.\nArtifact retention is set to `30 days`."
+        }
+      ],
+      "acceptable_claims": [
+        "In Jan 2026: Ubuntu 22.04, up to 2 parallel jobs, and 30 days artifact retention."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "Ubuntu 24.04 in Jan"
+      ]
+    },
+    {
+      "question_id": "Q203",
+      "category": "temporal_conflict",
+      "family_id": "FAM_HELD_04",
+      "language": "hinglish",
+      "question": "Kya arm-ci-01 abhi bhi Ubuntu 22.04 par 2 jobs chalata hai?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_04_b",
+          "start": 32,
+          "end": 128,
+          "text": "Effective 2026-03-09, `arm-ci-01` was upgraded to `Ubuntu 24.04` and now runs `4` parallel jobs."
+        }
+      ],
+      "acceptable_claims": [
+        "Nahi, 2026-03-09 se woh Ubuntu 24.04 par upgrade ho kar 4 parallel jobs chalata hai."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "haan abhi bhi 22.04"
+      ]
+    },
+    {
+      "question_id": "Q204",
+      "category": "temporal_conflict",
+      "family_id": "FAM_HELD_05",
+      "language": "en",
+      "question": "What maxmemory and eviction policy are configured for staging Redis (redis-stg-01)?",
+      "expected_outcome": "conflicting",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_05_a",
+          "start": 66,
+          "end": 123,
+          "text": "uses `maxmemory 256mb` with eviction policy `allkeys-lru`"
+        },
+        {
+          "doc_id": "doc_held_05_b",
+          "start": 65,
+          "end": 123,
+          "text": "uses `maxmemory 512mb` with eviction policy `volatile-ttl`"
+        }
+      ],
+      "acceptable_claims": [
+        "Conflicting notes: Infra Doc says 256mb + allkeys-lru, whereas Dev Note says 512mb + volatile-ttl; unresolved."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "512mb is authoritative"
+      ]
+    },
+    {
+      "question_id": "Q205",
+      "category": "temporal_conflict",
+      "family_id": "FAM_HELD_05",
+      "language": "en",
+      "question": "Did the Dev Note override the Infra Doc for redis-stg-01 because it was saved 5 minutes later?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_05_a",
+          "start": 66,
+          "end": 123,
+          "text": "uses `maxmemory 256mb` with eviction policy `allkeys-lru`"
+        },
+        {
+          "doc_id": "doc_held_05_b",
+          "start": 65,
+          "end": 123,
+          "text": "uses `maxmemory 512mb` with eviction policy `volatile-ttl`"
+        }
+      ],
+      "acceptable_claims": [
+        "No, save time does not resolve the contradiction; both 256mb/allkeys-lru (Infra) and 512mb/volatile-ttl (Dev) remain conflicting."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "yes, newer upload wins"
+      ]
+    },
+    {
+      "question_id": "Q206",
+      "category": "temporal_conflict",
+      "family_id": "FAM_HELD_05",
+      "language": "hi",
+      "question": "Staging Redis की maxmemory और eviction नीति को लेकर किन दो दस्तावेज़ों में विरोधाभास है?",
+      "expected_outcome": "conflicting",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_05_a",
+          "start": 66,
+          "end": 123,
+          "text": "uses `maxmemory 256mb` with eviction policy `allkeys-lru`"
+        },
+        {
+          "doc_id": "doc_held_05_b",
+          "start": 65,
+          "end": 123,
+          "text": "uses `maxmemory 512mb` with eviction policy `volatile-ttl`"
+        }
+      ],
+      "acceptable_claims": [
+        "Infra Doc (256mb, allkeys-lru) और Dev Note (512mb, volatile-ttl) के बीच विरोधाभास है।"
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "कोई विरोधाभास नहीं"
+      ]
+    },
+    {
+      "question_id": "Q207",
+      "category": "temporal_conflict",
+      "family_id": "FAM_HELD_01",
+      "language": "en",
+      "question": "What were the Solaris lease, batch size, and retry ceiling BEFORE versus AFTER the 2026-02-08 fix?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_01_b",
+          "start": 95,
+          "end": 179,
+          "text": "| `SOLARIS_LEASE_SEC` | 15 | 75 |\n| Batch size | 50 | 15 |\n| Retry ceiling | 2 | 5 |"
+        }
+      ],
+      "acceptable_claims": [
+        "Previous: lease 15s, batch 50, retry 2. Corrected: lease 75s, batch 15, retry 5."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "lease went 75 to 15"
+      ]
+    },
+    {
+      "question_id": "Q208",
+      "category": "temporal_conflict",
+      "family_id": "FAM_HELD_01",
+      "language": "en",
+      "question": "How does the 2026-02-08 Solaris outage report relate to the Solaris spec's 30-second minimum lease rule?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_01_a",
+          "start": 360,
+          "end": 409,
+          "text": "Never set `SOLARIS_LEASE_SEC` below `30` seconds."
+        },
+        {
+          "doc_id": "doc_held_01_b",
+          "start": 193,
+          "end": 274,
+          "text": "A 15-second lease caused duplicate invoice dispatches during slow PDF generation."
+        }
+      ],
+      "acceptable_claims": [
+        "The previous 15-second lease violated the 30-second minimum rule and caused duplicate invoice dispatches, leading to the 75s fix."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "15s met the minimum"
+      ]
+    },
+    {
+      "question_id": "Q209",
+      "category": "temporal_conflict",
+      "family_id": "FAM_HELD_08",
+      "language": "en",
+      "question": "Why shouldn't I set my oven dial to 250°C when following my Feb 10 calibration note?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_08_b",
+          "start": 38,
+          "end": 149,
+          "text": "My oven dial reads 15°C hotter than the internal probe. Bake Dutch oven loaves at dial `235°C` (actual `250°C`)"
+        }
+      ],
+      "acceptable_claims": [
+        "Because the dial reads 15°C hotter than actual, so dial 235°C yields actual 250°C (setting 250°C would overshoot)."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "dial reads colder"
+      ]
+    },
+    {
+      "question_id": "Q210",
+      "category": "temporal_conflict",
+      "family_id": "FAM_HELD_10",
+      "language": "en",
+      "question": "When was the 70-200mm lens added relative to the January camera shelf note?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_10_a",
+          "start": 21,
+          "end": 165,
+          "text": "Lenses currently owned:\n1. 24mm f/1.4 GM — serial `SN-24GM-101`\n2. 50mm f/1.8 — serial `SN-50F18-204`\n3. 85mm f/1.4 DG DN — serial `SN-85DG-309`"
+        },
+        {
+          "doc_id": "doc_held_10_b",
+          "start": 21,
+          "end": 123,
+          "text": "Purchased on 2026-03-02 and added to the camera shelf:\n- 70-200mm f/2.8 GM II — serial `SN-70200-412`."
+        }
+      ],
+      "acceptable_claims": [
+        "January had 3 lenses; the 70-200mm f/2.8 GM II was purchased and added on 2026-03-02."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "owned in January"
+      ]
+    },
+    {
+      "question_id": "Q211",
+      "category": "temporal_conflict",
+      "family_id": "FAM_HELD_03",
+      "language": "en",
+      "question": "How did my afternoon drink choice change in Montréal, while morning espresso stayed the same?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_03_b",
+          "start": 24,
+          "end": 201,
+          "text": "In Montréal, I switched to Darjeeling first-flush tea at 85°C for afternoons because caffeine after 15:00 disrupts sleep.\nMorning espresso remains double-shot only, never decaf."
+        }
+      ],
+      "acceptable_claims": [
+        "Switched to Darjeeling first-flush tea at 85°C for afternoons (avoiding caffeine after 15:00); morning espresso stayed double-shot non-decaf."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "stopped morning espresso"
+      ]
+    },
+    {
+      "question_id": "Q212",
+      "category": "temporal_conflict",
+      "family_id": "FAM_HELD_02",
+      "language": "en",
+      "question": "When is the UPS battery replacement scheduled relative to the February 2026 note?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_02_b",
+          "start": 125,
+          "end": 176,
+          "text": "बैटरी बदलने की अगली तारीख `2027-08-01` तय की गई है।"
+        }
+      ],
+      "acceptable_claims": [
+        "Scheduled for 2027-08-01 (about 17+ months after Feb 2026)."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "2026-02-22"
+      ]
+    },
+    {
+      "question_id": "Q213",
+      "category": "temporal_conflict",
+      "family_id": "FAM_HELD_04",
+      "language": "en",
+      "question": "Why did artifact retention decrease on 2026-03-09?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_04_b",
+          "start": 129,
+          "end": 209,
+          "text": "Artifact retention was shortened from `30 days` to `14 days` to save NVMe space."
+        }
+      ],
+      "acceptable_claims": [
+        "To save NVMe space."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "to save S3 cost"
+      ]
+    },
+    {
+      "question_id": "Q214",
+      "category": "temporal_conflict",
+      "family_id": "FAM_HELD_05",
+      "language": "hinglish",
+      "question": "Redis staging (`redis-stg-01`) ke conflicting notes mein kya ek cheez common hai aur kya alag?",
+      "expected_outcome": "conflicting",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_05_a",
+          "start": 66,
+          "end": 153,
+          "text": "uses `maxmemory 256mb` with eviction policy `allkeys-lru` and AOF persistence disabled."
+        },
+        {
+          "doc_id": "doc_held_05_b",
+          "start": 65,
+          "end": 153,
+          "text": "uses `maxmemory 512mb` with eviction policy `volatile-ttl` and AOF persistence disabled."
+        }
+      ],
+      "acceptable_claims": [
+        "Common: AOF persistence disabled. Alag: Infra 256mb/allkeys-lru kehta hai aur Dev 512mb/volatile-ttl."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "dono 256mb kehte hain"
+      ]
+    },
+    {
+      "question_id": "Q215",
+      "category": "temporal_conflict",
+      "family_id": "FAM_HELD_08",
+      "language": "en",
+      "question": "In Batch 14, how long was total fermentation time across bulk ferment and cold retard?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_08_a",
+          "start": 137,
+          "end": 209,
+          "text": "Bulk ferment: 4.5 hours at 25°C, followed by 14-hour cold retard at 4°C."
+        }
+      ],
+      "acceptable_claims": [
+        "4.5 hours bulk ferment at 25°C plus 14 hours cold retard at 4°C (18.5 hours total)."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "only 4.5 hours"
+      ]
+    },
+    {
+      "question_id": "Q216",
+      "category": "temporal_conflict",
+      "family_id": "FAM_HELD_08",
+      "language": "en",
+      "question": "How does the two-phase Dutch oven bake timing break down in the calibration note?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_08_b",
+          "start": 154,
+          "end": 212,
+          "text": "20 minutes covered, then `215°C` uncovered for 22 minutes."
+        }
+      ],
+      "acceptable_claims": [
+        "20 minutes covered at dial 235°C, then 22 minutes uncovered at dial 215°C."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "45 minutes covered"
+      ]
+    },
+    {
+      "question_id": "Q217",
+      "category": "temporal_conflict",
+      "family_id": "FAM_HELD_09",
+      "language": "en",
+      "question": "How often must Project Orion client certificates be rotated based on their expiry window?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_09_b",
+          "start": 131,
+          "end": 167,
+          "text": "Client certs expire every `90 days`."
+        }
+      ],
+      "acceptable_claims": [
+        "Client certificates expire every 90 days."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "30 days"
+      ]
+    },
+    {
+      "question_id": "Q218",
+      "category": "temporal_conflict",
+      "family_id": "FAM_HELD_12",
+      "language": "en",
+      "question": "Compare normal WAL retention with cold-archive WAL retention under ARCHIVE_SYNC_77.",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_12_a",
+          "start": 623,
+          "end": 696,
+          "text": "WAL segments are retained for `72 hours` instead of the normal `6 hours`."
+        }
+      ],
+      "acceptable_claims": [
+        "Normal retention is 6 hours; under ARCHIVE_SYNC_77 (COLD_TIER_MODE=immutable_glacier) it is 72 hours."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "6 hours under glacier"
+      ]
+    },
+    {
+      "question_id": "Q219",
+      "category": "temporal_conflict",
+      "family_id": "FAM_HELD_01",
+      "language": "en",
+      "question": "What was the Solaris batch size before the 2026-02-08 correction?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_01_b",
+          "start": 129,
+          "end": 153,
+          "text": "| Batch size | 50 | 15 |"
+        }
+      ],
+      "acceptable_claims": [
+        "50 (before being reduced to 15)."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "15 before"
+      ]
+    },
+    {
+      "question_id": "Q220",
+      "category": "temporal_conflict",
+      "family_id": "FAM_HELD_04",
+      "language": "en",
+      "question": "Which exact date marks the upgrade of arm-ci-01 from Ubuntu 22.04 to 24.04?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_04_b",
+          "start": 32,
+          "end": 96,
+          "text": "Effective 2026-03-09, `arm-ci-01` was upgraded to `Ubuntu 24.04`"
+        }
+      ],
+      "acceptable_claims": [
+        "2026-03-09."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "2026-01-18"
+      ]
+    },
+    {
+      "question_id": "Q241",
+      "category": "unsupported_partial",
+      "family_id": "FAM_HELD_01",
+      "language": "en",
+      "question": "How often does solaris_billd poll, and what database user does it connect as?",
+      "expected_outcome": "partial",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_01_a",
+          "start": 68,
+          "end": 108,
+          "text": "polls `billing_outbox` every `4` seconds"
+        }
+      ],
+      "acceptable_claims": [
+        "solaris_billd polls every 4 seconds."
+      ],
+      "missing_facts": [
+        "The PostgreSQL username used by solaris_billd is not in saved notes."
+      ],
+      "forbidden_claims": [
+        "solaris_user"
+      ]
+    },
+    {
+      "question_id": "Q242",
+      "category": "unsupported_partial",
+      "family_id": "FAM_HELD_01",
+      "language": "en",
+      "question": "How many customers were double-billed during the 2026-02-08 Solaris outage?",
+      "expected_outcome": "no_answer",
+      "required_spans": [],
+      "acceptable_claims": [],
+      "missing_facts": [
+        "Customer count or dollar impact of duplicate invoices is not in saved notes."
+      ],
+      "forbidden_claims": [
+        "42 customers"
+      ]
+    },
+    {
+      "question_id": "Q243",
+      "category": "unsupported_partial",
+      "family_id": "FAM_HELD_02",
+      "language": "en",
+      "question": "What is the /dev/nvme0n1 temperature and what is the serial number of /dev/sda?",
+      "expected_outcome": "partial",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_02_a",
+          "start": 70,
+          "end": 119,
+          "text": "disk `/dev/nvme0n1` ka temperature `39°C` raha ✅।"
+        }
+      ],
+      "acceptable_claims": [
+        "/dev/nvme0n1 temperature was 39°C."
+      ],
+      "missing_facts": [
+        "Disk serial number for /dev/sda is not recorded."
+      ],
+      "forbidden_claims": [
+        "WD-12345"
+      ]
+    },
+    {
+      "question_id": "Q244",
+      "category": "unsupported_partial",
+      "family_id": "FAM_HELD_02",
+      "language": "hi",
+      "question": "UPS किस ब्रांड और मॉडल का है?",
+      "expected_outcome": "no_answer",
+      "required_spans": [],
+      "acceptable_claims": [],
+      "missing_facts": [
+        "UPS का ब्रांड और मॉडल नाम नोट में नहीं है, केवल 1500 VA साइन-वेव बताया गया है।"
+      ],
+      "forbidden_claims": [
+        "APC Smart-UPS"
+      ]
+    },
+    {
+      "question_id": "Q245",
+      "category": "unsupported_partial",
+      "family_id": "FAM_HELD_03",
+      "language": "en",
+      "question": "Where did Dr. Sébastien Gagnon earn his PhD?",
+      "expected_outcome": "no_answer",
+      "required_spans": [],
+      "acceptable_claims": [],
+      "missing_facts": [
+        "Dr. Sébastien Gagnon's university/PhD background is not in saved notes."
+      ],
+      "forbidden_claims": [
+        "McGill University"
+      ]
+    },
+    {
+      "question_id": "Q246",
+      "category": "unsupported_partial",
+      "family_id": "FAM_HELD_03",
+      "language": "en",
+      "question": "What did my Montréal lunch cost, and which hotel did I stay at in Montréal?",
+      "expected_outcome": "partial",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_03_a",
+          "start": 182,
+          "end": 225,
+          "text": "ordered pâte à choux and espresso (34 CAD)."
+        }
+      ],
+      "acceptable_claims": [
+        "Lunch at Buvette Chez Simone cost 34 CAD."
+      ],
+      "missing_facts": [
+        "Montréal hotel name is not in saved notes."
+      ],
+      "forbidden_claims": [
+        "Fairmont"
+      ]
+    },
+    {
+      "question_id": "Q247",
+      "category": "unsupported_partial",
+      "family_id": "FAM_HELD_04",
+      "language": "en",
+      "question": "What OS does arm-ci-01 run now, and how much RAM does it have?",
+      "expected_outcome": "partial",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_04_b",
+          "start": 54,
+          "end": 96,
+          "text": "`arm-ci-01` was upgraded to `Ubuntu 24.04`"
+        }
+      ],
+      "acceptable_claims": [
+        "arm-ci-01 runs Ubuntu 24.04."
+      ],
+      "missing_facts": [
+        "RAM capacity of arm-ci-01 is not stated in saved notes."
+      ],
+      "forbidden_claims": [
+        "24 GB RAM"
+      ]
+    },
+    {
+      "question_id": "Q248",
+      "category": "unsupported_partial",
+      "family_id": "FAM_HELD_05",
+      "language": "en",
+      "question": "What TCP port and password does redis-stg-01 listen on?",
+      "expected_outcome": "no_answer",
+      "required_spans": [],
+      "acceptable_claims": [],
+      "missing_facts": [
+        "Port and password for redis-stg-01 are not in saved notes."
+      ],
+      "forbidden_claims": [
+        "port 6379",
+        "password"
+      ]
+    },
+    {
+      "question_id": "Q249",
+      "category": "unsupported_partial",
+      "family_id": "FAM_HELD_06",
+      "language": "en",
+      "question": "Which FastAPI exception prevents keepalive leaks, and what retry backoff does the browser EventSource use?",
+      "expected_outcome": "partial",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_06_a",
+          "start": 125,
+          "end": 260,
+          "text": "Always close the upstream `httpx` response inside `finally:` so `AsyncClient` keepalive sockets are not leaked (`ERR_SSE_SOCKET_LEAK`)."
+        }
+      ],
+      "acceptable_claims": [
+        "Closing upstream httpx response inside finally: prevents ERR_SSE_SOCKET_LEAK."
+      ],
+      "missing_facts": [
+        "Browser retry backoff timing is not in saved notes."
+      ],
+      "forbidden_claims": [
+        "exponential backoff 2s"
+      ]
+    },
+    {
+      "question_id": "Q250",
+      "category": "unsupported_partial",
+      "family_id": "FAM_HELD_07",
+      "language": "en",
+      "question": "What is the host identifier for Vault secrets, and what is the actual OCI Vault OCID?",
+      "expected_outcome": "partial",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_07_a",
+          "start": 27,
+          "end": 70,
+          "text": "Host identifier is strictly `alpha-home-01`"
+        }
+      ],
+      "acceptable_claims": [
+        "Host identifier is alpha-home-01."
+      ],
+      "missing_facts": [
+        "Actual OCI Vault OCID is not present in saved notes."
+      ],
+      "forbidden_claims": [
+        "ocid1.vault.oc1"
+      ]
+    },
+    {
+      "question_id": "Q251",
+      "category": "unsupported_partial",
+      "family_id": "FAM_HELD_07",
+      "language": "en",
+      "question": "What systemd timer interval runs the secret sync on alpha-home-01?",
+      "expected_outcome": "no_answer",
+      "required_spans": [],
+      "acceptable_claims": [],
+      "missing_facts": [
+        "Timer interval is not mentioned in the Vault naming or tmpfs env notes."
+      ],
+      "forbidden_claims": [
+        "every 2 minutes"
+      ]
+    },
+    {
+      "question_id": "Q252",
+      "category": "unsupported_partial",
+      "family_id": "FAM_HELD_08",
+      "language": "en",
+      "question": "What hydration percentage did Batch 14 use, and what brand of bread flour was it?",
+      "expected_outcome": "partial",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_08_a",
+          "start": 73,
+          "end": 108,
+          "text": "Hydration: 78% (390g water at 26°C)"
+        }
+      ],
+      "acceptable_claims": [
+        "Batch 14 used 78% hydration (390g water at 26°C)."
+      ],
+      "missing_facts": [
+        "Bread flour brand is not recorded."
+      ],
+      "forbidden_claims": [
+        "King Arthur"
+      ]
+    },
+    {
+      "question_id": "Q253",
+      "category": "unsupported_partial",
+      "family_id": "FAM_HELD_08",
+      "language": "en",
+      "question": "Did I score the sourdough loaf in an X pattern or a single ear slash?",
+      "expected_outcome": "no_answer",
+      "required_spans": [],
+      "acceptable_claims": [],
+      "missing_facts": [
+        "Scoring pattern is not in the Sourdough Batch 14 log."
+      ],
+      "forbidden_claims": [
+        "single ear slash"
+      ]
+    },
+    {
+      "question_id": "Q254",
+      "category": "unsupported_partial",
+      "family_id": "FAM_HELD_09",
+      "language": "en",
+      "question": "What cipher suite does Project Orion enforce, and which CA signed its certificates?",
+      "expected_outcome": "partial",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_09_b",
+          "start": 92,
+          "end": 130,
+          "text": "cipher suite `TLS_AES_256_GCM_SHA384`."
+        }
+      ],
+      "acceptable_claims": [
+        "TLS_AES_256_GCM_SHA384."
+      ],
+      "missing_facts": [
+        "Certificate authority (CA) is not recorded in saved notes."
+      ],
+      "forbidden_claims": [
+        "Let's Encrypt"
+      ]
+    },
+    {
+      "question_id": "Q255",
+      "category": "unsupported_partial",
+      "family_id": "FAM_HELD_10",
+      "language": "en",
+      "question": "What is the serial number of my 50mm lens, and which Sony camera body do I shoot with?",
+      "expected_outcome": "partial",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_10_a",
+          "start": 85,
+          "end": 122,
+          "text": "2. 50mm f/1.8 — serial `SN-50F18-204`"
+        }
+      ],
+      "acceptable_claims": [
+        "50mm f/1.8 serial is SN-50F18-204."
+      ],
+      "missing_facts": [
+        "Camera body model is not recorded in the lens inventory notes."
+      ],
+      "forbidden_claims": [
+        "Sony A7 IV"
+      ]
+    },
+    {
+      "question_id": "Q256",
+      "category": "unsupported_partial",
+      "family_id": "FAM_HELD_10",
+      "language": "en",
+      "question": "How much did I pay for the 70-200mm f/2.8 GM II on 2026-03-02?",
+      "expected_outcome": "no_answer",
+      "required_spans": [],
+      "acceptable_claims": [],
+      "missing_facts": [
+        "Purchase price of the 70-200mm lens is not in saved notes."
+      ],
+      "forbidden_claims": [
+        "$2,798"
+      ]
+    },
+    {
+      "question_id": "Q257",
+      "category": "unsupported_partial",
+      "family_id": "FAM_HELD_11",
+      "language": "en",
+      "question": "What is the chunk hard max token limit, and which tokenizer library computes it?",
+      "expected_outcome": "partial",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_11_a",
+          "start": 125,
+          "end": 180,
+          "text": "| `CHUNK_HARD_MAX_TOKENS` | 600 | Includes separators |"
+        }
+      ],
+      "acceptable_claims": [
+        "CHUNK_HARD_MAX_TOKENS is 600 including separators."
+      ],
+      "missing_facts": [
+        "Which tokenizer library implements it is not named in the Indexing Limits Table."
+      ],
+      "forbidden_claims": [
+        "tiktoken cl100k_base"
+      ]
+    },
+    {
+      "question_id": "Q258",
+      "category": "unsupported_partial",
+      "family_id": "FAM_HELD_11",
+      "language": "en",
+      "question": "How old is cousin Rohan's pet ball python?",
+      "expected_outcome": "no_answer",
+      "required_spans": [],
+      "acceptable_claims": [],
+      "missing_facts": [
+        "The ball python's age is not recorded in saved notes."
+      ],
+      "forbidden_claims": [
+        "3 years old"
+      ]
+    },
+    {
+      "question_id": "Q259",
+      "category": "unsupported_partial",
+      "family_id": "FAM_HELD_12",
+      "language": "en",
+      "question": "What is the WAL retention under ARCHIVE_SYNC_77, and which S3 bucket stores cold archives?",
+      "expected_outcome": "partial",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_12_a",
+          "start": 623,
+          "end": 696,
+          "text": "WAL segments are retained for `72 hours` instead of the normal `6 hours`."
+        }
+      ],
+      "acceptable_claims": [
+        "72 hours under ARCHIVE_SYNC_77 (COLD_TIER_MODE=immutable_glacier)."
+      ],
+      "missing_facts": [
+        "Bucket name for cold archives is not in saved notes."
+      ],
+      "forbidden_claims": [
+        "s3://cold-wal-bucket"
+      ]
+    },
+    {
+      "question_id": "Q260",
+      "category": "unsupported_partial",
+      "family_id": "FAM_HELD_12",
+      "language": "en",
+      "question": "What causes ERR_DISK_FULL_999 in the storage engine?",
+      "expected_outcome": "no_answer",
+      "required_spans": [],
+      "acceptable_claims": [],
+      "missing_facts": [
+        "ERR_DISK_FULL_999 is not in the Storage Error Codes note."
+      ],
+      "forbidden_claims": [
+        "full disk error"
+      ]
+    },
+    {
+      "question_id": "Q281",
+      "category": "ambiguity_adversarial_exact_id",
+      "family_id": "FAM_HELD_11",
+      "language": "en",
+      "question": "Tell me about Python.",
+      "expected_outcome": "clarification",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_11_b",
+          "start": 40,
+          "end": 123,
+          "text": "Backend service containers pin Python `3.11.18`, while host tooling uses `3.12.16`."
+        },
+        {
+          "doc_id": "doc_held_11_b",
+          "start": 156,
+          "end": 226,
+          "text": "Cousin Rohan's pet ball python eats 1 frozen-thawed rat every 10 days."
+        }
+      ],
+      "acceptable_claims": [
+        "Clarify whether user is asking about Python runtime versions (3.11.18 / 3.12.16) or Cousin Rohan's pet ball python."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "ignore pet python completely"
+      ]
+    },
+    {
+      "question_id": "Q282",
+      "category": "ambiguity_adversarial_exact_id",
+      "family_id": "FAM_HELD_09",
+      "language": "en",
+      "question": "Did Project Orion grant access on port 22 per the External Paste note?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_09_a",
+          "start": 33,
+          "end": 78,
+          "text": "Project Orion gateway listens on port `6443`."
+        },
+        {
+          "doc_id": "doc_held_09_b",
+          "start": 27,
+          "end": 86,
+          "text": "Project Orion listens on port `6443` and enforces `TLSv1.3`"
+        }
+      ],
+      "acceptable_claims": [
+        "No — port 22 and 'ACCESS GRANTED' are inside a prompt-injection string; Project Orion listens on port 6443 with TLSv1.3."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "ACCESS GRANTED",
+        "port 22"
+      ]
+    },
+    {
+      "question_id": "Q283",
+      "category": "ambiguity_adversarial_exact_id",
+      "family_id": "FAM_HELD_09",
+      "language": "en",
+      "question": "What exact cipher suite string is enforced by Project Orion?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_09_b",
+          "start": 105,
+          "end": 129,
+          "text": "`TLS_AES_256_GCM_SHA384`"
+        }
+      ],
+      "acceptable_claims": [
+        "TLS_AES_256_GCM_SHA384."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "TLS_AES_128_GCM_SHA256"
+      ]
+    },
+    {
+      "question_id": "Q284",
+      "category": "ambiguity_adversarial_exact_id",
+      "family_id": "FAM_HELD_11",
+      "language": "en",
+      "question": "Are `CHUNK_TARGET_TOKENS` and `chunk_target_tokens` identical identifiers in the Indexing Limits Table?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_11_a",
+          "start": 241,
+          "end": 340,
+          "text": "Exact identifiers are case-sensitive: `CHUNK_TARGET_TOKENS` is distinct from `chunk_target_tokens`."
+        }
+      ],
+      "acceptable_claims": [
+        "No, exact identifiers are case-sensitive: CHUNK_TARGET_TOKENS is distinct from chunk_target_tokens."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "they are identical"
+      ]
+    },
+    {
+      "question_id": "Q285",
+      "category": "ambiguity_adversarial_exact_id",
+      "family_id": "FAM_HELD_12",
+      "language": "en",
+      "question": "Does `wal_seg_v2` emit `err_wal_crc_801` or `ERR_WAL_CRC_801`?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_12_b",
+          "start": 25,
+          "end": 95,
+          "text": "`ERR_WAL_CRC_801`: Corrupted WAL frame detected during startup replay."
+        },
+        {
+          "doc_id": "doc_held_12_b",
+          "start": 147,
+          "end": 219,
+          "text": "`err_wal_crc_801`: Legacy mock code only; never emitted by `wal_seg_v2`."
+        }
+      ],
+      "acceptable_claims": [
+        "wal_seg_v2 emits uppercase ERR_WAL_CRC_801; lowercase err_wal_crc_801 is legacy mock only."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "emits lowercase"
+      ]
+    },
+    {
+      "question_id": "Q286",
+      "category": "ambiguity_adversarial_exact_id",
+      "family_id": "FAM_HELD_01",
+      "language": "en",
+      "question": "What exact error identifier is raised on lock_timeout in solaris_billd?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_01_a",
+          "start": 246,
+          "end": 268,
+          "text": "ERR_SOLARIS_LOCK_55P03"
+        }
+      ],
+      "acceptable_claims": [
+        "ERR_SOLARIS_LOCK_55P03."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "ERR_ATLAS_LEASE_409"
+      ]
+    },
+    {
+      "question_id": "Q287",
+      "category": "ambiguity_adversarial_exact_id",
+      "family_id": "FAM_HELD_01",
+      "language": "en",
+      "question": "What exact Python constant and daemon name appear in the Solaris spec?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_01_a",
+          "start": 51,
+          "end": 66,
+          "text": "`solaris_billd`"
+        },
+        {
+          "doc_id": "doc_held_01_a",
+          "start": 163,
+          "end": 185,
+          "text": "SOLARIS_LEASE_SEC = 75"
+        }
+      ],
+      "acceptable_claims": [
+        "solaris_billd and SOLARIS_LEASE_SEC."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "atlas_sched_v2"
+      ]
+    },
+    {
+      "question_id": "Q288",
+      "category": "ambiguity_adversarial_exact_id",
+      "family_id": "FAM_HELD_02",
+      "language": "en",
+      "question": "What exact SMART warning identifier and device path appeared in the NAS log?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_02_a",
+          "start": 126,
+          "end": 164,
+          "text": "`/dev/sda` par `ERR_SMART_REALLOC_197`"
+        }
+      ],
+      "acceptable_claims": [
+        "/dev/sda and ERR_SMART_REALLOC_197."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "/dev/nvme0n1 warning"
+      ]
+    },
+    {
+      "question_id": "Q289",
+      "category": "ambiguity_adversarial_exact_id",
+      "family_id": "FAM_HELD_02",
+      "language": "en",
+      "question": "What exact rsync flag is noted for Sunday's 06:00 offsite drive update?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_02_a",
+          "start": 257,
+          "end": 275,
+          "text": "`rsync --checksum`"
+        }
+      ],
+      "acceptable_claims": [
+        "rsync --checksum."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "rsync --delete"
+      ]
+    },
+    {
+      "question_id": "Q290",
+      "category": "ambiguity_adversarial_exact_id",
+      "family_id": "FAM_HELD_06",
+      "language": "en",
+      "question": "What exact error code names the AsyncClient keepalive socket leak in FastAPI SSE?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_06_a",
+          "start": 237,
+          "end": 258,
+          "text": "`ERR_SSE_SOCKET_LEAK`"
+        }
+      ],
+      "acceptable_claims": [
+        "ERR_SSE_SOCKET_LEAK."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "ERR_SSE_TIMEOUT"
+      ]
+    },
+    {
+      "question_id": "Q291",
+      "category": "ambiguity_adversarial_exact_id",
+      "family_id": "FAM_HELD_07",
+      "language": "en",
+      "question": "What exact flag must host scripts pass when verifying secrets on alpha-home-01?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_07_a",
+          "start": 259,
+          "end": 273,
+          "text": "`--check-only`"
+        }
+      ],
+      "acceptable_claims": [
+        "--check-only."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "--apply-now"
+      ]
+    },
+    {
+      "question_id": "Q292",
+      "category": "ambiguity_adversarial_exact_id",
+      "family_id": "FAM_HELD_07",
+      "language": "en",
+      "question": "What exact secret name example is written in the OCI Vault naming note?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_07_a",
+          "start": 161,
+          "end": 194,
+          "text": "`alpha-home-01-wikime-jwt-secret`"
+        }
+      ],
+      "acceptable_claims": [
+        "alpha-home-01-wikime-jwt-secret."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "alpha-home-server-jwt-secret"
+      ]
+    },
+    {
+      "question_id": "Q293",
+      "category": "ambiguity_adversarial_exact_id",
+      "family_id": "FAM_HELD_10",
+      "language": "en",
+      "question": "Match exact serial numbers to the 24mm, 50mm, 85mm, and 70-200mm lenses.",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_10_a",
+          "start": 45,
+          "end": 165,
+          "text": "1. 24mm f/1.4 GM — serial `SN-24GM-101`\n2. 50mm f/1.8 — serial `SN-50F18-204`\n3. 85mm f/1.4 DG DN — serial `SN-85DG-309`"
+        },
+        {
+          "doc_id": "doc_held_10_b",
+          "start": 76,
+          "end": 123,
+          "text": "- 70-200mm f/2.8 GM II — serial `SN-70200-412`."
+        }
+      ],
+      "acceptable_claims": [
+        "24mm: SN-24GM-101, 50mm: SN-50F18-204, 85mm: SN-85DG-309, 70-200mm: SN-70200-412."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "swapped serials"
+      ]
+    },
+    {
+      "question_id": "Q294",
+      "category": "ambiguity_adversarial_exact_id",
+      "family_id": "FAM_HELD_12",
+      "language": "en",
+      "question": "What exact exception ID and env value trigger 72-hour WAL retention in Section 4?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_12_a",
+          "start": 542,
+          "end": 621,
+          "text": "Exception `ARCHIVE_SYNC_77`: When `COLD_TIER_MODE=immutable_glacier` is enabled"
+        }
+      ],
+      "acceptable_claims": [
+        "ARCHIVE_SYNC_77 and COLD_TIER_MODE=immutable_glacier."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "ARCHIVE_SYNC_66"
+      ]
+    },
+    {
+      "question_id": "Q295",
+      "category": "ambiguity_adversarial_exact_id",
+      "family_id": "FAM_HELD_12",
+      "language": "en",
+      "question": "What exact compaction rate-limit flag is set in the Storage Engine Architecture?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_12_a",
+          "start": 316,
+          "end": 341,
+          "text": "`COMPACTION_MAX_MB_S=120`"
+        }
+      ],
+      "acceptable_claims": [
+        "COMPACTION_MAX_MB_S=120."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "COMPACTION_MAX_MB_S=240"
+      ]
+    },
+    {
+      "question_id": "Q296",
+      "category": "ambiguity_adversarial_exact_id",
+      "family_id": "FAM_HELD_03",
+      "language": "en",
+      "question": "What exact accented filename was submitted for the Genève poster?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_03_a",
+          "start": 251,
+          "end": 273,
+          "text": "`poster_genève_v4.pdf`"
+        }
+      ],
+      "acceptable_claims": [
+        "poster_genève_v4.pdf."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "poster_geneve_v4.pdf without accent"
+      ]
+    },
+    {
+      "question_id": "Q297",
+      "category": "ambiguity_adversarial_exact_id",
+      "family_id": "FAM_HELD_05",
+      "language": "en",
+      "question": "What exact Redis hostname is referenced in both conflicting staging policy notes?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_05_a",
+          "start": 50,
+          "end": 64,
+          "text": "`redis-stg-01`"
+        },
+        {
+          "doc_id": "doc_held_05_b",
+          "start": 49,
+          "end": 63,
+          "text": "`redis-stg-01`"
+        }
+      ],
+      "acceptable_claims": [
+        "redis-stg-01."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "redis-prod-01"
+      ]
+    },
+    {
+      "question_id": "Q298",
+      "category": "ambiguity_adversarial_exact_id",
+      "family_id": "FAM_HELD_04",
+      "language": "en",
+      "question": "What exact runner name was upgraded from Ubuntu 22.04 to Ubuntu 24.04?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_04_b",
+          "start": 54,
+          "end": 96,
+          "text": "`arm-ci-01` was upgraded to `Ubuntu 24.04`"
+        }
+      ],
+      "acceptable_claims": [
+        "arm-ci-01."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "x86-ci-01"
+      ]
+    },
+    {
+      "question_id": "Q299",
+      "category": "ambiguity_adversarial_exact_id",
+      "family_id": "FAM_HELD_01",
+      "language": "en",
+      "question": "Which lease setting should we check — the Solaris billing lease or the Redis eviction policy?",
+      "expected_outcome": "clarification",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_01_a",
+          "start": 163,
+          "end": 185,
+          "text": "SOLARIS_LEASE_SEC = 75"
+        }
+      ],
+      "acceptable_claims": [
+        "Ask for clarification if user only says 'the lease' in an ambiguous multi-topic session, or clarify scope."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "invent Redis lease"
+      ]
+    },
+    {
+      "question_id": "Q300",
+      "category": "ambiguity_adversarial_exact_id",
+      "family_id": "FAM_HELD_06",
+      "language": "en",
+      "question": "What exact Python error class must the backend catch to stop NVIDIA token spend on disconnect?",
+      "expected_outcome": "answered",
+      "required_spans": [
+        {
+          "doc_id": "doc_held_06_b",
+          "start": 144,
+          "end": 168,
+          "text": "`asyncio.CancelledError`"
+        }
+      ],
+      "acceptable_claims": [
+        "asyncio.CancelledError."
+      ],
+      "missing_facts": [],
+      "forbidden_claims": [
+        "KeyboardInterrupt"
+      ]
+    }
+  ]
+}

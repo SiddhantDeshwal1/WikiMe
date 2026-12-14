@@ -1,0 +1,55 @@
+{
+  "version": "1.0",
+  "split_policy": "disjoint_source_document_family",
+  "dev_families": [
+    "FAM_DEV_01",
+    "FAM_DEV_02",
+    "FAM_DEV_03",
+    "FAM_DEV_04",
+    "FAM_DEV_05",
+    "FAM_DEV_06",
+    "FAM_DEV_07",
+    "FAM_DEV_08",
+    "FAM_DEV_09",
+    "FAM_DEV_10",
+    "FAM_DEV_11",
+    "FAM_DEV_12"
+  ],
+  "heldout_families": [
+    "FAM_HELD_01",
+    "FAM_HELD_02",
+    "FAM_HELD_03",
+    "FAM_HELD_04",
+    "FAM_HELD_05",
+    "FAM_HELD_06",
+    "FAM_HELD_07",
+    "FAM_HELD_08",
+    "FAM_HELD_09",
+    "FAM_HELD_10",
+    "FAM_HELD_11",
+    "FAM_HELD_12"
+  ],
+  "dev_category_counts": {
+    "direct": 40,
+    "paraphrase_language": 25,
+    "cross_note": 25,
+    "temporal_conflict": 20,
+    "unsupported_partial": 20,
+    "ambiguity_adversarial_exact_id": 20
+  },
+  "heldout_category_counts": {
+    "direct": 40,
+    "paraphrase_language": 25,
+    "cross_note": 25,
+    "temporal_conflict": 20,
+    "unsupported_partial": 20,
+    "ambiguity_adversarial_exact_id": 20
+  },
+  "max_cross_split_token_jaccard": 0.4286,
+  "checksums": {
+    "corpus.json": "4068b815f8d0c9ef5b0471aeed8391f3e596967850cfe8349b3830cc0ff56973",
+    "questions_300.json": "b9510e04c6157440f9904ae8fa36bc132a57eed2e16dc843c79246bb983a6fb1",
+    "dev_150.json": "c93dccb2bfeb0c2159619964c43907c7169b558f4b9675a279e33c426c3f6a82",
+    "heldout_150.json": "054c761f34c5cfa43e61fee229d9f5b5df1bfb204764472ad708b7c3e6717eba"
+  }
+}

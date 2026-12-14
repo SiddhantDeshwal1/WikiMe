@@ -147,3 +147,25 @@
 - [x] Phase 2 (OLED Theme, `RateLimitMeter`, `Gauge`, Curvy `AlertStack` & Thinner `MicIcon`): Shift dashboard/sidebar/settings/profile/submenu tokens to `#000000` OLED black, build `RateLimitMeter` & `Gauge`, update `AlertCard`/`Toaster` to `rounded-2xl`, and slim `MicIcon`
 - [x] Phase 3 (`ProfileView`, `UserAvatar`, `SettingsSidebarShell` & Chat `Sidebar`): Remove `"Open settings"` + add 5h/weekly `RateLimitMeter`s; replace `"My Invoice"` with display-only Weekly Limit pill+`Gauge`; make Settings sidebar non-collapsible with top curvy `"Back to app"` & search bar and no `"Back to chat"`; add Chat `Sidebar` footer `Gauge` submenu, bigger/thicker/curvier icons, remove `"Expand sidebar"`, and smooth 60fps expand/collapse
 - [x] Phase 4 (Docs, Tests, Screenshots, Feature Commits, Push & CI): Update `FRONTEND_DESIGN.md`, update Vitest & Playwright E2E tests, pass all quality gates & screenshots, archive `plan_*.md`/`GIT.md`, commit & push to `origin/main`, and watch GitHub Actions until passing
+
+---
+
+- **Author/Assignee:** @siddhantdeshwal1
+- **Task:** V1_044 - Sequential Implementation of WikiMe's Text Knowledge Layer (`AI_PLAN.md`)
+- **Started:** 2026-12-14 02:44:30
+
+## Sprint Checklist (`V1_044`)
+
+- [x] Phase 0: Establish an executable baseline (Stage 0.1 inventory & baseline suites; Stage 0.2 300-question benchmark corpus, split, opt-in runner, baseline run & defect reproductions)
+- [ ] Phase 1: Shared contracts and provider capabilities (Stage 1.1 typed contracts, manifests & flags; Stage 1.2 `QUERY_MODEL`/`VERIFY_MODEL`, lossless tokenizer & readiness gate)
+- [ ] Phase 2: Authoritative source and evidence storage (Stage 2.1 forward-only v2 schema & migrations; Stage 2.2 tenant-safe repositories, revision concurrency, build lifecycle & exact hashing)
+- [ ] Phase 3: Lossless parsing, chunking, and context (Stage 3.1 lossless Unicode parsing & structural blocks; Stage 3.2 bounded chunks, overlap & verified contextual prefixes)
+- [ ] Phase 4: Assertion extraction and verification (Stage 4.1 versioned prompt execution & span matching; Stage 4.2 deterministic/semantic verification, faithful summaries & checkpointing)
+- [ ] Phase 5: Review, corrections, and conflict resolution (Stage 5.1 additive review/correction APIs; Stage 5.2 assertion-level conflict retrieval & comparison; Stage 5.3 explicit decisions, merges & UI inspection)
+- [ ] Phase 6: Crash-safe publication and derived indexing (Stage 6.1 build artifacts & Qdrant indexing; Stage 6.2 short advisory-locked activation; Stage 6.3 deletion & correction propagation)
+- [ ] Phase 7: Query understanding and clarification (Stage 7.1 `QueryPlanner` & bounded variants; Stage 7.2 SSE `clarification` transport & continuation)
+- [ ] Phase 8: Hybrid retrieval, routing, and relevance (Stage 8.1 candidate generation, summary-to-child routing, RRF & PG scope check; Stage 8.2 calibrated reranking & ablations)
+- [ ] Phase 9: Evidence assembly and sufficiency (Stage 9.1 source-preserving evidence pack; Stage 9.2 sufficiency assessment, 1-round corrective retrieval & exhaustive scan)
+- [ ] Phase 10: Drafting, verification, and approved delivery (Stage 10.1 server-side composer; Stage 10.2 full-prose verification & 1-shot repair; Stage 10.3 pre-release PG check, progressive SSE & persistence)
+- [ ] Phase 11: Frontend integration, observability, and reliability (Stage 11.1 chat/evidence/clarification UX; Stage 11.2 token accounting, redacted observability & worker bounds)
+- [ ] Phase 12: Legacy compatibility, backfill, and final acceptance (Stage 12.1 backfill & mixed-corpus behavior; Stage 12.2 held-out evaluation gates; Stage 12.3 release-readiness report & delivery boundary)
