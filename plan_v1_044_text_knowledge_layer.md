@@ -141,6 +141,19 @@
 - [x] **P08.S2.T4:** Added 6-ablation evaluation (`dense_only`, `lexical_only`, `hybrid`, `contextual_prefixes`, `identifier_route`, `child_routing`) with per-category and per-language metrics and explicit `regression_blockers` (`calibration_dev_report.json`).
 - [x] **P08.S2.GATE:** Passed `wikime-db` (`134 passed` on PG 18), `wikime-ai` (`425 passed, 4 skipped offline [4/4 passed live PG 18 + Qdrant], 3 xfailed`), `wikime-backend` regression slice (`11 passed` on PG 18), and `ruff check`.
 
-## Phases 9–12
+## Phase 9 — Evidence assembly and sufficiency
 
-Track canonically in [`docs/AI_PLAN.md`](docs/AI_PLAN.md) (`P09` through `P12`). Phase details will be expanded/verified here sequentially only after user confirmation at each phase boundary.
+- [x] **P09.S1.T1:** Implemented `V2EvidencePackBuilder` (`services/wikime-ai/app/rag/v2_evidence_pack.py`) selecting up to `8` subquestion-balanced anchors + `4` context slots = `12` passages max, backfilling spare slots cleanly and counting title/prefix/heading/conflict/citation framing inside the hard `10,000`-token budget.
+- [x] **P09.S1.T2:** Added triggered adjacent-chunk & parent-block expansion strictly within the same active `(build_id, source_revision_id)` via `fetch_neighbor_chunks` and `fetch_parent_blocks_for_chunks` (`rerank_score=None` on neighbors; no unrelated-section pulls).
+- [x] **P09.S1.T3:** Implemented `source_spans` overlap deduplication on the same revision, coherent per-source grouping ordered by `chunk_index ASC`, and immutable `MappingProxyType` `evidence_map["E1".."En"]`.
+- [x] **P09.S1.T4:** Retained lower-ranked `KEEP_BOTH`/`CONTRADICTORY`/`TEMPORAL_CHANGE` conflict counterparts (`fetch_chunk_assertions_and_conflicts`) and attached explicit `ACTIVE`/`SUPERSEDED`/`HISTORICAL` annotations with dates.
+- [x] **P09.S1.GATE:** Passed `test_v2_evidence_pack.py` (`7 passed`), `test_v2_evidence_pack_repo.py` (`4 passed`), and `test_v2_phase9_integration.py` on PG 18.
+- [x] **P09.S2.T1:** Implemented `EvidenceSufficiencyAssessor` (`services/wikime-ai/app/rag/v2_sufficiency.py`) with `EVIDENCE_ASSESSOR_PROMPT_VERSION = "evidence_assessor_v1"`, XML tag escaping, `VERIFY_MODEL`, bounded repair, and strict code-side ID/completeness validation rejecting fabricated IDs (`E99`) and topic-only completeness.
+- [x] **P09.S2.T2:** Enforced non-resettable `CorrectiveRoundBudget(max_rounds=1, max_queries=2)` executing at most 1 scoped saved-knowledge corrective retrieval round and merging results into the `12`-passage / `10,000`-token pack.
+- [x] **P09.S2.T3:** Implemented `is_exhaustive_query` & `ExhaustiveScanner` over `list_scoped_items_or_assertions_page` recording `visited_ids` and `source_revision_ids`, downgrading interrupted scans (`max_pages`/timeout) to `qualified_partial_inventory`.
+- [x] **P09.S2.T4:** Emitted typed `FinalSufficiencyOutcome` (`supported`, `partial`, `conflicting`, `clarification`, `unsupported`) and `SufficiencyProviderError` on upstream/DB outages.
+- [x] **P09.S2.GATE:** Passed full `wikime-db` (`138 passed` on PG 18), `wikime-ai` Phases 0–9 (`461 passed, 3 xfailed`), and `ruff check`.
+
+## Phases 10–12
+
+Track canonically in [`docs/AI_PLAN.md`](docs/AI_PLAN.md) (`P10` through `P12`). Phase details will be expanded/verified here sequentially only after user confirmation at each phase boundary.

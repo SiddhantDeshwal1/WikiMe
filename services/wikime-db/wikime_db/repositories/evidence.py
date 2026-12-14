@@ -4293,3 +4293,383 @@ class KnowledgeEvidenceRepository:
                 item["historical_score"] = float(item.get("historical_score") or 0.0)
                 results.append(item)
             return results
+
+    # ------------------------------------------------------------------
+    # Stage 9.1 / 9.2 Evidence Packing & Exhaustive Scan (P09.S1 / P09.S2)
+    # ------------------------------------------------------------------
+
+    async def fetch_neighbor_chunks(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        build_id: uuid.UUID | str,
+        source_revision_id: uuid.UUID | str,
+        target_indices: Sequence[int],
+        conn: asyncpg.Connection | None = None,
+    ) -> list[dict[str, Any]]:
+        """Fetch same-build, same-revision neighbor chunks for active indexed items."""
+        parsed_indices = list(
+            dict.fromkeys(int(idx) for idx in target_indices if int(idx) >= 0)
+        )
+        if not parsed_indices:
+            return []
+
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        bid = as_uuid(build_id)
+        srid = as_uuid(source_revision_id)
+
+        sql = f"""
+            SELECT
+                kc.*,
+                i.title AS item_title,
+                {_V2_SOURCE_FILENAME_SQL} AS source_filename,
+                i.source_kind,
+                {_V2_SOURCE_URL_SQL} AS source_url
+            {_V2_ACTIVE_CHUNK_JOINS}
+            WHERE {_V2_ACTIVE_CHUNK_WHERE}
+              AND kc.build_id = $3
+              AND kc.source_revision_id = $4
+              AND kc.chunk_index = ANY($5::int[])
+            ORDER BY kc.chunk_index ASC, kc.id ASC;
+        """
+
+        async with borrow_conn(self._pool, conn) as db:
+            rows = await db.fetch(sql, ws_id, uid, bid, srid, parsed_indices)
+            return [_row_to_chunk(row) for row in rows]
+
+    async def fetch_parent_blocks_for_chunks(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        source_revision_id: uuid.UUID | str,
+        block_ids: Sequence[uuid.UUID | str],
+        conn: asyncpg.Connection | None = None,
+    ) -> list[dict[str, Any]]:
+        """Fetch same-revision parent blocks and their ancestor header blocks for non-deleted sources."""
+        parsed_block_ids = list(dict.fromkeys(as_uuid(bid) for bid in block_ids))
+        if not parsed_block_ids:
+            return []
+
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        srid = as_uuid(source_revision_id)
+
+        sql = """
+            SELECT kb.*
+            FROM knowledge_blocks kb
+            JOIN knowledge_source_revisions ksr
+              ON ksr.id = kb.source_revision_id
+             AND ksr.workspace_id = kb.workspace_id
+             AND ksr.user_id = kb.user_id
+            WHERE kb.workspace_id = $1
+              AND kb.user_id = $2
+              AND kb.source_revision_id = $3
+              AND ksr.deleted_at IS NULL
+              AND (
+                  kb.id = ANY($4::uuid[])
+                  OR kb.id IN (
+                      SELECT child.parent_block_id
+                      FROM knowledge_blocks child
+                      WHERE child.id = ANY($4::uuid[])
+                        AND child.workspace_id = $1
+                        AND child.user_id = $2
+                        AND child.source_revision_id = $3
+                        AND child.parent_block_id IS NOT NULL
+                  )
+              )
+            ORDER BY kb.block_order ASC, kb.id ASC;
+        """
+
+        async with borrow_conn(self._pool, conn) as db:
+            rows = await db.fetch(sql, ws_id, uid, srid, parsed_block_ids)
+            return [_row_to_block(row) for row in rows]
+
+    async def fetch_chunk_assertions_and_conflicts(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        item_version_ids: Sequence[uuid.UUID | str],
+        source_revision_ids: Sequence[uuid.UUID | str],
+        conn: asyncpg.Connection | None = None,
+    ) -> list[dict[str, Any]]:
+        """Fetch non-deleted assertions, span evidence, and KEEP_BOTH/contrary conflict metadata."""
+        parsed_ver_ids = list(dict.fromkeys(as_uuid(vid) for vid in item_version_ids))
+        parsed_rev_ids = list(dict.fromkeys(as_uuid(rid) for rid in source_revision_ids))
+        if not parsed_ver_ids and not parsed_rev_ids:
+            return []
+
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+
+        sql = """
+            SELECT
+                ka.workspace_id,
+                ka.user_id,
+                ka.id AS assertion_id,
+                ka.assertion_text,
+                COALESCE(ae.source_revision_id, ka.source_revision_id) AS source_revision_id,
+                mva.item_version_id,
+                ae.char_start,
+                ae.char_end,
+                mva.inclusion_status,
+                COALESCE(mva.inclusion_status, 'ACTIVE') AS status,
+                mva.superseded_by_assertion_id,
+                mva.decision_at,
+                ka.created_at,
+                ka.explicit_time,
+                rel.relationship_id,
+                rel.relationship_type,
+                rel.resolution_action,
+                rel.explanation,
+                rel.counterpart_item_id,
+                rel.counterpart_assertion_text,
+                rel.counterpart_date
+            FROM knowledge_assertions ka
+            JOIN knowledge_source_revisions ksr
+              ON ksr.id = ka.source_revision_id
+             AND ksr.workspace_id = ka.workspace_id
+             AND ksr.user_id = ka.user_id
+            LEFT JOIN memory_version_assertions mva
+              ON mva.assertion_id = ka.id
+             AND mva.workspace_id = ka.workspace_id
+             AND mva.user_id = ka.user_id
+             AND (cardinality($3::uuid[]) = 0 OR mva.item_version_id = ANY($3::uuid[]))
+            LEFT JOIN assertion_evidence ae
+              ON ae.assertion_id = ka.id
+             AND ae.workspace_id = ka.workspace_id
+             AND ae.user_id = ka.user_id
+            LEFT JOIN LATERAL (
+                SELECT
+                    ar.id AS relationship_id,
+                    ar.relationship_type,
+                    ar.resolution_action,
+                    ar.explanation,
+                    ar.decision_at AS rel_decision_at,
+                    ar.created_at AS rel_created_at,
+                    (
+                        SELECT i_other.id
+                        FROM memory_version_assertions mva_o
+                        JOIN item_versions iv_o
+                          ON iv_o.id = mva_o.item_version_id
+                         AND iv_o.workspace_id = mva_o.workspace_id
+                         AND iv_o.user_id = mva_o.user_id
+                        JOIN items i_other
+                          ON i_other.id = iv_o.item_id
+                         AND i_other.workspace_id = iv_o.workspace_id
+                         AND i_other.user_id = iv_o.user_id
+                        WHERE mva_o.assertion_id = ka_other.id
+                          AND mva_o.workspace_id = $1
+                          AND mva_o.user_id = $2
+                          AND i_other.deleted_at IS NULL
+                          AND i_other.lifecycle_status <> 'DELETED'
+                        ORDER BY
+                            (i_other.current_version_id = iv_o.id) DESC,
+                            iv_o.version_number DESC,
+                            mva_o.created_at DESC
+                        LIMIT 1
+                    ) AS counterpart_item_id,
+                    ka_other.assertion_text AS counterpart_assertion_text,
+                    COALESCE(
+                        NULLIF(ka_other.explicit_time, ''),
+                        to_char(
+                            COALESCE(ar.decision_at, ksr_other.ingested_at, ka_other.created_at)
+                            AT TIME ZONE 'UTC',
+                            'YYYY-MM-DD"T"HH24:MI:SS"Z"'
+                        )
+                    ) AS counterpart_date
+                FROM assertion_relationships ar
+                JOIN knowledge_assertions ka_other
+                  ON ka_other.id = CASE
+                      WHEN ar.incoming_assertion_id = ka.id THEN ar.existing_assertion_id
+                      ELSE ar.incoming_assertion_id
+                  END
+                 AND ka_other.workspace_id = $1
+                 AND ka_other.user_id = $2
+                 AND ka_other.deleted_at IS NULL
+                JOIN knowledge_source_revisions ksr_other
+                  ON ksr_other.id = ka_other.source_revision_id
+                 AND ksr_other.workspace_id = $1
+                 AND ksr_other.user_id = $2
+                 AND ksr_other.deleted_at IS NULL
+                WHERE (ar.incoming_assertion_id = ka.id OR ar.existing_assertion_id = ka.id)
+                  AND ar.workspace_id = $1
+                  AND ar.user_id = $2
+                  AND ar.resolution_status IN ('PENDING', 'RESOLVED')
+                  AND (
+                      ar.resolution_action = 'KEEP_BOTH'
+                      OR ar.relationship_type IN ('CONTRADICTORY', 'TEMPORAL_CHANGE')
+                  )
+            ) rel ON TRUE
+            WHERE ka.workspace_id = $1
+              AND ka.user_id = $2
+              AND ka.deleted_at IS NULL
+              AND ksr.deleted_at IS NULL
+              AND (
+                  (cardinality($3::uuid[]) > 0 AND mva.item_version_id = ANY($3::uuid[]))
+                  OR (cardinality($4::uuid[]) > 0 AND ka.source_revision_id = ANY($4::uuid[]))
+              )
+            ORDER BY
+                ka.created_at ASC,
+                ka.id ASC,
+                ae.char_start ASC NULLS LAST,
+                ae.id ASC NULLS LAST,
+                rel.rel_created_at ASC NULLS LAST,
+                rel.relationship_id ASC NULLS LAST;
+        """
+
+        async with borrow_conn(self._pool, conn) as db:
+            rows = await db.fetch(sql, ws_id, uid, parsed_ver_ids, parsed_rev_ids)
+            grouped: dict[
+                tuple[uuid.UUID, uuid.UUID | None, uuid.UUID, int | None, int | None],
+                dict[str, Any],
+            ] = {}
+            seen_rels: dict[
+                tuple[uuid.UUID, uuid.UUID | None, uuid.UUID, int | None, int | None],
+                set[uuid.UUID],
+            ] = {}
+            for row in rows:
+                key = (
+                    row["assertion_id"],
+                    row["item_version_id"],
+                    row["source_revision_id"],
+                    row["char_start"],
+                    row["char_end"],
+                )
+                entry = grouped.get(key)
+                if entry is None:
+                    entry = {
+                        "workspace_id": row["workspace_id"],
+                        "user_id": row["user_id"],
+                        "assertion_id": row["assertion_id"],
+                        "assertion_text": row["assertion_text"],
+                        "source_revision_id": row["source_revision_id"],
+                        "item_version_id": row["item_version_id"],
+                        "char_start": row["char_start"],
+                        "char_end": row["char_end"],
+                        "inclusion_status": row["inclusion_status"],
+                        "status": row["status"],
+                        "superseded_by_assertion_id": row["superseded_by_assertion_id"],
+                        "decision_at": row["decision_at"],
+                        "created_at": row["created_at"],
+                        "explicit_time": row["explicit_time"],
+                        "relationships": [],
+                    }
+                    grouped[key] = entry
+                    seen_rels[key] = set()
+
+                rel_id = row["relationship_id"]
+                if rel_id is not None and rel_id not in seen_rels[key]:
+                    seen_rels[key].add(rel_id)
+                    entry["relationships"].append(
+                        {
+                            "relationship_id": rel_id,
+                            "relationship_type": row["relationship_type"],
+                            "resolution_action": row["resolution_action"],
+                            "explanation": row["explanation"] or "",
+                            "counterpart_item_id": row["counterpart_item_id"],
+                            "counterpart_assertion_text": row[
+                                "counterpart_assertion_text"
+                            ],
+                            "counterpart_date": row["counterpart_date"],
+                        }
+                    )
+            return list(grouped.values())
+
+    async def list_scoped_items_or_assertions_page(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        cursor: str | None = None,
+        limit: int = 50,
+        conn: asyncpg.Connection | None = None,
+    ) -> tuple[list[dict[str, Any]], str | None]:
+        """Keyset-paginated enumeration over active indexed saved-knowledge assertions."""
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        clamped_limit = max(1, int(limit))
+
+        cursor_item_id: uuid.UUID | None = None
+        cursor_assertion_id: uuid.UUID | None = None
+        if cursor is not None and str(cursor).strip():
+            raw_cursor = str(cursor).strip()
+            parts = raw_cursor.split(":")
+            if len(parts) != 2 or not parts[0] or not parts[1]:
+                raise ValueError(
+                    f"Invalid pagination cursor {cursor!r}; expected '<item_uuid>:<assertion_uuid>'."
+                )
+            cursor_item_id = as_uuid(parts[0])
+            cursor_assertion_id = as_uuid(parts[1])
+
+        sql = """
+            SELECT
+                i.workspace_id,
+                i.user_id,
+                i.id AS item_id,
+                iv.id AS item_version_id,
+                i.active_knowledge_build_id AS build_id,
+                ka.source_revision_id,
+                ka.id AS assertion_id,
+                i.title,
+                ka.assertion_text AS text,
+                ka.assertion_text,
+                COALESCE(iv.summary, i.summary, '') AS summary,
+                ka.assertion_kind,
+                ka.subject,
+                ka.relation,
+                ka.value,
+                ka.explicit_time,
+                mva.inclusion_status,
+                iv.version_number,
+                ka.created_at
+            FROM memory_version_assertions mva
+            JOIN item_versions iv
+              ON iv.id = mva.item_version_id
+             AND iv.workspace_id = mva.workspace_id
+             AND iv.user_id = mva.user_id
+            JOIN items i
+              ON i.id = iv.item_id
+             AND i.current_version_id = iv.id
+             AND i.workspace_id = iv.workspace_id
+             AND i.user_id = iv.user_id
+            JOIN knowledge_assertions ka
+              ON ka.id = mva.assertion_id
+             AND ka.workspace_id = mva.workspace_id
+             AND ka.user_id = mva.user_id
+            JOIN knowledge_source_revisions ksr
+              ON ksr.id = ka.source_revision_id
+             AND ksr.workspace_id = ka.workspace_id
+             AND ksr.user_id = ka.user_id
+            WHERE i.workspace_id = $1
+              AND i.user_id = $2
+              AND i.deleted_at IS NULL
+              AND i.lifecycle_status = 'INDEXED'
+              AND iv.status = 'INDEXED'
+              AND mva.inclusion_status = 'INCLUDED'
+              AND ka.deleted_at IS NULL
+              AND ksr.deleted_at IS NULL
+              AND ($3::uuid IS NULL OR (i.id, ka.id) > ($3::uuid, $4::uuid))
+            ORDER BY i.id ASC, ka.id ASC
+            LIMIT $5;
+        """
+
+        async with borrow_conn(self._pool, conn) as db:
+            rows = await db.fetch(
+                sql,
+                ws_id,
+                uid,
+                cursor_item_id,
+                cursor_assertion_id,
+                clamped_limit + 1,
+            )
+            has_more = len(rows) > clamped_limit
+            page_rows = [dict(row) for row in rows[:clamped_limit]]
+            next_cursor: str | None = None
+            if has_more and page_rows:
+                last = page_rows[-1]
+                next_cursor = f"{last['item_id']}:{last['assertion_id']}"
+            return page_rows, next_cursor
