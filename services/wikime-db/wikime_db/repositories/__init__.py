@@ -22,6 +22,7 @@ from wikime_db.repositories.evidence import (
     ImmutableSourceRevisionError,
     InvalidBuildTransitionError,
     KnowledgeEvidenceRepository,
+    KnowledgeRevisionConflictError,
     UnsafeBuildRollbackError,
 )
 from wikime_db.repositories.idempotency import (
@@ -62,6 +63,7 @@ __all__ = [
     "InvalidDraftTransitionError",
     "JobRepository",
     "KnowledgeEvidenceRepository",
+    "KnowledgeRevisionConflictError",
     "MemoryRepository",
     "RevisionConflictError",
     "TokenUsageRepository",

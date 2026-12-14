@@ -51,6 +51,8 @@ from app.knowledge.schemas import (
     MemorySummaryDTO,
     PatchIngestRequest,
     SearchResultDTO,
+    SourceAffectedMemoryDTO,
+    SourceDeleteResponse,
 )
 from app.knowledge.storage import (
     StagedUploadFile,
@@ -776,6 +778,29 @@ class IngestService:
                 "SELECT extracted_text FROM item_versions WHERE id = $1;",
                 draft["item_version_id"],
             )
+        if draft.get("source_revision_id") is not None:
+            rev_deleted_at = await conn.fetchval(
+                """
+                SELECT deleted_at
+                FROM knowledge_source_revisions
+                WHERE id = $1 AND workspace_id = $2 AND user_id = $3;
+                """,
+                draft["source_revision_id"],
+                auth.workspace_id,
+                auth.user_id,
+            )
+            if rev_deleted_at is not None:
+                extracted_text = None
+                draft = dict(draft)
+                draft["raw_text_input"] = None
+                sanitized_sources = []
+                for src in draft.get("sources") or []:
+                    src_copy = dict(src)
+                    meta = dict(src_copy.get("extraction_metadata") or {})
+                    meta.pop("text_preview", None)
+                    src_copy["extraction_metadata"] = meta
+                    sanitized_sources.append(src_copy)
+                draft["sources"] = sanitized_sources
         return draft, conflicts, extracted_text
 
     async def _load_draft_assertion_summary(
@@ -3393,6 +3418,8 @@ class MemorySearchService:
         self._conv_repo = ConversationRepository()
         self._ingest_repo = IngestRepository()
         self._audit_repo = AuditRepository()
+        self._evidence_repo = KnowledgeEvidenceRepository()
+        self._job_repo = JobRepository()
 
     async def list_memories(
         self,
@@ -3480,6 +3507,36 @@ class MemorySearchService:
                 code="MEMORY_NOT_FOUND",
                 detail="Memory item not found.",
             )
+        current_version_id = detail.get("current_version_id")
+        if current_version_id is not None:
+            source_stats = await conn.fetchrow(
+                """
+                SELECT
+                    COUNT(*)::int AS total_sources,
+                    COUNT(*) FILTER (WHERE ksr.deleted_at IS NULL)::int AS active_sources
+                FROM memory_version_sources mvs
+                JOIN knowledge_source_revisions ksr
+                  ON ksr.id = mvs.source_revision_id
+                 AND ksr.workspace_id = mvs.workspace_id
+                 AND ksr.user_id = mvs.user_id
+                WHERE mvs.item_version_id = $1
+                  AND mvs.workspace_id = $2
+                  AND mvs.user_id = $3;
+                """,
+                current_version_id,
+                auth.workspace_id,
+                auth.user_id,
+            )
+            if (
+                source_stats is not None
+                and int(source_stats["total_sources"] or 0) > 0
+                and int(source_stats["active_sources"] or 0) == 0
+            ):
+                raise ApiError(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    code="MEMORY_NOT_FOUND",
+                    detail="Memory item not found.",
+                )
         ver = detail.get("version") or {}
         sources = [_source_to_dto(s) for s in (detail.get("sources") or [])]
         return MemoryDetailDTO(
@@ -3546,6 +3603,14 @@ class MemorySearchService:
                     detail="Memory item not found.",
                 )
 
+            await self._evidence_repo.revoke_memory_and_prune_unreferenced_sources(
+                item_id=item_id,
+                workspace_id=auth.workspace_id,
+                user_id=auth.user_id,
+                deleted_at=now,
+                conn=conn,
+            )
+
             await conn.execute(
                 """
                 UPDATE upload_sources
@@ -3566,13 +3631,186 @@ class MemorySearchService:
                 conn=conn,
             )
 
-        await self._qdrant_store.delete_item_vectors(
-            workspace_id=auth.workspace_id,
-            user_id=auth.user_id,
-            item_id=item_id,
-        )
+        try:
+            await self._qdrant_store.delete_item_vectors(
+                workspace_id=auth.workspace_id,
+                user_id=auth.user_id,
+                item_id=item_id,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Vector purge failed during delete_memory for item %s; enqueuing REBUILD_VECTORS: %s",
+                item_id,
+                exc,
+            )
+            await self._job_repo.enqueue_job(
+                workspace_id=auth.workspace_id,
+                user_id=auth.user_id,
+                job_type="REBUILD_VECTORS",
+                max_attempts=3,
+                payload={"item_ids": [str(item_id)], "reason": "MEMORY_DELETED"},
+                now=self._now(),
+                conn=conn,
+            )
         delete_staged_files(self._cfg.UPLOAD_STORAGE_ROOT, storage_keys)
         return {"item_id": str(item_id), "status": "DELETED"}
+
+    async def delete_source_revision(
+        self,
+        conn: asyncpg.Connection,
+        *,
+        auth: AuthContext,
+        source_revision_id: uuid.UUID,
+        confirm: bool = False,
+    ) -> SourceDeleteResponse:
+        """Delete a source revision everywhere with explicit confirmation over referencing memories."""
+        refs = await self._evidence_repo.list_source_revision_references(
+            source_revision_id=source_revision_id,
+            workspace_id=auth.workspace_id,
+            user_id=auth.user_id,
+            conn=conn,
+        )
+        if refs is None:
+            raise ApiError(
+                status_code=status.HTTP_404_NOT_FOUND,
+                code="SOURCE_NOT_FOUND",
+                detail="Source revision not found.",
+            )
+
+        affected = [
+            SourceAffectedMemoryDTO(
+                item_id=m["item_id"],
+                title=str(m.get("title") or "Untitled Memory"),
+                item_version_id=m["item_version_id"],
+                source_role=str(m.get("source_role") or "primary"),
+                is_current_version=bool(m.get("is_current_version", False)),
+            )
+            for m in (refs.get("memories") or [])
+        ]
+
+        if not confirm:
+            raise ApiError(
+                status_code=status.HTTP_409_CONFLICT,
+                code="SOURCE_DELETE_CONFIRMATION_REQUIRED",
+                detail="Confirm explicit deletion of this source revision across referencing memories.",
+                extra={
+                    "source_revision_id": str(source_revision_id),
+                    "affected_memories": [a.model_dump(mode="json") for a in affected],
+                },
+            )
+
+        now = self._now()
+        async with conn.transaction():
+            res = await self._evidence_repo.delete_source_revision_everywhere(
+                source_revision_id=source_revision_id,
+                workspace_id=auth.workspace_id,
+                user_id=auth.user_id,
+                deleted_at=now,
+                conn=conn,
+            )
+            if res is None:
+                raise ApiError(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    code="SOURCE_NOT_FOUND",
+                    detail="Source revision not found.",
+                )
+
+            affected_item_ids = list(res.get("affected_item_ids") or [])
+            invalidated_build_ids = list(res.get("invalidated_build_ids") or [])
+
+            await conn.execute(
+                """
+                UPDATE upload_sources us
+                SET deleted_at = $4
+                FROM knowledge_source_revisions ksr
+                WHERE ksr.id = $1
+                  AND ksr.workspace_id = $2
+                  AND ksr.user_id = $3
+                  AND us.ingest_id = ksr.ingest_id
+                  AND us.workspace_id = $2
+                  AND us.user_id = $3
+                  AND us.deleted_at IS NULL
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM knowledge_source_revisions other_ksr
+                      WHERE other_ksr.ingest_id = ksr.ingest_id
+                        AND other_ksr.workspace_id = $2
+                        AND other_ksr.user_id = $3
+                        AND other_ksr.id <> ksr.id
+                        AND other_ksr.deleted_at IS NULL
+                  );
+                """,
+                source_revision_id,
+                auth.workspace_id,
+                auth.user_id,
+                now,
+            )
+
+            cleanup_job = await self._job_repo.enqueue_job(
+                workspace_id=auth.workspace_id,
+                user_id=auth.user_id,
+                job_type="REBUILD_VECTORS",
+                max_attempts=3,
+                payload={
+                    "source_revision_id": str(source_revision_id),
+                    "item_ids": [str(i) for i in affected_item_ids],
+                    "invalidated_build_ids": [str(b) for b in invalidated_build_ids],
+                    "reason": "SOURCE_DELETED",
+                },
+                now=now,
+                conn=conn,
+            )
+            await self._audit_repo.append_event(
+                action="source_revision.deleted",
+                workspace_id=auth.workspace_id,
+                actor_id=auth.user_id,
+                resource_type="source_revision",
+                resource_id=str(source_revision_id),
+                payload={
+                    "affected_item_ids": [str(i) for i in affected_item_ids],
+                    "invalidated_build_ids": [str(b) for b in invalidated_build_ids],
+                    "cleanup_job_id": str(cleanup_job["id"]),
+                },
+                now=now,
+                conn=conn,
+            )
+
+        if hasattr(self._qdrant_store, "delete_build_vectors"):
+            try:
+                await self._qdrant_store.delete_build_vectors(
+                    workspace_id=auth.workspace_id,
+                    user_id=auth.user_id,
+                    source_revision_id=source_revision_id,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "Best-effort source vector purge failed for %s; cleanup job %s queued: %s",
+                    source_revision_id,
+                    cleanup_job["id"],
+                    exc,
+                )
+            for bid in invalidated_build_ids:
+                try:
+                    await self._qdrant_store.delete_build_vectors(
+                        workspace_id=auth.workspace_id,
+                        user_id=auth.user_id,
+                        build_id=bid,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(
+                        "Best-effort build vector purge failed for build %s; cleanup job %s queued: %s",
+                        bid,
+                        cleanup_job["id"],
+                        exc,
+                    )
+
+        return SourceDeleteResponse(
+            source_revision_id=source_revision_id,
+            status="DELETED",
+            affected_memories=affected,
+            invalidated_build_ids=invalidated_build_ids,
+            cleanup_job_id=cleanup_job["id"],
+        )
 
     async def get_download_source(
         self,
@@ -3593,6 +3831,23 @@ class MemorySearchService:
               AND us.user_id = $4
               AND us.deleted_at IS NULL
               AND i.deleted_at IS NULL
+              AND i.lifecycle_status NOT IN ('DELETED', 'DISCARDED')
+              AND NOT EXISTS (
+                  SELECT 1
+                  FROM knowledge_source_revisions ksr
+                  WHERE ksr.ingest_id = us.ingest_id
+                    AND ksr.workspace_id = us.workspace_id
+                    AND ksr.user_id = us.user_id
+                    AND ksr.deleted_at IS NOT NULL
+                    AND NOT EXISTS (
+                        SELECT 1
+                        FROM knowledge_source_revisions ksr2
+                        WHERE ksr2.ingest_id = us.ingest_id
+                          AND ksr2.workspace_id = us.workspace_id
+                          AND ksr2.user_id = us.user_id
+                          AND ksr2.deleted_at IS NULL
+                    )
+              )
             LIMIT 1;
             """,
             source_id,

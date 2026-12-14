@@ -98,6 +98,23 @@
 - [x] **P05.S3.T4:** Ensured corrections, merges, and presentation edits return `AWAITING_REVIEW`, supersede stale pending decisions, and block publication until re-analyzed/re-approved.
 - [x] **P05.S3.GATE:** Full `wikime-db` (`117 passed`), `wikime-backend` (`121 passed`), `wikime-ai` (`330 passed, 3 xfailed`), `wikime-web` (`27 files / 204 tests passed`, `tsc`, `eslint`), and `ruff` pass cleanly.
 
-## Phases 6–12
+## Phase 6 — Crash-safe publication and derived indexing
 
-Track canonically in [`docs/AI_PLAN.md`](docs/AI_PLAN.md) (`P06` through `P12`). Phase details will be expanded/verified here sequentially only after user confirmation at each phase boundary.
+- [x] **P06.S1.T1:** Implemented idempotent `PENDING` build creation (`V2BuildArtifactBuilder.get_or_create_build`) and deterministic UUIDv5 `make_v2_build_point_id(build_id, role, source_revision_id, chunk_identity)` in `wikime_db.vector_store` and `app/publication/v2_builder.py`.
+- [x] **P06.S1.T2:** Embedded verified contextual `retrieval_text` and summary routing text separately with `input_type="passage"` (`<= 32` batch size), blocking cardinality mismatches, wrong dimensions, `bool`, and `NaN`/`Inf` values before any DB or Qdrant write.
+- [x] **P06.S1.T3:** Staged PG `knowledge_chunks`/`knowledge_chunk_identifiers` and Qdrant points under `status="BUILDING"` with `build_id` & `source_revision_id` payloads so inactive build points never leak into default `status="INDEXED"` retrieval.
+- [x] **P06.S1.T4:** Implemented PostgreSQL chunk/identifier count, Qdrant `count_build_points`, `retrieve_points_by_ids` metadata checks, and sample build-scoped retrieval before transitioning `BUILDING -> VALIDATED`.
+- [x] **P06.S1.GATE:** Disposable Qdrant + PG 18 integration tests pass (`test_vector_store_builds.py`, `test_v2_build_pipeline.py`).
+- [x] **P06.S2.T1:** Added `get_workspace_knowledge_revision` and kept all model/embedding/recheck work strictly outside DB publication locks while recording examined revisions.
+- [x] **P06.S2.T2:** Added short advisory-locked `atomic_activate_version_and_build` (`KnowledgeEvidenceRepository`) checking `knowledge_revision`, `review_revision`, `source_revision_id`, `prior_version_id`, and `prior_build_id`; drift stops activation and queues bounded 3-attempt recheck (`V2PublicationCoordinator`).
+- [x] **P06.S2.T3:** Atomically published `item_versions`, `items.active_knowledge_build_id`, `memory_version_assertions`, `workspaces.knowledge_revision`, and demoted prior compatible `ACTIVE` builds to `VALIDATED` for rollback.
+- [x] **P06.S2.T4:** Implemented post-commit Qdrant status promotion (`INDEXED`), superseded vector cleanup, and `reconcile_orphaned_and_superseded` with 3-attempt `REBUILD_VECTORS` fallback.
+- [x] **P06.S2.GATE:** Passed fault-injection suite (`test_v2_publication_fault_injection.py`) covering pre-upsert, partial-upsert, post-validation, pre-activation, post-activation, and cleanup failure, plus PG 18 `test_v2_atomic_activation.py`.
+- [x] **P06.S3.T1:** Added `DELETE /api/v1/sources/{source_revision_id}` (`409 SOURCE_DELETE_CONFIRMATION_REQUIRED` when unconfirmed; revokes source/assertions/builds, bumps `knowledge_revision`, and purges/queues Qdrant cleanup when confirmed).
+- [x] **P06.S3.T2:** Added `revoke_memory_and_prune_unreferenced_sources` preserving shared `knowledge_source_revisions` referenced by remaining merged memories while pruning unreferenced ones; explicit source deletion revokes everywhere.
+- [x] **P06.S3.T3:** Added dynamic authorization/deletion citation redaction on `get_conversation` and SSE replay (`source_unavailable=True`, stripping previews while keeping saved answer text) plus strict deleted-source checks in memory/download/draft access.
+- [x] **P06.S3.GATE:** Full `wikime-db` (`129 passed`), `wikime-backend` (`126 passed`), and `wikime-ai` (`358 passed, 3 xfailed`) suites pass on PG 18 + disposable Qdrant.
+
+## Phases 7–12
+
+Track canonically in [`docs/AI_PLAN.md`](docs/AI_PLAN.md) (`P07` through `P12`). Phase details will be expanded/verified here sequentially only after user confirmation at each phase boundary.

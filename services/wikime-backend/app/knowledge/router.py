@@ -36,6 +36,7 @@ from app.knowledge.schemas import (
     MemoryListResponse,
     PatchIngestRequest,
     SearchResponse,
+    SourceDeleteResponse,
 )
 from app.knowledge.service import (
     IngestService,
@@ -485,6 +486,26 @@ async def download_memory_source(
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "private, no-store",
         },
+    )
+
+
+@router.delete(
+    "/sources/{source_revision_id}",
+    response_model=SourceDeleteResponse,
+    summary="Delete a source revision everywhere across referencing memories",
+)
+async def delete_source_revision(
+    source_revision_id: uuid.UUID,
+    auth: KnowledgeAuthDep,
+    conn: DbConnDep,
+    svc: MemorySvcDep,
+    confirm: bool = Query(False),
+):
+    return await svc.delete_source_revision(
+        conn,
+        auth=auth,
+        source_revision_id=source_revision_id,
+        confirm=confirm,
     )
 
 

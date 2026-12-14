@@ -279,6 +279,22 @@ class DeleteMemoryResponse(BaseModel):
     status: str = "DELETED"
 
 
+class SourceAffectedMemoryDTO(BaseModel):
+    item_id: uuid.UUID
+    title: str
+    item_version_id: uuid.UUID
+    source_role: str
+    is_current_version: bool = False
+
+
+class SourceDeleteResponse(BaseModel):
+    source_revision_id: uuid.UUID
+    status: str = "DELETED"
+    affected_memories: list[SourceAffectedMemoryDTO] = Field(default_factory=list)
+    invalidated_build_ids: list[uuid.UUID] = Field(default_factory=list)
+    cleanup_job_id: uuid.UUID | None = None
+
+
 class SearchResultDTO(BaseModel):
     id: str
     category: Literal["memories", "chats"]

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import math
 import os
 import uuid
 from collections.abc import Mapping, Sequence
@@ -21,6 +22,8 @@ PAYLOAD_INDEX_FIELDS: tuple[str, ...] = (
     "user_id",
     "item_id",
     "item_version_id",
+    "build_id",
+    "source_revision_id",
     "status",
     "vector_role",
 )
@@ -51,6 +54,38 @@ def make_point_id(
     return uuid.uuid5(WIKIME_POINT_NAMESPACE, key)
 
 
+def make_v2_build_point_id(
+    build_id: uuid.UUID | str,
+    vector_role: str,
+    source_revision_id: uuid.UUID | str,
+    chunk_identity: int | str,
+) -> uuid.UUID:
+    """Return a deterministic UUIDv5 Qdrant point ID scoped to a v2 index build."""
+    bid = _require_non_empty_id(build_id, "build_id")
+    role = (vector_role or "").strip().lower()
+    if not role:
+        raise ValueError("vector_role must be non-empty when building a point ID.")
+    srid = _require_non_empty_id(source_revision_id, "source_revision_id")
+    if isinstance(chunk_identity, bool):
+        raise ValueError(  # noqa: TRY004
+            "chunk_identity must be a non-empty str or int >= 0."
+        )
+    if isinstance(chunk_identity, int):
+        if chunk_identity < 0:
+            raise ValueError("chunk_identity must be >= 0.")
+        identity = str(chunk_identity)
+    elif isinstance(chunk_identity, str):
+        identity = chunk_identity.strip()
+        if not identity:
+            raise ValueError("chunk_identity must be non-empty.")
+    else:
+        raise ValueError(  # noqa: TRY004
+            "chunk_identity must be a non-empty str or int >= 0."
+        )
+    key = f"build:{bid}:{role}:{srid}:{identity}"
+    return uuid.uuid5(WIKIME_POINT_NAMESPACE, key)
+
+
 @dataclass(slots=True, frozen=True)
 class VectorPoint:
     """Normalized vector payload prepared for Qdrant upsert."""
@@ -65,11 +100,20 @@ class VectorPoint:
     chunk_index: int | None = None
     point_id: uuid.UUID | None = None
     payload: Mapping[str, Any] = field(default_factory=dict)
+    build_id: uuid.UUID | str | None = None
+    source_revision_id: uuid.UUID | str | None = None
 
     def resolved_point_id(self) -> uuid.UUID:
-        """Return explicit point_id or deterministic UUIDv5 derived from version+role+index."""
+        """Return explicit point_id or deterministic UUIDv5 derived from build or version identity."""
         if self.point_id is not None:
             return self.point_id
+        if self.build_id is not None and self.source_revision_id is not None:
+            return make_v2_build_point_id(
+                self.build_id,
+                self.vector_role,
+                self.source_revision_id,
+                self.chunk_index if self.chunk_index is not None else 0,
+            )
         return make_point_id(self.item_version_id, self.vector_role, self.chunk_index)
 
     def to_payload(self) -> dict[str, Any]:
@@ -83,6 +127,10 @@ class VectorPoint:
         merged["vector_role"] = str(self.vector_role)
         if self.chunk_index is not None:
             merged["chunk_index"] = int(self.chunk_index)
+        if self.build_id is not None:
+            merged["build_id"] = str(self.build_id)
+        if self.source_revision_id is not None:
+            merged["source_revision_id"] = str(self.source_revision_id)
         return merged
 
 
@@ -153,6 +201,63 @@ class VectorIndex(Protocol):
         item_id: uuid.UUID | str,
         active_version_id: uuid.UUID | str | None,
     ) -> int: ...
+
+
+@runtime_checkable
+class BuildAwareVectorIndex(VectorIndex, Protocol):
+    """Additive Protocol extending VectorIndex with v2 build lifecycle operations."""
+
+    async def search(
+        self,
+        *,
+        query_vector: Sequence[float],
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        limit: int = 20,
+        vector_roles: Sequence[str] | None = None,
+        status: str = "INDEXED",
+        score_threshold: float | None = None,
+        exclude_item_ids: Sequence[uuid.UUID | str] | None = None,
+        build_id: uuid.UUID | str | None = None,
+        source_revision_ids: Sequence[uuid.UUID | str] | None = None,
+    ) -> list[VectorSearchHit]: ...
+
+    async def set_build_points_status(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        build_id: uuid.UUID | str,
+        status: str,
+    ) -> None: ...
+
+    async def count_build_points(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        build_id: uuid.UUID | str,
+        status: str | None = None,
+    ) -> int: ...
+
+    async def retrieve_points_by_ids(
+        self,
+        *,
+        point_ids: Sequence[uuid.UUID | str],
+        with_payload: bool = True,
+        with_vectors: bool = False,
+    ) -> list[VectorSearchHit]: ...
+
+    async def delete_build_vectors(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        item_id: uuid.UUID | str | None = None,
+        build_id: uuid.UUID | str | None = None,
+        exclude_build_id: uuid.UUID | str | None = None,
+        source_revision_id: uuid.UUID | str | None = None,
+    ) -> None: ...
 
 
 async def _maybe_await(result: Any) -> Any:
@@ -227,12 +332,23 @@ class QdrantVectorStore:
             await _maybe_await(self._client.close())
 
     def validate_vector_dimension(self, vector: Sequence[float]) -> list[float]:
-        """Validate vector length equals configured EMBEDDING_DIMENSION."""
+        """Validate vector length equals configured EMBEDDING_DIMENSION and all items are finite."""
         if vector is None:
             raise ValueError(
                 f"Vector dimension mismatch: expected {self._dimension}, got None."
             )
-        values = [float(v) for v in vector]
+        values: list[float] = []
+        for idx, v in enumerate(vector):
+            if isinstance(v, bool):
+                raise ValueError(  # noqa: TRY004
+                    f"Vector element at index {idx} must be numeric, got bool."
+                )
+            val = float(v)
+            if not math.isfinite(val):
+                raise ValueError(
+                    f"Vector element at index {idx} must be finite, got {val}."
+                )
+            values.append(val)
         if len(values) != self._dimension:
             raise ValueError(
                 f"Vector dimension mismatch: expected {self._dimension}, got {len(values)}."
@@ -331,6 +447,10 @@ class QdrantVectorStore:
             _require_non_empty_id(point.item_version_id, "item_version_id")
             _require_non_empty_id(point.vector_role, "vector_role")
             _require_non_empty_id(point.status, "status")
+            if point.build_id is not None:
+                _require_non_empty_id(point.build_id, "build_id")
+            if point.source_revision_id is not None:
+                _require_non_empty_id(point.source_revision_id, "source_revision_id")
 
             validated_vec = self.validate_vector_dimension(point.vector)
             pid = point.resolved_point_id()
@@ -365,6 +485,8 @@ class QdrantVectorStore:
         item_id: uuid.UUID | str | None = None,
         exclude_item_ids: Sequence[uuid.UUID | str] | None = None,
         exclude_item_version_id: uuid.UUID | str | None = None,
+        build_id: uuid.UUID | str | None = None,
+        source_revision_ids: Sequence[uuid.UUID | str] | None = None,
     ) -> qmodels.Filter:
         """Build strict Qdrant filter enforcing workspace_id, user_id, and status."""
         ws_id = _require_non_empty_id(workspace_id, "workspace_id")
@@ -395,6 +517,37 @@ class QdrantVectorStore:
                     ),
                 )
             )
+
+        if build_id is not None:
+            must.append(
+                qmodels.FieldCondition(
+                    key="build_id",
+                    match=qmodels.MatchValue(
+                        value=_require_non_empty_id(build_id, "build_id")
+                    ),
+                )
+            )
+
+        if source_revision_ids:
+            rev_ids = [
+                str(rid).strip()
+                for rid in source_revision_ids
+                if rid is not None and str(rid).strip()
+            ]
+            if len(rev_ids) == 1:
+                must.append(
+                    qmodels.FieldCondition(
+                        key="source_revision_id",
+                        match=qmodels.MatchValue(value=rev_ids[0]),
+                    )
+                )
+            elif rev_ids:
+                must.append(
+                    qmodels.FieldCondition(
+                        key="source_revision_id",
+                        match=qmodels.MatchAny(any=rev_ids),
+                    )
+                )
 
         if vector_roles:
             roles = [str(r) for r in vector_roles if str(r).strip()]
@@ -452,6 +605,8 @@ class QdrantVectorStore:
         status: str = "INDEXED",
         score_threshold: float | None = None,
         exclude_item_ids: Sequence[uuid.UUID | str] | None = None,
+        build_id: uuid.UUID | str | None = None,
+        source_revision_ids: Sequence[uuid.UUID | str] | None = None,
     ) -> list[VectorSearchHit]:
         """Search Qdrant with mandatory 2,048-dim guard and hard tenant/status filters."""
         validated_query = self.validate_vector_dimension(query_vector)
@@ -461,6 +616,8 @@ class QdrantVectorStore:
             status=status or "INDEXED",
             vector_roles=vector_roles,
             exclude_item_ids=exclude_item_ids,
+            build_id=build_id,
+            source_revision_ids=source_revision_ids,
         )
 
         response = await _maybe_await(
@@ -654,3 +811,199 @@ class QdrantVectorStore:
             )
         )
         return len(stale_ids)
+
+    async def set_build_points_status(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        build_id: uuid.UUID | str,
+        status: str,
+    ) -> None:
+        """Update the payload status of all tenant-scoped points belonging to a build."""
+        ws_id = _require_non_empty_id(workspace_id, "workspace_id")
+        uid = _require_non_empty_id(user_id, "user_id")
+        bid = _require_non_empty_id(build_id, "build_id")
+        st = _require_non_empty_id(status, "status")
+
+        build_filter = qmodels.Filter(
+            must=[
+                qmodels.FieldCondition(
+                    key="workspace_id", match=qmodels.MatchValue(value=ws_id)
+                ),
+                qmodels.FieldCondition(
+                    key="user_id", match=qmodels.MatchValue(value=uid)
+                ),
+                qmodels.FieldCondition(
+                    key="build_id", match=qmodels.MatchValue(value=bid)
+                ),
+            ]
+        )
+        await _maybe_await(
+            self._client.set_payload(
+                collection_name=self._collection_name,
+                payload={"status": st},
+                points=qmodels.FilterSelector(filter=build_filter),
+                wait=True,
+            )
+        )
+
+    async def count_build_points(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        build_id: uuid.UUID | str,
+        status: str | None = None,
+    ) -> int:
+        """Return exact count of tenant-scoped points belonging to a build."""
+        ws_id = _require_non_empty_id(workspace_id, "workspace_id")
+        uid = _require_non_empty_id(user_id, "user_id")
+        bid = _require_non_empty_id(build_id, "build_id")
+
+        must: list[qmodels.FieldCondition] = [
+            qmodels.FieldCondition(
+                key="workspace_id", match=qmodels.MatchValue(value=ws_id)
+            ),
+            qmodels.FieldCondition(
+                key="user_id", match=qmodels.MatchValue(value=uid)
+            ),
+            qmodels.FieldCondition(
+                key="build_id", match=qmodels.MatchValue(value=bid)
+            ),
+        ]
+        if status is not None:
+            must.append(
+                qmodels.FieldCondition(
+                    key="status",
+                    match=qmodels.MatchValue(
+                        value=_require_non_empty_id(status, "status")
+                    ),
+                )
+            )
+
+        result = await _maybe_await(
+            self._client.count(
+                collection_name=self._collection_name,
+                count_filter=qmodels.Filter(must=must),
+                exact=True,
+            )
+        )
+        return int(getattr(result, "count", result) or 0)
+
+    async def retrieve_points_by_ids(
+        self,
+        *,
+        point_ids: Sequence[uuid.UUID | str],
+        with_payload: bool = True,
+        with_vectors: bool = False,
+    ) -> list[VectorSearchHit]:
+        """Retrieve Qdrant points directly by their point IDs."""
+        if not point_ids:
+            return []
+
+        ids = [_require_non_empty_id(pid, "point_ids[]") for pid in point_ids]
+        records = await _maybe_await(
+            self._client.retrieve(
+                collection_name=self._collection_name,
+                ids=ids,
+                with_payload=with_payload,
+                with_vectors=with_vectors,
+            )
+        )
+        hits: list[VectorSearchHit] = []
+        for rec in records or []:
+            hits.append(
+                VectorSearchHit(
+                    point_id=str(getattr(rec, "id", "")),
+                    score=float(getattr(rec, "score", 0.0) or 0.0),
+                    payload=dict(getattr(rec, "payload", None) or {}),
+                )
+            )
+        return hits
+
+    async def delete_build_vectors(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        item_id: uuid.UUID | str | None = None,
+        build_id: uuid.UUID | str | None = None,
+        exclude_build_id: uuid.UUID | str | None = None,
+        source_revision_id: uuid.UUID | str | None = None,
+    ) -> None:
+        """Delete tenant-scoped build vectors requiring at least one item/build/revision selector."""
+        ws_id = _require_non_empty_id(workspace_id, "workspace_id")
+        uid = _require_non_empty_id(user_id, "user_id")
+
+        if (
+            item_id is None
+            and build_id is None
+            and exclude_build_id is None
+            and source_revision_id is None
+        ):
+            raise ValueError(
+                "delete_build_vectors requires at least one of item_id, build_id, "
+                "exclude_build_id, or source_revision_id."
+            )
+
+        must: list[qmodels.FieldCondition] = [
+            qmodels.FieldCondition(
+                key="workspace_id", match=qmodels.MatchValue(value=ws_id)
+            ),
+            qmodels.FieldCondition(
+                key="user_id", match=qmodels.MatchValue(value=uid)
+            ),
+        ]
+        if item_id is not None:
+            must.append(
+                qmodels.FieldCondition(
+                    key="item_id",
+                    match=qmodels.MatchValue(
+                        value=_require_non_empty_id(item_id, "item_id")
+                    ),
+                )
+            )
+        if build_id is not None:
+            must.append(
+                qmodels.FieldCondition(
+                    key="build_id",
+                    match=qmodels.MatchValue(
+                        value=_require_non_empty_id(build_id, "build_id")
+                    ),
+                )
+            )
+        if source_revision_id is not None:
+            must.append(
+                qmodels.FieldCondition(
+                    key="source_revision_id",
+                    match=qmodels.MatchValue(
+                        value=_require_non_empty_id(
+                            source_revision_id, "source_revision_id"
+                        )
+                    ),
+                )
+            )
+
+        must_not: list[qmodels.FieldCondition] = []
+        if exclude_build_id is not None:
+            must_not.append(
+                qmodels.FieldCondition(
+                    key="build_id",
+                    match=qmodels.MatchValue(
+                        value=_require_non_empty_id(
+                            exclude_build_id, "exclude_build_id"
+                        )
+                    ),
+                )
+            )
+
+        await _maybe_await(
+            self._client.delete(
+                collection_name=self._collection_name,
+                points_selector=qmodels.FilterSelector(
+                    filter=qmodels.Filter(must=must, must_not=must_not or None)
+                ),
+                wait=True,
+            )
+        )

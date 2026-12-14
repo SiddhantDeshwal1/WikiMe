@@ -54,11 +54,13 @@ from wikime_db.vector_store import (
     EMBEDDING_DIMENSION,
     PAYLOAD_INDEX_FIELDS,
     WIKIME_POINT_NAMESPACE,
+    BuildAwareVectorIndex,
     QdrantVectorStore,
     VectorIndex,
     VectorPoint,
     VectorSearchHit,
     make_point_id,
+    make_v2_build_point_id,
 )
 
 __all__ = [
@@ -82,6 +84,7 @@ __all__ = [
     "AssertionRelationshipRecord",
     "AssertionVerification",
     "AssertionVerificationRecord",
+    "BuildAwareVectorIndex",
     "ClaimVerdict",
     "DraftClaim",
     "EvidenceAssessment",
@@ -113,5 +116,6 @@ __all__ = [
     "compute_source_sha256",
     "create_pool",
     "make_point_id",
+    "make_v2_build_point_id",
     "resolve_evidence_span",
 ]
