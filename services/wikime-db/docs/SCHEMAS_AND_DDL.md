@@ -677,6 +677,31 @@ Embeds 400-token chunks (50-token overlap) of the confirmed document/note. Autho
 
 ---
 
+### 1.15 V2 Source Evidence, Assertions, Index Builds & Chunk Identifiers (`0007_v2_source_evidence_and_builds.sql`)
+
+Added alongside baseline `0001`–`0006` tables (`V1_044` Phase 2, preserving `memory_chunks`' unique `(item_version_id, chunk_index)` constraint and existing readers while `KNOWLEDGE_ACCURACY_V2_ENABLED=false`):
+
+| Table | Key Columns & Constraints | Purpose |
+| :--- | :--- | :--- |
+| `knowledge_source_revisions` | `id`, `(id, workspace_id, user_id)` unique, `source_kind` (`pasted_text`/`file`/`correction`), `exact_text`, `exact_sha256`, `approx_fingerprint`, `predecessor_revision_id`, `provenance_quality`, `ingested_at`, `deleted_at` | Immutable source text revisions with explicit deletion tombstones |
+| `memory_version_sources` | `(item_version_id, source_revision_id)` unique, tenant-scoped FK to `knowledge_source_revisions` | Links approved `item_versions` to one or more source revisions (`primary`/`merged`/`correction`) |
+| `knowledge_blocks` | `(source_revision_id, block_order)` unique, `block_type`, `heading_path`, `parent_block_id`, `char_start < char_end`, `block_text`, tenant-scoped FK | Deterministic structural blocks with exact half-open Unicode offsets |
+| `knowledge_assertions` | `(id, workspace_id, user_id)` unique, `assertion_kind`, `assertion_text`, `polarity`, `conditions`, `quantities_and_units`, `attribution`, `explicit_time`, `verification_status`, `manifest_fingerprint`, `deleted_at` | Source-linked structured assertions with manifest provenance |
+| `assertion_evidence` | Tenant-scoped FKs to `knowledge_assertions`, `knowledge_source_revisions`, `knowledge_blocks`, `char_start < char_end`, `quotation` | One-to-many exact source spans per assertion |
+| `assertion_relationships` | `incoming_assertion_id <> existing_assertion_id`, tenant-scoped FKs on both sides, `relationship_type`, `requires_resolution`, `resolution_status`, `resolution_action`, `decision_actor_id`, `decision_at`, `decision_revision` | Explicit user decisions & conflict/supersession lineage |
+| `memory_version_assertions` | `(item_version_id, assertion_id)` unique, `inclusion_status` (`INCLUDED`/`SUPERSEDED`/`EXCLUDED`), `superseded_by_assertion_id`, `relationship_id`, decision metadata | Per-version assertion inclusion without overwriting unrelated facts |
+| `knowledge_index_builds` | `(id, workspace_id, user_id)` unique, `item_id`, `item_version_id`, `manifest_fingerprint`, expected counts, `state` (`PENDING`/`BUILDING`/`VALIDATED`/`ACTIVE`/`FAILED`), timestamps | Independent staged index build generations & safe rollback candidates |
+| `knowledge_chunks` | `(build_id, source_revision_id, chunk_index)` unique, `exact_text`, `contextual_prefix`, `retrieval_text`, `source_spans`, generated `tsv_simple` & `tsv_english` GIN columns | Build-scoped chunks separating exact text from derived retrieval context |
+| `knowledge_chunk_identifiers` | Tenant-scoped FKs to build/chunk/revision, `exact_identifier`, `folded_identifier`, `char_start < char_end`, `(workspace_id, user_id, build_id, ...)` indexes | Exact case-sensitive & case-folded identifier recall |
+
+Additive columns on baseline tables:
+- `items`: `active_knowledge_build_id UUID` (FK `knowledge_index_builds`), `knowledge_revision BIGINT DEFAULT 0`
+- `workspaces`: `knowledge_revision BIGINT DEFAULT 0`
+- `ingest_drafts`: `source_revision_id`, `analyzed_source_revision_id`, `analyzed_manifest_fingerprint`, `analyzed_knowledge_revision`
+- `knowledge_jobs`: `source_revision_id`, `build_id`, `manifest_fingerprint`, `checkpoint_json`, `idempotency_key` (with partial unique index `uq_knowledge_jobs_idempotency`)
+
+---
+
 ## 3. Deferred Cache Schema (Redis RediSearch — Not Used in v1)
 
 Redis Stack (`idx:semantic_cache` and `ebrain:cache:dep:*`) is **deferred for later evaluation** and is not deployed or required in v1. All v1 ingestion jobs (`knowledge_jobs`), chat conversations (`conversations`, `conversation_messages`), and refresh sessions (`refresh_sessions`) live in PostgreSQL.

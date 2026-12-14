@@ -21,6 +21,7 @@ from wikime_db import (
     VectorPoint,
     acquire_workspace_lock,
     close_pool,
+    compute_exact_source_sha256,
     create_pool,
     make_point_id,
 )
@@ -391,7 +392,11 @@ class KnowledgeWorkerRunner:
                 extraction_status="EXTRACTED",
                 page_count=result.page_count,
                 char_count=result.char_count,
-                metadata={**result.metadata, "extracted_text": result.text},
+                metadata={
+                    **result.metadata,
+                    "extracted_text": result.text,
+                    "exact_source_sha256": compute_exact_source_sha256(result.text),
+                },
             )
             extraction_results.append(result)
             if result.text.strip():
@@ -634,6 +639,7 @@ class KnowledgeWorkerRunner:
             await self._reconstruct_draft_content(draft)
         )
         content_hash = compute_normalized_content_hash(combined_text)
+        exact_source_sha256 = compute_exact_source_sha256(combined_text)
 
         # Generate embeddings outside PG transaction lock
         await self._update_stage(job_id=job["id"], stage_ref=stage_ref, stage="EMBEDDING")
@@ -698,6 +704,7 @@ class KnowledgeWorkerRunner:
                     "structure_model": self._cfg.STRUCTURE_MODEL,
                     "embedding_model": self._cfg.EMBEDDING_MODEL,
                     "embedding_dimension": self._cfg.EMBEDDING_DIMENSION,
+                    "exact_source_sha256": exact_source_sha256,
                 },
                 chunks=_chunks_to_db_dicts(chunks, upload_source_id=primary_source_id),
                 target_item_id=target_item_id,

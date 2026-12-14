@@ -2,7 +2,7 @@
 
 ## Approved text accuracy storage target (implementation pending)
 
-The [canonical design](../../docs/architecture/text-knowledge-design.md) adds logical source revisions, evidence-linked assertions, source spans, correction/conflict lineage, and validated index generations through future forward-only migrations. PostgreSQL stays canonical and Qdrant stays derived. New vector builds activate only after validation, with rollback to the prior active build. The schema and migration inventory below describe the implemented baseline, not these planned additions.
+The [canonical design](../../docs/architecture/text-knowledge-design.md) adds logical source revisions, evidence-linked assertions, source spans, correction/conflict lineage, and validated index generations through forward-only migrations (`0007_v2_source_evidence_and_builds.sql` added in `V1_044` Phase 2 alongside `0001`–`0006` baseline tables). PostgreSQL stays canonical and Qdrant stays derived. New vector builds activate only after validation, with rollback to the prior active build. The baseline schema summary below remains intact while `KNOWLEDGE_ACCURACY_V2_ENABLED=false`.
 
 `wikime-db` provides WikiMe's datastore schemas, forward-only migrations (`0001`–`0004`), Qdrant collection initialization (`wikime_memories_v1_2048`), and the installable shared Python data-access package (`wikime_db`) across **PostgreSQL 16** and **Qdrant**.
 

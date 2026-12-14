@@ -32,6 +32,16 @@ SAMPLE_ARGON2ID_HASH_B = (
 
 ALL_MANAGED_TABLES = (
     "schema_migrations",
+    "knowledge_chunk_identifiers",
+    "knowledge_chunks",
+    "knowledge_index_builds",
+    "memory_version_assertions",
+    "assertion_relationships",
+    "assertion_evidence",
+    "knowledge_assertions",
+    "knowledge_blocks",
+    "memory_version_sources",
+    "knowledge_source_revisions",
     "ai_token_usage_events",
     "daily_ai_token_usage",
     "api_idempotency_keys",
@@ -120,6 +130,7 @@ async def test_run_migrations_applies_initial_schema_and_records_version(
         "0004_knowledge_ingestion_and_recall.sql",
         "0005_user_preferences_and_token_usage.sql",
         "0006_token_usage_windows.sql",
+        "0007_v2_source_evidence_and_builds.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -131,6 +142,7 @@ async def test_run_migrations_applies_initial_schema_and_records_version(
             "0004_knowledge_ingestion_and_recall.sql",
             "0005_user_preferences_and_token_usage.sql",
             "0006_token_usage_windows.sql",
+            "0007_v2_source_evidence_and_builds.sql",
         ):
             migration_sql = (DEFAULT_MIGRATIONS_DIR / filename).read_text(
                 encoding="utf-8"
@@ -179,6 +191,16 @@ async def test_run_migrations_applies_initial_schema_and_records_version(
             "api_idempotency_keys",
             "daily_ai_token_usage",
             "ai_token_usage_events",
+            "knowledge_source_revisions",
+            "memory_version_sources",
+            "knowledge_blocks",
+            "knowledge_assertions",
+            "assertion_evidence",
+            "assertion_relationships",
+            "memory_version_assertions",
+            "knowledge_index_builds",
+            "knowledge_chunks",
+            "knowledge_chunk_identifiers",
         }.issubset(table_names)
     finally:
         await conn.close()
@@ -200,6 +222,7 @@ async def test_run_migrations_is_idempotent(clean_pg_url: str) -> None:
         "0004_knowledge_ingestion_and_recall.sql",
         "0005_user_preferences_and_token_usage.sql",
         "0006_token_usage_windows.sql",
+        "0007_v2_source_evidence_and_builds.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -561,6 +584,7 @@ async def test_migration_0002_preserves_pre_existing_users_and_sessions_and_back
         "0004_knowledge_ingestion_and_recall.sql",
         "0005_user_preferences_and_token_usage.sql",
         "0006_token_usage_windows.sql",
+        "0007_v2_source_evidence_and_builds.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -1079,6 +1103,17 @@ async def test_canonical_schema_sql_executes_idempotently(clean_pg_url: str) -> 
             "conversation_messages",
             "api_idempotency_keys",
             "daily_ai_token_usage",
+            "ai_token_usage_events",
+            "knowledge_source_revisions",
+            "memory_version_sources",
+            "knowledge_blocks",
+            "knowledge_assertions",
+            "assertion_evidence",
+            "assertion_relationships",
+            "memory_version_assertions",
+            "knowledge_index_builds",
+            "knowledge_chunks",
+            "knowledge_chunk_identifiers",
         }.issubset(table_names)
 
         user_columns = {
@@ -1249,6 +1284,7 @@ async def test_migration_0003_preserves_existing_outbox_and_owner_rows_and_backf
         "0004_knowledge_ingestion_and_recall.sql",
         "0005_user_preferences_and_token_usage.sql",
         "0006_token_usage_windows.sql",
+        "0007_v2_source_evidence_and_builds.sql",
     ]
 
     reapplied = await run_migrations(
@@ -1604,6 +1640,7 @@ async def test_migration_0004_preserves_pre_existing_users_items_and_audit_logs(
         "0004_knowledge_ingestion_and_recall.sql",
         "0005_user_preferences_and_token_usage.sql",
         "0006_token_usage_windows.sql",
+        "0007_v2_source_evidence_and_builds.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -1707,6 +1744,7 @@ async def test_migration_0005_user_preferences_and_token_usage_constraints(
     assert applied_0005 == [
         "0005_user_preferences_and_token_usage.sql",
         "0006_token_usage_windows.sql",
+        "0007_v2_source_evidence_and_builds.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -1829,5 +1867,675 @@ async def test_migration_0006_token_usage_windows_schema_and_constraints(
             user_id,
         )
         assert remaining == 0
+    finally:
+        await conn.close()
+
+
+@pytest.mark.asyncio
+async def test_migration_0007_v2_source_evidence_and_builds(
+    clean_pg_url: str, tmp_path: Path
+) -> None:
+    """Migration 0007 adds v2 source/evidence/build tables idempotently without checksum drift or baseline data loss."""
+    pre_0007_dir = tmp_path / "migrations_0001_0006"
+    pre_0007_dir.mkdir()
+    prior_migrations = (
+        "0001_initial_auth_schema.sql",
+        "0002_signup_oauth_and_outbox.sql",
+        "0003_outbox_worker_lease_and_delivery.sql",
+        "0004_knowledge_ingestion_and_recall.sql",
+        "0005_user_preferences_and_token_usage.sql",
+        "0006_token_usage_windows.sql",
+    )
+    for filename in prior_migrations:
+        (pre_0007_dir / filename).write_text(
+            (DEFAULT_MIGRATIONS_DIR / filename).read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+
+    applied_pre = await run_migrations(
+        clean_pg_url,
+        migrations_dir=pre_0007_dir,
+        max_retries=2,
+        retry_delay_seconds=0.1,
+    )
+    assert applied_pre == list(prior_migrations)
+
+    conn = await asyncpg.connect(clean_pg_url)
+    try:
+        prior_checksums = {
+            row["version"]: row["checksum"]
+            for row in await conn.fetch(
+                "SELECT version, checksum FROM schema_migrations;"
+            )
+        }
+
+        org_id = await conn.fetchval(
+            "INSERT INTO organizations (name) VALUES ('V2Org') RETURNING id;"
+        )
+        ws_a = await conn.fetchval(
+            "INSERT INTO workspaces (org_id, name) VALUES ($1, 'Workspace A') RETURNING id;",
+            org_id,
+        )
+        ws_b = await conn.fetchval(
+            "INSERT INTO workspaces (org_id, name) VALUES ($1, 'Workspace B') RETURNING id;",
+            org_id,
+        )
+        user_a = await conn.fetchval(
+            """
+            INSERT INTO users (email, display_name, email_verified_at)
+            VALUES ('v2-a@wikime.dev', 'User A', CURRENT_TIMESTAMP)
+            RETURNING id;
+            """
+        )
+        user_b = await conn.fetchval(
+            """
+            INSERT INTO users (email, display_name, email_verified_at)
+            VALUES ('v2-b@wikime.dev', 'User B', CURRENT_TIMESTAMP)
+            RETURNING id;
+            """
+        )
+
+        item_id = await conn.fetchval(
+            """
+            INSERT INTO items (org_id, workspace_id, user_id, title, lifecycle_status)
+            VALUES ($1, $2, $3, 'Legacy V1 Item', 'INDEXED')
+            RETURNING id;
+            """,
+            org_id,
+            ws_a,
+            user_a,
+        )
+        item_version_id = await conn.fetchval(
+            """
+            INSERT INTO item_versions (item_id, workspace_id, user_id, version_number, title, status)
+            VALUES ($1, $2, $3, 1, 'Legacy V1 Item', 'INDEXED')
+            RETURNING id;
+            """,
+            item_id,
+            ws_a,
+            user_a,
+        )
+        await conn.execute(
+            "UPDATE items SET current_version_id = $1 WHERE id = $2;",
+            item_version_id,
+            item_id,
+        )
+        legacy_chunk_id = await conn.fetchval(
+            """
+            INSERT INTO memory_chunks (
+                item_id, item_version_id, workspace_id, user_id, chunk_index, chunk_text
+            )
+            VALUES ($1, $2, $3, $4, 0, 'Legacy baseline chunk text')
+            RETURNING id;
+            """,
+            item_id,
+            item_version_id,
+            ws_a,
+            user_a,
+        )
+    finally:
+        await conn.close()
+
+    # Apply 0007 via run_migrations, then verify idempotency via both run_migrations and raw DDL replay
+    applied_0007 = await run_migrations(
+        clean_pg_url,
+        migrations_dir=DEFAULT_MIGRATIONS_DIR,
+        max_retries=2,
+        retry_delay_seconds=0.1,
+    )
+    assert applied_0007 == ["0007_v2_source_evidence_and_builds.sql"]
+
+    reapplied_0007 = await run_migrations(
+        clean_pg_url,
+        migrations_dir=DEFAULT_MIGRATIONS_DIR,
+        max_retries=2,
+        retry_delay_seconds=0.1,
+    )
+    assert reapplied_0007 == []
+
+    migration_0007_sql = (
+        DEFAULT_MIGRATIONS_DIR / "0007_v2_source_evidence_and_builds.sql"
+    ).read_text(encoding="utf-8")
+
+    conn = await asyncpg.connect(clean_pg_url)
+    try:
+        # Direct SQL replay is idempotent
+        await conn.execute(migration_0007_sql)
+
+        # Zero checksum drift on 0001..0006
+        for version, expected_checksum in prior_checksums.items():
+            actual_checksum = await conn.fetchval(
+                "SELECT checksum FROM schema_migrations WHERE version = $1;",
+                version,
+            )
+            assert actual_checksum == expected_checksum
+
+        # Baseline users, items, and memory_chunks preserved untouched
+        assert await conn.fetchval("SELECT COUNT(*) FROM users;") == 2
+        preserved_item = await conn.fetchrow(
+            """
+            SELECT title, lifecycle_status, active_knowledge_build_id, knowledge_revision
+            FROM items
+            WHERE id = $1;
+            """,
+            item_id,
+        )
+        assert preserved_item is not None
+        assert preserved_item["title"] == "Legacy V1 Item"
+        assert preserved_item["lifecycle_status"] == "INDEXED"
+        assert preserved_item["active_knowledge_build_id"] is None
+        assert preserved_item["knowledge_revision"] == 0
+
+        assert (
+            await conn.fetchval(
+                "SELECT knowledge_revision FROM workspaces WHERE id = $1;",
+                ws_a,
+            )
+            == 0
+        )
+        assert (
+            await conn.fetchval(
+                "SELECT chunk_text FROM memory_chunks WHERE id = $1;",
+                legacy_chunk_id,
+            )
+            == "Legacy baseline chunk text"
+        )
+
+        # Create v2 source revisions for tenant A and tenant B
+        rev_a1 = await conn.fetchval(
+            """
+            INSERT INTO knowledge_source_revisions (
+                workspace_id, user_id, source_kind, exact_text, exact_sha256, provenance_quality
+            )
+            VALUES ($1, $2, 'pasted_text', 'Alpha token is XYZ_123.', 'sha-a1', 'exact_original')
+            RETURNING id;
+            """,
+            ws_a,
+            user_a,
+        )
+        rev_a2 = await conn.fetchval(
+            """
+            INSERT INTO knowledge_source_revisions (
+                workspace_id, user_id, source_kind, exact_text, exact_sha256,
+                predecessor_revision_id, provenance_quality
+            )
+            VALUES ($1, $2, 'correction', 'Alpha token is XYZ_456.', 'sha-a2', $3, 'user_correction')
+            RETURNING id;
+            """,
+            ws_a,
+            user_a,
+            rev_a1,
+        )
+        rev_b = await conn.fetchval(
+            """
+            INSERT INTO knowledge_source_revisions (
+                workspace_id, user_id, source_kind, exact_text, exact_sha256
+            )
+            VALUES ($1, $2, 'pasted_text', 'Beta secret.', 'sha-b')
+            RETURNING id;
+            """,
+            ws_b,
+            user_b,
+        )
+
+        await conn.execute(
+            """
+            INSERT INTO memory_version_sources (
+                item_version_id, source_revision_id, workspace_id, user_id, source_role
+            )
+            VALUES ($1, $2, $3, $4, 'primary');
+            """,
+            item_version_id,
+            rev_a1,
+            ws_a,
+            user_a,
+        )
+
+        # Tenant-scoped FK rejects cross-workspace and cross-user references
+        with pytest.raises(asyncpg.ForeignKeyViolationError):
+            await conn.execute(
+                """
+                INSERT INTO memory_version_sources (
+                    item_version_id, source_revision_id, workspace_id, user_id
+                )
+                VALUES ($1, $2, $3, $4);
+                """,
+                item_version_id,
+                rev_a2,
+                ws_b,
+                user_a,
+            )
+
+        with pytest.raises(asyncpg.ForeignKeyViolationError):
+            await conn.execute(
+                """
+                INSERT INTO memory_version_sources (
+                    item_version_id, source_revision_id, workspace_id, user_id
+                )
+                VALUES ($1, $2, $3, $4);
+                """,
+                item_version_id,
+                rev_b,
+                ws_a,
+                user_b,
+            )
+
+        block_a1 = await conn.fetchval(
+            """
+            INSERT INTO knowledge_blocks (
+                source_revision_id, workspace_id, user_id, block_order, block_type,
+                char_start, char_end, block_text
+            )
+            VALUES ($1, $2, $3, 0, 'paragraph', 0, 23, 'Alpha token is XYZ_123.')
+            RETURNING id;
+            """,
+            rev_a1,
+            ws_a,
+            user_a,
+        )
+        with pytest.raises(asyncpg.ForeignKeyViolationError):
+            await conn.execute(
+                """
+                INSERT INTO knowledge_blocks (
+                    source_revision_id, workspace_id, user_id, block_order, block_type,
+                    char_start, char_end, block_text
+                )
+                VALUES ($1, $2, $3, 1, 'paragraph', 0, 5, 'cross');
+                """,
+                rev_a1,
+                ws_b,
+                user_a,
+            )
+
+        assertion_a1 = await conn.fetchval(
+            """
+            INSERT INTO knowledge_assertions (
+                source_revision_id, workspace_id, user_id, assertion_kind,
+                assertion_text, manifest_fingerprint
+            )
+            VALUES ($1, $2, $3, 'fact', 'Alpha token is XYZ_123.', 'fp-a1')
+            RETURNING id;
+            """,
+            rev_a1,
+            ws_a,
+            user_a,
+        )
+        assertion_a2 = await conn.fetchval(
+            """
+            INSERT INTO knowledge_assertions (
+                source_revision_id, workspace_id, user_id, assertion_kind,
+                assertion_text, manifest_fingerprint
+            )
+            VALUES ($1, $2, $3, 'fact', 'Alpha token is XYZ_456.', 'fp-a2')
+            RETURNING id;
+            """,
+            rev_a2,
+            ws_a,
+            user_a,
+        )
+        assertion_b = await conn.fetchval(
+            """
+            INSERT INTO knowledge_assertions (
+                source_revision_id, workspace_id, user_id, assertion_kind,
+                assertion_text, manifest_fingerprint
+            )
+            VALUES ($1, $2, $3, 'fact', 'Beta secret.', 'fp-b')
+            RETURNING id;
+            """,
+            rev_b,
+            ws_b,
+            user_b,
+        )
+
+        # Valid assertion_evidence vs cross-tenant assertion_evidence
+        await conn.execute(
+            """
+            INSERT INTO assertion_evidence (
+                assertion_id, source_revision_id, block_id, workspace_id, user_id,
+                char_start, char_end, quotation
+            )
+            VALUES ($1, $2, $3, $4, $5, 0, 23, 'Alpha token is XYZ_123.');
+            """,
+            assertion_a1,
+            rev_a1,
+            block_a1,
+            ws_a,
+            user_a,
+        )
+        with pytest.raises(asyncpg.ForeignKeyViolationError):
+            await conn.execute(
+                """
+                INSERT INTO assertion_evidence (
+                    assertion_id, source_revision_id, block_id, workspace_id, user_id,
+                    char_start, char_end, quotation
+                )
+                VALUES ($1, $2, $3, $4, $5, 0, 5, 'cross');
+                """,
+                assertion_b,
+                rev_a1,
+                block_a1,
+                ws_a,
+                user_a,
+            )
+
+        # Assertion relationships and memory_version_assertions
+        rel_id = await conn.fetchval(
+            """
+            INSERT INTO assertion_relationships (
+                workspace_id, user_id, incoming_assertion_id, existing_assertion_id,
+                relationship_type, requires_resolution, resolution_status, resolution_action,
+                decision_actor_id, decision_at, decision_revision
+            )
+            VALUES (
+                $1, $2, $3, $4, 'SUPERSEDES', TRUE, 'RESOLVED', 'REPLACE_EXISTING',
+                $2, CURRENT_TIMESTAMP, 1
+            )
+            RETURNING id;
+            """,
+            ws_a,
+            user_a,
+            assertion_a2,
+            assertion_a1,
+        )
+        with pytest.raises(asyncpg.CheckViolationError):
+            await conn.execute(
+                """
+                INSERT INTO assertion_relationships (
+                    workspace_id, user_id, incoming_assertion_id, existing_assertion_id,
+                    relationship_type
+                )
+                VALUES ($1, $2, $3, $3, 'DUPLICATE');
+                """,
+                ws_a,
+                user_a,
+                assertion_a1,
+            )
+        with pytest.raises(asyncpg.ForeignKeyViolationError):
+            await conn.execute(
+                """
+                INSERT INTO assertion_relationships (
+                    workspace_id, user_id, incoming_assertion_id, existing_assertion_id,
+                    relationship_type
+                )
+                VALUES ($1, $2, $3, $4, 'UNRELATED');
+                """,
+                ws_a,
+                user_a,
+                assertion_a2,
+                assertion_b,
+            )
+
+        await conn.execute(
+            """
+            INSERT INTO memory_version_assertions (
+                item_version_id, assertion_id, workspace_id, user_id,
+                inclusion_status, superseded_by_assertion_id, relationship_id,
+                decision_actor_id, decision_at, decision_revision
+            )
+            VALUES (
+                $1, $2, $3, $4, 'SUPERSEDED', $5, $6, $4, CURRENT_TIMESTAMP, 1
+            );
+            """,
+            item_version_id,
+            assertion_a1,
+            ws_a,
+            user_a,
+            assertion_a2,
+            rel_id,
+        )
+        with pytest.raises(asyncpg.ForeignKeyViolationError):
+            await conn.execute(
+                """
+                INSERT INTO memory_version_assertions (
+                    item_version_id, assertion_id, workspace_id, user_id
+                )
+                VALUES ($1, $2, $3, $4);
+                """,
+                item_version_id,
+                assertion_b,
+                ws_a,
+                user_a,
+            )
+
+        # Two knowledge_index_builds coexist for the same item_version_id without collisions
+        build_1 = await conn.fetchval(
+            """
+            INSERT INTO knowledge_index_builds (
+                item_id, item_version_id, workspace_id, user_id,
+                manifest_fingerprint, expected_chunk_count, state, activated_at
+            )
+            VALUES ($1, $2, $3, $4, 'build-fp-1', 1, 'ACTIVE', CURRENT_TIMESTAMP)
+            RETURNING id;
+            """,
+            item_id,
+            item_version_id,
+            ws_a,
+            user_a,
+        )
+        build_2 = await conn.fetchval(
+            """
+            INSERT INTO knowledge_index_builds (
+                item_id, item_version_id, workspace_id, user_id,
+                manifest_fingerprint, expected_chunk_count, state
+            )
+            VALUES ($1, $2, $3, $4, 'build-fp-2', 1, 'BUILDING')
+            RETURNING id;
+            """,
+            item_id,
+            item_version_id,
+            ws_a,
+            user_a,
+        )
+        assert build_1 != build_2
+
+        chunk_1 = await conn.fetchval(
+            """
+            INSERT INTO knowledge_chunks (
+                build_id, item_id, item_version_id, source_revision_id,
+                workspace_id, user_id, chunk_index, exact_text, contextual_prefix,
+                retrieval_text, exact_token_count, retrieval_token_count
+            )
+            VALUES (
+                $1, $2, $3, $4, $5, $6, 0,
+                'Alpha token is XYZ_123.', 'Context: ',
+                'Context: Alpha token is XYZ_123.', 6, 8
+            )
+            RETURNING id;
+            """,
+            build_1,
+            item_id,
+            item_version_id,
+            rev_a1,
+            ws_a,
+            user_a,
+        )
+        chunk_2 = await conn.fetchval(
+            """
+            INSERT INTO knowledge_chunks (
+                build_id, item_id, item_version_id, source_revision_id,
+                workspace_id, user_id, chunk_index, exact_text, retrieval_text
+            )
+            VALUES (
+                $1, $2, $3, $4, $5, $6, 0,
+                'Alpha token is XYZ_123.', 'Alpha token is XYZ_123.'
+            )
+            RETURNING id;
+            """,
+            build_2,
+            item_id,
+            item_version_id,
+            rev_a1,
+            ws_a,
+            user_a,
+        )
+        assert chunk_1 != chunk_2
+
+        # Cross-tenant chunk FK rejected
+        with pytest.raises(asyncpg.ForeignKeyViolationError):
+            await conn.execute(
+                """
+                INSERT INTO knowledge_chunks (
+                    build_id, item_id, item_version_id, source_revision_id,
+                    workspace_id, user_id, chunk_index, exact_text, retrieval_text
+                )
+                VALUES ($1, $2, $3, $4, $5, $6, 0, 'bad', 'bad');
+                """,
+                build_1,
+                item_id,
+                item_version_id,
+                rev_b,
+                ws_a,
+                user_a,
+            )
+
+        # Dual generated tsvectors + exact identifier rows
+        fts_hit = await conn.fetchval(
+            """
+            SELECT id FROM knowledge_chunks
+            WHERE id = $1
+              AND tsv_simple @@ plainto_tsquery('simple', 'XYZ_123')
+              AND tsv_english @@ plainto_tsquery('english', 'token');
+            """,
+            chunk_1,
+        )
+        assert fts_hit == chunk_1
+
+        await conn.execute(
+            """
+            INSERT INTO knowledge_chunk_identifiers (
+                build_id, chunk_id, source_revision_id, workspace_id, user_id,
+                exact_identifier, folded_identifier, char_start, char_end
+            )
+            VALUES ($1, $2, $3, $4, $5, 'XYZ_123', 'xyz_123', 15, 22);
+            """,
+            build_1,
+            chunk_1,
+            rev_a1,
+            ws_a,
+            user_a,
+        )
+        with pytest.raises(asyncpg.ForeignKeyViolationError):
+            await conn.execute(
+                """
+                INSERT INTO knowledge_chunk_identifiers (
+                    build_id, chunk_id, source_revision_id, workspace_id, user_id,
+                    exact_identifier, folded_identifier, char_start, char_end
+                )
+                VALUES ($1, $2, $3, $4, $5, 'XYZ_123', 'xyz_123', 15, 22);
+                """,
+                build_1,
+                chunk_1,
+                rev_a1,
+                ws_b,
+                user_a,
+            )
+
+        # Verify GIN and identifier indexes exist
+        index_names = {
+            row["indexname"]
+            for row in await conn.fetch(
+                """
+                SELECT indexname
+                FROM pg_indexes
+                WHERE schemaname = 'public'
+                  AND tablename IN ('knowledge_chunks', 'knowledge_chunk_identifiers', 'knowledge_jobs');
+                """
+            )
+        }
+        assert {
+            "idx_knowledge_chunks_tsv_simple_gin",
+            "idx_knowledge_chunks_tsv_english_gin",
+            "idx_kci_workspace_exact",
+            "idx_kci_workspace_folded",
+            "uq_knowledge_jobs_idempotency",
+        }.issubset(index_names)
+
+        # items.active_knowledge_build_id and ingest_drafts v2 columns
+        await conn.execute(
+            "UPDATE items SET active_knowledge_build_id = $1, knowledge_revision = 1 WHERE id = $2;",
+            build_1,
+            item_id,
+        )
+        assert (
+            await conn.fetchval(
+                "SELECT active_knowledge_build_id FROM items WHERE id = $1;",
+                item_id,
+            )
+            == build_1
+        )
+
+        draft_id = await conn.fetchval(
+            """
+            INSERT INTO ingest_drafts (
+                workspace_id, user_id, source_revision_id, analyzed_source_revision_id,
+                analyzed_manifest_fingerprint, analyzed_knowledge_revision
+            )
+            VALUES ($1, $2, $3, $3, 'fp-a1', 1)
+            RETURNING id;
+            """,
+            ws_a,
+            user_a,
+            rev_a1,
+        )
+        assert draft_id is not None
+
+        # knowledge_jobs checkpoint + idempotency columns and partial unique index
+        await conn.execute(
+            """
+            INSERT INTO knowledge_jobs (
+                ingest_id, workspace_id, user_id, job_type, source_revision_id,
+                build_id, manifest_fingerprint, checkpoint_json, idempotency_key
+            )
+            VALUES ($1, $2, $3, 'PUBLISH_MEMORY', $4, $5, 'build-fp-1', '{"stage":"chunks"}'::jsonb, NULL);
+            """,
+            draft_id,
+            ws_a,
+            user_a,
+            rev_a1,
+            build_1,
+        )
+        await conn.execute(
+            """
+            INSERT INTO knowledge_jobs (
+                ingest_id, workspace_id, user_id, job_type, source_revision_id,
+                build_id, manifest_fingerprint, checkpoint_json, idempotency_key
+            )
+            VALUES ($1, $2, $3, 'PUBLISH_MEMORY', $4, $5, 'build-fp-1', '{"stage":"chunks"}'::jsonb, NULL);
+            """,
+            draft_id,
+            ws_a,
+            user_a,
+            rev_a1,
+            build_1,
+        )
+        await conn.execute(
+            """
+            INSERT INTO knowledge_jobs (
+                ingest_id, workspace_id, user_id, job_type, source_revision_id,
+                build_id, manifest_fingerprint, checkpoint_json, idempotency_key
+            )
+            VALUES ($1, $2, $3, 'PUBLISH_MEMORY', $4, $5, 'build-fp-1', '{"stage":"validated"}'::jsonb, 'idem-1');
+            """,
+            draft_id,
+            ws_a,
+            user_a,
+            rev_a1,
+            build_1,
+        )
+        with pytest.raises(asyncpg.UniqueViolationError):
+            await conn.execute(
+                """
+                INSERT INTO knowledge_jobs (
+                    ingest_id, workspace_id, user_id, job_type, source_revision_id,
+                    build_id, manifest_fingerprint, idempotency_key
+                )
+                VALUES ($1, $2, $3, 'PUBLISH_MEMORY', $4, $5, 'build-fp-1', 'idem-1');
+                """,
+                draft_id,
+                ws_a,
+                user_a,
+                rev_a1,
+                build_1,
+            )
     finally:
         await conn.close()

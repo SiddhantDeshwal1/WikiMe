@@ -40,6 +40,10 @@ from wikime_db.contracts import (
     compute_source_sha256,
     resolve_evidence_span,
 )
+from wikime_db.hashing import (
+    compute_approx_fingerprint,
+    compute_exact_source_sha256,
+)
 from wikime_db.pool import (
     acquire_workspace_lock,
     close_pool,
@@ -103,7 +107,9 @@ __all__ = [
     "VerificationVerdict",
     "acquire_workspace_lock",
     "close_pool",
+    "compute_approx_fingerprint",
     "compute_config_checksum",
+    "compute_exact_source_sha256",
     "compute_source_sha256",
     "create_pool",
     "make_point_id",

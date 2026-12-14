@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
@@ -82,6 +83,7 @@ class IngestRepository:
         user_id: uuid.UUID | str,
         raw_text_input: str | None = None,
         sources: Sequence[Mapping[str, Any]] = (),
+        source_revision_id: uuid.UUID | str | None = None,
         expires_in_days: int = 7,
         now: datetime | None = None,
         conn: asyncpg.Connection | None = None,
@@ -91,20 +93,22 @@ class IngestRepository:
         expires_at = ts + timedelta(days=expires_in_days)
         ws_id = as_uuid(workspace_id)
         uid = as_uuid(user_id)
+        src_rev_id = as_uuid(source_revision_id) if source_revision_id is not None else None
 
         async with borrow_conn(self._pool, conn) as db:
             draft_row = await db.fetchrow(
                 """
                 INSERT INTO ingest_drafts (
                     workspace_id, user_id, status, review_revision,
-                    raw_text_input, expires_at, created_at, updated_at
+                    raw_text_input, source_revision_id, expires_at, created_at, updated_at
                 )
-                VALUES ($1, $2, 'QUEUED', 1, $3, $4, $5, $5)
+                VALUES ($1, $2, 'QUEUED', 1, $3, $4, $5, $6, $6)
                 RETURNING *;
                 """,
                 ws_id,
                 uid,
                 raw_text_input,
+                src_rev_id,
                 expires_at,
                 ts,
             )
@@ -267,46 +271,153 @@ class IngestRepository:
                 draft["sources"] = by_ingest.get(draft["id"], [])
             return drafts
 
+    async def attach_source_revision(
+        self,
+        *,
+        ingest_id: uuid.UUID | str,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        source_revision_id: uuid.UUID | str,
+        expected_review_revision: int | None = None,
+        now: datetime | None = None,
+        conn: asyncpg.Connection | None = None,
+    ) -> dict[str, Any]:
+        """Atomically bind a new source_revision_id, advance review_revision, and clear stale analysis pointers."""
+        iid = as_uuid(ingest_id)
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        src_rev_id = as_uuid(source_revision_id)
+        ts = utc_now(now)
+
+        async with borrow_conn(self._pool, conn) as db:
+            tx = contextlib.nullcontext() if db.is_in_transaction() else db.transaction()
+            async with tx:
+                current = await db.fetchrow(
+                    """
+                    SELECT * FROM ingest_drafts
+                    WHERE id = $1 AND workspace_id = $2 AND user_id = $3
+                    FOR UPDATE;
+                    """,
+                    iid,
+                    ws_id,
+                    uid,
+                )
+                if current is None:
+                    raise LookupError(f"Ingest draft {iid} not found.")
+                if current["status"] in {"INDEXED", "DISCARDED"}:
+                    raise InvalidDraftTransitionError(
+                        f"Cannot attach source revision to draft in status {current['status']}."
+                    )
+                if (
+                    expected_review_revision is not None
+                    and int(current["review_revision"]) != int(expected_review_revision)
+                ):
+                    raise RevisionConflictError(
+                        f"Stale review_revision: expected {expected_review_revision}, "
+                        f"current {current['review_revision']}.",
+                        latest_draft=_row_to_draft(current),
+                    )
+
+                updated = await db.fetchrow(
+                    """
+                    UPDATE ingest_drafts
+                    SET source_revision_id = $2,
+                        review_revision = review_revision + 1,
+                        analyzed_source_revision_id = NULL,
+                        analyzed_manifest_fingerprint = NULL,
+                        analyzed_knowledge_revision = NULL,
+                        updated_at = $3
+                    WHERE id = $1
+                    RETURNING *;
+                    """,
+                    iid,
+                    src_rev_id,
+                    ts,
+                )
+                assert updated is not None
+
+                await db.execute(
+                    """
+                    UPDATE conflicts
+                    SET resolution_status = 'SUPERSEDED_BY_EDIT',
+                        updated_at = $2
+                    WHERE ingest_id = $1
+                      AND review_revision < $3
+                      AND resolution_status = 'PENDING';
+                    """,
+                    iid,
+                    ts,
+                    updated["review_revision"],
+                )
+                return _row_to_draft(updated)
+
     async def transition_status(
         self,
         *,
         ingest_id: uuid.UUID | str,
         to_status: str,
+        expected_review_revision: int | None = None,
+        expected_source_revision_id: uuid.UUID | str | None = None,
         now: datetime | None = None,
         conn: asyncpg.Connection | None = None,
     ) -> dict[str, Any]:
-        """Transition ingest_drafts.status validating the state machine."""
+        """Transition ingest_drafts.status validating the state machine and optional revision guards."""
         iid = as_uuid(ingest_id)
+        exp_source_rev = (
+            as_uuid(expected_source_revision_id)
+            if expected_source_revision_id is not None
+            else None
+        )
         ts = utc_now(now)
 
         async with borrow_conn(self._pool, conn) as db:
-            current = await db.fetchrow(
-                "SELECT id, status FROM ingest_drafts WHERE id = $1 FOR UPDATE;",
-                iid,
-            )
-            if current is None:
-                raise LookupError(f"Ingest draft {iid} not found.")
-
-            from_status = current["status"]
-            allowed = VALID_DRAFT_TRANSITIONS.get(from_status, frozenset())
-            if to_status not in allowed:
-                raise InvalidDraftTransitionError(
-                    f"Invalid ingest_drafts transition: {from_status} -> {to_status}."
+            tx = contextlib.nullcontext() if db.is_in_transaction() else db.transaction()
+            async with tx:
+                current = await db.fetchrow(
+                    "SELECT * FROM ingest_drafts WHERE id = $1 FOR UPDATE;",
+                    iid,
                 )
+                if current is None:
+                    raise LookupError(f"Ingest draft {iid} not found.")
+                if (
+                    expected_review_revision is not None
+                    and int(current["review_revision"]) != int(expected_review_revision)
+                ):
+                    raise RevisionConflictError(
+                        f"Stale review_revision: expected {expected_review_revision}, "
+                        f"current {current['review_revision']}.",
+                        latest_draft=_row_to_draft(current),
+                    )
+                if (
+                    exp_source_rev is not None
+                    and current["source_revision_id"] != exp_source_rev
+                ):
+                    raise RevisionConflictError(
+                        f"Stale source_revision_id: expected {exp_source_rev}, "
+                        f"current {current['source_revision_id']}.",
+                        latest_draft=_row_to_draft(current),
+                    )
 
-            updated = await db.fetchrow(
-                """
-                UPDATE ingest_drafts
-                SET status = $2, updated_at = $3
-                WHERE id = $1
-                RETURNING *;
-                """,
-                iid,
-                to_status,
-                ts,
-            )
-            assert updated is not None
-            return _row_to_draft(updated)
+                from_status = current["status"]
+                allowed = VALID_DRAFT_TRANSITIONS.get(from_status, frozenset())
+                if to_status not in allowed:
+                    raise InvalidDraftTransitionError(
+                        f"Invalid ingest_drafts transition: {from_status} -> {to_status}."
+                    )
+
+                updated = await db.fetchrow(
+                    """
+                    UPDATE ingest_drafts
+                    SET status = $2, updated_at = $3
+                    WHERE id = $1
+                    RETURNING *;
+                    """,
+                    iid,
+                    to_status,
+                    ts,
+                )
+                assert updated is not None
+                return _row_to_draft(updated)
 
     async def save_analysis_result(
         self,
@@ -320,59 +431,112 @@ class IngestRepository:
         warnings: Sequence[Any] = (),
         item_id: uuid.UUID | str | None = None,
         item_version_id: uuid.UUID | str | None = None,
+        expected_review_revision: int | None = None,
+        expected_source_revision_id: uuid.UUID | str | None = None,
+        analyzed_source_revision_id: uuid.UUID | str | None = None,
+        analyzed_manifest_fingerprint: str | None = None,
+        analyzed_knowledge_revision: int | None = None,
         now: datetime | None = None,
         conn: asyncpg.Connection | None = None,
     ) -> dict[str, Any]:
         """Persist extraction & summarization output and move draft to AWAITING_REVIEW."""
         iid = as_uuid(ingest_id)
+        exp_source_rev = (
+            as_uuid(expected_source_revision_id)
+            if expected_source_revision_id is not None
+            else None
+        )
+        ana_source_rev = (
+            as_uuid(analyzed_source_revision_id)
+            if analyzed_source_revision_id is not None
+            else None
+        )
         ts = utc_now(now)
 
         async with borrow_conn(self._pool, conn) as db:
-            current = await db.fetchrow(
-                "SELECT id, status FROM ingest_drafts WHERE id = $1 FOR UPDATE;",
-                iid,
-            )
-            if current is None:
-                raise LookupError(f"Ingest draft {iid} not found.")
-            if current["status"] not in {"ANALYZING", "EXTRACTING", "QUEUED"}:
-                raise InvalidDraftTransitionError(
-                    f"Cannot save analysis result from status {current['status']}."
+            tx = contextlib.nullcontext() if db.is_in_transaction() else db.transaction()
+            async with tx:
+                current = await db.fetchrow(
+                    "SELECT * FROM ingest_drafts WHERE id = $1 FOR UPDATE;",
+                    iid,
                 )
+                if current is None:
+                    raise LookupError(f"Ingest draft {iid} not found.")
+                if (
+                    expected_review_revision is not None
+                    and int(current["review_revision"]) != int(expected_review_revision)
+                ):
+                    raise RevisionConflictError(
+                        f"Stale review_revision: expected {expected_review_revision}, "
+                        f"current {current['review_revision']}.",
+                        latest_draft=_row_to_draft(current),
+                    )
+                if (
+                    exp_source_rev is not None
+                    and current["source_revision_id"] != exp_source_rev
+                ):
+                    raise RevisionConflictError(
+                        f"Stale source_revision_id: expected {exp_source_rev}, "
+                        f"current {current['source_revision_id']}.",
+                        latest_draft=_row_to_draft(current),
+                    )
+                if (
+                    current["source_revision_id"] is not None
+                    and ana_source_rev is not None
+                    and current["source_revision_id"] != ana_source_rev
+                ):
+                    raise RevisionConflictError(
+                        f"Analyzed source_revision_id {ana_source_rev} does not match "
+                        f"current draft source_revision_id {current['source_revision_id']}.",
+                        latest_draft=_row_to_draft(current),
+                    )
+                if current["status"] not in {"ANALYZING", "EXTRACTING", "QUEUED"}:
+                    raise InvalidDraftTransitionError(
+                        f"Cannot save analysis result from status {current['status']}."
+                    )
 
-            row = await db.fetchrow(
-                """
-                UPDATE ingest_drafts
-                SET status = 'AWAITING_REVIEW',
-                    proposed_title = $2,
-                    proposed_summary = $3,
-                    proposed_topics = $4::jsonb,
-                    proposed_entities = $5::jsonb,
-                    proposed_claims = $6::jsonb,
-                    warnings = $7::jsonb,
-                    item_id = COALESCE($8, item_id),
-                    item_version_id = COALESCE($9, item_version_id),
-                    analyzed_at = $10,
-                    failure_stage = NULL,
-                    failure_code = NULL,
-                    failure_message = NULL,
-                    retryable = FALSE,
-                    updated_at = $10
-                WHERE id = $1
-                RETURNING *;
-                """,
-                iid,
-                proposed_title,
-                proposed_summary,
-                encode_jsonb(list(proposed_topics), default=[]),
-                encode_jsonb(list(proposed_entities), default=[]),
-                encode_jsonb(list(proposed_claims), default=[]),
-                encode_jsonb(list(warnings), default=[]),
-                as_uuid(item_id) if item_id is not None else None,
-                as_uuid(item_version_id) if item_version_id is not None else None,
-                ts,
-            )
-            assert row is not None
-            return _row_to_draft(row)
+                row = await db.fetchrow(
+                    """
+                    UPDATE ingest_drafts
+                    SET status = 'AWAITING_REVIEW',
+                        proposed_title = $2,
+                        proposed_summary = $3,
+                        proposed_topics = $4::jsonb,
+                        proposed_entities = $5::jsonb,
+                        proposed_claims = $6::jsonb,
+                        warnings = $7::jsonb,
+                        item_id = COALESCE($8, item_id),
+                        item_version_id = COALESCE($9, item_version_id),
+                        analyzed_source_revision_id = COALESCE($10, analyzed_source_revision_id),
+                        analyzed_manifest_fingerprint = COALESCE($11, analyzed_manifest_fingerprint),
+                        analyzed_knowledge_revision = COALESCE($12, analyzed_knowledge_revision),
+                        analyzed_at = $13,
+                        failure_stage = NULL,
+                        failure_code = NULL,
+                        failure_message = NULL,
+                        retryable = FALSE,
+                        updated_at = $13
+                    WHERE id = $1
+                    RETURNING *;
+                    """,
+                    iid,
+                    proposed_title,
+                    proposed_summary,
+                    encode_jsonb(list(proposed_topics), default=[]),
+                    encode_jsonb(list(proposed_entities), default=[]),
+                    encode_jsonb(list(proposed_claims), default=[]),
+                    encode_jsonb(list(warnings), default=[]),
+                    as_uuid(item_id) if item_id is not None else None,
+                    as_uuid(item_version_id) if item_version_id is not None else None,
+                    ana_source_rev,
+                    analyzed_manifest_fingerprint,
+                    int(analyzed_knowledge_revision)
+                    if analyzed_knowledge_revision is not None
+                    else None,
+                    ts,
+                )
+                assert row is not None
+                return _row_to_draft(row)
 
     async def update_draft_review(
         self,

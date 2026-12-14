@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass
 from enum import StrEnum
+
+from wikime_db import compute_approx_fingerprint, compute_exact_source_sha256
 
 
 class OverlapDecisionKind(StrEnum):
@@ -43,8 +44,7 @@ def normalize_content_for_hash(text: str) -> str:
 
 def compute_normalized_content_hash(text: str) -> str:
     """Return deterministic SHA-256 hex digest of normalized document text."""
-    normalized = normalize_content_for_hash(text)
-    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+    return compute_approx_fingerprint(text)
 
 
 class OverlapRuleEngine:

@@ -10,6 +10,13 @@ from wikime_db.repositories.conflicts import (
     ConflictRepository,
 )
 from wikime_db.repositories.conversations import ConversationRepository
+from wikime_db.repositories.evidence import (
+    BUILD_STATE_TRANSITIONS,
+    ImmutableSourceRevisionError,
+    InvalidBuildTransitionError,
+    KnowledgeEvidenceRepository,
+    UnsafeBuildRollbackError,
+)
 from wikime_db.repositories.idempotency import (
     IdempotencyLookupResult,
     IdempotencyRepository,
@@ -28,6 +35,7 @@ from wikime_db.repositories.usage import TokenUsageRepository
 
 __all__ = [
     "ACTIVE_DRAFT_STATUSES",
+    "BUILD_STATE_TRANSITIONS",
     "GENESIS_HASH",
     "VALID_DRAFT_TRANSITIONS",
     "VALID_RESOLUTION_ACTIONS",
@@ -36,12 +44,16 @@ __all__ = [
     "ConversationRepository",
     "IdempotencyLookupResult",
     "IdempotencyRepository",
+    "ImmutableSourceRevisionError",
     "IngestRepository",
+    "InvalidBuildTransitionError",
     "InvalidDraftTransitionError",
     "JobRepository",
+    "KnowledgeEvidenceRepository",
     "MemoryRepository",
     "RevisionConflictError",
     "TokenUsageRepository",
+    "UnsafeBuildRollbackError",
     "compute_audit_hash",
     "compute_backoff_seconds",
     "compute_request_hash",

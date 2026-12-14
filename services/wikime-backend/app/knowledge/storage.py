@@ -13,6 +13,7 @@ from typing import Any
 
 from fastapi import status
 from starlette.datastructures import UploadFile
+from wikime_db import compute_approx_fingerprint, compute_exact_source_sha256
 
 from app.auth.deps import ApiError
 
@@ -49,9 +50,8 @@ def sanitize_filename(raw_name: str | None, fallback_ext: str = "") -> str:
 
 
 def normalize_text_hash(text: str) -> str:
-    """Compute SHA-256 of whitespace-normalized text for deterministic deduplication."""
-    normalized = " ".join((text or "").split())
-    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+    """Compute approximate SHA-256 fingerprint of whitespace-normalized, case-folded text."""
+    return compute_approx_fingerprint(text)
 
 
 def resolve_source_path(storage_root: str | Path, storage_key: str) -> Path:
@@ -318,7 +318,7 @@ def build_pasted_text_source_record(text: str) -> dict[str, Any]:
         "declared_mime": "text/plain",
         "detected_mime": "text/plain",
         "byte_size": len(encoded),
-        "sha256_hash": hashlib.sha256(encoded).hexdigest(),
+        "sha256_hash": compute_exact_source_sha256(text),
         "storage_key": None,
         "page_count": None,
         "char_count": len(text),

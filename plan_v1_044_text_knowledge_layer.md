@@ -42,6 +42,20 @@
 - [x] **P01.S2.T4:** Centralized bounded JSON parsing (+1 repair), truncation/NaN/dimension guards, and logit-vs-probability reranker normalization.
 - [x] **P01.S2.GATE:** Stage 1.2 readiness artifacts and full service suites pass.
 
-## Phases 2–12
+## Phase 2 — Authoritative source and evidence storage
 
-Tracked canonically in [`docs/AI_PLAN.md`](docs/AI_PLAN.md) (`P02` through `P12`). Phase details will be expanded/verified here sequentially only after user confirmation at each phase boundary.
+- [x] **P02.S1.T1:** Added `knowledge_source_revisions` and `memory_version_sources` in migration `0007`.
+- [x] **P02.S1.T2:** Added `knowledge_blocks`, `knowledge_assertions`, and `assertion_evidence` with composite tenant FKs.
+- [x] **P02.S1.T3:** Added `assertion_relationships` and `memory_version_assertions` preserving per-assertion decisions.
+- [x] **P02.S1.T4:** Added `knowledge_index_builds` and `knowledge_chunks` with `(build_id, source_revision_id, chunk_index)` uniqueness.
+- [x] **P02.S1.T5:** Added `knowledge_chunk_identifiers`, GIN lexical indexes, `items.active_knowledge_build_id`, revision/checkpoint/idempotency columns, and synced `schemas/schema.sql`.
+- [x] **P02.S1.GATE:** Disposable PG 18 migration tests (`17 passed`) and schema docs (`SCHEMAS_AND_DDL.md`, `wikime-db/README.md`) pass.
+- [x] **P02.S2.T1:** Implemented tenant/deletion-scoped `KnowledgeEvidenceRepository` with immutable source revision guards.
+- [x] **P02.S2.T2:** Extended `IngestRepository` with revision-aware capture/analysis transactions rejecting stale revisions.
+- [x] **P02.S2.T3:** Implemented `PENDING -> BUILDING -> VALIDATED -> ACTIVE` / `FAILED` build lifecycle and safe `rollback_to_build`.
+- [x] **P02.S2.T4:** Added `compute_exact_source_sha256` and separate `compute_approx_fingerprint` in `wikime_db.hashing` and reused across backend and AI.
+- [x] **P02.S2.GATE:** Full `wikime-db` (`107 passed` + `ruff`), `wikime-backend` (`111 passed`), and `wikime-ai` (`178 passed, 4 xfailed`) pass.
+
+## Phases 3–12
+
+Tracked canonically in [`docs/AI_PLAN.md`](docs/AI_PLAN.md) (`P03` through `P12`). Phase details will be expanded/verified here sequentially only after user confirmation at each phase boundary.
