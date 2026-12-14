@@ -20,6 +20,7 @@ from wikime_db.repositories import (
     IngestRepository,
     InvalidDraftTransitionError,
     JobRepository,
+    KnowledgeEvidenceRepository,
     MemoryRepository,
     RevisionConflictError,
     compute_request_hash,
@@ -30,15 +31,22 @@ from app.ai_client import AiClientProtocol, AiServiceError
 from app.auth.deps import ApiError, AuthContext
 from app.config import Settings, get_settings
 from app.knowledge.schemas import (
+    AssertionPreviewDTO,
     ConfirmIngestRequest,
     ConflictResolveRequest,
     ConflictResolveResponse,
     DeadReportDTO,
+    EvidenceExcerptDTO,
+    IngestAssertionListResponse,
     IngestConflictDTO,
+    IngestCorrectionRequest,
+    IngestCorrectionResponse,
     IngestDraftDTO,
     IngestFailureDTO,
     IngestSourceDTO,
     IngestSubmitResponse,
+    MemoryCorrectionRequest,
+    MemoryCorrectionResponse,
     MemoryDetailDTO,
     MemorySummaryDTO,
     PatchIngestRequest,
@@ -135,11 +143,103 @@ def _build_text_preview(draft: dict[str, Any], extracted_text: str | None = None
     return None
 
 
+_UNVERIFIED_ASSERTION_STATUSES: tuple[str, ...] = (
+    "PENDING",
+    "PARTIALLY_SUPPORTED",
+    "CONTRADICTED",
+    "NOT_SUPPORTED",
+)
+
+
+def _compute_analysis_status(draft: dict[str, Any]) -> str:
+    status_val = str(draft.get("status") or "")
+    if status_val == "FAILED":
+        return "FAILED"
+    src_rev_id = draft.get("source_revision_id")
+    analyzed_src_rev_id = draft.get("analyzed_source_revision_id")
+    if (
+        src_rev_id is not None
+        and analyzed_src_rev_id is not None
+        and analyzed_src_rev_id != src_rev_id
+    ):
+        return "STALE"
+    if status_val in {"QUEUED", "EXTRACTING", "ANALYZING"}:
+        return "PENDING"
+    if src_rev_id is not None:
+        if (
+            analyzed_src_rev_id == src_rev_id
+            and status_val in {"AWAITING_REVIEW", "INDEXING", "INDEXED"}
+        ):
+            return "CURRENT"
+        return "STALE"
+    if (
+        status_val in {"AWAITING_REVIEW", "INDEXING", "INDEXED"}
+        and draft.get("analyzed_at") is not None
+    ):
+        return "CURRENT"
+    return "NOT_ANALYZED"
+
+
+def _assertion_to_dto(assertion: dict[str, Any]) -> AssertionPreviewDTO:
+    verification_status = str(assertion.get("verification_status") or "PENDING")
+    is_retrieval_aid = (
+        bool(assertion["is_retrieval_aid"])
+        if "is_retrieval_aid" in assertion
+        else verification_status == "SUPPORTED"
+    )
+    excerpts = [
+        EvidenceExcerptDTO(
+            span_id=ev["span_id"],
+            block_id=ev["block_id"],
+            block_type=ev.get("block_type"),
+            start=int(ev["char_start"] if "char_start" in ev else ev["start"]),
+            end=int(ev["char_end"] if "char_end" in ev else ev["end"]),
+            quotation=str(ev["quotation"]),
+            heading_path=list(ev.get("heading_path") or []),
+        )
+        for ev in (assertion.get("evidence_excerpts") or [])
+    ]
+    return AssertionPreviewDTO(
+        assertion_id=assertion["id"],
+        source_revision_id=assertion["source_revision_id"],
+        text=str(assertion["assertion_text"]),
+        kind=str(assertion["assertion_kind"]),
+        polarity=str(assertion.get("polarity") or "affirmative"),
+        verification_status=verification_status,
+        is_retrieval_aid=is_retrieval_aid,
+        conditions=list(assertion.get("conditions") or []),
+        quantities_and_units=list(assertion.get("quantities_and_units") or []),
+        attribution=assertion.get("attribution"),
+        explicit_time=assertion.get("explicit_time"),
+        verification_issues=list(assertion.get("verification_issues") or []),
+        evidence_excerpts=excerpts,
+    )
+
+
+def _build_extraction_warnings(
+    assertions: Sequence[AssertionPreviewDTO],
+) -> list[dict[str, Any]]:
+    return [
+        {
+            "type": "UNVERIFIED_ASSERTION",
+            "assertion_id": str(item.assertion_id),
+            "verification_status": item.verification_status,
+            "text": item.text,
+            "issues": list(item.verification_issues),
+        }
+        for item in assertions
+        if item.verification_status != "SUPPORTED"
+    ]
+
+
 def _draft_to_dto(
     draft: dict[str, Any],
     conflicts: Sequence[dict[str, Any]] = (),
     *,
     extracted_text: str | None = None,
+    assertion_previews: Sequence[AssertionPreviewDTO] = (),
+    total_assertions_count: int = 0,
+    extraction_warnings: Sequence[dict[str, Any]] = (),
 ) -> IngestDraftDTO:
     failure: IngestFailureDTO | None = None
     if draft.get("status") == "FAILED" or draft.get("failure_code"):
@@ -177,7 +277,26 @@ def _draft_to_dto(
         analyzed_at=draft.get("analyzed_at"),
         created_at=draft["created_at"],
         updated_at=draft["updated_at"],
+        source_revision_id=draft.get("source_revision_id"),
+        analyzed_source_revision_id=draft.get("analyzed_source_revision_id"),
+        analysis_revision=draft.get("analyzed_knowledge_revision"),
+        analysis_status=_compute_analysis_status(draft),
+        assertion_previews=list(assertion_previews),
+        total_assertions_count=int(total_assertions_count),
+        extraction_warnings=list(extraction_warnings),
+        expires_at=draft.get("expires_at"),
     )
+
+
+def _parse_optional_uuid(value: Any) -> uuid.UUID | None:
+    if value is None:
+        return None
+    if isinstance(value, uuid.UUID):
+        return value
+    try:
+        return uuid.UUID(str(value))
+    except (TypeError, ValueError, AttributeError):
+        return None
 
 
 class ConflictActionStrategy(Protocol):
@@ -285,8 +404,10 @@ class _MergeStrategy:
     def __init__(
         self,
         conflict_repo: ConflictRepository,
+        evidence_repo: KnowledgeEvidenceRepository | None = None,
     ) -> None:
         self._conflict_repo = conflict_repo
+        self._evidence_repo = evidence_repo
 
     async def apply(
         self,
@@ -333,6 +454,29 @@ class _MergeStrategy:
         )
         content_hash = normalize_text_hash(merged_text or merged_summary)
 
+        merge_sources_raw = merged_payload.get("merge_sources")
+        merge_sources = dict(merge_sources_raw) if isinstance(merge_sources_raw, dict) else {}
+        existing_source_revision_ids = [
+            str(x) for x in (merge_sources.get("existing_source_revision_ids") or [])
+        ]
+        incoming_source_revision_ids = [
+            str(x) for x in (merge_sources.get("incoming_source_revision_ids") or [])
+        ]
+        applied_decision_ids = [
+            str(x) for x in (merge_sources.get("applied_decision_ids") or [])
+        ]
+        unresolved_disagreement = bool(merge_sources.get("unresolved_disagreement", False))
+
+        version_metadata = {
+            "merge_source_ingest_id": str(draft["id"]),
+            "merge_sources": {
+                "existing_source_revision_ids": existing_source_revision_ids,
+                "incoming_source_revision_ids": incoming_source_revision_ids,
+                "applied_decision_ids": applied_decision_ids,
+                "unresolved_disagreement": unresolved_disagreement,
+            },
+        }
+
         version_row = await conn.fetchrow(
             """
             INSERT INTO item_versions (
@@ -360,12 +504,114 @@ class _MergeStrategy:
             encode_jsonb(merged_claims, default=[]),
             merged_text,
             content_hash,
-            encode_jsonb({"merge_source_ingest_id": str(draft["id"])}, default={}),
+            encode_jsonb(version_metadata, default={}),
             conflict.get("existing_version_id"),
             now,
         )
         assert version_row is not None
         merged_version_id = version_row["id"]
+
+        old_source_revision_id = draft.get("source_revision_id")
+        new_source_revision_id: uuid.UUID | None = None
+        base_version_id = conflict.get("existing_version_id")
+        if base_version_id is None:
+            base_version_id = await conn.fetchval(
+                """
+                SELECT current_version_id
+                FROM items
+                WHERE id = $1 AND workspace_id = $2 AND user_id = $3 AND deleted_at IS NULL;
+                """,
+                existing_item_id,
+                auth.workspace_id,
+                auth.user_id,
+            )
+        if self._evidence_repo is not None:
+            if old_source_revision_id is not None:
+                correction_text = (
+                    merged_text or merged_summary or merged_title or "Merged Memory"
+                ).strip() or "Merged Memory"
+                merged_rev = await self._evidence_repo.create_user_correction_revision(
+                    workspace_id=auth.workspace_id,
+                    user_id=auth.user_id,
+                    ingest_id=draft["id"],
+                    correction_text=correction_text,
+                    predecessor_revision_id=old_source_revision_id,
+                    metadata={
+                        "merge_conflict_id": str(conflict["id"]),
+                        "existing_item_id": str(existing_item_id),
+                        "existing_version_id": (
+                            str(base_version_id) if base_version_id is not None else None
+                        ),
+                        "expected_version_id": (
+                            str(base_version_id) if base_version_id is not None else None
+                        ),
+                        "existing_source_revision_ids": existing_source_revision_ids,
+                        "incoming_source_revision_ids": incoming_source_revision_ids,
+                        "applied_decision_ids": applied_decision_ids,
+                        "unresolved_disagreement": unresolved_disagreement,
+                        "review_revision": int(draft["review_revision"]) + 1,
+                    },
+                    now=now,
+                    conn=conn,
+                )
+                new_source_revision_id = merged_rev["id"]
+
+            candidate_sources: list[dict[str, Any]] = []
+            seen_rev_strs: set[str] = set()
+            for rev_str in existing_source_revision_ids:
+                if rev_str and rev_str not in seen_rev_strs:
+                    seen_rev_strs.add(rev_str)
+                    candidate_sources.append(
+                        {"source_revision_id": rev_str, "source_role": "merged"}
+                    )
+            for rev_str in incoming_source_revision_ids:
+                if rev_str and rev_str not in seen_rev_strs:
+                    seen_rev_strs.add(rev_str)
+                    candidate_sources.append(
+                        {"source_revision_id": rev_str, "source_role": "merged"}
+                    )
+            if new_source_revision_id is not None:
+                new_rev_str = str(new_source_revision_id)
+                if new_rev_str not in seen_rev_strs:
+                    seen_rev_strs.add(new_rev_str)
+                    candidate_sources.append(
+                        {"source_revision_id": new_source_revision_id, "source_role": "correction"}
+                    )
+
+            if candidate_sources:
+                parsed_uuids = [
+                    u
+                    for u in (_parse_optional_uuid(s["source_revision_id"]) for s in candidate_sources)
+                    if u is not None
+                ]
+                valid_rows = await conn.fetch(
+                    """
+                    SELECT id
+                    FROM knowledge_source_revisions
+                    WHERE id = ANY($1::uuid[])
+                      AND workspace_id = $2
+                      AND user_id = $3
+                      AND deleted_at IS NULL;
+                    """,
+                    parsed_uuids,
+                    auth.workspace_id,
+                    auth.user_id,
+                )
+                valid_ids = {r["id"] for r in valid_rows}
+                valid_sources = [
+                    s
+                    for s in candidate_sources
+                    if _parse_optional_uuid(s["source_revision_id"]) in valid_ids
+                ]
+                if valid_sources:
+                    await self._evidence_repo.record_memory_version_sources(
+                        item_version_id=merged_version_id,
+                        workspace_id=auth.workspace_id,
+                        user_id=auth.user_id,
+                        sources=valid_sources,
+                        now=now,
+                        conn=conn,
+                    )
 
         await self._conflict_repo.resolve_conflict(
             conflict_id=conflict["id"],
@@ -388,6 +634,7 @@ class _MergeStrategy:
                 proposed_entities = $7::jsonb,
                 proposed_claims = $8::jsonb,
                 raw_text_input = $9,
+                source_revision_id = COALESCE($11, source_revision_id),
                 review_revision = review_revision + 1,
                 status = 'AWAITING_REVIEW',
                 updated_at = $10
@@ -404,6 +651,7 @@ class _MergeStrategy:
             encode_jsonb(merged_claims, default=[]),
             merged_text,
             now,
+            new_source_revision_id,
         )
         assert updated_row is not None
         updated_draft = dict(updated_row)
@@ -411,12 +659,33 @@ class _MergeStrategy:
             updated_draft[jf] = decode_jsonb(updated_draft.get(jf), default=[])
         updated_draft["sources"] = draft.get("sources") or []
 
+        new_rev = int(updated_draft["review_revision"])
         await self._conflict_repo.supersede_old_conflicts(
             ingest_id=draft["id"],
-            below_revision=int(updated_draft["review_revision"]),
+            below_revision=new_rev,
             now=now,
             conn=conn,
         )
+        if old_source_revision_id is not None:
+            await conn.execute(
+                """
+                UPDATE assertion_relationships ar
+                SET resolution_status = 'SUPERSEDED_BY_EDIT',
+                    updated_at = $3
+                FROM knowledge_assertions ka
+                WHERE ka.id = ar.incoming_assertion_id
+                  AND ka.source_revision_id = $1
+                  AND ar.workspace_id = $4
+                  AND ar.user_id = $5
+                  AND ar.resolution_status = 'PENDING'
+                  AND (ar.decision_revision IS NULL OR ar.decision_revision < $2);
+                """,
+                old_source_revision_id,
+                new_rev,
+                now,
+                auth.workspace_id,
+                auth.user_id,
+            )
         return updated_draft
 
 
@@ -428,12 +697,13 @@ class ConflictStrategyFactory:
         conflict_repo: ConflictRepository,
         ingest_repo: IngestRepository,
         job_repo: JobRepository,
+        evidence_repo: KnowledgeEvidenceRepository | None = None,
     ) -> None:
         self._strategies: dict[str, ConflictActionStrategy] = {
             "KEEP_BOTH": _KeepOrReplaceStrategy("KEEP_BOTH", conflict_repo),
             "REPLACE_EXISTING": _KeepOrReplaceStrategy("REPLACE_EXISTING", conflict_repo),
             "DISCARD_NEW": _DiscardNewStrategy(conflict_repo, ingest_repo, job_repo),
-            "MERGE": _MergeStrategy(conflict_repo),
+            "MERGE": _MergeStrategy(conflict_repo, evidence_repo),
         }
 
     def get(self, action: str) -> ConflictActionStrategy:
@@ -464,12 +734,14 @@ class IngestService:
         self._conflict_repo = ConflictRepository()
         self._job_repo = JobRepository()
         self._memory_repo = MemoryRepository()
+        self._evidence_repo = KnowledgeEvidenceRepository()
         self._idempotency_repo = IdempotencyRepository()
         self._audit_repo = AuditRepository()
         self._strategy_factory = ConflictStrategyFactory(
             self._conflict_repo,
             self._ingest_repo,
             self._job_repo,
+            self._evidence_repo,
         )
 
     async def _load_draft_with_context(
@@ -506,6 +778,65 @@ class IngestService:
             )
         return draft, conflicts, extracted_text
 
+    async def _load_draft_assertion_summary(
+        self,
+        conn: asyncpg.Connection,
+        *,
+        draft: dict[str, Any],
+        auth: AuthContext,
+    ) -> tuple[list[AssertionPreviewDTO], int, list[dict[str, Any]]]:
+        source_revision_id = draft.get("source_revision_id")
+        if source_revision_id is None:
+            return [], 0, []
+        rows, total_count = await self._evidence_repo.list_assertions_for_source_revision(
+            source_revision_id=source_revision_id,
+            workspace_id=auth.workspace_id,
+            user_id=auth.user_id,
+            limit=10,
+            offset=0,
+            conn=conn,
+        )
+        previews = [_assertion_to_dto(row) for row in rows]
+        if total_count > len(previews):
+            unverified_rows, _ = await self._evidence_repo.list_assertions_for_source_revision(
+                source_revision_id=source_revision_id,
+                workspace_id=auth.workspace_id,
+                user_id=auth.user_id,
+                limit=100,
+                offset=0,
+                verification_statuses=_UNVERIFIED_ASSERTION_STATUSES,
+                conn=conn,
+            )
+            extraction_warnings = _build_extraction_warnings(
+                [_assertion_to_dto(row) for row in unverified_rows]
+            )
+        else:
+            extraction_warnings = _build_extraction_warnings(previews)
+        return previews, total_count, extraction_warnings
+
+    async def _draft_dto_from_context(
+        self,
+        conn: asyncpg.Connection,
+        *,
+        auth: AuthContext,
+        draft: dict[str, Any],
+        conflicts: Sequence[dict[str, Any]],
+        extracted_text: str | None,
+    ) -> IngestDraftDTO:
+        previews, total_count, extraction_warnings = await self._load_draft_assertion_summary(
+            conn,
+            draft=draft,
+            auth=auth,
+        )
+        return _draft_to_dto(
+            draft,
+            conflicts,
+            extracted_text=extracted_text,
+            assertion_previews=previews,
+            total_assertions_count=total_count,
+            extraction_warnings=extraction_warnings,
+        )
+
     async def _build_draft_dto(
         self,
         conn: asyncpg.Connection,
@@ -518,7 +849,13 @@ class IngestService:
             ingest_id=ingest_id,
             auth=auth,
         )
-        return _draft_to_dto(draft, conflicts, extracted_text=extracted_text)
+        return await self._draft_dto_from_context(
+            conn,
+            auth=auth,
+            draft=draft,
+            conflicts=conflicts,
+            extracted_text=extracted_text,
+        )
 
     async def submit_ingest(
         self,
@@ -724,6 +1061,510 @@ class IngestService:
     ) -> IngestDraftDTO:
         return await self._build_draft_dto(conn, ingest_id=ingest_id, auth=auth)
 
+    async def list_draft_assertions(
+        self,
+        conn: asyncpg.Connection,
+        *,
+        auth: AuthContext,
+        ingest_id: uuid.UUID,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> IngestAssertionListResponse:
+        draft = await self._ingest_repo.get_draft(
+            ingest_id=ingest_id,
+            workspace_id=auth.workspace_id,
+            user_id=auth.user_id,
+            conn=conn,
+        )
+        if draft is None:
+            raise ApiError(
+                status_code=status.HTTP_404_NOT_FOUND,
+                code="INGEST_NOT_FOUND",
+                detail="Ingest draft not found.",
+            )
+        source_revision_id = draft.get("source_revision_id")
+        if source_revision_id is None:
+            return IngestAssertionListResponse(
+                ingest_id=ingest_id,
+                source_revision_id=None,
+                items=[],
+                total=0,
+                limit=limit,
+                offset=offset,
+            )
+        rows, total = await self._evidence_repo.list_assertions_for_source_revision(
+            source_revision_id=source_revision_id,
+            workspace_id=auth.workspace_id,
+            user_id=auth.user_id,
+            limit=limit,
+            offset=offset,
+            conn=conn,
+        )
+        return IngestAssertionListResponse(
+            ingest_id=ingest_id,
+            source_revision_id=source_revision_id,
+            items=[_assertion_to_dto(row) for row in rows],
+            total=total,
+            limit=limit,
+            offset=offset,
+        )
+
+    async def _verify_draft_supersedes_targets(
+        self,
+        conn: asyncpg.Connection,
+        *,
+        auth: AuthContext,
+        draft: dict[str, Any],
+        supersedes_assertion_ids: Sequence[uuid.UUID],
+    ) -> None:
+        if not supersedes_assertion_ids:
+            return
+        try:
+            if draft.get("item_id") is not None:
+                try:
+                    await self._evidence_repo.verify_supersedes_targets(
+                        assertion_ids=supersedes_assertion_ids,
+                        workspace_id=auth.workspace_id,
+                        user_id=auth.user_id,
+                        allowed_item_id=draft["item_id"],
+                        conn=conn,
+                    )
+                except LookupError:
+                    if draft.get("source_revision_id") is None:
+                        raise
+                    for target_id in supersedes_assertion_ids:
+                        try:
+                            await self._evidence_repo.verify_supersedes_targets(
+                                assertion_ids=[target_id],
+                                workspace_id=auth.workspace_id,
+                                user_id=auth.user_id,
+                                allowed_item_id=draft["item_id"],
+                                conn=conn,
+                            )
+                        except LookupError:
+                            await self._evidence_repo.verify_supersedes_targets(
+                                assertion_ids=[target_id],
+                                workspace_id=auth.workspace_id,
+                                user_id=auth.user_id,
+                                allowed_source_revision_ids=[draft["source_revision_id"]],
+                                conn=conn,
+                            )
+            elif draft.get("source_revision_id") is not None:
+                await self._evidence_repo.verify_supersedes_targets(
+                    assertion_ids=supersedes_assertion_ids,
+                    workspace_id=auth.workspace_id,
+                    user_id=auth.user_id,
+                    allowed_source_revision_ids=[draft["source_revision_id"]],
+                    conn=conn,
+                )
+            else:
+                raise LookupError("Target assertion not found.")
+        except LookupError as exc:
+            raise ApiError(
+                status_code=status.HTTP_404_NOT_FOUND,
+                code="INVALID_SUPERSEDES_TARGET",
+                detail=str(exc),
+            ) from exc
+
+    async def submit_draft_correction(
+        self,
+        conn: asyncpg.Connection,
+        *,
+        auth: AuthContext,
+        ingest_id: uuid.UUID,
+        body: IngestCorrectionRequest,
+        idempotency_key: str | None = None,
+        request_id: str | None = None,
+    ) -> tuple[int, dict[str, Any]]:
+        req_hash = compute_request_hash(body.model_dump(mode="json"))
+        now = self._now()
+        idem_scope = f"ingest_correction:{ingest_id}"
+        normalized_supersedes = [
+            str(aid) for aid in dict.fromkeys(body.supersedes_assertion_ids)
+        ]
+
+        try:
+            async with conn.transaction():
+                if idempotency_key:
+                    idem = await self._idempotency_repo.get_or_reserve(
+                        user_id=auth.user_id,
+                        workspace_id=auth.workspace_id,
+                        scope=idem_scope,
+                        idempotency_key=idempotency_key,
+                        request_hash=req_hash,
+                        now=now,
+                        conn=conn,
+                    )
+                    if idem.status == "replay" and idem.record is not None:
+                        return (
+                            int(idem.record["response_status"] or 202),
+                            dict(idem.record["response_body"] or {}),
+                        )
+                    if idem.status == "conflict":
+                        raise ApiError(
+                            status_code=status.HTTP_409_CONFLICT,
+                            code="IDEMPOTENCY_KEY_CONFLICT",
+                            detail="Idempotency-Key already used with a different correction payload.",
+                        )
+                    if idem.status == "in_progress":
+                        raise ApiError(
+                            status_code=status.HTTP_409_CONFLICT,
+                            code="IDEMPOTENCY_IN_PROGRESS",
+                            detail="Correction for this Idempotency-Key is already in progress.",
+                        )
+
+                draft, conflicts, extracted_text = await self._load_draft_with_context(
+                    conn,
+                    ingest_id=ingest_id,
+                    auth=auth,
+                )
+                if draft["status"] != "AWAITING_REVIEW":
+                    latest = await self._draft_dto_from_context(
+                        conn,
+                        auth=auth,
+                        draft=draft,
+                        conflicts=conflicts,
+                        extracted_text=extracted_text,
+                    )
+                    raise ApiError(
+                        status_code=status.HTTP_409_CONFLICT,
+                        code="INVALID_DRAFT_STATUS",
+                        detail=f"Cannot submit correction for draft in status {draft['status']}.",
+                        extra={"latest_draft": latest.model_dump(mode="json")},
+                    )
+                if int(draft["review_revision"]) != body.review_revision:
+                    latest = await self._draft_dto_from_context(
+                        conn,
+                        auth=auth,
+                        draft=draft,
+                        conflicts=conflicts,
+                        extracted_text=extracted_text,
+                    )
+                    raise ApiError(
+                        status_code=status.HTTP_409_CONFLICT,
+                        code="REVIEW_REVISION_CONFLICT",
+                        detail=(
+                            f"Stale review_revision: expected {body.review_revision}, "
+                            f"current {draft['review_revision']}."
+                        ),
+                        extra={"latest_draft": latest.model_dump(mode="json")},
+                    )
+
+                await self._verify_draft_supersedes_targets(
+                    conn,
+                    auth=auth,
+                    draft=draft,
+                    supersedes_assertion_ids=body.supersedes_assertion_ids,
+                )
+
+                revision_metadata: dict[str, Any] = {
+                    "request_id": request_id,
+                    "review_revision": body.review_revision,
+                }
+                if draft.get("item_id") is not None:
+                    revision_metadata["item_id"] = str(draft["item_id"])
+                if draft.get("item_version_id") is not None:
+                    revision_metadata["expected_version_id"] = str(draft["item_version_id"])
+
+                new_rev = await self._evidence_repo.create_user_correction_revision(
+                    workspace_id=auth.workspace_id,
+                    user_id=auth.user_id,
+                    ingest_id=ingest_id,
+                    correction_text=body.text,
+                    predecessor_revision_id=draft.get("source_revision_id"),
+                    supersedes_assertion_ids=body.supersedes_assertion_ids,
+                    metadata=revision_metadata,
+                    now=now,
+                    conn=conn,
+                )
+                updated = await self._ingest_repo.apply_draft_correction(
+                    ingest_id=ingest_id,
+                    workspace_id=auth.workspace_id,
+                    user_id=auth.user_id,
+                    expected_revision=body.review_revision,
+                    new_source_revision_id=new_rev["id"],
+                    now=now,
+                    conn=conn,
+                )
+                job_payload: dict[str, Any] = {
+                    "correction_source_revision_id": str(new_rev["id"]),
+                    "supersedes_assertion_ids": normalized_supersedes,
+                    "is_correction": True,
+                }
+                if updated.get("item_id") is not None:
+                    job_payload["item_id"] = str(updated["item_id"])
+                if updated.get("item_version_id") is not None:
+                    job_payload["expected_version_id"] = str(updated["item_version_id"])
+
+                job = await self._job_repo.enqueue_job(
+                    workspace_id=auth.workspace_id,
+                    user_id=auth.user_id,
+                    job_type="PROCESS_UPLOAD",
+                    ingest_id=ingest_id,
+                    target_revision=int(updated["review_revision"]),
+                    payload=job_payload,
+                    now=now,
+                    conn=conn,
+                )
+                await self._audit_repo.append_event(
+                    action="ingest.correction_submitted",
+                    workspace_id=auth.workspace_id,
+                    actor_id=auth.user_id,
+                    resource_type="ingest_draft",
+                    resource_id=str(ingest_id),
+                    payload={
+                        "job_id": str(job["id"]),
+                        "source_revision_id": str(new_rev["id"]),
+                        "predecessor_revision_id": (
+                            str(draft["source_revision_id"])
+                            if draft.get("source_revision_id") is not None
+                            else None
+                        ),
+                        "review_revision": int(updated["review_revision"]),
+                        "supersedes_assertion_ids": normalized_supersedes,
+                    },
+                    now=now,
+                    conn=conn,
+                )
+                resp_dict = IngestCorrectionResponse(
+                    ingest_id=ingest_id,
+                    job_id=job["id"],
+                    source_revision_id=new_rev["id"],
+                    status=str(updated["status"]),
+                    review_revision=int(updated["review_revision"]),
+                    analysis_status="STALE",
+                ).model_dump(mode="json")
+                if idempotency_key:
+                    await self._idempotency_repo.store_response(
+                        user_id=auth.user_id,
+                        workspace_id=auth.workspace_id,
+                        scope=idem_scope,
+                        idempotency_key=idempotency_key,
+                        response_status=status.HTTP_202_ACCEPTED,
+                        response_body=resp_dict,
+                        conn=conn,
+                    )
+                return status.HTTP_202_ACCEPTED, resp_dict
+        except RevisionConflictError as exc:
+            latest_dto = await self._build_draft_dto(conn, ingest_id=ingest_id, auth=auth)
+            raise ApiError(
+                status_code=status.HTTP_409_CONFLICT,
+                code="REVIEW_REVISION_CONFLICT",
+                detail=str(exc),
+                extra={"latest_draft": latest_dto.model_dump(mode="json")},
+            ) from exc
+        except InvalidDraftTransitionError as exc:
+            latest_dto = await self._build_draft_dto(conn, ingest_id=ingest_id, auth=auth)
+            raise ApiError(
+                status_code=status.HTTP_409_CONFLICT,
+                code="INVALID_DRAFT_STATUS",
+                detail=str(exc),
+                extra={"latest_draft": latest_dto.model_dump(mode="json")},
+            ) from exc
+
+    async def submit_memory_correction(
+        self,
+        conn: asyncpg.Connection,
+        *,
+        auth: AuthContext,
+        item_id: uuid.UUID,
+        body: MemoryCorrectionRequest,
+        idempotency_key: str | None = None,
+        request_id: str | None = None,
+    ) -> tuple[int, dict[str, Any]]:
+        req_hash = compute_request_hash(body.model_dump(mode="json"))
+        now = self._now()
+        idem_scope = f"memory_correction:{item_id}"
+        normalized_supersedes = [
+            str(aid) for aid in dict.fromkeys(body.supersedes_assertion_ids)
+        ]
+
+        async with conn.transaction():
+            if idempotency_key:
+                idem = await self._idempotency_repo.get_or_reserve(
+                    user_id=auth.user_id,
+                    workspace_id=auth.workspace_id,
+                    scope=idem_scope,
+                    idempotency_key=idempotency_key,
+                    request_hash=req_hash,
+                    now=now,
+                    conn=conn,
+                )
+                if idem.status == "replay" and idem.record is not None:
+                    return (
+                        int(idem.record["response_status"] or 202),
+                        dict(idem.record["response_body"] or {}),
+                    )
+                if idem.status == "conflict":
+                    raise ApiError(
+                        status_code=status.HTTP_409_CONFLICT,
+                        code="IDEMPOTENCY_KEY_CONFLICT",
+                        detail="Idempotency-Key already used with a different memory correction payload.",
+                    )
+                if idem.status == "in_progress":
+                    raise ApiError(
+                        status_code=status.HTTP_409_CONFLICT,
+                        code="IDEMPOTENCY_IN_PROGRESS",
+                        detail="Memory correction for this Idempotency-Key is already in progress.",
+                    )
+
+            memory = await self._memory_repo.get_memory_detail(
+                item_id=item_id,
+                workspace_id=auth.workspace_id,
+                user_id=auth.user_id,
+                conn=conn,
+            )
+            if memory is None or memory.get("lifecycle_status") != "INDEXED":
+                raise ApiError(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    code="MEMORY_NOT_FOUND",
+                    detail="Memory item not found.",
+                )
+
+            current_version_id = memory.get("current_version_id") or (
+                (memory.get("version") or {}).get("id")
+            )
+            if current_version_id != body.expected_version_id:
+                raise ApiError(
+                    status_code=status.HTTP_409_CONFLICT,
+                    code="MEMORY_VERSION_CONFLICT",
+                    detail=(
+                        f"Memory version conflict: expected {body.expected_version_id}, "
+                        f"current {current_version_id}."
+                    ),
+                    extra={
+                        "expected_version_id": str(body.expected_version_id),
+                        "current_version_id": (
+                            str(current_version_id) if current_version_id is not None else None
+                        ),
+                    },
+                )
+
+            if body.supersedes_assertion_ids:
+                try:
+                    await self._evidence_repo.verify_supersedes_targets(
+                        assertion_ids=body.supersedes_assertion_ids,
+                        workspace_id=auth.workspace_id,
+                        user_id=auth.user_id,
+                        allowed_item_id=item_id,
+                        conn=conn,
+                    )
+                except LookupError as exc:
+                    raise ApiError(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        code="INVALID_SUPERSEDES_TARGET",
+                        detail=str(exc),
+                    ) from exc
+
+            pred_rev_id = await conn.fetchval(
+                """
+                SELECT mvs.source_revision_id
+                FROM memory_version_sources mvs
+                JOIN knowledge_source_revisions ksr
+                  ON ksr.id = mvs.source_revision_id
+                 AND ksr.workspace_id = mvs.workspace_id
+                 AND ksr.user_id = mvs.user_id
+                WHERE mvs.item_version_id = $1
+                  AND mvs.workspace_id = $2
+                  AND mvs.user_id = $3
+                  AND ksr.deleted_at IS NULL
+                ORDER BY (mvs.source_role = 'primary') DESC, mvs.created_at DESC
+                LIMIT 1;
+                """,
+                current_version_id,
+                auth.workspace_id,
+                auth.user_id,
+            )
+
+            rev = await self._evidence_repo.create_user_correction_revision(
+                workspace_id=auth.workspace_id,
+                user_id=auth.user_id,
+                ingest_id=None,
+                correction_text=body.text,
+                predecessor_revision_id=pred_rev_id,
+                supersedes_assertion_ids=body.supersedes_assertion_ids,
+                metadata={
+                    "expected_version_id": str(body.expected_version_id),
+                    "item_id": str(item_id),
+                    "request_id": request_id,
+                },
+                now=now,
+                conn=conn,
+            )
+
+            draft_title = (
+                body.title.strip()
+                if body.title is not None and body.title.strip()
+                else memory.get("title")
+            )
+            draft = await self._ingest_repo.create_correction_draft(
+                workspace_id=auth.workspace_id,
+                user_id=auth.user_id,
+                item_id=item_id,
+                item_version_id=body.expected_version_id,
+                source_revision_id=rev["id"],
+                raw_text_input=body.text,
+                title=draft_title,
+                now=now,
+                conn=conn,
+            )
+
+            job = await self._job_repo.enqueue_job(
+                workspace_id=auth.workspace_id,
+                user_id=auth.user_id,
+                job_type="PROCESS_UPLOAD",
+                ingest_id=draft["id"],
+                target_revision=int(draft["review_revision"]),
+                payload={
+                    "expected_version_id": str(body.expected_version_id),
+                    "item_id": str(item_id),
+                    "correction_source_revision_id": str(rev["id"]),
+                    "supersedes_assertion_ids": normalized_supersedes,
+                    "is_correction": True,
+                },
+                now=now,
+                conn=conn,
+            )
+            await self._audit_repo.append_event(
+                action="memory.correction_opened",
+                workspace_id=auth.workspace_id,
+                actor_id=auth.user_id,
+                resource_type="memory_item",
+                resource_id=str(item_id),
+                payload={
+                    "ingest_id": str(draft["id"]),
+                    "job_id": str(job["id"]),
+                    "expected_version_id": str(body.expected_version_id),
+                    "source_revision_id": str(rev["id"]),
+                    "supersedes_assertion_ids": normalized_supersedes,
+                },
+                now=now,
+                conn=conn,
+            )
+
+            resp_dict = MemoryCorrectionResponse(
+                ingest_id=draft["id"],
+                job_id=job["id"],
+                item_id=item_id,
+                expected_version_id=body.expected_version_id,
+                source_revision_id=rev["id"],
+                status=str(draft["status"]),
+                review_revision=int(draft["review_revision"]),
+                analysis_status="STALE",
+            ).model_dump(mode="json")
+
+            if idempotency_key:
+                await self._idempotency_repo.store_response(
+                    user_id=auth.user_id,
+                    workspace_id=auth.workspace_id,
+                    scope=idem_scope,
+                    idempotency_key=idempotency_key,
+                    response_status=status.HTTP_202_ACCEPTED,
+                    response_body=resp_dict,
+                    conn=conn,
+                )
+            return status.HTTP_202_ACCEPTED, resp_dict
+
     async def patch_draft(
         self,
         conn: asyncpg.Connection,
@@ -739,13 +1580,27 @@ class IngestService:
             auth=auth,
         )
         if draft["status"] != "AWAITING_REVIEW":
+            latest = await self._draft_dto_from_context(
+                conn,
+                auth=auth,
+                draft=draft,
+                conflicts=conflicts,
+                extracted_text=extracted_text,
+            )
             raise ApiError(
                 status_code=status.HTTP_409_CONFLICT,
                 code="INVALID_DRAFT_STATUS",
                 detail=f"Cannot edit draft in status {draft['status']}.",
-                extra={"latest_draft": _draft_to_dto(draft, conflicts, extracted_text=extracted_text).model_dump(mode="json")},
+                extra={"latest_draft": latest.model_dump(mode="json")},
             )
         if int(draft["review_revision"]) != body.review_revision:
+            latest = await self._draft_dto_from_context(
+                conn,
+                auth=auth,
+                draft=draft,
+                conflicts=conflicts,
+                extracted_text=extracted_text,
+            )
             raise ApiError(
                 status_code=status.HTTP_409_CONFLICT,
                 code="REVIEW_REVISION_CONFLICT",
@@ -753,7 +1608,21 @@ class IngestService:
                     f"Stale review_revision: expected {body.review_revision}, "
                     f"current {draft['review_revision']}."
                 ),
-                extra={"latest_draft": _draft_to_dto(draft, conflicts, extracted_text=extracted_text).model_dump(mode="json")},
+                extra={"latest_draft": latest.model_dump(mode="json")},
+            )
+
+        is_v2_draft = (
+            self._cfg.is_accuracy_v2_enabled_for_workspace(auth.workspace_id)
+            or draft.get("source_revision_id") is not None
+        )
+        if is_v2_draft and body.claims is not None:
+            raise ApiError(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                code="FACTUAL_CLAIMS_READ_ONLY",
+                detail=(
+                    "Factual assertions on v2 drafts cannot be mutated via arbitrary "
+                    f"claims[]. Submit explicit corrections to POST /api/v1/ingest/{ingest_id}/corrections."
+                ),
             )
 
         recheck_conflicts: list[dict[str, Any]] = []
@@ -801,6 +1670,26 @@ class IngestService:
                 )
                 new_rev = int(updated["review_revision"])
                 if summary_edited:
+                    if draft.get("source_revision_id") is not None:
+                        await conn.execute(
+                            """
+                            UPDATE assertion_relationships ar
+                            SET resolution_status = 'SUPERSEDED_BY_EDIT',
+                                updated_at = $3
+                            FROM knowledge_assertions ka
+                            WHERE ka.id = ar.incoming_assertion_id
+                              AND ka.source_revision_id = $1
+                              AND ar.workspace_id = $4
+                              AND ar.user_id = $5
+                              AND ar.resolution_status = 'PENDING'
+                              AND (ar.decision_revision IS NULL OR ar.decision_revision < $2);
+                            """,
+                            draft["source_revision_id"],
+                            new_rev,
+                            now,
+                            auth.workspace_id,
+                            auth.user_id,
+                        )
                     for c in recheck_conflicts:
                         existing_item_id = c.get("existing_item_id")
                         if not existing_item_id:
@@ -991,7 +1880,125 @@ class IngestService:
             conn=conn,
         )
         existing_version = (existing or {}).get("version") or {}
-        return await self._ai_client.generate_merge_draft(
+        existing_version_id = (
+            conflict.get("existing_version_id")
+            or (existing or {}).get("current_version_id")
+        )
+
+        existing_source_revision_ids: list[str] = []
+        if existing_version_id is not None:
+            mvs_rows = await conn.fetch(
+                """
+                SELECT mvs.source_revision_id
+                FROM memory_version_sources mvs
+                JOIN knowledge_source_revisions ksr
+                  ON ksr.id = mvs.source_revision_id
+                 AND ksr.workspace_id = mvs.workspace_id
+                 AND ksr.user_id = mvs.user_id
+                WHERE mvs.item_version_id = $1
+                  AND mvs.workspace_id = $2
+                  AND mvs.user_id = $3
+                  AND ksr.deleted_at IS NULL
+                ORDER BY (mvs.source_role = 'primary') DESC, mvs.created_at ASC, mvs.id ASC;
+                """,
+                existing_version_id,
+                auth.workspace_id,
+                auth.user_id,
+            )
+            existing_source_revision_ids = [
+                str(r["source_revision_id"]) for r in mvs_rows
+            ]
+
+        incoming_source_revision_ids: list[str] = (
+            [str(draft["source_revision_id"])]
+            if draft.get("source_revision_id") is not None
+            else []
+        )
+
+        applied_decision_ids: list[str] = []
+        seen_decisions: set[str] = set()
+        resolved_conflict_rows = await conn.fetch(
+            """
+            SELECT id
+            FROM conflicts
+            WHERE ingest_id = $1
+              AND workspace_id = $2
+              AND user_id = $3
+              AND review_revision = $4
+              AND resolution_status = 'RESOLVED'
+            ORDER BY resolved_at ASC NULLS LAST, id ASC;
+            """,
+            draft["id"],
+            auth.workspace_id,
+            auth.user_id,
+            int(draft["review_revision"]),
+        )
+        for row in resolved_conflict_rows:
+            did = str(row["id"])
+            if did not in seen_decisions:
+                seen_decisions.add(did)
+                applied_decision_ids.append(did)
+
+        unresolved_disagreement = False
+        other_pending_conflicts = await conn.fetchval(
+            """
+            SELECT COUNT(*)
+            FROM conflicts
+            WHERE ingest_id = $1
+              AND workspace_id = $2
+              AND user_id = $3
+              AND review_revision = $4
+              AND resolution_status = 'PENDING'
+              AND requires_resolution = TRUE
+              AND id <> $5;
+            """,
+            draft["id"],
+            auth.workspace_id,
+            auth.user_id,
+            int(draft["review_revision"]),
+            conflict["id"],
+        )
+        if int(other_pending_conflicts or 0) > 0:
+            unresolved_disagreement = True
+
+        if draft.get("source_revision_id") is not None:
+            rel_rows = await conn.fetch(
+                """
+                SELECT ar.id, ar.resolution_status, ar.requires_resolution
+                FROM assertion_relationships ar
+                JOIN knowledge_assertions ka
+                  ON ka.id = ar.incoming_assertion_id
+                WHERE ka.source_revision_id = $1
+                  AND ar.workspace_id = $2
+                  AND ar.user_id = $3
+                ORDER BY ar.created_at ASC, ar.id ASC;
+                """,
+                draft["source_revision_id"],
+                auth.workspace_id,
+                auth.user_id,
+            )
+            for rel_row in rel_rows:
+                if rel_row["resolution_status"] == "RESOLVED":
+                    rid = str(rel_row["id"])
+                    if rid not in seen_decisions:
+                        seen_decisions.add(rid)
+                        applied_decision_ids.append(rid)
+                elif (
+                    rel_row["resolution_status"] == "PENDING"
+                    and bool(rel_row["requires_resolution"])
+                ):
+                    unresolved_disagreement = True
+
+        claim_comparison = conflict.get("claim_comparison")
+        if (
+            isinstance(claim_comparison, dict)
+            and claim_comparison.get("relationship_type")
+            in {"CONTRADICTORY", "TEMPORAL_CHANGE", "UNCERTAIN"}
+            and str(claim_comparison.get("relationship_id") or "") not in seen_decisions
+        ):
+            unresolved_disagreement = True
+
+        ai_result = await self._ai_client.generate_merge_draft(
             workspace_id=str(auth.workspace_id),
             user_id=str(auth.user_id),
             ingest_id=str(draft["id"]),
@@ -1011,6 +2018,275 @@ class IngestService:
             new_claims=list(draft.get("proposed_claims") or []),
             request_id=request_id,
         )
+        merge_result = dict(ai_result)
+        merge_result["merge_sources"] = {
+            "existing_source_revision_ids": existing_source_revision_ids,
+            "incoming_source_revision_ids": incoming_source_revision_ids,
+            "applied_decision_ids": applied_decision_ids,
+            "unresolved_disagreement": unresolved_disagreement,
+        }
+        return merge_result
+
+    async def _check_expected_memory_version(
+        self,
+        conn: asyncpg.Connection,
+        *,
+        item_id: uuid.UUID,
+        workspace_id: uuid.UUID,
+        user_id: uuid.UUID,
+        expected_version_id: uuid.UUID | None,
+        for_update: bool = False,
+    ) -> uuid.UUID | None:
+        lock_clause = "FOR UPDATE" if for_update else ""
+        row = await conn.fetchrow(
+            f"""
+            SELECT current_version_id
+            FROM items
+            WHERE id = $1
+              AND workspace_id = $2
+              AND user_id = $3
+              AND deleted_at IS NULL
+            {lock_clause};
+            """,
+            item_id,
+            workspace_id,
+            user_id,
+        )
+        current_version_id = row["current_version_id"] if row is not None else None
+        if expected_version_id is not None and (
+            row is None or current_version_id != expected_version_id
+        ):
+            raise ApiError(
+                status_code=status.HTTP_409_CONFLICT,
+                code="MEMORY_VERSION_CONFLICT",
+                detail=(
+                    f"Memory version conflict: expected {expected_version_id}, "
+                    f"current {current_version_id}."
+                ),
+                extra={
+                    "expected_version_id": str(expected_version_id),
+                    "current_version_id": (
+                        str(current_version_id) if current_version_id is not None else None
+                    ),
+                },
+            )
+        return current_version_id
+
+    async def _validate_assertion_scope_params(
+        self,
+        conn: asyncpg.Connection,
+        *,
+        auth: AuthContext,
+        conflict: dict[str, Any],
+        draft: dict[str, Any],
+        body: ConflictResolveRequest,
+    ) -> dict[str, Any]:
+        claim_comparison = conflict.get("claim_comparison")
+        if not isinstance(claim_comparison, dict):
+            claim_comparison = {}
+
+        target_assertion_id = body.target_assertion_id or _parse_optional_uuid(
+            claim_comparison.get("existing_assertion_id")
+        )
+        incoming_assertion_id = body.incoming_assertion_id or _parse_optional_uuid(
+            claim_comparison.get("incoming_assertion_id")
+        )
+        relationship_id = body.relationship_id or _parse_optional_uuid(
+            claim_comparison.get("relationship_id")
+        )
+
+        if body.relationship_id is not None:
+            rel_row = await conn.fetchrow(
+                """
+                SELECT id, incoming_assertion_id, existing_assertion_id
+                FROM assertion_relationships
+                WHERE id = $1 AND workspace_id = $2 AND user_id = $3;
+                """,
+                body.relationship_id,
+                auth.workspace_id,
+                auth.user_id,
+            )
+            if rel_row is None:
+                raise ApiError(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    code="RELATIONSHIP_NOT_FOUND",
+                    detail="Assertion relationship not found.",
+                )
+            if (
+                body.target_assertion_id is not None
+                and rel_row["existing_assertion_id"] != body.target_assertion_id
+            ) or (
+                body.incoming_assertion_id is not None
+                and rel_row["incoming_assertion_id"] != body.incoming_assertion_id
+            ):
+                raise ApiError(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    code="INVALID_ASSERTION_TARGET",
+                    detail="Assertion IDs do not match the specified relationship_id.",
+                )
+
+        allowed_incoming_revs = (
+            [draft["source_revision_id"]]
+            if draft.get("source_revision_id") is not None
+            else None
+        )
+
+        if body.action == "REPLACE_EXISTING":
+            if target_assertion_id is None:
+                raise ApiError(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    code="TARGET_ASSERTION_REQUIRED",
+                    detail="target_assertion_id is required for assertion-scoped REPLACE_EXISTING.",
+                )
+            try:
+                await self._evidence_repo.verify_supersedes_targets(
+                    assertion_ids=[target_assertion_id],
+                    workspace_id=auth.workspace_id,
+                    user_id=auth.user_id,
+                    allowed_item_id=conflict["existing_item_id"],
+                    conn=conn,
+                )
+                if body.incoming_assertion_id is not None:
+                    await self._evidence_repo.verify_supersedes_targets(
+                        assertion_ids=[body.incoming_assertion_id],
+                        workspace_id=auth.workspace_id,
+                        user_id=auth.user_id,
+                        allowed_source_revision_ids=allowed_incoming_revs,
+                        conn=conn,
+                    )
+            except LookupError as exc:
+                raise ApiError(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    code="INVALID_SUPERSEDES_TARGET",
+                    detail=str(exc),
+                ) from exc
+
+            if incoming_assertion_id is not None and incoming_assertion_id == target_assertion_id:
+                raise ApiError(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    code="INVALID_ASSERTION_TARGET",
+                    detail="incoming_assertion_id and target_assertion_id must differ.",
+                )
+        else:
+            try:
+                if body.target_assertion_id is not None:
+                    await self._evidence_repo.verify_supersedes_targets(
+                        assertion_ids=[body.target_assertion_id],
+                        workspace_id=auth.workspace_id,
+                        user_id=auth.user_id,
+                        allowed_item_id=conflict["existing_item_id"],
+                        conn=conn,
+                    )
+                if body.incoming_assertion_id is not None:
+                    await self._evidence_repo.verify_supersedes_targets(
+                        assertion_ids=[body.incoming_assertion_id],
+                        workspace_id=auth.workspace_id,
+                        user_id=auth.user_id,
+                        allowed_source_revision_ids=allowed_incoming_revs,
+                        conn=conn,
+                    )
+            except LookupError as exc:
+                raise ApiError(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    code="INVALID_SUPERSEDES_TARGET",
+                    detail=str(exc),
+                ) from exc
+
+        verified_incoming_assertion_id: uuid.UUID | None = None
+        if incoming_assertion_id is not None:
+            found_incoming = await self._evidence_repo.get_assertions_by_ids(
+                assertion_ids=[incoming_assertion_id],
+                workspace_id=auth.workspace_id,
+                user_id=auth.user_id,
+                conn=conn,
+            )
+            if found_incoming:
+                verified_incoming_assertion_id = incoming_assertion_id
+
+        return {
+            "target_assertion_id": target_assertion_id,
+            "incoming_assertion_id": verified_incoming_assertion_id,
+            "relationship_id": relationship_id,
+            "explanation": str(claim_comparison.get("explanation") or ""),
+        }
+
+    async def _update_assertion_relationship_decision(
+        self,
+        conn: asyncpg.Connection,
+        *,
+        workspace_id: uuid.UUID,
+        user_id: uuid.UUID,
+        relationship_id: uuid.UUID | None,
+        incoming_assertion_id: uuid.UUID | None,
+        target_assertion_id: uuid.UUID | None,
+        resolution_status: str,
+        resolution_action: str,
+        actor_id: uuid.UUID,
+        now: datetime,
+        decision_revision: int,
+    ) -> uuid.UUID | None:
+        if relationship_id is not None:
+            await conn.execute(
+                """
+                UPDATE assertion_relationships
+                SET resolution_status = $4,
+                    resolution_action = $5,
+                    decision_actor_id = $6,
+                    decision_at = $7,
+                    decision_revision = COALESCE(decision_revision, $8),
+                    updated_at = $7
+                WHERE id = $1
+                  AND workspace_id = $2
+                  AND user_id = $3
+                  AND resolution_status = 'PENDING';
+                """,
+                relationship_id,
+                workspace_id,
+                user_id,
+                resolution_status,
+                resolution_action,
+                actor_id,
+                now,
+                decision_revision,
+            )
+            return relationship_id
+
+        if incoming_assertion_id is not None and target_assertion_id is not None:
+            updated_id = await conn.fetchval(
+                """
+                UPDATE assertion_relationships
+                SET resolution_status = $5,
+                    resolution_action = $6,
+                    decision_actor_id = $7,
+                    decision_at = $8,
+                    decision_revision = COALESCE(decision_revision, $9),
+                    updated_at = $8
+                WHERE id = (
+                    SELECT id
+                    FROM assertion_relationships
+                    WHERE workspace_id = $1
+                      AND user_id = $2
+                      AND incoming_assertion_id = $3
+                      AND existing_assertion_id = $4
+                      AND resolution_status = 'PENDING'
+                    ORDER BY created_at DESC, id DESC
+                    LIMIT 1
+                )
+                RETURNING id;
+                """,
+                workspace_id,
+                user_id,
+                incoming_assertion_id,
+                target_assertion_id,
+                resolution_status,
+                resolution_action,
+                actor_id,
+                now,
+                decision_revision,
+            )
+            return updated_id
+
+        return None
 
     async def resolve_conflict(
         self,
@@ -1067,24 +2343,66 @@ class IngestService:
             body.review_revision is not None
             and int(draft["review_revision"]) != body.review_revision
         ):
+            latest_dto = await self._draft_dto_from_context(
+                conn,
+                auth=auth,
+                draft=draft,
+                conflicts=all_conflicts,
+                extracted_text=extracted_text,
+            )
             raise ApiError(
                 status_code=status.HTTP_409_CONFLICT,
                 code="REVIEW_REVISION_CONFLICT",
                 detail="Stale review_revision for conflict resolution.",
-                extra={
-                    "latest_draft": _draft_to_dto(
-                        draft, all_conflicts, extracted_text=extracted_text
-                    ).model_dump(mode="json")
-                },
+                extra={"latest_draft": latest_dto.model_dump(mode="json")},
             )
 
         if conflict["resolution_status"] == "RESOLVED" and conflict["resolution_action"] == body.action:
-            draft_dto = _draft_to_dto(draft, all_conflicts, extracted_text=extracted_text)
+            draft_dto = await self._draft_dto_from_context(
+                conn,
+                auth=auth,
+                draft=draft,
+                conflicts=all_conflicts,
+                extracted_text=extracted_text,
+            )
+            claim_comp = conflict.get("claim_comparison")
+            if not isinstance(claim_comp, dict):
+                claim_comp = {}
+            repeat_rel_id = (
+                body.relationship_id or _parse_optional_uuid(claim_comp.get("relationship_id"))
+                if body.target_scope == "assertion"
+                else None
+            )
+            repeat_superseded = (
+                body.target_assertion_id or _parse_optional_uuid(claim_comp.get("existing_assertion_id"))
+                if body.target_scope == "assertion" and body.action == "REPLACE_EXISTING"
+                else None
+            )
+            repeat_preserved: list[uuid.UUID] = []
+            if (
+                body.target_scope == "assertion"
+                and body.action in {"REPLACE_EXISTING", "KEEP_BOTH"}
+                and conflict.get("existing_version_id") is not None
+            ):
+                mva_rows = await self._evidence_repo.list_memory_version_assertions(
+                    item_version_id=conflict["existing_version_id"],
+                    workspace_id=auth.workspace_id,
+                    user_id=auth.user_id,
+                    conn=conn,
+                )
+                repeat_preserved = [
+                    r["assertion_id"] for r in mva_rows if r["inclusion_status"] == "INCLUDED"
+                ]
+
             res_obj = ConflictResolveResponse(
                 conflict_id=conflict["id"],
                 status="RESOLVED",
                 ingest_id=draft["id"],
                 draft=draft_dto,
+                target_scope=body.target_scope,
+                relationship_id=repeat_rel_id,
+                superseded_assertion_id=repeat_superseded,
+                preserved_assertion_ids=repeat_preserved,
             )
             if idempotency_key:
                 await self._idempotency_repo.store_response(
@@ -1099,12 +2417,38 @@ class IngestService:
             return res_obj
 
         if conflict["resolution_status"] != "PENDING":
-            latest_dto = _draft_to_dto(draft, all_conflicts, extracted_text=extracted_text)
+            latest_dto = await self._draft_dto_from_context(
+                conn,
+                auth=auth,
+                draft=draft,
+                conflicts=all_conflicts,
+                extracted_text=extracted_text,
+            )
             raise ApiError(
                 status_code=status.HTTP_409_CONFLICT,
                 code="CONFLICT_NOT_PENDING",
                 detail=f"Conflict is already in status {conflict['resolution_status']}.",
                 extra={"latest_draft": latest_dto.model_dump(mode="json")},
+            )
+
+        if body.expected_version_id is not None:
+            await self._check_expected_memory_version(
+                conn,
+                item_id=conflict["existing_item_id"],
+                workspace_id=auth.workspace_id,
+                user_id=auth.user_id,
+                expected_version_id=body.expected_version_id,
+                for_update=False,
+            )
+
+        assertion_ctx: dict[str, Any] = {}
+        if body.target_scope == "assertion":
+            assertion_ctx = await self._validate_assertion_scope_params(
+                conn,
+                auth=auth,
+                conflict=conflict,
+                draft=draft,
+                body=body,
             )
 
         merged_payload: dict[str, Any] | None = None
@@ -1127,22 +2471,198 @@ class IngestService:
             ]
 
         strategy = self._strategy_factory.get(body.action)
+        resolved_relationship_id: uuid.UUID | None = None
+        superseded_assertion_id: uuid.UUID | None = None
+        preserved_assertion_ids: list[uuid.UUID] = []
+
         async with conn.transaction():
-            await strategy.apply(
-                conn=conn,
-                auth=auth,
-                conflict=conflict,
-                draft=draft,
-                merged_payload=merged_payload,
-                now=now,
+            current_item_ver_id = await self._check_expected_memory_version(
+                conn,
+                item_id=conflict["existing_item_id"],
+                workspace_id=auth.workspace_id,
+                user_id=auth.user_id,
+                expected_version_id=body.expected_version_id,
+                for_update=body.expected_version_id is not None,
             )
+            existing_version_id = conflict.get("existing_version_id") or current_item_ver_id
+
+            if body.target_scope == "assertion":
+                target_aid = assertion_ctx.get("target_assertion_id")
+                incoming_aid = assertion_ctx.get("incoming_assertion_id")
+                rel_id = assertion_ctx.get("relationship_id")
+                rev_num = int(draft["review_revision"])
+
+                if body.action == "REPLACE_EXISTING":
+                    assert target_aid is not None
+                    effective_rel_id = await self._update_assertion_relationship_decision(
+                        conn,
+                        workspace_id=auth.workspace_id,
+                        user_id=auth.user_id,
+                        relationship_id=rel_id,
+                        incoming_assertion_id=incoming_aid,
+                        target_assertion_id=target_aid,
+                        resolution_status="RESOLVED",
+                        resolution_action="REPLACE_EXISTING",
+                        actor_id=auth.user_id,
+                        now=now,
+                        decision_revision=rev_num,
+                    )
+                    if existing_version_id is not None and incoming_aid is not None:
+                        replace_res = await self._evidence_repo.replace_single_assertion(
+                            previous_item_version_id=existing_version_id,
+                            new_item_version_id=existing_version_id,
+                            replaced_assertion_id=target_aid,
+                            replacement_assertion_id=incoming_aid,
+                            workspace_id=auth.workspace_id,
+                            user_id=auth.user_id,
+                            relationship_id=effective_rel_id,
+                            explanation=assertion_ctx.get("explanation", ""),
+                            decision_actor_id=auth.user_id,
+                            decision_at=now,
+                            decision_revision=rev_num,
+                            now=now,
+                            conn=conn,
+                        )
+                        resolved_relationship_id = replace_res["relationship"]["id"]
+                    elif existing_version_id is not None:
+                        await self._evidence_repo.record_memory_version_assertions(
+                            item_version_id=existing_version_id,
+                            workspace_id=auth.workspace_id,
+                            user_id=auth.user_id,
+                            assertions=[
+                                {
+                                    "assertion_id": target_aid,
+                                    "inclusion_status": "SUPERSEDED",
+                                    "superseded_by_assertion_id": None,
+                                    "relationship_id": effective_rel_id,
+                                    "decision_actor_id": auth.user_id,
+                                    "decision_at": now,
+                                    "decision_revision": rev_num,
+                                }
+                            ],
+                            now=now,
+                            conn=conn,
+                        )
+                        resolved_relationship_id = effective_rel_id
+                    else:
+                        resolved_relationship_id = effective_rel_id
+
+                    await self._conflict_repo.resolve_conflict(
+                        conflict_id=conflict["id"],
+                        workspace_id=auth.workspace_id,
+                        user_id=auth.user_id,
+                        action="REPLACE_EXISTING",
+                        now=now,
+                        conn=conn,
+                    )
+                    superseded_assertion_id = target_aid
+                    if existing_version_id is not None:
+                        mva_rows = await self._evidence_repo.list_memory_version_assertions(
+                            item_version_id=existing_version_id,
+                            workspace_id=auth.workspace_id,
+                            user_id=auth.user_id,
+                            conn=conn,
+                        )
+                        preserved_assertion_ids = [
+                            r["assertion_id"]
+                            for r in mva_rows
+                            if r["inclusion_status"] == "INCLUDED"
+                        ]
+
+                elif body.action == "KEEP_BOTH":
+                    resolved_relationship_id = await self._update_assertion_relationship_decision(
+                        conn,
+                        workspace_id=auth.workspace_id,
+                        user_id=auth.user_id,
+                        relationship_id=rel_id,
+                        incoming_assertion_id=incoming_aid,
+                        target_assertion_id=target_aid,
+                        resolution_status="RESOLVED",
+                        resolution_action="KEEP_BOTH",
+                        actor_id=auth.user_id,
+                        now=now,
+                        decision_revision=rev_num,
+                    )
+                    await strategy.apply(
+                        conn=conn,
+                        auth=auth,
+                        conflict=conflict,
+                        draft=draft,
+                        merged_payload=merged_payload,
+                        now=now,
+                    )
+                    if existing_version_id is not None:
+                        mva_rows = await self._evidence_repo.list_memory_version_assertions(
+                            item_version_id=existing_version_id,
+                            workspace_id=auth.workspace_id,
+                            user_id=auth.user_id,
+                            conn=conn,
+                        )
+                        preserved_assertion_ids = [
+                            r["assertion_id"]
+                            for r in mva_rows
+                            if r["inclusion_status"] == "INCLUDED"
+                        ]
+
+                elif body.action == "DISCARD_NEW":
+                    resolved_relationship_id = await self._update_assertion_relationship_decision(
+                        conn,
+                        workspace_id=auth.workspace_id,
+                        user_id=auth.user_id,
+                        relationship_id=rel_id,
+                        incoming_assertion_id=incoming_aid,
+                        target_assertion_id=target_aid,
+                        resolution_status="DISCARDED",
+                        resolution_action="DISCARD_NEW",
+                        actor_id=auth.user_id,
+                        now=now,
+                        decision_revision=rev_num,
+                    )
+                    await strategy.apply(
+                        conn=conn,
+                        auth=auth,
+                        conflict=conflict,
+                        draft=draft,
+                        merged_payload=merged_payload,
+                        now=now,
+                    )
+
+                else:
+                    await strategy.apply(
+                        conn=conn,
+                        auth=auth,
+                        conflict=conflict,
+                        draft=draft,
+                        merged_payload=merged_payload,
+                        now=now,
+                    )
+            else:
+                await strategy.apply(
+                    conn=conn,
+                    auth=auth,
+                    conflict=conflict,
+                    draft=draft,
+                    merged_payload=merged_payload,
+                    now=now,
+                )
+
+            audit_payload: dict[str, Any] = {
+                "ingest_id": str(draft["id"]),
+                "action": body.action,
+                "target_scope": body.target_scope,
+            }
+            if resolved_relationship_id is not None:
+                audit_payload["relationship_id"] = str(resolved_relationship_id)
+            if superseded_assertion_id is not None:
+                audit_payload["superseded_assertion_id"] = str(superseded_assertion_id)
+
             await self._audit_repo.append_event(
                 action=f"conflict.resolved.{body.action.lower()}",
                 workspace_id=auth.workspace_id,
                 actor_id=auth.user_id,
                 resource_type="conflict",
                 resource_id=str(conflict_id),
-                payload={"ingest_id": str(draft["id"]), "action": body.action},
+                payload=audit_payload,
                 now=now,
                 conn=conn,
             )
@@ -1156,6 +2676,10 @@ class IngestService:
                 status="RESOLVED",
                 ingest_id=draft["id"],
                 draft=latest_dto,
+                target_scope=body.target_scope,
+                relationship_id=resolved_relationship_id,
+                superseded_assertion_id=superseded_assertion_id,
+                preserved_assertion_ids=preserved_assertion_ids,
             )
             if idempotency_key:
                 await self._idempotency_repo.store_response(
@@ -1221,7 +2745,13 @@ class IngestService:
             auth=auth,
         )
         if draft["status"] != "AWAITING_REVIEW":
-            latest = _draft_to_dto(draft, all_conflicts, extracted_text=extracted_text)
+            latest = await self._draft_dto_from_context(
+                conn,
+                auth=auth,
+                draft=draft,
+                conflicts=all_conflicts,
+                extracted_text=extracted_text,
+            )
             raise ApiError(
                 status_code=status.HTTP_409_CONFLICT,
                 code="INVALID_DRAFT_STATUS",
@@ -1229,7 +2759,13 @@ class IngestService:
                 extra={"latest_draft": latest.model_dump(mode="json")},
             )
         if int(draft["review_revision"]) != body.review_revision:
-            latest = _draft_to_dto(draft, all_conflicts, extracted_text=extracted_text)
+            latest = await self._draft_dto_from_context(
+                conn,
+                auth=auth,
+                draft=draft,
+                conflicts=all_conflicts,
+                extracted_text=extracted_text,
+            )
             raise ApiError(
                 status_code=status.HTTP_409_CONFLICT,
                 code="REVIEW_REVISION_CONFLICT",
@@ -1237,6 +2773,23 @@ class IngestService:
                     f"Stale review_revision: expected {body.review_revision}, "
                     f"current {draft['review_revision']}."
                 ),
+                extra={"latest_draft": latest.model_dump(mode="json")},
+            )
+        if (
+            draft.get("source_revision_id") is not None
+            and draft.get("analyzed_source_revision_id") != draft.get("source_revision_id")
+        ):
+            latest = await self._draft_dto_from_context(
+                conn,
+                auth=auth,
+                draft=draft,
+                conflicts=all_conflicts,
+                extracted_text=extracted_text,
+            )
+            raise ApiError(
+                status_code=status.HTTP_409_CONFLICT,
+                code="ANALYSIS_STALE",
+                detail="Draft requires fresh analysis on its current source revision before confirmation.",
                 extra={"latest_draft": latest.model_dump(mode="json")},
             )
 
@@ -1251,7 +2804,13 @@ class IngestService:
                     detail=f"Conflict {item.conflict_id} not found for this draft.",
                 )
             if int(conflict_rec["review_revision"]) != body.review_revision:
-                latest = _draft_to_dto(draft, all_conflicts, extracted_text=extracted_text)
+                latest = await self._draft_dto_from_context(
+                    conn,
+                    auth=auth,
+                    draft=draft,
+                    conflicts=all_conflicts,
+                    extracted_text=extracted_text,
+                )
                 raise ApiError(
                     status_code=status.HTTP_409_CONFLICT,
                     code="REVIEW_REVISION_CONFLICT",
@@ -1272,6 +2831,15 @@ class IngestService:
                 body=ConflictResolveRequest(
                     action="DISCARD_NEW",
                     review_revision=body.review_revision,
+                    target_scope=discard_item.target_scope,
+                    target_assertion_id=discard_item.target_assertion_id,
+                    incoming_assertion_id=discard_item.incoming_assertion_id,
+                    relationship_id=discard_item.relationship_id,
+                    expected_version_id=(
+                        discard_item.expected_version_id
+                        if discard_item.expected_version_id is not None
+                        else body.expected_version_id
+                    ),
                 ),
                 request_id=request_id,
             )
@@ -1302,6 +2870,15 @@ class IngestService:
                 body=ConflictResolveRequest(
                     action="MERGE",
                     review_revision=body.review_revision,
+                    target_scope=merge_item.target_scope,
+                    target_assertion_id=merge_item.target_assertion_id,
+                    incoming_assertion_id=merge_item.incoming_assertion_id,
+                    relationship_id=merge_item.relationship_id,
+                    expected_version_id=(
+                        merge_item.expected_version_id
+                        if merge_item.expected_version_id is not None
+                        else body.expected_version_id
+                    ),
                 ),
                 request_id=request_id,
             )
@@ -1323,14 +2900,35 @@ class IngestService:
         for item in body.resolutions:
             conflict_rec = conflicts_by_id[item.conflict_id]
             if conflict_rec["resolution_status"] == "PENDING":
-                await self._conflict_repo.resolve_conflict(
-                    conflict_id=item.conflict_id,
-                    workspace_id=auth.workspace_id,
-                    user_id=auth.user_id,
-                    action=item.action,
-                    now=now,
-                    conn=conn,
-                )
+                if item.target_scope == "assertion" or item.expected_version_id is not None:
+                    await self.resolve_conflict(
+                        conn,
+                        auth=auth,
+                        conflict_id=item.conflict_id,
+                        body=ConflictResolveRequest(
+                            action=item.action,
+                            review_revision=body.review_revision,
+                            target_scope=item.target_scope,
+                            target_assertion_id=item.target_assertion_id,
+                            incoming_assertion_id=item.incoming_assertion_id,
+                            relationship_id=item.relationship_id,
+                            expected_version_id=(
+                                item.expected_version_id
+                                if item.expected_version_id is not None
+                                else body.expected_version_id
+                            ),
+                        ),
+                        request_id=request_id,
+                    )
+                else:
+                    await self._conflict_repo.resolve_conflict(
+                        conflict_id=item.conflict_id,
+                        workspace_id=auth.workspace_id,
+                        user_id=auth.user_id,
+                        action=item.action,
+                        now=now,
+                        conn=conn,
+                    )
 
         unresolved = await self._conflict_repo.count_unresolved_mandatory(
             ingest_id=ingest_id,
@@ -1398,6 +2996,73 @@ class IngestService:
                     detail="Draft changed concurrently during confirmation.",
                     extra={"latest_draft": latest.model_dump(mode="json")},
                 )
+            if (
+                locked_draft["source_revision_id"] is not None
+                and locked_draft["analyzed_source_revision_id"] != locked_draft["source_revision_id"]
+            ):
+                latest = await self._build_draft_dto(conn, ingest_id=ingest_id, auth=auth)
+                raise ApiError(
+                    status_code=status.HTTP_409_CONFLICT,
+                    code="ANALYSIS_STALE",
+                    detail="Draft requires fresh analysis on its current source revision before confirmation.",
+                    extra={"latest_draft": latest.model_dump(mode="json")},
+                )
+            if locked_draft["item_id"] is not None:
+                item_row = await conn.fetchrow(
+                    """
+                    SELECT current_version_id, deleted_at
+                    FROM items
+                    WHERE id = $1 AND workspace_id = $2 AND user_id = $3
+                    FOR UPDATE;
+                    """,
+                    locked_draft["item_id"],
+                    auth.workspace_id,
+                    auth.user_id,
+                )
+                if item_row is None or item_row["deleted_at"] is not None:
+                    raise ApiError(
+                        status_code=status.HTTP_409_CONFLICT,
+                        code="MEMORY_DELETED",
+                        detail="Target memory item has been deleted.",
+                    )
+                expected_ver: uuid.UUID | str | None = body.expected_version_id
+                rev_row = None
+                if locked_draft["source_revision_id"] is not None:
+                    rev_row = await conn.fetchrow(
+                        """
+                        SELECT source_kind, metadata
+                        FROM knowledge_source_revisions
+                        WHERE id = $1 AND workspace_id = $2 AND user_id = $3;
+                        """,
+                        locked_draft["source_revision_id"],
+                        auth.workspace_id,
+                        auth.user_id,
+                    )
+                if expected_ver is None and rev_row is not None:
+                    rev_meta = decode_jsonb(rev_row["metadata"], default={})
+                    if isinstance(rev_meta, dict) and rev_meta.get("expected_version_id"):
+                        expected_ver = rev_meta["expected_version_id"]
+                    elif (
+                        rev_row["source_kind"] == "correction"
+                        and locked_draft["item_version_id"] is not None
+                    ):
+                        expected_ver = locked_draft["item_version_id"]
+                if (
+                    expected_ver is not None
+                    and str(item_row["current_version_id"]) != str(expected_ver)
+                ):
+                    raise ApiError(
+                        status_code=status.HTTP_409_CONFLICT,
+                        code="MEMORY_VERSION_CONFLICT",
+                        detail=(
+                            f"Memory version conflict: expected {expected_ver}, "
+                            f"current {item_row['current_version_id']}."
+                        ),
+                        extra={
+                            "expected_version_id": str(expected_ver),
+                            "current_version_id": str(item_row["current_version_id"]),
+                        },
+                    )
 
             analyzed_at = locked_draft["analyzed_at"] or locked_draft["created_at"]
             recent_items = await self._memory_repo.get_items_indexed_since(

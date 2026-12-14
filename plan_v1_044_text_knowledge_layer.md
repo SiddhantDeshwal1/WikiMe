@@ -80,6 +80,24 @@
 - [x] **P04.S2.T4:** Implemented `InMemoryExtractionCheckpointStore` and `PostgresJobCheckpointStore` (`app/extraction/v2_checkpoints.py`) keyed strictly by `(source_revision_id, manifest_fingerprint)` with bounded failure history (`5 passed`).
 - [x] **P04.S2.GATE:** Full `wikime-ai` (`314 passed, 3 xfailed`), `wikime-db` (`107 passed`), `wikime-backend` (`111 passed`), and `ruff check` (`All checks passed!`) pass cleanly.
 
-## Phases 5–12
+## Phase 5 — Review, corrections, and conflict resolution
 
-Track canonically in [`docs/AI_PLAN.md`](docs/AI_PLAN.md) (`P05` through `P12`). Phase details will be expanded/verified here sequentially only after user confirmation at each phase boundary.
+- [x] **P05.S1.T1:** Extended `IngestDraftDTO` additively (`source_revision_id`, `analysis_revision`, `analysis_status`, `assertion_previews`, `total_assertions_count`, `extraction_warnings`, `expires_at`) and added paginated `GET /api/v1/ingest/{ingest_id}/assertions`.
+- [x] **P05.S1.T2:** Added `POST /api/v1/ingest/{ingest_id}/corrections` creating immutable `user_correction` revisions without overwriting original text, enforcing revision concurrency, tenant/lineage checks on `supersedes_assertion_ids`, `Idempotency-Key` replay, and `409 ANALYSIS_STALE` confirmation block.
+- [x] **P05.S1.T3:** Added `POST /api/v1/memories/{item_id}/corrections` opening linked `QUEUED` review drafts with `expected_version_id` concurrency protection (`409 MEMORY_VERSION_CONFLICT`) while keeping existing published content active until confirmation.
+- [x] **P05.S1.T4:** Kept `title`/`summary` edits as presentation edits and rejected arbitrary `claims[]` mutations on v2 drafts (`422 FACTUAL_CLAIMS_READ_ONLY`) while maintaining baseline v1 compatibility.
+- [x] **P05.S1.GATE:** Passed PG 18 correction API, concurrency, idempotency, and provenance suites (`test_v2_corrections_api.py`).
+- [x] **P05.S2.T1:** Implemented owner/workspace/active-version-scoped multi-route candidate retrieval (`AssertionConflictRepository`: exact SHA-256 hashes, chunk/assertion identifiers, PG FTS lexical matches over assertions & active chunks, active item assertions) plus `VectorIndex` dense search without a global `>= 0.90` gate.
+- [x] **P05.S2.T2:** Added bounded batching (`V2AssertionConflictEvaluator`), candidate-cap & batch checkpointing, and mandatory `INCOMPLETE_CONFLICT_ANALYSIS` blocking warnings whenever truncation/errors occur.
+- [x] **P05.S2.T3:** Implemented `ASSERTION_COMPARATOR_PROMPT_VERSION = "assertion_comparator_v1"` classifying `DUPLICATE`/`COMPLEMENTARY`/`CONTRADICTORY`/`TEMPORAL_CHANGE`/`UNRELATED`/`UNCERTAIN` conservatively with verified bidirectional evidence.
+- [x] **P05.S2.T4:** Persisted typed `assertion_relationships` and mandatory `conflicts`, labeling similarity strictly as semantic similarity (never percent truth or duplicate).
+- [x] **P05.S2.GATE:** Passed Stage 5.2 DB & AI conflict comparator suites (`test_assertion_conflicts_repo.py`, `test_v2_conflict_comparator.py`).
+- [x] **P05.S3.T1:** Extended `ConflictResolveRequest`/`ConfirmResolutionItem` additively with `target_scope` (`"memory"` default or `"assertion"`), target/incoming assertion IDs, `relationship_id`, and `expected_version_id`; verified single-assertion supersession preserves sibling assertions.
+- [x] **P05.S3.T2:** Implemented assertion-scoped `KEEP_BOTH`/`REPLACE_EXISTING`/`DISCARD_NEW` and installed Section 6 `V2MergeComposer` (`merge_composer_v1`) citing both source sets, applying only explicit user decisions, preserving disagreement attribution, and never favoring newer upload times.
+- [x] **P05.S3.T3:** Updated `IngestReviewCard` (plus `dtos.ts`, `apiClient.ts`, `useIngest.ts`, `constants.ts`) with keyboard-accessible assertion/source excerpt expansion & pagination, factual correction controls retaining typed input on errors/409s, uncertainty/stale warnings, and clear 7-day expiry notices.
+- [x] **P05.S3.T4:** Ensured corrections, merges, and presentation edits return `AWAITING_REVIEW`, supersede stale pending decisions, and block publication until re-analyzed/re-approved.
+- [x] **P05.S3.GATE:** Full `wikime-db` (`117 passed`), `wikime-backend` (`121 passed`), `wikime-ai` (`330 passed, 3 xfailed`), `wikime-web` (`27 files / 204 tests passed`, `tsc`, `eslint`), and `ruff` pass cleanly.
+
+## Phases 6–12
+
+Track canonically in [`docs/AI_PLAN.md`](docs/AI_PLAN.md) (`P06` through `P12`). Phase details will be expanded/verified here sequentially only after user confirmation at each phase boundary.

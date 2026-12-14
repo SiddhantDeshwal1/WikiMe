@@ -5,9 +5,13 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Clock,
   FileText,
   GitMerge,
   Loader2,
+  PenLine,
   RefreshCw,
   ShieldAlert,
   Trash2,
@@ -16,7 +20,9 @@ import { CompletionBurst } from '@/components/motion/CompletionBurst';
 import { ApiError } from '@/lib/apiClient';
 import { useIngest } from '@/hooks/useIngest';
 import type {
+  AssertionPreviewDTO,
   ConfirmIngestResolutionDTO,
+  ExtractionWarningDTO,
   IngestConflictAction,
   IngestConflictDTO,
   IngestDraftDTO,
@@ -101,6 +107,70 @@ function getSourceFileTypeBadge(src: IngestSourceDTO): string {
   return src.source_kind === 'pasted_text' ? 'NOTE' : 'FILE';
 }
 
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+
+function formatDraftExpiryUtc(draft: IngestDraftDTO): string | null {
+  let expiryMs = Number.NaN;
+  if (draft.expires_at) {
+    expiryMs = Date.parse(draft.expires_at);
+  }
+  if (Number.isNaN(expiryMs) && draft.created_at) {
+    const createdMs = Date.parse(draft.created_at);
+    if (!Number.isNaN(createdMs)) {
+      expiryMs = createdMs + SEVEN_DAYS_MS;
+    }
+  }
+  if (Number.isNaN(expiryMs)) {
+    return null;
+  }
+  const formatted = new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(new Date(expiryMs));
+  return `${formatted} UTC`;
+}
+
+function formatVerificationLabel(status?: string): string {
+  switch ((status || '').toUpperCase()) {
+    case 'SUPPORTED':
+      return 'Supported';
+    case 'PARTIALLY_SUPPORTED':
+      return 'Partially supported';
+    case 'UNSUPPORTED':
+    case 'NOT_SUPPORTED':
+      return 'Unsupported';
+    case 'CONTRADICTED':
+      return 'Contradicted';
+    case 'PENDING':
+    case 'UNVERIFIED':
+      return 'Unverified';
+    default:
+      return status ? status.replace(/_/g, ' ').toLowerCase() : 'Needs review';
+  }
+}
+
+function formatExtractionWarningIssue(issue: unknown): string {
+  if (typeof issue === 'string') return issue;
+  if (issue && typeof issue === 'object') {
+    const maybeMsg = (issue as { message?: unknown; reason?: unknown; code?: unknown }).message;
+    if (typeof maybeMsg === 'string' && maybeMsg.trim()) return maybeMsg;
+    const maybeReason = (issue as { reason?: unknown }).reason;
+    if (typeof maybeReason === 'string' && maybeReason.trim()) return maybeReason;
+    const maybeCode = (issue as { code?: unknown }).code;
+    if (typeof maybeCode === 'string' && maybeCode.trim()) return maybeCode;
+  }
+  return String(issue);
+}
+
+function getWarningBadgeLabel(warning: ExtractionWarningDTO): string {
+  if (warning.verification_status) {
+    return formatVerificationLabel(warning.verification_status);
+  }
+  return warning.type.replace(/_/g, ' ').toLowerCase();
+}
+
 export interface IngestReviewCardProps {
   draft: IngestDraftDTO;
   className?: string;
@@ -111,16 +181,31 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
   const storedDraft = useIngestStore((s) => s.drafts[propDraft.ingest_id]);
   const draft = storedDraft ?? propDraft;
 
-  const { patchDraft, confirmDraft, resolveConflict, discardDraft, retryDraft } = useIngest({
+  const {
+    patchDraft,
+    confirmDraft,
+    resolveConflict,
+    discardDraft,
+    retryDraft,
+    fetchDraftAssertions,
+    submitDraftCorrection,
+  } = useIngest({
     autoHydrate: false,
   });
 
   // Sync externally passed draft into ingestStore so 2s polling and mutations share one source of truth.
   useEffect(() => {
+    if (!storedDraft) {
+      upsertDraft(propDraft);
+      return;
+    }
+    if (propDraft.review_revision > storedDraft.review_revision) {
+      upsertDraft(propDraft);
+      return;
+    }
     if (
-      !storedDraft ||
-      propDraft.review_revision > storedDraft.review_revision ||
-      propDraft.updated_at !== storedDraft.updated_at
+      propDraft.review_revision === storedDraft.review_revision &&
+      Date.parse(propDraft.updated_at) > Date.parse(storedDraft.updated_at)
     ) {
       upsertDraft(propDraft);
     }
@@ -134,12 +219,32 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
   const [actionBusy, setActionBusy] = useState(false);
   const [conflictRefreshNotice, setConflictRefreshNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [showAssertions, setShowAssertions] = useState(false);
+  const [loadedAssertions, setLoadedAssertions] = useState<AssertionPreviewDTO[]>(
+    draft.assertion_previews ?? [],
+  );
+  const [loadingMoreAssertions, setLoadingMoreAssertions] = useState(false);
+  const [assertionsLoadError, setAssertionsLoadError] = useState<string | null>(null);
+  const [showCorrectionForm, setShowCorrectionForm] = useState(false);
+  const [correctionText, setCorrectionText] = useState('');
+  const [selectedSupersedeIds, setSelectedSupersedeIds] = useState<string[]>([]);
 
   useEffect(() => {
     setTitleInput(draft.title ?? '');
     setSummaryInput(draft.summary ?? '');
     setSelectedResolutions({});
   }, [draft.ingest_id, draft.review_revision, draft.title, draft.summary]);
+
+  useEffect(() => {
+    setLoadedAssertions(draft.assertion_previews ?? []);
+    setAssertionsLoadError(null);
+  }, [draft.ingest_id, draft.review_revision, draft.source_revision_id, draft.assertion_previews]);
+
+  useEffect(() => {
+    setCorrectionText('');
+    setSelectedSupersedeIds([]);
+    setShowCorrectionForm(false);
+  }, [draft.ingest_id]);
 
   const pendingConflicts = useMemo(
     () => draft.conflicts.filter(isMandatoryPendingConflict),
@@ -155,6 +260,14 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
   const isIndexed = draft.status === 'INDEXED';
   const isFailed = draft.status === 'FAILED';
   const isDiscarded = draft.status === 'DISCARDED';
+  const isAnalysisStale = draft.analysis_status === 'STALE';
+  const formattedExpiry = useMemo(() => formatDraftExpiryUtc(draft), [draft]);
+  const extractionWarnings = draft.extraction_warnings ?? [];
+  const totalAssertionsCount = Math.max(
+    draft.total_assertions_count ?? 0,
+    loadedAssertions.length,
+  );
+  const hasMoreAssertions = loadedAssertions.length < totalAssertionsCount;
 
   const currentStepIndex = STATUS_PROGRESSION.indexOf(draft.status);
   const progressPercent = isIndexed
@@ -218,7 +331,7 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
   };
 
   const handleConfirm = async () => {
-    if (actionBusy || !isAwaitingReview || !allConflictsResolved) return;
+    if (actionBusy || !isAwaitingReview || !allConflictsResolved || isAnalysisStale) return;
     setActionBusy(true);
     setActionError(null);
     setConflictRefreshNotice(null);
@@ -261,6 +374,57 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
       await retryDraft(draft.ingest_id);
     } catch (err) {
       handleActionError(err, 'Unable to retry upload.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleLoadMoreAssertions = async () => {
+    if (loadingMoreAssertions || !hasMoreAssertions) return;
+    setLoadingMoreAssertions(true);
+    setAssertionsLoadError(null);
+    try {
+      const page = await fetchDraftAssertions(draft.ingest_id, 20, loadedAssertions.length);
+      setLoadedAssertions((prev) => {
+        const seen = new Set(prev.map((item) => item.assertion_id));
+        const nextItems = page.items.filter((item) => !seen.has(item.assertion_id));
+        return [...prev, ...nextItems];
+      });
+    } catch (err) {
+      setAssertionsLoadError(
+        err instanceof Error ? err.message : 'Unable to load additional assertions.',
+      );
+    } finally {
+      setLoadingMoreAssertions(false);
+    }
+  };
+
+  const toggleSupersedeAssertion = (assertionId: string) => {
+    setSelectedSupersedeIds((prev) =>
+      prev.includes(assertionId)
+        ? prev.filter((id) => id !== assertionId)
+        : [...prev, assertionId],
+    );
+  };
+
+  const handleSubmitCorrection = async () => {
+    const trimmed = correctionText.trim();
+    if (actionBusy || !isAwaitingReview || !trimmed) return;
+    setActionBusy(true);
+    setActionError(null);
+    setConflictRefreshNotice(null);
+    try {
+      await submitDraftCorrection(draft.ingest_id, {
+        review_revision: draft.review_revision,
+        text: trimmed,
+        supersedes_assertion_ids:
+          selectedSupersedeIds.length > 0 ? selectedSupersedeIds : undefined,
+      });
+      setCorrectionText('');
+      setSelectedSupersedeIds([]);
+      setShowCorrectionForm(false);
+    } catch (err) {
+      handleActionError(err, 'Unable to submit factual correction.');
     } finally {
       setActionBusy(false);
     }
@@ -407,6 +571,37 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
         <p className="text-xs text-[var(--text-secondary,#A1A1A6)]">
           Upload received—processing. Checking status every 2 seconds while this tab is active.
         </p>
+      )}
+
+      {/* 7-day unconfirmed draft retention notice */}
+      {!isIndexed && !isDiscarded && (
+        <p
+          className="flex items-center gap-1.5 text-xs text-[var(--text-muted,#85858B)] min-w-0 break-words"
+          data-testid="draft-retention-notice"
+        >
+          <Clock className="w-3.5 h-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
+          <span>
+            Unconfirmed drafts expire after 7 days
+            {formattedExpiry ? ` (expires ${formattedExpiry})` : ''}.
+          </span>
+        </p>
+      )}
+
+      {/* Stale analysis notice */}
+      {isAnalysisStale && (
+        <div
+          role="status"
+          className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200 min-w-0"
+        >
+          <AlertTriangle
+            className="w-4 h-4 shrink-0 mt-0.5 text-amber-400"
+            strokeWidth={2}
+            aria-hidden="true"
+          />
+          <span className="break-words">
+            Draft content changed—re-analysis is required before saving to memory.
+          </span>
+        </div>
       )}
 
       {/* Failure banner + Retry */}
@@ -582,6 +777,262 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
         </div>
       )}
 
+      {/* Extraction & Verification Warnings */}
+      {extractionWarnings.length > 0 && (
+        <div className="space-y-2" aria-label="Extraction and verification warnings">
+          <h4 className="text-xs font-medium text-[var(--text-secondary,#A1A1A6)] flex items-center gap-1.5">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" strokeWidth={2} aria-hidden="true" />
+            Extraction &amp; verification notices
+          </h4>
+          <ul className="space-y-2">
+            {extractionWarnings.map((warning, idx) => {
+              const badgeLabel = getWarningBadgeLabel(warning);
+              const isContradicted =
+                (warning.verification_status || '').toUpperCase() === 'CONTRADICTED';
+              const issues = Array.isArray(warning.issues) ? warning.issues : [];
+              return (
+                <li
+                  key={warning.assertion_id ?? `${warning.type}-${idx}`}
+                  className={cn(
+                    'rounded-xl border p-3 text-xs space-y-1.5 min-w-0',
+                    isContradicted
+                      ? 'border-[rgba(229,72,77,0.35)] bg-[rgba(229,72,77,0.08)]'
+                      : 'border-amber-500/30 bg-amber-500/10',
+                  )}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-[var(--text-primary,#EDEDED)]">
+                      {isContradicted ? (
+                        <ShieldAlert
+                          className="w-3.5 h-3.5 shrink-0 text-[var(--semantic-negative,#E5484D)]"
+                          strokeWidth={2}
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <AlertTriangle
+                          className="w-3.5 h-3.5 shrink-0 text-amber-400"
+                          strokeWidth={2}
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span>{badgeLabel}</span>
+                    </span>
+                  </div>
+                  {(warning.text || warning.message) && (
+                    <p className="text-[var(--text-primary,#EDEDED)] break-words">
+                      {warning.text || warning.message}
+                    </p>
+                  )}
+                  {issues.length > 0 && (
+                    <ul className="list-disc pl-4 space-y-0.5 text-[var(--text-secondary,#A1A1A6)]">
+                      {issues.map((issue, issueIdx) => (
+                        <li key={issueIdx} className="break-words">
+                          {formatExtractionWarningIssue(issue)}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      )}
+
+      {/* Optional Assertions & Source Excerpts Inspection */}
+      {totalAssertionsCount > 0 && (
+        <div className="space-y-2">
+          <button
+            type="button"
+            aria-expanded={showAssertions}
+            onClick={() => setShowAssertions((prev) => !prev)}
+            className="w-full flex items-center justify-between gap-2 rounded-xl border border-[var(--border-hairline,rgba(237,237,237,0.1))] bg-[var(--bg-raised,#232325)] px-3 py-2 text-xs font-medium text-[var(--text-primary,#EDEDED)] hover:border-[var(--border-hairline,rgba(237,237,237,0.2))] cursor-pointer min-w-0"
+          >
+            <span className="truncate">
+              Inspect assertions &amp; source excerpts ({totalAssertionsCount})
+            </span>
+            {showAssertions ? (
+              <ChevronUp className="w-4 h-4 shrink-0" strokeWidth={2} aria-hidden="true" />
+            ) : (
+              <ChevronDown className="w-4 h-4 shrink-0" strokeWidth={2} aria-hidden="true" />
+            )}
+          </button>
+
+          {showAssertions && (
+            <div className="space-y-2 rounded-xl border border-[var(--border-hairline,rgba(237,237,237,0.08))] bg-[var(--bg-raised,#232325)]/60 p-3">
+              <ul className="space-y-2.5">
+                {loadedAssertions.map((assertion) => {
+                  const verificationLabel = formatVerificationLabel(assertion.verification_status);
+                  const statusUpper = assertion.verification_status.toUpperCase();
+                  const isSupported = statusUpper === 'SUPPORTED';
+                  const isContradicted = statusUpper === 'CONTRADICTED';
+
+                  return (
+                    <li
+                      key={assertion.assertion_id}
+                      className="rounded-lg border border-[var(--border-hairline,rgba(237,237,237,0.08))] bg-[var(--bg-card,#19191B)] p-2.5 space-y-2 min-w-0"
+                    >
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] min-w-0">
+                        <span className="rounded-md border border-[var(--border-hairline,rgba(237,237,237,0.12))] bg-[var(--bg-raised,#232325)] px-1.5 py-0.5 font-medium text-[var(--text-secondary,#A1A1A6)]">
+                          {assertion.kind}
+                        </span>
+                        <span className="rounded-md border border-[var(--border-hairline,rgba(237,237,237,0.12))] bg-[var(--bg-raised,#232325)] px-1.5 py-0.5 text-[var(--text-muted,#85858B)]">
+                          {assertion.polarity}
+                        </span>
+                        <span
+                          className={cn(
+                            'inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 font-medium',
+                            isSupported
+                              ? 'border-[rgba(76,195,138,0.35)] bg-[rgba(76,195,138,0.1)] text-[var(--semantic-positive,#4CC38A)]'
+                              : isContradicted
+                                ? 'border-[rgba(229,72,77,0.35)] bg-[rgba(229,72,77,0.1)] text-[var(--semantic-negative,#E5484D)]'
+                                : 'border-amber-500/35 bg-amber-500/10 text-amber-300',
+                          )}
+                        >
+                          {isSupported ? (
+                            <CheckCircle2 className="w-3 h-3 shrink-0" strokeWidth={2} aria-hidden="true" />
+                          ) : isContradicted ? (
+                            <ShieldAlert className="w-3 h-3 shrink-0" strokeWidth={2} aria-hidden="true" />
+                          ) : (
+                            <AlertTriangle className="w-3 h-3 shrink-0" strokeWidth={2} aria-hidden="true" />
+                          )}
+                          <span>{verificationLabel}</span>
+                        </span>
+                      </div>
+
+                      <p className="text-xs text-[var(--text-primary,#EDEDED)] break-words">
+                        {assertion.text}
+                      </p>
+
+                      {assertion.evidence_excerpts.length > 0 && (
+                        <div className="space-y-1.5 pt-1 border-t border-[var(--border-hairline,rgba(237,237,237,0.06))]">
+                          {assertion.evidence_excerpts.map((excerpt) => (
+                            <div
+                              key={excerpt.span_id}
+                              className="rounded-md bg-[var(--bg-raised,#232325)] p-2 space-y-1 min-w-0"
+                            >
+                              {excerpt.heading_path.length > 0 && (
+                                <p className="text-[11px] font-medium text-[var(--text-muted,#85858B)] break-words">
+                                  {excerpt.heading_path.join(' › ')}
+                                </p>
+                              )}
+                              <blockquote className="text-xs text-[var(--text-secondary,#A1A1A6)] whitespace-pre-wrap break-words">
+                                {excerpt.quotation}
+                              </blockquote>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+
+              {assertionsLoadError && (
+                <p className="text-xs text-[var(--semantic-negative,#E5484D)]" role="status">
+                  {assertionsLoadError}
+                </p>
+              )}
+
+              {hasMoreAssertions && (
+                <button
+                  type="button"
+                  disabled={loadingMoreAssertions}
+                  onClick={() => void handleLoadMoreAssertions()}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs border border-[var(--border-hairline,rgba(237,237,237,0.12))] text-[var(--text-secondary,#A1A1A6)] hover:text-[var(--text-primary,#EDEDED)] cursor-pointer disabled:opacity-50"
+                >
+                  {loadingMoreAssertions ? 'Loading assertions...' : 'Load more assertions'}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Factual Correction Controls in AWAITING_REVIEW */}
+      {isAwaitingReview && (
+        <div className="space-y-2">
+          <button
+            type="button"
+            aria-expanded={showCorrectionForm}
+            onClick={() => setShowCorrectionForm((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs border border-[var(--border-hairline,rgba(237,237,237,0.12))] text-[var(--text-secondary,#A1A1A6)] hover:text-[var(--text-primary,#EDEDED)] cursor-pointer"
+          >
+            <PenLine className="w-3.5 h-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
+            <span>Submit factual correction</span>
+          </button>
+
+          {showCorrectionForm && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void handleSubmitCorrection();
+              }}
+              className="space-y-3 rounded-xl border border-[var(--border-hairline,rgba(237,237,237,0.1))] bg-[var(--bg-raised,#232325)]/70 p-3"
+            >
+              <div className="space-y-1">
+                <label
+                  htmlFor={`ingest-correction-${draft.ingest_id}`}
+                  className="block text-xs font-medium text-[var(--text-secondary,#A1A1A6)]"
+                >
+                  Factual correction
+                </label>
+                <textarea
+                  id={`ingest-correction-${draft.ingest_id}`}
+                  rows={3}
+                  value={correctionText}
+                  onChange={(e) => setCorrectionText(e.target.value)}
+                  placeholder="Enter the corrected statement or clarification to re-analyze..."
+                  className="w-full rounded-xl border border-[var(--border-hairline,rgba(237,237,237,0.12))] bg-[var(--bg-card,#19191B)] px-3 py-2 text-xs text-[var(--text-primary,#EDEDED)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring,#7CA6F8)]"
+                />
+              </div>
+
+              {loadedAssertions.length > 0 && (
+                <fieldset className="space-y-1.5">
+                  <legend className="text-[11px] font-medium text-[var(--text-secondary,#A1A1A6)]">
+                    Supersedes assertions (optional)
+                  </legend>
+                  <div className="space-y-1 max-h-36 overflow-y-auto">
+                    {loadedAssertions.map((assertion) => (
+                      <label
+                        key={assertion.assertion_id}
+                        className="flex items-start gap-2 text-xs text-[var(--text-secondary,#A1A1A6)] cursor-pointer min-w-0"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={selectedSupersedeIds.includes(assertion.assertion_id)}
+                          onChange={() => toggleSupersedeAssertion(assertion.assertion_id)}
+                          className="mt-0.5 shrink-0"
+                        />
+                        <span className="break-words">{assertion.text}</span>
+                      </label>
+                    ))}
+                  </div>
+                </fieldset>
+              )}
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={actionBusy || !correctionText.trim()}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium bg-[var(--btn-primary-bg,#EDEDED)] text-[var(--btn-primary-ink,#141415)] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                  Apply correction
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowCorrectionForm(false)}
+                  disabled={actionBusy}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs border border-[var(--border-hairline,rgba(237,237,237,0.12))] text-[var(--text-secondary,#A1A1A6)] hover:text-[var(--text-primary,#EDEDED)] cursor-pointer disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
+
       {/* Mandatory Conflicts (>= 0.90 or EXACT_HASH_DUPLICATE) */}
       {pendingConflicts.length > 0 && (
         <div className="space-y-3" aria-label="Mandatory conflicts">
@@ -704,7 +1155,7 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
           <button
             type="button"
             onClick={() => void handleConfirm()}
-            disabled={actionBusy || !allConflictsResolved}
+            disabled={actionBusy || !allConflictsResolved || isAnalysisStale}
             className="inline-flex items-center gap-1.5 rounded-lg px-4 py-1.5 text-xs font-medium bg-[var(--btn-primary-bg,#EDEDED)] text-[var(--btn-primary-ink,#141415)] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Save to memory

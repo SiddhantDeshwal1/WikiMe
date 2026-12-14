@@ -25,8 +25,13 @@ from app.knowledge.schemas import (
     DeleteMemoryResponse,
     DiscardIngestRequest,
     DiscardIngestResponse,
+    IngestAssertionListResponse,
+    IngestCorrectionRequest,
+    IngestCorrectionResponse,
     IngestDraftDTO,
     IngestListResponse,
+    MemoryCorrectionRequest,
+    MemoryCorrectionResponse,
     MemoryDetailDTO,
     MemoryListResponse,
     PatchIngestRequest,
@@ -196,6 +201,28 @@ async def get_ingest(
     return await svc.get_draft(conn, auth=auth, ingest_id=ingest_id)
 
 
+@router.get(
+    "/ingest/{ingest_id}/assertions",
+    response_model=IngestAssertionListResponse,
+    summary="List extracted assertions and evidence excerpts for an ingest draft",
+)
+async def list_ingest_assertions(
+    ingest_id: uuid.UUID,
+    auth: KnowledgeAuthDep,
+    conn: DbConnDep,
+    svc: IngestSvcDep,
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+):
+    return await svc.list_draft_assertions(
+        conn,
+        auth=auth,
+        ingest_id=ingest_id,
+        limit=limit,
+        offset=offset,
+    )
+
+
 @router.patch(
     "/ingest/{ingest_id}",
     response_model=IngestDraftDTO,
@@ -217,6 +244,33 @@ async def patch_ingest(
         body=payload,
         request_id=request_id,
     )
+
+
+@router.post(
+    "/ingest/{ingest_id}/corrections",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=IngestCorrectionResponse,
+    summary="Submit an explicit user correction against an ingest draft",
+)
+async def submit_ingest_correction(
+    ingest_id: uuid.UUID,
+    payload: IngestCorrectionRequest,
+    request: Request,
+    auth: KnowledgeAuthDep,
+    conn: DbConnDep,
+    svc: IngestSvcDep,
+):
+    idempotency_key = (request.headers.get("idempotency-key") or "").strip() or None
+    request_id = request.headers.get("x-request-id")
+    http_status, body = await svc.submit_draft_correction(
+        conn,
+        auth=auth,
+        ingest_id=ingest_id,
+        body=payload,
+        idempotency_key=idempotency_key,
+        request_id=request_id,
+    )
+    return JSONResponse(status_code=http_status, content=body)
 
 
 @router.post(
@@ -376,6 +430,33 @@ async def delete_memory(
 ):
     result = await svc.delete_memory(conn, auth=auth, item_id=item_id)
     return DeleteMemoryResponse.model_validate(result)
+
+
+@router.post(
+    "/memories/{item_id}/corrections",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=MemoryCorrectionResponse,
+    summary="Open a correction draft against an existing indexed memory",
+)
+async def submit_memory_correction(
+    item_id: uuid.UUID,
+    payload: MemoryCorrectionRequest,
+    request: Request,
+    auth: KnowledgeAuthDep,
+    conn: DbConnDep,
+    svc: IngestSvcDep,
+):
+    idempotency_key = (request.headers.get("idempotency-key") or "").strip() or None
+    request_id = request.headers.get("x-request-id")
+    http_status, body = await svc.submit_memory_correction(
+        conn,
+        auth=auth,
+        item_id=item_id,
+        body=payload,
+        idempotency_key=idempotency_key,
+        request_id=request_id,
+    )
+    return JSONResponse(status_code=http_status, content=body)
 
 
 @router.get(

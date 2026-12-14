@@ -111,6 +111,85 @@ export interface IngestFailureDTO {
   retryable: boolean;
 }
 
+export interface EvidenceExcerptDTO {
+  span_id: string;
+  block_id: string;
+  block_type?: string | null;
+  start: number;
+  end: number;
+  quotation: string;
+  heading_path: string[];
+}
+
+export interface AssertionPreviewDTO {
+  assertion_id: string;
+  source_revision_id: string;
+  text: string;
+  kind: string;
+  polarity: string;
+  verification_status: string;
+  is_retrieval_aid?: boolean;
+  conditions?: string[];
+  quantities_and_units?: string[];
+  attribution?: string | null;
+  explicit_time?: string | null;
+  verification_issues?: unknown[];
+  evidence_excerpts: EvidenceExcerptDTO[];
+}
+
+export interface IngestAssertionListResponseDTO {
+  ingest_id: string;
+  source_revision_id?: string | null;
+  items: AssertionPreviewDTO[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface IngestCorrectionPayloadDTO {
+  review_revision: number;
+  text: string;
+  supersedes_assertion_ids?: string[];
+}
+
+export interface IngestCorrectionResponseDTO {
+  ingest_id: string;
+  job_id: string;
+  source_revision_id: string;
+  status: IngestStatus | string;
+  review_revision: number;
+  analysis_status: string;
+  message?: string;
+}
+
+export interface MemoryCorrectionPayloadDTO {
+  expected_version_id: string;
+  text: string;
+  title?: string;
+  supersedes_assertion_ids?: string[];
+}
+
+export interface MemoryCorrectionResponseDTO {
+  ingest_id: string;
+  job_id: string;
+  item_id: string;
+  expected_version_id: string;
+  source_revision_id: string;
+  status: IngestStatus | string;
+  review_revision: number;
+  analysis_status: string;
+  message?: string;
+}
+
+export interface ExtractionWarningDTO {
+  type: string;
+  assertion_id?: string;
+  verification_status?: string;
+  text?: string;
+  issues?: unknown[];
+  message?: string;
+}
+
 export interface IngestDraftDTO {
   ingest_id: string;
   item_id?: string | null;
@@ -129,6 +208,14 @@ export interface IngestDraftDTO {
   failure: IngestFailureDTO | null;
   created_at: string;
   updated_at: string;
+  source_revision_id?: string | null;
+  analyzed_source_revision_id?: string | null;
+  analysis_revision?: number | null;
+  analysis_status?: 'NOT_ANALYZED' | 'PENDING' | 'CURRENT' | 'STALE' | 'FAILED' | string;
+  assertion_previews?: AssertionPreviewDTO[];
+  total_assertions_count?: number;
+  extraction_warnings?: ExtractionWarningDTO[];
+  expires_at?: string | null;
 }
 
 export interface IngestListResponseDTO {
@@ -272,6 +359,11 @@ export interface ConflictListResponseDTO {
 export interface ConflictResolveRequestDTO {
   action: IngestConflictAction;
   review_revision?: number;
+  target_scope?: 'memory' | 'assertion';
+  target_assertion_id?: string;
+  incoming_assertion_id?: string;
+  relationship_id?: string;
+  expected_version_id?: string;
 }
 
 export interface ConflictResolveResponseDTO {

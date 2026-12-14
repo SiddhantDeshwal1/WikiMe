@@ -513,3 +513,291 @@ async def test_ingest_repository_revision_aware_workflow(db_pool: asyncpg.Pool) 
             user_id=uid,
             source_revision_id=rev2,
         )
+
+
+@pytest.mark.asyncio
+async def test_apply_draft_correction_lifecycle(db_pool: asyncpg.Pool) -> None:
+    tenant = await _seed_tenant(db_pool)
+    ws_id = tenant["workspace_id"]
+    uid = tenant["user_id"]
+    repo = IngestRepository(db_pool)
+    t0 = datetime(2026, 12, 14, 10, 0, 0, tzinfo=UTC)
+
+    async with db_pool.acquire() as conn:
+        rev1 = await _insert_source_revision(
+            conn,
+            workspace_id=ws_id,
+            user_id=uid,
+            exact_text="Original note before correction",
+        )
+        rev2 = await _insert_source_revision(
+            conn,
+            workspace_id=ws_id,
+            user_id=uid,
+            exact_text="Corrected note content",
+        )
+        existing_item_id = await conn.fetchval(
+            """
+            INSERT INTO items (org_id, workspace_id, user_id, title, summary, lifecycle_status)
+            VALUES ($1, $2, $3, 'Existing Item', 'Existing Summary', 'INDEXED')
+            RETURNING id;
+            """,
+            tenant["org_id"],
+            ws_id,
+            uid,
+        )
+
+    draft = await repo.create_draft(
+        workspace_id=ws_id,
+        user_id=uid,
+        raw_text_input="Original note before correction",
+        source_revision_id=rev1,
+        sources=[
+            {
+                "source_kind": "pasted_text",
+                "sha256_hash": compute_exact_source_sha256("Original note before correction"),
+                "char_count": len("Original note before correction"),
+            }
+        ],
+        now=t0,
+    )
+    await repo.transition_status(ingest_id=draft["id"], to_status="EXTRACTING", now=t0 + timedelta(seconds=1))
+    await repo.transition_status(ingest_id=draft["id"], to_status="ANALYZING", now=t0 + timedelta(seconds=2))
+    await repo.save_analysis_result(
+        ingest_id=draft["id"],
+        proposed_title="Rev1 Analyzed Title",
+        proposed_summary="Rev1 Analyzed Summary",
+        expected_review_revision=1,
+        expected_source_revision_id=rev1,
+        analyzed_source_revision_id=rev1,
+        analyzed_manifest_fingerprint="d" * 64,
+        analyzed_knowledge_revision=5,
+        now=t0 + timedelta(seconds=3),
+    )
+
+    async with db_pool.acquire() as conn:
+        conflict_id = await conn.fetchval(
+            """
+            INSERT INTO conflicts (
+                ingest_id, workspace_id, user_id, existing_item_id,
+                review_revision, match_kind, similarity_score, resolution_status
+            )
+            VALUES ($1, $2, $3, $4, 1, 'SEMANTIC_OVERLAP', 0.91, 'PENDING')
+            RETURNING id;
+            """,
+            draft["id"],
+            ws_id,
+            uid,
+            existing_item_id,
+        )
+
+    # Wrong status (if not AWAITING_REVIEW) and stale expected_revision checks
+    with pytest.raises(RevisionConflictError) as stale_exc:
+        await repo.apply_draft_correction(
+            ingest_id=draft["id"],
+            workspace_id=ws_id,
+            user_id=uid,
+            expected_revision=99,
+            new_source_revision_id=rev2,
+            now=t0 + timedelta(seconds=4),
+        )
+    assert stale_exc.value.latest_draft is not None
+    assert stale_exc.value.latest_draft["review_revision"] == 1
+
+    # Tenant isolation check
+    with pytest.raises(LookupError):
+        await repo.apply_draft_correction(
+            ingest_id=draft["id"],
+            workspace_id=uuid.uuid4(),
+            user_id=uid,
+            expected_revision=1,
+            new_source_revision_id=rev2,
+            now=t0 + timedelta(seconds=4),
+        )
+
+    t_correct = t0 + timedelta(seconds=10)
+    corrected = await repo.apply_draft_correction(
+        ingest_id=draft["id"],
+        workspace_id=ws_id,
+        user_id=uid,
+        expected_revision=1,
+        new_source_revision_id=rev2,
+        expires_in_days=14,
+        now=t_correct,
+    )
+    assert corrected["status"] == "QUEUED"
+    assert corrected["review_revision"] == 2
+    assert corrected["source_revision_id"] == rev2
+    assert corrected["raw_text_input"] == "Original note before correction"
+    assert corrected["analyzed_source_revision_id"] == rev1
+    assert corrected["analyzed_source_revision_id"] != corrected["source_revision_id"]
+    assert corrected["analyzed_manifest_fingerprint"] == "d" * 64
+    assert corrected["analyzed_knowledge_revision"] == 5
+    assert corrected["failure_stage"] is None
+    assert corrected["failure_code"] is None
+    assert corrected["failure_message"] is None
+    assert corrected["retryable"] is False
+    assert corrected["expires_at"] == t_correct + timedelta(days=14)
+    assert len(corrected["sources"]) == 1
+    assert corrected["sources"][0]["ingest_id"] == draft["id"]
+
+    async with db_pool.acquire() as conn:
+        conflict_status = await conn.fetchval(
+            "SELECT resolution_status FROM conflicts WHERE id = $1;",
+            conflict_id,
+        )
+    assert conflict_status == "SUPERSEDED_BY_EDIT"
+
+    # get_draft and list_drafts preserve all additive columns
+    fetched = await repo.get_draft(ingest_id=draft["id"], workspace_id=ws_id, user_id=uid)
+    assert fetched is not None
+    assert fetched["source_revision_id"] == rev2
+    assert fetched["analyzed_source_revision_id"] == rev1
+    assert fetched["analyzed_manifest_fingerprint"] == "d" * 64
+    assert fetched["analyzed_knowledge_revision"] == 5
+    assert fetched["expires_at"] == t_correct + timedelta(days=14)
+
+    listed = await repo.list_drafts(workspace_id=ws_id, user_id=uid, status_filter="active")
+    assert len(listed) == 1
+    assert listed[0]["source_revision_id"] == rev2
+    assert listed[0]["analyzed_source_revision_id"] == rev1
+
+    # Now draft is QUEUED -> applying another correction raises InvalidDraftTransitionError
+    with pytest.raises(InvalidDraftTransitionError):
+        await repo.apply_draft_correction(
+            ingest_id=draft["id"],
+            workspace_id=ws_id,
+            user_id=uid,
+            expected_revision=2,
+            new_source_revision_id=rev1,
+            now=t0 + timedelta(seconds=11),
+        )
+
+    # INDEXED draft also rejects apply_draft_correction
+    indexed_draft = await repo.create_draft(
+        workspace_id=ws_id,
+        user_id=uid,
+        raw_text_input="Ready to index",
+        source_revision_id=rev1,
+        now=t0,
+    )
+    await repo.transition_status(ingest_id=indexed_draft["id"], to_status="EXTRACTING")
+    await repo.transition_status(ingest_id=indexed_draft["id"], to_status="ANALYZING")
+    await repo.save_analysis_result(
+        ingest_id=indexed_draft["id"],
+        proposed_title="Indexed Title",
+        proposed_summary="Indexed Summary",
+        analyzed_source_revision_id=rev1,
+    )
+    await repo.transition_status(ingest_id=indexed_draft["id"], to_status="INDEXING")
+    async with db_pool.acquire() as conn:
+        item_version_id = await conn.fetchval(
+            """
+            INSERT INTO item_versions (
+                item_id, workspace_id, user_id, version_number,
+                title, summary, extracted_text, status
+            )
+            VALUES ($1, $2, $3, 1, 'Existing Item', 'Existing Summary', 'Body', 'INDEXED')
+            RETURNING id;
+            """,
+            existing_item_id,
+            ws_id,
+            uid,
+        )
+    await repo.mark_indexed(
+        ingest_id=indexed_draft["id"],
+        item_id=existing_item_id,
+        item_version_id=item_version_id,
+    )
+    with pytest.raises(InvalidDraftTransitionError):
+        await repo.apply_draft_correction(
+            ingest_id=indexed_draft["id"],
+            workspace_id=ws_id,
+            user_id=uid,
+            expected_revision=1,
+            new_source_revision_id=rev2,
+        )
+
+
+@pytest.mark.asyncio
+async def test_create_correction_draft_preserves_existing_item_and_version(
+    db_pool: asyncpg.Pool,
+) -> None:
+    tenant = await _seed_tenant(db_pool)
+    ws_id = tenant["workspace_id"]
+    uid = tenant["user_id"]
+    repo = IngestRepository(db_pool)
+    t0 = datetime(2026, 12, 14, 11, 0, 0, tzinfo=UTC)
+
+    async with db_pool.acquire() as conn:
+        item_id = await conn.fetchval(
+            """
+            INSERT INTO items (org_id, workspace_id, user_id, title, summary, lifecycle_status)
+            VALUES ($1, $2, $3, 'Published Memory', 'Original summary', 'INDEXED')
+            RETURNING id;
+            """,
+            tenant["org_id"],
+            ws_id,
+            uid,
+        )
+        version_id = await conn.fetchval(
+            """
+            INSERT INTO item_versions (
+                item_id, workspace_id, user_id, version_number,
+                title, summary, extracted_text, status
+            )
+            VALUES ($1, $2, $3, 1, 'Published Memory', 'Original summary', 'Published text v1', 'INDEXED')
+            RETURNING id;
+            """,
+            item_id,
+            ws_id,
+            uid,
+        )
+        await conn.execute(
+            "UPDATE items SET current_version_id = $2 WHERE id = $1;",
+            item_id,
+            version_id,
+        )
+        item_before = dict(
+            await conn.fetchrow("SELECT * FROM items WHERE id = $1;", item_id)
+        )
+        version_before = dict(
+            await conn.fetchrow("SELECT * FROM item_versions WHERE id = $1;", version_id)
+        )
+        corr_rev = await _insert_source_revision(
+            conn,
+            workspace_id=ws_id,
+            user_id=uid,
+            exact_text="Published text v2 correction",
+        )
+
+    correction = await repo.create_correction_draft(
+        workspace_id=ws_id,
+        user_id=uid,
+        item_id=item_id,
+        item_version_id=version_id,
+        source_revision_id=corr_rev,
+        raw_text_input="Published text v2 correction",
+        title="Published Memory (Corrected)",
+        expires_in_days=10,
+        now=t0,
+    )
+    assert correction["status"] == "QUEUED"
+    assert correction["review_revision"] == 1
+    assert correction["item_id"] == item_id
+    assert correction["item_version_id"] == version_id
+    assert correction["source_revision_id"] == corr_rev
+    assert correction["raw_text_input"] == "Published text v2 correction"
+    assert correction["proposed_title"] == "Published Memory (Corrected)"
+    assert correction["expires_at"] == t0 + timedelta(days=10)
+    assert correction["sources"] == []
+
+    async with db_pool.acquire() as conn:
+        item_after = dict(
+            await conn.fetchrow("SELECT * FROM items WHERE id = $1;", item_id)
+        )
+        version_after = dict(
+            await conn.fetchrow("SELECT * FROM item_versions WHERE id = $1;", version_id)
+        )
+    assert item_after == item_before
+    assert version_after == version_before

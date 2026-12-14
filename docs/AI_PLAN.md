@@ -162,27 +162,27 @@ Use new v2 evidence tables alongside baseline tables to avoid breaking `memory_c
 
 ### Stage 5.1 — Additive review and correction APIs
 
-- [ ] **P05.S1.T1:** Extend draft responses with `source_revision_id`, `analysis_revision`, `analysis_status`, assertion previews, evidence excerpts, and extraction warnings. Paginate full assertions through `GET /api/v1/ingest/{id}/assertions`. Preserve existing fields. **Verify:** legacy client deserialization and current review behavior continue to work.
-- [ ] **P05.S1.T2:** Add `POST /api/v1/ingest/{id}/corrections` with `{review_revision, text, supersedes_assertion_ids?}`. Create attributable user-authored evidence and queue analysis; do not overwrite original text. **Verify:** stale revision -> 409/latest draft; unauthorized target IDs fail; new analysis is required before confirmation.
-- [ ] **P05.S1.T3:** Add `POST /api/v1/memories/{id}/corrections` to open a review draft linked to the current memory version. Require `expected_version_id`; existing published content remains active until confirmation. **Verify:** concurrent replacements do not silently apply to a newer version.
-- [ ] **P05.S1.T4:** Keep summary/title edits as presentation edits. Reject factual assertion mutation through arbitrary `claims[]` on v2 drafts; route factual edits through correction endpoints with actionable errors. **Verify:** baseline requests remain compatible while v2 enforces explicit attribution.
-- [ ] **P05.S1.GATE:** API tests cover optimistic concurrency, analysis freshness, replay-safe idempotency, and correction provenance.
+- [x] **P05.S1.T1:** Extend draft responses with `source_revision_id`, `analysis_revision`, `analysis_status`, assertion previews, evidence excerpts, and extraction warnings. Paginate full assertions through `GET /api/v1/ingest/{id}/assertions`. Preserve existing fields. **Verify:** legacy client deserialization and current review behavior continue to work.
+- [x] **P05.S1.T2:** Add `POST /api/v1/ingest/{id}/corrections` with `{review_revision, text, supersedes_assertion_ids?}`. Create attributable user-authored evidence and queue analysis; do not overwrite original text. **Verify:** stale revision -> 409/latest draft; unauthorized target IDs fail; new analysis is required before confirmation.
+- [x] **P05.S1.T3:** Add `POST /api/v1/memories/{id}/corrections` to open a review draft linked to the current memory version. Require `expected_version_id`; existing published content remains active until confirmation. **Verify:** concurrent replacements do not silently apply to a newer version.
+- [x] **P05.S1.T4:** Keep summary/title edits as presentation edits. Reject factual assertion mutation through arbitrary `claims[]` on v2 drafts; route factual edits through correction endpoints with actionable errors. **Verify:** baseline requests remain compatible while v2 enforces explicit attribution.
+- [x] **P05.S1.GATE:** API tests cover optimistic concurrency, analysis freshness, replay-safe idempotency, and correction provenance.
 
 ### Stage 5.2 — Conflict candidate retrieval and comparison
 
-- [ ] **P05.S2.T1:** Retrieve candidate assertions from exact hashes, distinctive entities/identifiers, lexical matches, and dense related chunks/summaries. Scope every route by owner/workspace and current active versions. **Verify:** a contradictory sentence inside a mostly unrelated long note is compared despite low summary similarity.
-- [ ] **P05.S2.T2:** Bound comparison batches by provider limits and preserve unfinished work in job checkpoints. A candidate cap must produce a visible incomplete-analysis warning and block claiming that conflict analysis is complete; do not silently certify conflict-free input. **Verify:** large candidate sets cannot bypass review through truncation.
-- [ ] **P05.S2.T3:** Apply comparator verdicts duplicate/complementary/contradictory/temporal change/unrelated/uncertain, with cited evidence for both sides. **Verify:** different dates/scopes, personal preferences, similar entities, and absent time context are handled conservatively.
-- [ ] **P05.S2.T4:** Persist typed relationships; require resolution for exact duplicates and supported same-scope contradictions. Surface complementary/uncertain relationships as notices. **Verify:** vector score is displayed as similarity, never percent truth or percent duplicate.
-- [ ] **P05.S2.GATE:** Targeted conflict recall/precision tests and source citation tests pass without a global >=0.90 gate.
+- [x] **P05.S2.T1:** Retrieve candidate assertions from exact hashes, distinctive entities/identifiers, lexical matches, and dense related chunks/summaries. Scope every route by owner/workspace and current active versions. **Verify:** a contradictory sentence inside a mostly unrelated long note is compared despite low summary similarity.
+- [x] **P05.S2.T2:** Bound comparison batches by provider limits and preserve unfinished work in job checkpoints. A candidate cap must produce a visible incomplete-analysis warning and block claiming that conflict analysis is complete; do not silently certify conflict-free input. **Verify:** large candidate sets cannot bypass review through truncation.
+- [x] **P05.S2.T3:** Apply comparator verdicts duplicate/complementary/contradictory/temporal change/unrelated/uncertain, with cited evidence for both sides. **Verify:** different dates/scopes, personal preferences, similar entities, and absent time context are handled conservatively.
+- [x] **P05.S2.T4:** Persist typed relationships; require resolution for exact duplicates and supported same-scope contradictions. Surface complementary/uncertain relationships as notices. **Verify:** vector score is displayed as similarity, never percent truth or percent duplicate.
+- [x] **P05.S2.GATE:** Targeted conflict recall/precision tests and source citation tests pass without a global >=0.90 gate.
 
 ### Stage 5.3 — Decisions, merges, and user inspection
 
-- [ ] **P05.S3.T1:** Extend resolution requests additively with `target_scope` (`memory` default for legacy compatibility or `assertion`) and target assertion IDs where applicable. Require revision/version checks. **Verify:** an assertion replacement preserves other facts from the same memory.
-- [ ] **P05.S3.T2:** Implement keep-both relationships, explicit supersession, and discard. A merge references both source sets and only applies supplied user decisions; unresolved disagreement remains attributed. **Verify:** incoming save time never chooses the winner.
-- [ ] **P05.S3.T3:** Update `IngestReviewCard` with optional assertion/source expansion, correction controls, uncertainty notices, and clear seven-day draft expiry. Render server-resolved source excerpts. **Verify:** keyboard/mobile access, Unicode highlighting, retained input on failure, and stale-draft refresh.
-- [ ] **P05.S3.T4:** Recheck affected assertions after each correction/merge, invalidate stale decisions, and return merged presentations to review. **Verify:** no edited draft becomes searchable without fresh approval.
-- [ ] **P05.S3.GATE:** End-to-end user review, conflict resolution, correction, merge, retry, and discard journeys pass.
+- [x] **P05.S3.T1:** Extend resolution requests additively with `target_scope` (`memory` default for legacy compatibility or `assertion`) and target assertion IDs where applicable. Require revision/version checks. **Verify:** an assertion replacement preserves other facts from the same memory.
+- [x] **P05.S3.T2:** Implement keep-both relationships, explicit supersession, and discard. A merge references both source sets and only applies supplied user decisions; unresolved disagreement remains attributed. **Verify:** incoming save time never chooses the winner.
+- [x] **P05.S3.T3:** Update `IngestReviewCard` with optional assertion/source expansion, correction controls, uncertainty notices, and clear seven-day draft expiry. Render server-resolved source excerpts. **Verify:** keyboard/mobile access, Unicode highlighting, retained input on failure, and stale-draft refresh.
+- [x] **P05.S3.T4:** Recheck affected assertions after each correction/merge, invalidate stale decisions, and return merged presentations to review. **Verify:** no edited draft becomes searchable without fresh approval.
+- [x] **P05.S3.GATE:** End-to-end user review, conflict resolution, correction, merge, retry, and discard journeys pass.
 
 ## Phase 6 — Crash-safe publication and derived indexing
 

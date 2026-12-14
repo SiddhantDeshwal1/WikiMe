@@ -10,6 +10,10 @@ from typing import Any, NoReturn
 
 import asyncpg
 
+from wikime_db.hashing import (
+    compute_approx_fingerprint,
+    compute_exact_source_sha256,
+)
 from wikime_db.repositories._base import (
     as_uuid,
     borrow_conn,
@@ -181,6 +185,140 @@ class KnowledgeEvidenceRepository:
             )
             assert row is not None
             return _row_to_source_revision(row)
+
+    async def create_user_correction_revision(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        ingest_id: uuid.UUID | str | None = None,
+        correction_text: str,
+        predecessor_revision_id: uuid.UUID | str | None = None,
+        supersedes_assertion_ids: Sequence[uuid.UUID | str] = (),
+        metadata: Mapping[str, Any] | None = None,
+        now: datetime | None = None,
+        conn: asyncpg.Connection | None = None,
+    ) -> dict[str, Any]:
+        """Insert an immutable user-correction revision and an initial plain knowledge block."""
+        if (
+            not isinstance(correction_text, str)
+            or not correction_text
+            or not correction_text.strip()
+        ):
+            raise ValueError("correction_text must be a non-empty string.")
+
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        ing_id = as_uuid(ingest_id) if ingest_id is not None else None
+        pred_id = (
+            as_uuid(predecessor_revision_id)
+            if predecessor_revision_id is not None
+            else None
+        )
+        normalized_supersedes = list(
+            dict.fromkeys(str(as_uuid(aid)) for aid in supersedes_assertion_ids)
+        )
+        exact_sha256 = compute_exact_source_sha256(correction_text)
+        approx_fingerprint = compute_approx_fingerprint(correction_text)
+        ts = utc_now(now)
+
+        revision_metadata: dict[str, Any] = (
+            dict(metadata) if metadata is not None else {}
+        )
+        revision_metadata["author_user_id"] = str(uid)
+        revision_metadata["supersedes_assertion_ids"] = normalized_supersedes
+
+        async with borrow_conn(self._pool, conn) as db, _in_tx(db):
+            if pred_id is not None:
+                pred_exists = await db.fetchval(
+                    """
+                    SELECT id FROM knowledge_source_revisions
+                    WHERE id = $1
+                      AND workspace_id = $2
+                      AND user_id = $3
+                      AND deleted_at IS NULL;
+                    """,
+                    pred_id,
+                    ws_id,
+                    uid,
+                )
+                if pred_exists is None:
+                    raise LookupError(
+                        f"Predecessor source revision {pred_id} not found for tenant."
+                    )
+
+            if ing_id is not None:
+                ingest_exists = await db.fetchval(
+                    """
+                    SELECT id FROM ingest_drafts
+                    WHERE id = $1
+                      AND workspace_id = $2
+                      AND user_id = $3;
+                    """,
+                    ing_id,
+                    ws_id,
+                    uid,
+                )
+                if ingest_exists is None:
+                    raise LookupError(
+                        f"Ingest draft {ing_id} not found for tenant."
+                    )
+
+            rev_row = await db.fetchrow(
+                """
+                INSERT INTO knowledge_source_revisions (
+                    workspace_id, user_id, ingest_id, source_kind,
+                    exact_text, exact_sha256, approx_fingerprint,
+                    predecessor_revision_id, provenance_quality,
+                    ingested_at, metadata, created_at
+                )
+                VALUES (
+                    $1, $2, $3, 'correction',
+                    $4, $5, $6,
+                    $7, 'user_correction',
+                    $8, $9::jsonb, $10
+                )
+                RETURNING *;
+                """,
+                ws_id,
+                uid,
+                ing_id,
+                correction_text,
+                exact_sha256,
+                approx_fingerprint,
+                pred_id,
+                ts,
+                encode_jsonb(revision_metadata, default={}),
+                ts,
+            )
+            assert rev_row is not None
+
+            block_row = await db.fetchrow(
+                """
+                INSERT INTO knowledge_blocks (
+                    source_revision_id, workspace_id, user_id,
+                    block_order, block_type, heading_path, parent_block_id,
+                    char_start, char_end, block_text, created_at
+                )
+                VALUES (
+                    $1, $2, $3,
+                    0, 'plain', '[]'::jsonb, NULL,
+                    0, $4, $5, $6
+                )
+                RETURNING id;
+                """,
+                rev_row["id"],
+                ws_id,
+                uid,
+                len(correction_text),
+                correction_text,
+                ts,
+            )
+            assert block_row is not None
+
+            result = _row_to_source_revision(rev_row)
+            result["initial_block_id"] = block_row["id"]
+            return result
 
     async def update_source_revision_payload(
         self, *args: Any, **kwargs: Any
@@ -675,6 +813,314 @@ class KnowledgeEvidenceRepository:
                 bool(include_deleted),
             )
             return _row_to_assertion(row) if row is not None else None
+
+    async def get_assertions_by_ids(
+        self,
+        *,
+        assertion_ids: Sequence[uuid.UUID | str],
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        include_deleted: bool = False,
+        conn: asyncpg.Connection | None = None,
+    ) -> list[dict[str, Any]]:
+        """Fetch assertions by IDs strictly scoped to (workspace_id, user_id), preserving order."""
+        deduped_ids = list(dict.fromkeys(as_uuid(aid) for aid in assertion_ids))
+        if not deduped_ids:
+            return []
+
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+
+        async with borrow_conn(self._pool, conn) as db:
+            rows = await db.fetch(
+                """
+                SELECT ka.*
+                FROM knowledge_assertions ka
+                JOIN knowledge_source_revisions ksr
+                  ON ksr.id = ka.source_revision_id
+                 AND ksr.workspace_id = ka.workspace_id
+                 AND ksr.user_id = ka.user_id
+                WHERE ka.id = ANY($1::uuid[])
+                  AND ka.workspace_id = $2
+                  AND ka.user_id = $3
+                  AND ($4::boolean OR (ka.deleted_at IS NULL AND ksr.deleted_at IS NULL));
+                """,
+                deduped_ids,
+                ws_id,
+                uid,
+                bool(include_deleted),
+            )
+            by_id = {row["id"]: _row_to_assertion(row) for row in rows}
+            return [by_id[aid] for aid in deduped_ids if aid in by_id]
+
+    async def list_assertions_for_source_revision(
+        self,
+        *,
+        source_revision_id: uuid.UUID | str,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        limit: int = 20,
+        offset: int = 0,
+        verification_statuses: Sequence[str] | None = None,
+        include_deleted: bool = False,
+        conn: asyncpg.Connection | None = None,
+    ) -> tuple[list[dict[str, Any]], int]:
+        """List paginated assertions for a source revision with attached evidence excerpts."""
+        if isinstance(limit, bool) or limit < 1 or limit > 100:
+            raise ValueError(f"limit must be between 1 and 100, got {limit}.")
+        if isinstance(offset, bool) or offset < 0:
+            raise ValueError(f"offset must be >= 0, got {offset}.")
+
+        rev_id = as_uuid(source_revision_id)
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        status_filter = (
+            [str(status) for status in verification_statuses]
+            if verification_statuses is not None
+            else None
+        )
+        inc_deleted = bool(include_deleted)
+
+        async with borrow_conn(self._pool, conn) as db:
+            total = await db.fetchval(
+                """
+                SELECT COUNT(*)
+                FROM knowledge_assertions ka
+                JOIN knowledge_source_revisions ksr
+                  ON ksr.id = ka.source_revision_id
+                 AND ksr.workspace_id = ka.workspace_id
+                 AND ksr.user_id = ka.user_id
+                WHERE ka.source_revision_id = $1
+                  AND ka.workspace_id = $2
+                  AND ka.user_id = $3
+                  AND ($4::boolean OR (ka.deleted_at IS NULL AND ksr.deleted_at IS NULL))
+                  AND ($5::text[] IS NULL OR ka.verification_status = ANY($5::text[]));
+                """,
+                rev_id,
+                ws_id,
+                uid,
+                inc_deleted,
+                status_filter,
+            )
+            total_count = int(total or 0)
+            if total_count == 0:
+                return [], 0
+
+            rows = await db.fetch(
+                """
+                SELECT ka.*
+                FROM knowledge_assertions ka
+                JOIN knowledge_source_revisions ksr
+                  ON ksr.id = ka.source_revision_id
+                 AND ksr.workspace_id = ka.workspace_id
+                 AND ksr.user_id = ka.user_id
+                WHERE ka.source_revision_id = $1
+                  AND ka.workspace_id = $2
+                  AND ka.user_id = $3
+                  AND ($4::boolean OR (ka.deleted_at IS NULL AND ksr.deleted_at IS NULL))
+                  AND ($5::text[] IS NULL OR ka.verification_status = ANY($5::text[]))
+                ORDER BY ka.created_at ASC, ka.id ASC
+                LIMIT $6 OFFSET $7;
+                """,
+                rev_id,
+                ws_id,
+                uid,
+                inc_deleted,
+                status_filter,
+                int(limit),
+                int(offset),
+            )
+            if not rows:
+                return [], total_count
+
+            assertions = [_row_to_assertion(r) for r in rows]
+            assertion_ids = [a["id"] for a in assertions]
+            excerpts_by_assertion: dict[uuid.UUID, list[dict[str, Any]]] = {
+                aid: [] for aid in assertion_ids
+            }
+
+            ev_rows = await db.fetch(
+                """
+                SELECT
+                    ae.id AS span_id,
+                    ae.assertion_id,
+                    ae.block_id,
+                    kb.block_type,
+                    ae.char_start,
+                    ae.char_end,
+                    ae.quotation,
+                    kb.heading_path
+                FROM assertion_evidence ae
+                JOIN knowledge_blocks kb
+                  ON kb.id = ae.block_id
+                 AND kb.workspace_id = ae.workspace_id
+                 AND kb.user_id = ae.user_id
+                WHERE ae.assertion_id = ANY($1::uuid[])
+                  AND ae.workspace_id = $2
+                  AND ae.user_id = $3
+                ORDER BY ae.char_start ASC, ae.created_at ASC, ae.id ASC;
+                """,
+                assertion_ids,
+                ws_id,
+                uid,
+            )
+            for ev in ev_rows:
+                excerpts_by_assertion[ev["assertion_id"]].append(
+                    {
+                        "span_id": ev["span_id"],
+                        "block_id": ev["block_id"],
+                        "block_type": ev["block_type"],
+                        "char_start": ev["char_start"],
+                        "char_end": ev["char_end"],
+                        "quotation": ev["quotation"],
+                        "heading_path": decode_jsonb(
+                            ev["heading_path"], default=[]
+                        ),
+                    }
+                )
+
+            for assertion in assertions:
+                assertion["evidence_excerpts"] = excerpts_by_assertion.get(
+                    assertion["id"], []
+                )
+
+            return assertions, total_count
+
+    async def verify_supersedes_targets(
+        self,
+        *,
+        assertion_ids: Sequence[uuid.UUID | str],
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        allowed_source_revision_ids: Sequence[uuid.UUID | str] | None = None,
+        allowed_item_id: uuid.UUID | str | None = None,
+        conn: asyncpg.Connection | None = None,
+    ) -> list[dict[str, Any]]:
+        """Verify target assertions exist, are non-deleted, and belong to tenant and resource scope."""
+        deduped_ids = list(dict.fromkeys(as_uuid(aid) for aid in assertion_ids))
+        if not deduped_ids:
+            return []
+
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        allowed_rev_set = (
+            {as_uuid(rid) for rid in allowed_source_revision_ids}
+            if allowed_source_revision_ids is not None
+            else None
+        )
+        item_uuid = (
+            as_uuid(allowed_item_id) if allowed_item_id is not None else None
+        )
+
+        async with borrow_conn(self._pool, conn) as db:
+            rows = await db.fetch(
+                """
+                SELECT ka.*
+                FROM knowledge_assertions ka
+                JOIN knowledge_source_revisions ksr
+                  ON ksr.id = ka.source_revision_id
+                 AND ksr.workspace_id = ka.workspace_id
+                 AND ksr.user_id = ka.user_id
+                WHERE ka.id = ANY($1::uuid[])
+                  AND ka.workspace_id = $2
+                  AND ka.user_id = $3
+                  AND ka.deleted_at IS NULL
+                  AND ksr.deleted_at IS NULL;
+                """,
+                deduped_ids,
+                ws_id,
+                uid,
+            )
+            by_id = {row["id"]: _row_to_assertion(row) for row in rows}
+            if len(by_id) != len(deduped_ids):
+                raise LookupError("Target assertion not found.")
+
+            ordered = [by_id[aid] for aid in deduped_ids]
+
+            if allowed_rev_set is not None and any(
+                a["source_revision_id"] not in allowed_rev_set
+                for a in ordered
+            ):
+                raise LookupError(
+                    "Target assertion does not belong to this resource."
+                )
+
+            if item_uuid is not None:
+                scoped_rows = await db.fetch(
+                    """
+                    SELECT ka.id
+                    FROM knowledge_assertions ka
+                    JOIN knowledge_source_revisions ksr
+                      ON ksr.id = ka.source_revision_id
+                     AND ksr.workspace_id = ka.workspace_id
+                     AND ksr.user_id = ka.user_id
+                    WHERE ka.id = ANY($1::uuid[])
+                      AND ka.workspace_id = $2
+                      AND ka.user_id = $3
+                      AND ka.deleted_at IS NULL
+                      AND ksr.deleted_at IS NULL
+                      AND (
+                          EXISTS (
+                              SELECT 1
+                              FROM memory_version_sources mvs
+                              JOIN item_versions iv
+                                ON iv.id = mvs.item_version_id
+                               AND iv.workspace_id = mvs.workspace_id
+                               AND iv.user_id = mvs.user_id
+                              JOIN items i
+                                ON i.id = iv.item_id
+                               AND i.workspace_id = iv.workspace_id
+                               AND i.user_id = iv.user_id
+                              WHERE mvs.source_revision_id = ka.source_revision_id
+                                AND mvs.workspace_id = $2
+                                AND mvs.user_id = $3
+                                AND i.id = $4
+                                AND i.deleted_at IS NULL
+                          )
+                          OR EXISTS (
+                              SELECT 1
+                              FROM memory_version_assertions mva
+                              JOIN item_versions iv
+                                ON iv.id = mva.item_version_id
+                               AND iv.workspace_id = mva.workspace_id
+                               AND iv.user_id = mva.user_id
+                              JOIN items i
+                                ON i.id = iv.item_id
+                               AND i.workspace_id = iv.workspace_id
+                               AND i.user_id = iv.user_id
+                              WHERE mva.assertion_id = ka.id
+                                AND mva.workspace_id = $2
+                                AND mva.user_id = $3
+                                AND i.id = $4
+                                AND i.deleted_at IS NULL
+                          )
+                          OR EXISTS (
+                              SELECT 1
+                              FROM ingest_drafts idr
+                              JOIN items i
+                                ON i.id = idr.item_id
+                               AND i.workspace_id = idr.workspace_id
+                               AND i.user_id = idr.user_id
+                              WHERE idr.id = ksr.ingest_id
+                                AND idr.workspace_id = $2
+                                AND idr.user_id = $3
+                                AND i.id = $4
+                                AND i.deleted_at IS NULL
+                          )
+                      );
+                    """,
+                    deduped_ids,
+                    ws_id,
+                    uid,
+                    item_uuid,
+                )
+                scoped_id_set = {r["id"] for r in scoped_rows}
+                if len(scoped_id_set) != len(deduped_ids):
+                    raise LookupError(
+                        "Target assertion does not belong to this resource."
+                    )
+
+            return ordered
 
     async def list_evidence_for_assertion(
         self,

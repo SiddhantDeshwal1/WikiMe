@@ -1,8 +1,8 @@
 # API Contracts & Schemas: `wikime-web`
 
-## Approved additive text accuracy contracts — not implemented
+## Additive v2 DTOs (`V1_044` Phase 5) & baseline contracts
 
-See the [canonical design](../../../docs/architecture/text-knowledge-design.md). Planned additions are source revision/assertion evidence and analysis freshness in review DTOs, explicit factual corrections, citation source spans and answer-claim IDs, and a `clarification` SSE event. Preserve existing event names and add understanding/checking-evidence/verifying stages. The backend resolves Unicode source excerpts; do not interpret Python code-point offsets directly as JavaScript UTF-16 offsets. No answer tokens arrive before verification in the target. **Existing DTOs below remain the implemented baseline until a compatible runtime rollout.**
+See the [canonical design](../../../docs/architecture/text-knowledge-design.md). Under `V1_044` Phase 5, `lib/{constants,dtos,apiClient}.ts`, `hooks/useIngest.ts`, and `components/ingest/IngestReviewCard.tsx` now support additive `IngestDraftDTO` inspection fields (`source_revision_id`, `analysis_status`, `assertion_previews`, `extraction_warnings`, `expires_at`), paginated assertion/excerpt fetching (`GET /api/v1/ingest/{id}/assertions`), explicit draft/memory correction helpers (`POST /api/v1/ingest/{id}/corrections`, `POST /api/v1/memories/{id}/corrections`), and `target_scope` resolution options. The backend resolves Unicode source excerpts; do not interpret Python code-point offsets directly as JavaScript UTF-16 offsets. Chat citation spans and `clarification` / verification SSE stages remain pending (`Phases 7–11`). **Baseline contracts below remain default until rollout.**
 
 **Client-to-Gateway API Specifications & Data Transfer Objects**
 

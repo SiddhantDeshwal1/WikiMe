@@ -6,7 +6,7 @@ import hashlib
 import os
 import sys
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import asyncpg
@@ -18,10 +18,16 @@ if str(DB_SERVICE_DIR) not in sys.path:
     sys.path.insert(0, str(DB_SERVICE_DIR))
 
 from main import DEFAULT_MIGRATIONS_DIR, run_migrations
-from wikime_db import close_pool, create_pool
+from wikime_db import (
+    close_pool,
+    compute_approx_fingerprint,
+    compute_exact_source_sha256,
+    create_pool,
+)
 from wikime_db.repositories import (
     BUILD_STATE_TRANSITIONS,
     ImmutableSourceRevisionError,
+    IngestRepository,
     InvalidBuildTransitionError,
     KnowledgeEvidenceRepository,
     MemoryRepository,
@@ -1175,4 +1181,748 @@ async def test_rollback_refuses_deleted_source_or_newer_version_or_correction(
             target_build_id=b2_alt["id"],
             workspace_id=tenant["workspace_id"],
             user_id=tenant["user_id"],
+        )
+
+
+@pytest.mark.asyncio
+async def test_list_assertions_for_source_revision_pagination_and_excerpts(
+    db_pool: asyncpg.Pool,
+) -> None:
+    """Paginated assertion listing attaches ordered evidence excerpts and enforces tenant/deletion scope."""
+    tenant = await _seed_tenant(db_pool, email="page_owner@wikime.dev")
+    foreign = await _seed_tenant(db_pool, email="page_foreign@wikime.dev")
+    same_ws_other = await _seed_additional_user(
+        db_pool,
+        workspace_id=tenant["workspace_id"],
+        email="page_other_user@wikime.dev",
+    )
+    repo = KnowledgeEvidenceRepository(db_pool)
+
+    text = "# Runbook\nPostgres uses port 5432 in dev and 6432 via PgBouncer."
+    rev = await repo.create_source_revision(
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        source_kind="pasted_text",
+        exact_text=text,
+        exact_sha256=compute_exact_source_sha256(text),
+    )
+    blocks = await repo.insert_blocks(
+        source_revision_id=rev["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        blocks=[
+            {
+                "block_order": 0,
+                "block_type": "heading",
+                "heading_path": ["Runbook"],
+                "char_start": 0,
+                "char_end": 9,
+            },
+            {
+                "block_order": 1,
+                "block_type": "paragraph",
+                "heading_path": ["Runbook", "Ports"],
+                "char_start": 10,
+                "char_end": len(text),
+            },
+        ],
+    )
+
+    t0 = datetime(2026, 12, 14, 2, 0, 0, tzinfo=UTC)
+    a1 = await repo.create_assertion(
+        source_revision_id=rev["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        assertion_kind="fact",
+        assertion_text="Postgres uses port 5432 in dev.",
+        verification_status="SUPPORTED",
+        manifest_fingerprint="sha256:a1",
+        now=t0,
+    )
+    a2 = await repo.create_assertion(
+        source_revision_id=rev["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        assertion_kind="fact",
+        assertion_text="PgBouncer listens on port 6432.",
+        verification_status="CONTRADICTED",
+        manifest_fingerprint="sha256:a2",
+        now=t0 + timedelta(seconds=1),
+    )
+    a3 = await repo.create_assertion(
+        source_revision_id=rev["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        assertion_kind="decision",
+        assertion_text="Keep PgBouncer enabled.",
+        verification_status="SUPPORTED",
+        manifest_fingerprint="sha256:a3",
+        now=t0 + timedelta(seconds=2),
+    )
+
+    # Insert second span first to ensure excerpts are ordered by char_start ASC.
+    ev_later = await repo.add_assertion_evidence(
+        assertion_id=a1["id"],
+        source_revision_id=rev["id"],
+        block_id=blocks[1]["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        char_start=29,
+        char_end=33,
+        quotation="5432",
+    )
+    ev_earlier = await repo.add_assertion_evidence(
+        assertion_id=a1["id"],
+        source_revision_id=rev["id"],
+        block_id=blocks[0]["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        char_start=2,
+        char_end=9,
+        quotation="Runbook",
+    )
+    ev_a2 = await repo.add_assertion_evidence(
+        assertion_id=a2["id"],
+        source_revision_id=rev["id"],
+        block_id=blocks[1]["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        char_start=45,
+        char_end=63,
+        quotation="6432 via PgBouncer",
+    )
+
+    for bad_limit in (0, 101, True):
+        with pytest.raises(ValueError):
+            await repo.list_assertions_for_source_revision(
+                source_revision_id=rev["id"],
+                workspace_id=tenant["workspace_id"],
+                user_id=tenant["user_id"],
+                limit=bad_limit,
+            )
+    for bad_offset in (-1, True):
+        with pytest.raises(ValueError):
+            await repo.list_assertions_for_source_revision(
+                source_revision_id=rev["id"],
+                workspace_id=tenant["workspace_id"],
+                user_id=tenant["user_id"],
+                offset=bad_offset,
+            )
+
+    page1, total1 = await repo.list_assertions_for_source_revision(
+        source_revision_id=rev["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        limit=2,
+        offset=0,
+    )
+    assert total1 == 3
+    assert [a["id"] for a in page1] == [a1["id"], a2["id"]]
+    assert page1[0]["evidence_excerpts"] == [
+        {
+            "span_id": ev_earlier["id"],
+            "block_id": blocks[0]["id"],
+            "block_type": "heading",
+            "char_start": 2,
+            "char_end": 9,
+            "quotation": "Runbook",
+            "heading_path": ["Runbook"],
+        },
+        {
+            "span_id": ev_later["id"],
+            "block_id": blocks[1]["id"],
+            "block_type": "paragraph",
+            "char_start": 29,
+            "char_end": 33,
+            "quotation": "5432",
+            "heading_path": ["Runbook", "Ports"],
+        },
+    ]
+    assert page1[1]["evidence_excerpts"] == [
+        {
+            "span_id": ev_a2["id"],
+            "block_id": blocks[1]["id"],
+            "block_type": "paragraph",
+            "char_start": 45,
+            "char_end": 63,
+            "quotation": "6432 via PgBouncer",
+            "heading_path": ["Runbook", "Ports"],
+        }
+    ]
+
+    page2, total2 = await repo.list_assertions_for_source_revision(
+        source_revision_id=rev["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        limit=2,
+        offset=2,
+    )
+    assert total2 == 3
+    assert [a["id"] for a in page2] == [a3["id"]]
+    assert page2[0]["evidence_excerpts"] == []
+
+    past_end, total_past = await repo.list_assertions_for_source_revision(
+        source_revision_id=rev["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        limit=20,
+        offset=10,
+    )
+    assert past_end == []
+    assert total_past == 3
+
+    supported, supported_total = await repo.list_assertions_for_source_revision(
+        source_revision_id=rev["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        verification_statuses=["SUPPORTED"],
+    )
+    assert supported_total == 2
+    assert [a["id"] for a in supported] == [a1["id"], a3["id"]]
+
+    empty_filter, empty_total = await repo.list_assertions_for_source_revision(
+        source_revision_id=rev["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        verification_statuses=[],
+    )
+    assert empty_filter == []
+    assert empty_total == 0
+
+    for f_ws, f_uid in (
+        (foreign["workspace_id"], foreign["user_id"]),
+        (tenant["workspace_id"], same_ws_other),
+    ):
+        assert await repo.list_assertions_for_source_revision(
+            source_revision_id=rev["id"],
+            workspace_id=f_ws,
+            user_id=f_uid,
+            include_deleted=True,
+        ) == ([], 0)
+
+    await repo.mark_source_revision_deleted(
+        source_revision_id=rev["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+    )
+    assert await repo.list_assertions_for_source_revision(
+        source_revision_id=rev["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+    ) == ([], 0)
+    inc_del, inc_del_total = await repo.list_assertions_for_source_revision(
+        source_revision_id=rev["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        include_deleted=True,
+    )
+    assert inc_del_total == 3
+    assert len(inc_del) == 3
+
+
+@pytest.mark.asyncio
+async def test_get_assertions_by_ids_scoping_and_order(
+    db_pool: asyncpg.Pool,
+) -> None:
+    """get_assertions_by_ids deduplicates preserving order and filters deleted/foreign rows."""
+    tenant = await _seed_tenant(db_pool, email="byids_owner@wikime.dev")
+    foreign = await _seed_tenant(db_pool, email="byids_foreign@wikime.dev")
+    repo = KnowledgeEvidenceRepository(db_pool)
+
+    rev = await repo.create_source_revision(
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        source_kind="pasted_text",
+        exact_text="Fact one. Fact two.",
+        exact_sha256=compute_exact_source_sha256("Fact one. Fact two."),
+    )
+    a1 = await repo.create_assertion(
+        source_revision_id=rev["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        assertion_kind="fact",
+        assertion_text="Fact one.",
+        manifest_fingerprint="sha256:1",
+    )
+    a2 = await repo.create_assertion(
+        source_revision_id=rev["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        assertion_kind="fact",
+        assertion_text="Fact two.",
+        manifest_fingerprint="sha256:2",
+    )
+    foreign_rev = await repo.create_source_revision(
+        workspace_id=foreign["workspace_id"],
+        user_id=foreign["user_id"],
+        source_kind="pasted_text",
+        exact_text="Foreign fact.",
+        exact_sha256=compute_exact_source_sha256("Foreign fact."),
+    )
+    foreign_a = await repo.create_assertion(
+        source_revision_id=foreign_rev["id"],
+        workspace_id=foreign["workspace_id"],
+        user_id=foreign["user_id"],
+        assertion_kind="fact",
+        assertion_text="Foreign fact.",
+        manifest_fingerprint="sha256:f1",
+    )
+
+    assert (
+        await repo.get_assertions_by_ids(
+            assertion_ids=[],
+            workspace_id=tenant["workspace_id"],
+            user_id=tenant["user_id"],
+        )
+        == []
+    )
+
+    fetched = await repo.get_assertions_by_ids(
+        assertion_ids=[a2["id"], uuid.uuid4(), a1["id"], a2["id"], foreign_a["id"]],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+    )
+    assert [a["id"] for a in fetched] == [a2["id"], a1["id"]]
+
+    async with db_pool.acquire() as conn, conn.transaction():
+        await conn.execute(
+            "UPDATE knowledge_assertions SET deleted_at = CURRENT_TIMESTAMP WHERE id = $1;",
+            a1["id"],
+        )
+
+    fetched_active = await repo.get_assertions_by_ids(
+        assertion_ids=[a1["id"], a2["id"]],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+    )
+    assert [a["id"] for a in fetched_active] == [a2["id"]]
+
+    fetched_inc_del = await repo.get_assertions_by_ids(
+        assertion_ids=[a1["id"], a2["id"], foreign_a["id"]],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        include_deleted=True,
+    )
+    assert [a["id"] for a in fetched_inc_del] == [a1["id"], a2["id"]]
+
+
+@pytest.mark.asyncio
+async def test_create_user_correction_revision_preserves_predecessor(
+    db_pool: asyncpg.Pool,
+) -> None:
+    """Correction revisions create a new revision + plain block while leaving predecessor intact."""
+    tenant = await _seed_tenant(db_pool, email="corr_owner@wikime.dev")
+    foreign = await _seed_tenant(db_pool, email="corr_foreign@wikime.dev")
+    same_ws_other = await _seed_additional_user(
+        db_pool,
+        workspace_id=tenant["workspace_id"],
+        email="corr_other@wikime.dev",
+    )
+    repo = KnowledgeEvidenceRepository(db_pool)
+    ingest_repo = IngestRepository(db_pool)
+
+    orig_text = "Service runs on port 8080."
+    pred = await repo.create_source_revision(
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        source_kind="pasted_text",
+        exact_text=orig_text,
+        exact_sha256=compute_exact_source_sha256(orig_text),
+        approx_fingerprint=compute_approx_fingerprint(orig_text),
+    )
+    pred_blocks = await repo.insert_blocks(
+        source_revision_id=pred["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        blocks=[
+            {
+                "block_order": 0,
+                "block_type": "paragraph",
+                "char_start": 0,
+                "char_end": len(orig_text),
+            }
+        ],
+    )
+    pred_assertion = await repo.create_assertion(
+        source_revision_id=pred["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        assertion_kind="fact",
+        assertion_text="Service runs on port 8080.",
+        manifest_fingerprint="sha256:orig",
+    )
+    draft = await ingest_repo.create_draft(
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        raw_text_input=orig_text,
+    )
+    foreign_draft = await ingest_repo.create_draft(
+        workspace_id=foreign["workspace_id"],
+        user_id=foreign["user_id"],
+        raw_text_input="Foreign draft",
+    )
+
+    for bad_text in ("", "   \n\t "):
+        with pytest.raises(ValueError):
+            await repo.create_user_correction_revision(
+                workspace_id=tenant["workspace_id"],
+                user_id=tenant["user_id"],
+                ingest_id=None,
+                correction_text=bad_text,
+            )
+
+    # Foreign tenant predecessor or same-workspace other user predecessor must fail
+    for f_ws, f_uid in (
+        (foreign["workspace_id"], foreign["user_id"]),
+        (tenant["workspace_id"], same_ws_other),
+    ):
+        with pytest.raises(LookupError):
+            await repo.create_user_correction_revision(
+                workspace_id=f_ws,
+                user_id=f_uid,
+                ingest_id=None,
+                correction_text="Attempted hijack correction.",
+                predecessor_revision_id=pred["id"],
+            )
+
+    # Foreign ingest_id must fail
+    with pytest.raises(LookupError):
+        await repo.create_user_correction_revision(
+            workspace_id=tenant["workspace_id"],
+            user_id=tenant["user_id"],
+            ingest_id=foreign_draft["id"],
+            correction_text="Cross-tenant ingest link.",
+        )
+
+    correction_text = "Service actually runs on port 8443 over TLS."
+    corr = await repo.create_user_correction_revision(
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        ingest_id=draft["id"],
+        correction_text=correction_text,
+        predecessor_revision_id=pred["id"],
+        supersedes_assertion_ids=[pred_assertion["id"], pred_assertion["id"]],
+        metadata={"reason": "TLS enabled"},
+    )
+    assert corr["id"] != pred["id"]
+    assert corr["source_kind"] == "correction"
+    assert corr["provenance_quality"] == "user_correction"
+    assert corr["predecessor_revision_id"] == pred["id"]
+    assert corr["ingest_id"] == draft["id"]
+    assert corr["exact_text"] == correction_text
+    assert corr["exact_sha256"] == compute_exact_source_sha256(correction_text)
+    assert corr["approx_fingerprint"] == compute_approx_fingerprint(correction_text)
+    assert corr["metadata"] == {
+        "reason": "TLS enabled",
+        "author_user_id": str(tenant["user_id"]),
+        "supersedes_assertion_ids": [str(pred_assertion["id"])],
+    }
+    assert corr["initial_block_id"] is not None
+
+    corr_blocks = await repo.list_blocks(
+        source_revision_id=corr["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+    )
+    assert len(corr_blocks) == 1
+    assert corr_blocks[0]["id"] == corr["initial_block_id"]
+    assert corr_blocks[0]["block_order"] == 0
+    assert corr_blocks[0]["block_type"] == "plain"
+    assert corr_blocks[0]["char_start"] == 0
+    assert corr_blocks[0]["char_end"] == len(correction_text)
+    assert corr_blocks[0]["block_text"] == correction_text
+
+    snippet = await repo.get_source_snippet(
+        source_revision_id=corr["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        char_start=25,
+        char_end=34,
+    )
+    assert snippet is not None
+    assert snippet["snippet"] == "port 8443"
+
+    # Predecessor remains completely unmodified
+    pred_after = await repo.get_source_revision(
+        source_revision_id=pred["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+    )
+    assert pred_after is not None
+    assert pred_after["exact_text"] == orig_text
+    assert pred_after["exact_sha256"] == pred["exact_sha256"]
+    pred_blocks_after = await repo.list_blocks(
+        source_revision_id=pred["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+    )
+    assert [b["id"] for b in pred_blocks_after] == [pred_blocks[0]["id"]]
+
+    # Soft-deleted predecessor cannot be linked by a new correction
+    await repo.mark_source_revision_deleted(
+        source_revision_id=pred["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+    )
+    with pytest.raises(LookupError):
+        await repo.create_user_correction_revision(
+            workspace_id=tenant["workspace_id"],
+            user_id=tenant["user_id"],
+            ingest_id=None,
+            correction_text="After deletion.",
+            predecessor_revision_id=pred["id"],
+        )
+
+
+@pytest.mark.asyncio
+async def test_verify_supersedes_targets_tenant_and_resource_scoping(
+    db_pool: asyncpg.Pool,
+) -> None:
+    """verify_supersedes_targets enforces existence, deletion, tenant, revision, and item scoping."""
+    tenant = await _seed_tenant(db_pool, email="verify_owner@wikime.dev")
+    foreign = await _seed_tenant(db_pool, email="verify_foreign@wikime.dev")
+    same_ws_other = await _seed_additional_user(
+        db_pool,
+        workspace_id=tenant["workspace_id"],
+        email="verify_other@wikime.dev",
+    )
+    repo = KnowledgeEvidenceRepository(db_pool)
+    mem_repo = MemoryRepository(db_pool)
+    ingest_repo = IngestRepository(db_pool)
+
+    # Empty list returns []
+    assert (
+        await repo.verify_supersedes_targets(
+            assertion_ids=[],
+            workspace_id=tenant["workspace_id"],
+            user_id=tenant["user_id"],
+        )
+        == []
+    )
+
+    # Item 1 linked via memory_version_sources (rev1 -> a_mvs) and memory_version_assertions (rev2 -> a_mva)
+    pub1 = await mem_repo.publish_item_version(
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        title="Item 1",
+        summary="Summary 1",
+        extracted_text="Text 1",
+    )
+    rev1 = await repo.create_source_revision(
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        source_kind="pasted_text",
+        exact_text="Alpha fact.",
+        exact_sha256=compute_exact_source_sha256("Alpha fact."),
+    )
+    a_mvs = await repo.create_assertion(
+        source_revision_id=rev1["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        assertion_kind="fact",
+        assertion_text="Alpha fact.",
+        manifest_fingerprint="sha256:mvs",
+    )
+    await repo.record_memory_version_sources(
+        item_version_id=pub1["version"]["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        sources=[{"source_revision_id": rev1["id"], "source_role": "primary"}],
+    )
+
+    rev2 = await repo.create_source_revision(
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        source_kind="correction",
+        exact_text="Beta fact.",
+        exact_sha256=compute_exact_source_sha256("Beta fact."),
+        provenance_quality="user_correction",
+    )
+    a_mva = await repo.create_assertion(
+        source_revision_id=rev2["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        assertion_kind="fact",
+        assertion_text="Beta fact.",
+        manifest_fingerprint="sha256:mva",
+    )
+    await repo.record_memory_version_assertions(
+        item_version_id=pub1["version"]["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        assertions=[{"assertion_id": a_mva["id"], "inclusion_status": "INCLUDED"}],
+    )
+
+    # Item 1 also linked via ingest_drafts.item_id -> ksr.ingest_id (rev3 -> a_ingest)
+    draft1 = await ingest_repo.create_draft(
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        raw_text_input="Gamma fact.",
+    )
+    async with db_pool.acquire() as conn, conn.transaction():
+        await conn.execute(
+            "UPDATE ingest_drafts SET item_id = $1 WHERE id = $2;",
+            pub1["item"]["id"],
+            draft1["id"],
+        )
+    rev3 = await repo.create_source_revision(
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        ingest_id=draft1["id"],
+        source_kind="pasted_text",
+        exact_text="Gamma fact.",
+        exact_sha256=compute_exact_source_sha256("Gamma fact."),
+    )
+    a_ingest = await repo.create_assertion(
+        source_revision_id=rev3["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        assertion_kind="fact",
+        assertion_text="Gamma fact.",
+        manifest_fingerprint="sha256:ing",
+    )
+
+    # Same-tenant Item 2 (distinct item scope)
+    pub2 = await mem_repo.publish_item_version(
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        title="Item 2",
+        summary="Summary 2",
+        extracted_text="Item 2 text",
+    )
+    rev_other_item = await repo.create_source_revision(
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        source_kind="pasted_text",
+        exact_text="Other item fact.",
+        exact_sha256=compute_exact_source_sha256("Other item fact."),
+    )
+    a_other_item = await repo.create_assertion(
+        source_revision_id=rev_other_item["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        assertion_kind="fact",
+        assertion_text="Other item fact.",
+        manifest_fingerprint="sha256:other-item",
+    )
+    await repo.record_memory_version_sources(
+        item_version_id=pub2["version"]["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        sources=[{"source_revision_id": rev_other_item["id"]}],
+    )
+
+    # Foreign tenant assertion
+    rev_foreign = await repo.create_source_revision(
+        workspace_id=foreign["workspace_id"],
+        user_id=foreign["user_id"],
+        source_kind="pasted_text",
+        exact_text="Foreign fact.",
+        exact_sha256=compute_exact_source_sha256("Foreign fact."),
+    )
+    a_foreign = await repo.create_assertion(
+        source_revision_id=rev_foreign["id"],
+        workspace_id=foreign["workspace_id"],
+        user_id=foreign["user_id"],
+        assertion_kind="fact",
+        assertion_text="Foreign fact.",
+        manifest_fingerprint="sha256:foreign",
+    )
+
+    # All 3 item-1 linkage paths pass and preserve deduplicated order
+    verified = await repo.verify_supersedes_targets(
+        assertion_ids=[a_ingest["id"], a_mvs["id"], a_mva["id"], a_mvs["id"]],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        allowed_item_id=pub1["item"]["id"],
+    )
+    assert [a["id"] for a in verified] == [a_ingest["id"], a_mvs["id"], a_mva["id"]]
+
+    # allowed_source_revision_ids succeeds when matching, rejects otherwise
+    verified_rev = await repo.verify_supersedes_targets(
+        assertion_ids=[a_mvs["id"], a_mva["id"]],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        allowed_source_revision_ids=[rev1["id"], rev2["id"]],
+    )
+    assert [a["id"] for a in verified_rev] == [a_mvs["id"], a_mva["id"]]
+
+    with pytest.raises(LookupError, match="does not belong to this resource"):
+        await repo.verify_supersedes_targets(
+            assertion_ids=[a_mvs["id"], a_other_item["id"]],
+            workspace_id=tenant["workspace_id"],
+            user_id=tenant["user_id"],
+            allowed_source_revision_ids=[rev1["id"]],
+        )
+
+    with pytest.raises(LookupError, match="does not belong to this resource"):
+        await repo.verify_supersedes_targets(
+            assertion_ids=[a_mvs["id"]],
+            workspace_id=tenant["workspace_id"],
+            user_id=tenant["user_id"],
+            allowed_source_revision_ids=[],
+        )
+
+    # Same-tenant assertion from Item 2 fails Item 1 scope check
+    with pytest.raises(LookupError, match="does not belong to this resource"):
+        await repo.verify_supersedes_targets(
+            assertion_ids=[a_mvs["id"], a_other_item["id"]],
+            workspace_id=tenant["workspace_id"],
+            user_id=tenant["user_id"],
+            allowed_item_id=pub1["item"]["id"],
+        )
+
+    # Missing, foreign, and same-workspace-other-user raise LookupError("Target assertion not found.")
+    for bad_id in (uuid.uuid4(), a_foreign["id"]):
+        with pytest.raises(LookupError, match="Target assertion not found"):
+            await repo.verify_supersedes_targets(
+                assertion_ids=[bad_id],
+                workspace_id=tenant["workspace_id"],
+                user_id=tenant["user_id"],
+            )
+
+    with pytest.raises(LookupError, match="Target assertion not found"):
+        await repo.verify_supersedes_targets(
+            assertion_ids=[a_mvs["id"]],
+            workspace_id=tenant["workspace_id"],
+            user_id=same_ws_other,
+        )
+
+    # Soft-deleted assertion or soft-deleted revision raises Target assertion not found
+    async with db_pool.acquire() as conn, conn.transaction():
+        await conn.execute(
+            "UPDATE knowledge_assertions SET deleted_at = CURRENT_TIMESTAMP WHERE id = $1;",
+            a_mva["id"],
+        )
+    with pytest.raises(LookupError, match="Target assertion not found"):
+        await repo.verify_supersedes_targets(
+            assertion_ids=[a_mva["id"]],
+            workspace_id=tenant["workspace_id"],
+            user_id=tenant["user_id"],
+        )
+
+    await repo.mark_source_revision_deleted(
+        source_revision_id=rev1["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+    )
+    with pytest.raises(LookupError, match="Target assertion not found"):
+        await repo.verify_supersedes_targets(
+            assertion_ids=[a_mvs["id"]],
+            workspace_id=tenant["workspace_id"],
+            user_id=tenant["user_id"],
+        )
+
+    # Soft-deleted item makes remaining assertion out-of-scope for that item
+    await mem_repo.soft_delete_memory(
+        item_id=pub1["item"]["id"],
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+    )
+    with pytest.raises(LookupError, match="does not belong to this resource"):
+        await repo.verify_supersedes_targets(
+            assertion_ids=[a_ingest["id"]],
+            workspace_id=tenant["workspace_id"],
+            user_id=tenant["user_id"],
+            allowed_item_id=pub1["item"]["id"],
         )

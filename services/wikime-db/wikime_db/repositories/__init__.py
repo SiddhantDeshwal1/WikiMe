@@ -1,5 +1,12 @@
 """Repository exports for wikime_db."""
 
+from wikime_db.repositories.assertion_conflicts import (
+    DEFAULT_SIMILARITY_LABEL,
+    SIMILARITY_DISCLAIMER,
+    VALID_MATCH_ROUTES,
+    VALID_RELATIONSHIP_TYPES,
+    AssertionConflictRepository,
+)
 from wikime_db.repositories.audit import (
     GENESIS_HASH,
     AuditRepository,
@@ -36,9 +43,14 @@ from wikime_db.repositories.usage import TokenUsageRepository
 __all__ = [
     "ACTIVE_DRAFT_STATUSES",
     "BUILD_STATE_TRANSITIONS",
+    "DEFAULT_SIMILARITY_LABEL",
     "GENESIS_HASH",
+    "SIMILARITY_DISCLAIMER",
     "VALID_DRAFT_TRANSITIONS",
+    "VALID_MATCH_ROUTES",
+    "VALID_RELATIONSHIP_TYPES",
     "VALID_RESOLUTION_ACTIONS",
+    "AssertionConflictRepository",
     "AuditRepository",
     "ConflictRepository",
     "ConversationRepository",

@@ -5,11 +5,17 @@ export const API_ENDPOINTS = {
     `/api/v1/conversations/${encodeURIComponent(conversationId)}`,
   INGEST: '/api/v1/ingest',
   INGEST_DETAIL: (ingestId: string) => `/api/v1/ingest/${encodeURIComponent(ingestId)}`,
+  INGEST_ASSERTIONS: (ingestId: string) =>
+    `/api/v1/ingest/${encodeURIComponent(ingestId)}/assertions`,
+  INGEST_CORRECTIONS: (ingestId: string) =>
+    `/api/v1/ingest/${encodeURIComponent(ingestId)}/corrections`,
   INGEST_CONFIRM: (ingestId: string) => `/api/v1/ingest/${encodeURIComponent(ingestId)}/confirm`,
   INGEST_DISCARD: (ingestId: string) => `/api/v1/ingest/${encodeURIComponent(ingestId)}/discard`,
   INGEST_RETRY: (ingestId: string) => `/api/v1/ingest/${encodeURIComponent(ingestId)}/retry`,
   MEMORIES: '/api/v1/memories',
   MEMORY_DETAIL: (itemId: string) => `/api/v1/memories/${encodeURIComponent(itemId)}`,
+  MEMORY_CORRECTIONS: (itemId: string) =>
+    `/api/v1/memories/${encodeURIComponent(itemId)}/corrections`,
   MEMORY_SOURCE: (itemId: string, sourceId: string) =>
     `/api/v1/memories/${encodeURIComponent(itemId)}/sources/${encodeURIComponent(sourceId)}`,
   SEARCH: '/api/v1/search',

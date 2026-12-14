@@ -1,8 +1,8 @@
 # Interface & Contract Specifications: `wikime-backend`
 
-## Approved additive API changes — not implemented
+## Additive v2 APIs (`V1_044` Phase 5) & baseline contracts
 
-The [canonical target](../../../docs/architecture/text-knowledge-design.md) retains existing ingest/chat endpoints. Planned draft responses add source revision, evidence-linked assertions, warnings, and analysis freshness; explicit correction operations create attributable evidence. Citation payloads add source revision, original spans, and answer-claim mappings. SSE adds `clarification` and `understanding` / `checking_evidence` / `verifying` stages while retaining existing event names. Emit answer text only after full verification. Distinguish service failure, verification failure, ambiguity, and missing evidence. **Schemas below are baseline contracts; no new wire fields are active merely because documented here.**
+Under `V1_044` Phase 5, `app/knowledge/{schemas,service,router}.py` now installs additive review, assertion inspection (`GET /api/v1/ingest/{ingest_id}/assertions`), ingest/memory correction endpoints (`POST /api/v1/ingest/{ingest_id}/corrections`, `POST /api/v1/memories/{item_id}/corrections`), v2 read-only `claims[]` enforcement on `PATCH`, `ANALYSIS_STALE` / `MEMORY_VERSION_CONFLICT` guards on confirmation, and assertion-scoped `target_scope="assertion"` conflict resolutions. Planned chat/SSE citations, `clarification`, and staged answer verification (`Phases 7–11`) remain pending. **Baseline schemas below remain active while `KNOWLEDGE_ACCURACY_V2_ENABLED` is `false`.**
 
 This document defines all public HTTP REST/SSE contracts under `/api/v1`, PostgreSQL `knowledge_jobs` envelopes, and internal HTTP contracts between `wikime-backend` and `wikime-ai`.
 

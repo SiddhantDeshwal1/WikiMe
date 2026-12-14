@@ -70,6 +70,21 @@ def _row_to_source(row: asyncpg.Record) -> dict[str, Any]:
     return data
 
 
+async def _load_draft_sources(
+    db: asyncpg.Connection,
+    ingest_id: uuid.UUID,
+) -> list[dict[str, Any]]:
+    rows = await db.fetch(
+        """
+        SELECT * FROM upload_sources
+        WHERE ingest_id = $1 AND deleted_at IS NULL
+        ORDER BY created_at ASC;
+        """,
+        ingest_id,
+    )
+    return [_row_to_source(s) for s in rows]
+
+
 class IngestRepository:
     """Data access for ingest_drafts and upload_sources."""
 
@@ -184,16 +199,8 @@ class IngestRepository:
             if row is None:
                 return None
 
-            sources_rows = await db.fetch(
-                """
-                SELECT * FROM upload_sources
-                WHERE ingest_id = $1 AND deleted_at IS NULL
-                ORDER BY created_at ASC;
-                """,
-                iid,
-            )
             draft = _row_to_draft(row)
-            draft["sources"] = [_row_to_source(s) for s in sources_rows]
+            draft["sources"] = await _load_draft_sources(db, iid)
             return draft
 
     async def list_drafts(
@@ -620,6 +627,140 @@ class IngestRepository:
                 updated["review_revision"],
             )
             return _row_to_draft(updated)
+
+    async def apply_draft_correction(
+        self,
+        *,
+        ingest_id: uuid.UUID | str,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        expected_revision: int,
+        new_source_revision_id: uuid.UUID | str,
+        expires_in_days: int = 7,
+        now: datetime | None = None,
+        conn: asyncpg.Connection | None = None,
+    ) -> dict[str, Any]:
+        """Re-queue an AWAITING_REVIEW draft with a new source revision while keeping raw_text_input and analyzed_* intact."""
+        iid = as_uuid(ingest_id)
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        new_src_rev_id = as_uuid(new_source_revision_id)
+        ts = utc_now(now)
+        expires_at = ts + timedelta(days=expires_in_days)
+
+        async with borrow_conn(self._pool, conn) as db:
+            tx = contextlib.nullcontext() if db.is_in_transaction() else db.transaction()
+            async with tx:
+                current = await db.fetchrow(
+                    """
+                    SELECT * FROM ingest_drafts
+                    WHERE id = $1 AND workspace_id = $2 AND user_id = $3
+                    FOR UPDATE;
+                    """,
+                    iid,
+                    ws_id,
+                    uid,
+                )
+                if current is None:
+                    raise LookupError(f"Ingest draft {iid} not found.")
+                if current["status"] != "AWAITING_REVIEW":
+                    raise InvalidDraftTransitionError(
+                        f"Cannot apply correction to draft in status {current['status']}."
+                    )
+                if int(current["review_revision"]) != int(expected_revision):
+                    raise RevisionConflictError(
+                        f"Stale review_revision: expected {expected_revision}, "
+                        f"current {current['review_revision']}.",
+                        latest_draft=_row_to_draft(current),
+                    )
+
+                updated = await db.fetchrow(
+                    """
+                    UPDATE ingest_drafts
+                    SET source_revision_id = $2,
+                        status = 'QUEUED',
+                        review_revision = review_revision + 1,
+                        failure_stage = NULL,
+                        failure_code = NULL,
+                        failure_message = NULL,
+                        retryable = FALSE,
+                        expires_at = $3,
+                        updated_at = $4
+                    WHERE id = $1
+                    RETURNING *;
+                    """,
+                    iid,
+                    new_src_rev_id,
+                    expires_at,
+                    ts,
+                )
+                assert updated is not None
+
+                await db.execute(
+                    """
+                    UPDATE conflicts
+                    SET resolution_status = 'SUPERSEDED_BY_EDIT',
+                        updated_at = $2
+                    WHERE ingest_id = $1
+                      AND review_revision < $3
+                      AND resolution_status = 'PENDING';
+                    """,
+                    iid,
+                    ts,
+                    updated["review_revision"],
+                )
+                draft = _row_to_draft(updated)
+                draft["sources"] = await _load_draft_sources(db, iid)
+                return draft
+
+    async def create_correction_draft(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        item_id: uuid.UUID | str,
+        item_version_id: uuid.UUID | str,
+        source_revision_id: uuid.UUID | str,
+        raw_text_input: str,
+        title: str | None = None,
+        expires_in_days: int = 7,
+        now: datetime | None = None,
+        conn: asyncpg.Connection | None = None,
+    ) -> dict[str, Any]:
+        """Create a QUEUED correction draft linked to an existing item/version without modifying them."""
+        ts = utc_now(now)
+        expires_at = ts + timedelta(days=expires_in_days)
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        iid = as_uuid(item_id)
+        ivid = as_uuid(item_version_id)
+        src_rev_id = as_uuid(source_revision_id)
+
+        async with borrow_conn(self._pool, conn) as db:
+            row = await db.fetchrow(
+                """
+                INSERT INTO ingest_drafts (
+                    workspace_id, user_id, item_id, item_version_id,
+                    status, review_revision, raw_text_input, proposed_title,
+                    source_revision_id, expires_at, created_at, updated_at
+                )
+                VALUES ($1, $2, $3, $4, 'QUEUED', 1, $5, $6, $7, $8, $9, $9)
+                RETURNING *;
+                """,
+                ws_id,
+                uid,
+                iid,
+                ivid,
+                raw_text_input,
+                title,
+                src_rev_id,
+                expires_at,
+                ts,
+            )
+            assert row is not None
+            draft = _row_to_draft(row)
+            draft["sources"] = []
+            return draft
 
     async def mark_failed(
         self,

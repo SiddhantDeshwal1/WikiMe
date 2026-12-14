@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 ConflictActionLiteral = Literal[
     "KEEP_BOTH",
@@ -67,6 +67,90 @@ class IngestConflictDTO(BaseModel):
     resolved_at: datetime | None = None
 
 
+class EvidenceExcerptDTO(BaseModel):
+    span_id: uuid.UUID
+    block_id: uuid.UUID
+    block_type: str | None = None
+    start: int
+    end: int
+    quotation: str
+    heading_path: list[str] = Field(default_factory=list)
+
+
+class AssertionPreviewDTO(BaseModel):
+    assertion_id: uuid.UUID
+    source_revision_id: uuid.UUID
+    text: str
+    kind: str
+    polarity: str
+    verification_status: str
+    is_retrieval_aid: bool = False
+    conditions: list[str] = Field(default_factory=list)
+    quantities_and_units: list[str] = Field(default_factory=list)
+    attribution: str | None = None
+    explicit_time: str | None = None
+    verification_issues: list[Any] = Field(default_factory=list)
+    evidence_excerpts: list[EvidenceExcerptDTO] = Field(default_factory=list)
+
+
+class IngestAssertionListResponse(BaseModel):
+    ingest_id: uuid.UUID
+    source_revision_id: uuid.UUID | None = None
+    items: list[AssertionPreviewDTO] = Field(default_factory=list)
+    total: int = 0
+    limit: int = 20
+    offset: int = 0
+
+
+class IngestCorrectionRequest(BaseModel):
+    review_revision: int = Field(ge=1)
+    text: str = Field(min_length=1)
+    supersedes_assertion_ids: list[uuid.UUID] = Field(default_factory=list)
+
+    @field_validator("text")
+    @classmethod
+    def _validate_non_blank_text(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("text must contain non-whitespace characters.")
+        return value
+
+
+class IngestCorrectionResponse(BaseModel):
+    ingest_id: uuid.UUID
+    job_id: uuid.UUID
+    source_revision_id: uuid.UUID
+    status: str = "QUEUED"
+    review_revision: int
+    analysis_status: str = "STALE"
+    message: str = "Correction received—re-analysis queued."
+
+
+class MemoryCorrectionRequest(BaseModel):
+    expected_version_id: uuid.UUID
+    text: str = Field(min_length=1)
+    title: str | None = None
+    supersedes_assertion_ids: list[uuid.UUID] = Field(default_factory=list)
+
+    @field_validator("text")
+    @classmethod
+    def _validate_non_blank_text(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("text must contain non-whitespace characters.")
+        return value
+
+
+class MemoryCorrectionResponse(BaseModel):
+    ingest_id: uuid.UUID
+    job_id: uuid.UUID
+    item_id: uuid.UUID
+    expected_version_id: uuid.UUID
+    source_revision_id: uuid.UUID
+    status: str = "QUEUED"
+    review_revision: int = 1
+    analysis_status: str = "STALE"
+    message: str = "Correction draft opened—analysis queued."
+
+
 class IngestDraftDTO(BaseModel):
     ingest_id: uuid.UUID
     item_id: uuid.UUID | None = None
@@ -86,6 +170,14 @@ class IngestDraftDTO(BaseModel):
     analyzed_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
+    source_revision_id: uuid.UUID | None = None
+    analyzed_source_revision_id: uuid.UUID | None = None
+    analysis_revision: int | None = None
+    analysis_status: str = "NOT_ANALYZED"
+    assertion_previews: list[AssertionPreviewDTO] = Field(default_factory=list)
+    total_assertions_count: int = 0
+    extraction_warnings: list[dict[str, Any]] = Field(default_factory=list)
+    expires_at: datetime | None = None
 
 
 class IngestListResponse(BaseModel):
@@ -104,6 +196,11 @@ class PatchIngestRequest(BaseModel):
 class ConfirmResolutionItem(BaseModel):
     conflict_id: uuid.UUID
     action: ConflictActionLiteral
+    target_scope: Literal["memory", "assertion"] = "memory"
+    target_assertion_id: uuid.UUID | None = None
+    incoming_assertion_id: uuid.UUID | None = None
+    relationship_id: uuid.UUID | None = None
+    expected_version_id: uuid.UUID | None = None
 
 
 class ConfirmIngestRequest(BaseModel):
@@ -111,6 +208,7 @@ class ConfirmIngestRequest(BaseModel):
     title: str | None = None
     summary: str | None = None
     resolutions: list[ConfirmResolutionItem] = Field(default_factory=list)
+    expected_version_id: uuid.UUID | None = None
 
 
 class DiscardIngestRequest(BaseModel):
@@ -129,6 +227,11 @@ class ConflictListResponse(BaseModel):
 class ConflictResolveRequest(BaseModel):
     action: ConflictActionLiteral
     review_revision: int | None = Field(default=None, ge=1)
+    target_scope: Literal["memory", "assertion"] = "memory"
+    target_assertion_id: uuid.UUID | None = None
+    incoming_assertion_id: uuid.UUID | None = None
+    relationship_id: uuid.UUID | None = None
+    expected_version_id: uuid.UUID | None = None
 
 
 class ConflictResolveResponse(BaseModel):
@@ -136,6 +239,10 @@ class ConflictResolveResponse(BaseModel):
     status: str
     ingest_id: uuid.UUID
     draft: IngestDraftDTO | None = None
+    target_scope: str = "memory"
+    relationship_id: uuid.UUID | None = None
+    superseded_assertion_id: uuid.UUID | None = None
+    preserved_assertion_ids: list[uuid.UUID] = Field(default_factory=list)
 
 
 class MemorySummaryDTO(BaseModel):

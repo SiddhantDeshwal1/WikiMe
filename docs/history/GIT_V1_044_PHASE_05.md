@@ -1,0 +1,22 @@
+# GIT Summary: `[V1_044]` Phase 5 — Additive Review/Correction APIs, Assertion Conflict Comparator & `IngestReviewCard` Inspection
+
+- **Task ID & Title:** `[V1_044]` Sequential Implementation of WikiMe's Text Knowledge Layer (`Phase 5`)
+- **Branch:** `main` (local phased commit; not pushed to `origin/main`)
+- **Changes Summary:**
+  - **Stage 5.1 (`P05.S1.T1`–`P05.S1.GATE`):**
+    - Extended `wikime_db.repositories.evidence` (`create_user_correction_revision`, `get_assertions_by_ids`, `list_assertions_for_source_revision`, `verify_supersedes_targets`) and `wikime_db.repositories.ingest` (`apply_draft_correction`, `create_correction_draft`).
+    - Updated `wikime-backend/app/knowledge/{schemas,service,router}.py` with additive `IngestDraftDTO` inspection fields, `GET /api/v1/ingest/{id}/assertions`, `POST /api/v1/ingest/{id}/corrections`, `POST /api/v1/memories/{id}/corrections`, v2 `claims[]` read-only enforcement (`422 FACTUAL_CLAIMS_READ_ONLY`), `409 ANALYSIS_STALE`, `409 MEMORY_VERSION_CONFLICT`, and idempotency support.
+  - **Stage 5.2 (`P05.S2.T1`–`P05.S2.GATE`):**
+    - Added `wikime_db.repositories.assertion_conflicts` (`AssertionConflictRepository`, exported from `repositories/__init__.py`) for active/tenant-scoped multi-route conflict candidate lookup (exact hash, identifier, lexical assertion/chunk FTS, dense item assertions) and idempotent `assertion_relationships` + `conflicts` persistence.
+    - Added `wikime-ai/app/conflicts/v2_comparator.py` (`V2AssertionConflictEvaluator`, `assertion_comparator_v1`, `INCOMPLETE_CONFLICT_ANALYSIS`, bounded batching/checkpointing, conservative temporal/preference/entity checks, similarity-not-truth labels).
+  - **Stage 5.3 (`P05.S3.T1`–`P05.S3.GATE`):**
+    - Added `wikime-ai/app/conflicts/v2_merge_composer.py` (`V2MergeComposer`, `merge_composer_v1`, exported with `v2_comparator` from `app/conflicts/__init__.py`).
+    - Extended `wikime-backend/app/knowledge/{schemas,service}.py` with assertion-scoped conflict resolutions (`target_scope="assertion"`, `replace_single_assertion` sibling preservation, dual-source attributed `MERGE`, stale-decision invalidation & re-analysis gating).
+    - Updated `wikime-web` (`lib/{constants,dtos,apiClient}.ts`, `hooks/useIngest.ts`, `components/ingest/IngestReviewCard.tsx`, `__tests__/ingest-review.test.tsx`) with 7-day expiry notices, extraction warnings, keyboard-accessible Unicode excerpt inspection & pagination, and failure-safe correction controls.
+    - Updated `docs/AI_PLAN.md`, `plan_v1_044_text_knowledge_layer.md`, `docs/PROGRESS.md`, `SPRINT.md`, `services/wikime-{ai,backend,web}/docs/*`, `docs/history/ai-implementation/phase_05_review_conflicts.md`.
+- **Verification:**
+  - `wikime-db` (disposable PG 18): `117 passed in 65.94s`
+  - `wikime-backend` (disposable PG 18): `121 passed in 52.33s`
+  - `wikime-ai`: `330 passed, 3 xfailed in 42.57s`
+  - `wikime-web`: `27 passed (27)`, `204 passed (204)` + `tsc --noEmit` + `eslint` clean
+  - `ruff check` + root governance (`AGENTS.md`/`GEMINI.md`, `validate-oci-secrets-map.py`, `git diff --check`): clean

@@ -444,4 +444,262 @@ describe('IngestReviewCard interactions', () => {
     });
     expect(fetchMock.mock.calls[1][0]).toBe('/api/v1/ingest/ing_fail/retry');
   });
+
+  it('shows 7-day draft retention notice, extraction warnings, and disables Save when analysis_status is STALE', () => {
+    const staleDraft = makeDraft({
+      ingest_id: 'ing_stale',
+      created_at: '2026-12-10T07:00:00Z',
+      expires_at: '2026-12-17T07:00:00Z',
+      analysis_status: 'STALE',
+      extraction_warnings: [
+        {
+          type: 'UNVERIFIED_ASSERTION',
+          assertion_id: 'asrt_w1',
+          verification_status: 'PARTIALLY_SUPPORTED',
+          text: 'HNSW recall reaches 99.9% under default ef_search.',
+          issues: ['Missing ef_search benchmark value in source excerpt.'],
+        },
+        {
+          type: 'UNVERIFIED_ASSERTION',
+          assertion_id: 'asrt_w2',
+          verification_status: 'CONTRADICTED',
+          text: 'GIN indexes require no disk space.',
+        },
+      ],
+    });
+
+    renderWithQuery(<IngestReviewCard draft={staleDraft} />);
+
+    expect(screen.getByTestId('draft-retention-notice')).toHaveTextContent(
+      /unconfirmed drafts expire after 7 days \(expires dec 17, 2026 utc\)/i,
+    );
+    expect(
+      screen.getByText(/draft content changed—re-analysis is required before saving to memory/i),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Partially supported')).toBeInTheDocument();
+    expect(screen.getByText('Contradicted')).toBeInTheDocument();
+    expect(
+      screen.getByText('HNSW recall reaches 99.9% under default ef_search.'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('Missing ef_search benchmark value in source excerpt.'),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Save to memory' })).toBeDisabled();
+
+    // When expires_at is omitted, derives created_at + 7 days cleanly
+    useIngestStore.getState().resetIngests();
+    const derivedExpiryDraft = makeDraft({
+      ingest_id: 'ing_derived',
+      created_at: '2026-12-01T00:00:00Z',
+      expires_at: undefined,
+      analysis_status: 'CURRENT',
+    });
+    renderWithQuery(<IngestReviewCard draft={derivedExpiryDraft} />);
+    expect(screen.getByText(/expires dec 8, 2026 utc/i)).toBeInTheDocument();
+  });
+
+  it('expands assertions & Unicode/Devanagari/emoji excerpts via keyboard and paginates with Load more assertions', async () => {
+    const user = userEvent.setup();
+    const unicodeQuotation =
+      'हिन्दी स्रोत पाठ: इंडेक्स तेज़ खोज 🚀 सुनिश्चित करता है।';
+
+    const draftWithAssertions = makeDraft({
+      ingest_id: 'ing_asrt',
+      total_assertions_count: 2,
+      assertion_previews: [
+        {
+          assertion_id: 'asrt_1',
+          source_revision_id: 'srev_1',
+          text: 'GIN indexes speed up full-text search in PostgreSQL.',
+          kind: 'FACT',
+          polarity: 'POSITIVE',
+          verification_status: 'SUPPORTED',
+          evidence_excerpts: [
+            {
+              span_id: 'span_1',
+              block_id: 'blk_1',
+              start: 0,
+              end: 54,
+              heading_path: ['Indexing', 'Full-Text Search'],
+              quotation: unicodeQuotation,
+            },
+          ],
+        },
+      ],
+    });
+
+    const fetchMock = vi.mocked(global.fetch).mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          ingest_id: 'ing_asrt',
+          source_revision_id: 'srev_1',
+          total: 2,
+          limit: 20,
+          offset: 1,
+          items: [
+            {
+              assertion_id: 'asrt_2',
+              source_revision_id: 'srev_1',
+              text: 'HNSW supports approximate nearest neighbor vector search.',
+              kind: 'FACT',
+              polarity: 'POSITIVE',
+              verification_status: 'UNSUPPORTED',
+              evidence_excerpts: [
+                {
+                  span_id: 'span_2',
+                  block_id: 'blk_2',
+                  start: 10,
+                  end: 65,
+                  heading_path: ['Vector Search'],
+                  quotation: 'HNSW enables fast ANN queries over pgvector embeddings.',
+                },
+              ],
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
+    );
+
+    renderWithQuery(<IngestReviewCard draft={draftWithAssertions} />);
+
+    const toggleBtn = screen.getByRole('button', {
+      name: /inspect assertions & source excerpts \(2\)/i,
+    });
+    expect(toggleBtn).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByText(unicodeQuotation)).not.toBeInTheDocument();
+
+    // Expand via keyboard focus + Enter
+    toggleBtn.focus();
+    await user.keyboard('{Enter}');
+
+    expect(toggleBtn).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('Indexing › Full-Text Search')).toBeInTheDocument();
+    expect(screen.getByText(unicodeQuotation)).toBeInTheDocument();
+    expect(screen.getByText('Supported')).toBeInTheDocument();
+
+    const loadMoreBtn = screen.getByRole('button', { name: 'Load more assertions' });
+    await user.click(loadMoreBtn);
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+    expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/ingest/ing_asrt/assertions?limit=20&offset=1');
+    expect(
+      screen.getByText('HNSW supports approximate nearest neighbor vector search.'),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Vector Search')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Load more assertions' })).not.toBeInTheDocument();
+  });
+
+  it('submits factual corrections with supersedes_assertion_ids and retains typed text on 409 stale draft or failure', async () => {
+    const user = userEvent.setup();
+    const initialDraft = makeDraft({
+      ingest_id: 'ing_corr',
+      review_revision: 1,
+      assertion_previews: [
+        {
+          assertion_id: 'asrt_old_1',
+          source_revision_id: 'srev_1',
+          text: 'Default pgvector index is IVFFlat.',
+          kind: 'FACT',
+          polarity: 'POSITIVE',
+          verification_status: 'SUPPORTED',
+          evidence_excerpts: [],
+        },
+      ],
+      total_assertions_count: 1,
+    });
+
+    const refreshedDraft = makeDraft({
+      ingest_id: 'ing_corr',
+      review_revision: 2,
+      title: 'Refreshed PG Guide',
+      assertion_previews: [
+        {
+          assertion_id: 'asrt_old_1',
+          source_revision_id: 'srev_1',
+          text: 'Default pgvector index is IVFFlat.',
+          kind: 'FACT',
+          polarity: 'POSITIVE',
+          verification_status: 'SUPPORTED',
+          evidence_excerpts: [],
+        },
+      ],
+      total_assertions_count: 1,
+    });
+
+    const fetchMock = vi
+      .mocked(global.fetch)
+      // 1. Correction with rev 1 -> 409 with latest_draft (rev 2)
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            detail: { message: 'Stale revision', latest_draft: refreshedDraft },
+          }),
+          { status: 409, headers: { 'Content-Type': 'application/json' } },
+        ),
+      )
+      // 2. Resubmit with rev 2 -> 500 server failure (must ALSO retain typed text)
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ detail: 'Temporary backend error' }), {
+          status: 500,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      // 3. Resubmit with rev 2 -> 202 accepted
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ingest_id: 'ing_corr',
+            job_id: 'job_corr',
+            source_revision_id: 'srev_2',
+            status: 'QUEUED',
+            review_revision: 3,
+            analysis_status: 'STALE',
+            message: 'Correction received—re-analysis queued.',
+          }),
+          { status: 202, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
+
+    renderWithQuery(<IngestReviewCard draft={initialDraft} />);
+
+    await user.click(screen.getByRole('button', { name: 'Submit factual correction' }));
+
+    const correctionBox = screen.getByLabelText('Factual correction');
+    const correctionMessage = 'Correction: use HNSW instead of IVFFlat for high recall.';
+    await user.type(correctionBox, correctionMessage);
+
+    const supersedeCheckbox = screen.getByRole('checkbox', {
+      name: 'Default pgvector index is IVFFlat.',
+    });
+    await user.click(supersedeCheckbox);
+
+    // 1. Submit hits 409 -> refreshes draft to rev 2 while keeping typed correctionText!
+    await user.click(screen.getByRole('button', { name: 'Apply correction' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/loaded the latest version/i);
+    expect(screen.getByText('rev 2')).toBeInTheDocument();
+    expect(screen.getByLabelText('Factual correction')).toHaveValue(correctionMessage);
+
+    // 2. Submit hits 500 -> shows error while STILL keeping typed correctionText!
+    await user.click(screen.getByRole('button', { name: 'Apply correction' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/temporary backend error/i);
+    expect(screen.getByLabelText('Factual correction')).toHaveValue(correctionMessage);
+
+    // 3. Resubmit succeeds with rev 2 and supersedes_assertion_ids
+    await user.click(screen.getByRole('button', { name: 'Apply correction' }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+    expect(fetchMock.mock.calls[2][0]).toBe('/api/v1/ingest/ing_corr/corrections');
+    expect(JSON.parse(fetchMock.mock.calls[2][1]?.body as string)).toEqual({
+      review_revision: 2,
+      text: correctionMessage,
+      supersedes_assertion_ids: ['asrt_old_1'],
+    });
+    expect(screen.queryByLabelText('Factual correction')).not.toBeInTheDocument();
+    expect(screen.getByText('rev 3')).toBeInTheDocument();
+  });
 });

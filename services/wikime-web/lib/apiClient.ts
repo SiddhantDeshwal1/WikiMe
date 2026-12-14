@@ -16,10 +16,15 @@ import type {
   DeleteMemoryResponseDTO,
   DiscardIngestPayloadDTO,
   DiscardIngestResponseDTO,
+  IngestAssertionListResponseDTO,
+  IngestCorrectionPayloadDTO,
+  IngestCorrectionResponseDTO,
   IngestDraftDTO,
   IngestListResponseDTO,
   IngestSubmitResponseDTO,
   LoginRequestDTO,
+  MemoryCorrectionPayloadDTO,
+  MemoryCorrectionResponseDTO,
   MemoryDetailDTO,
   MemoryListResponseDTO,
   OAuthExchangeRequestDTO,
@@ -705,6 +710,45 @@ export async function getIngest(ingestId: string, signal?: AbortSignal): Promise
   return (await response.json()) as IngestDraftDTO;
 }
 
+export async function listIngestAssertions(
+  ingestId: string,
+  params?: { limit?: number; offset?: number },
+  signal?: AbortSignal,
+): Promise<IngestAssertionListResponseDTO> {
+  const qs = new URLSearchParams();
+  if (typeof params?.limit === 'number') qs.set('limit', String(params.limit));
+  if (typeof params?.offset === 'number') qs.set('offset', String(params.offset));
+  const query = qs.toString();
+  const baseUrl = API_ENDPOINTS.INGEST_ASSERTIONS(ingestId);
+  const url = query ? `${baseUrl}?${query}` : baseUrl;
+
+  const response = await apiFetch(url, { method: 'GET', signal });
+  if (!response.ok) {
+    throw await parseApiErrorResponse(response, 'Unable to load extracted assertions.');
+  }
+  return (await response.json()) as IngestAssertionListResponseDTO;
+}
+
+export async function submitIngestCorrection(
+  ingestId: string,
+  payload: IngestCorrectionPayloadDTO,
+  options?: MutationRequestOptions,
+): Promise<IngestCorrectionResponseDTO> {
+  const response = await apiFetch(API_ENDPOINTS.INGEST_CORRECTIONS(ingestId), {
+    method: 'POST',
+    headers: withIdempotencyHeaders(
+      { 'Content-Type': 'application/json' },
+      options?.idempotencyKey,
+    ),
+    body: JSON.stringify(payload),
+    signal: options?.signal,
+  });
+  if (!response.ok) {
+    throw await parseApiErrorResponse(response, 'Unable to submit factual correction.');
+  }
+  return (await response.json()) as IngestCorrectionResponseDTO;
+}
+
 export async function patchIngest(
   ingestId: string,
   payload: PatchIngestPayloadDTO,
@@ -822,6 +866,26 @@ export async function deleteMemory(
     throw await parseApiErrorResponse(response, 'Unable to delete memory.');
   }
   return (await response.json()) as DeleteMemoryResponseDTO;
+}
+
+export async function submitMemoryCorrection(
+  itemId: string,
+  payload: MemoryCorrectionPayloadDTO,
+  options?: MutationRequestOptions,
+): Promise<MemoryCorrectionResponseDTO> {
+  const response = await apiFetch(API_ENDPOINTS.MEMORY_CORRECTIONS(itemId), {
+    method: 'POST',
+    headers: withIdempotencyHeaders(
+      { 'Content-Type': 'application/json' },
+      options?.idempotencyKey,
+    ),
+    body: JSON.stringify(payload),
+    signal: options?.signal,
+  });
+  if (!response.ok) {
+    throw await parseApiErrorResponse(response, 'Unable to submit memory correction.');
+  }
+  return (await response.json()) as MemoryCorrectionResponseDTO;
 }
 
 export async function searchKnowledge(

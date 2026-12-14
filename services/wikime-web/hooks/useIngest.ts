@@ -8,16 +8,21 @@ import {
   discardIngest as apiDiscardIngest,
   getIngest,
   getRegisteredQueryClient,
+  listIngestAssertions as apiListIngestAssertions,
   listIngests,
   patchIngest as apiPatchIngest,
   resolveConflict as apiResolveConflict,
   retryIngest as apiRetryIngest,
   submitIngest as apiSubmitIngest,
+  submitIngestCorrection as apiSubmitIngestCorrection,
 } from '@/lib/apiClient';
 import { INGEST_LIMITS } from '@/lib/constants';
 import type {
   ConfirmIngestPayloadDTO,
+  IngestAssertionListResponseDTO,
   IngestConflictAction,
+  IngestCorrectionPayloadDTO,
+  IngestCorrectionResponseDTO,
   IngestDraftDTO,
   IngestSubmitResponseDTO,
   PatchIngestPayloadDTO,
@@ -437,6 +442,52 @@ export function useIngest(options: UseIngestOptions = {}) {
     [upsertDraft],
   );
 
+  const fetchDraftAssertions = useCallback(
+    async (
+      ingestId: string,
+      limit = 20,
+      offset = 0,
+    ): Promise<IngestAssertionListResponseDTO> => {
+      return apiListIngestAssertions(ingestId, { limit, offset });
+    },
+    [],
+  );
+
+  const submitDraftCorrection = useCallback(
+    async (
+      ingestId: string,
+      payload: IngestCorrectionPayloadDTO,
+    ): Promise<IngestCorrectionResponseDTO> => {
+      try {
+        const res = await apiSubmitIngestCorrection(ingestId, payload);
+        const existing = useIngestStore.getState().drafts[ingestId];
+        if (existing) {
+          upsertDraft({
+            ...existing,
+            status: (res.status as IngestDraftDTO['status']) || 'QUEUED',
+            review_revision: res.review_revision,
+            source_revision_id: res.source_revision_id,
+            analysis_status: res.analysis_status || 'STALE',
+            updated_at: new Date().toISOString(),
+          });
+        } else {
+          const latest = await getIngest(ingestId);
+          upsertDraft(latest);
+        }
+        consecutivePollErrors = 0;
+        scheduleNextPoll();
+        toast.info(res.message || 'Correction received—re-analysis queued.');
+        return res;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 409) {
+          await refreshDraftOnConflict(ingestId, err);
+        }
+        throw err;
+      }
+    },
+    [refreshDraftOnConflict, upsertDraft],
+  );
+
   return {
     drafts,
     activeDrafts,
@@ -453,5 +504,7 @@ export function useIngest(options: UseIngestOptions = {}) {
     resolveConflict,
     discardDraft,
     retryDraft,
+    fetchDraftAssertions,
+    submitDraftCorrection,
   };
 }
