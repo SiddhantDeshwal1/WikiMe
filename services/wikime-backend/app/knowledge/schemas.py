@@ -295,6 +295,43 @@ class SourceDeleteResponse(BaseModel):
     cleanup_job_id: uuid.UUID | None = None
 
 
+class EvidenceAssertionSummaryDTO(BaseModel):
+    assertion_id: uuid.UUID
+    source_revision_id: uuid.UUID
+    text: str
+    kind: str
+    polarity: str = "affirmative"
+    verification_status: str = "PENDING"
+    status: str = "INCLUDED"
+    superseded_by_assertion_id: uuid.UUID | None = None
+    explicit_time: str | None = None
+    evidence_excerpts: list[EvidenceExcerptDTO] = Field(default_factory=list)
+
+
+class EvidenceInspectionResponse(BaseModel):
+    item_id: uuid.UUID
+    evidence_id: str
+    chunk_id: uuid.UUID | None = None
+    item_version_id: uuid.UUID
+    source_revision_id: uuid.UUID | None = None
+    build_id: uuid.UUID | None = None
+    chunk_index: int
+    title: str
+    filename: str | None = None
+    source_url: str | None = None
+    source_kind: str
+    revision_number: int | None = None
+    version_number: int = 1
+    source_created_at: datetime | None = None
+    excerpt: str
+    contextual_prefix: str = ""
+    section_heading_path: list[str] = Field(default_factory=list)
+    source_spans: list[dict[str, Any]] = Field(default_factory=list)
+    assertions: list[EvidenceAssertionSummaryDTO] = Field(default_factory=list)
+    is_historical: bool = False
+    available: bool = True
+
+
 class SearchResultDTO(BaseModel):
     id: str
     category: Literal["memories", "chats"]

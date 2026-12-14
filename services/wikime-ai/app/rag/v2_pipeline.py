@@ -22,6 +22,7 @@ import inspect
 import json
 import logging
 import math
+import time
 import unicodedata
 import uuid
 from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
@@ -29,7 +30,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
-from wikime_db.contracts import AnswerDraft, QueryPlan, VerificationVerdict
+from wikime_db.contracts import (
+    AnswerDraft,
+    EvidenceOutcome,
+    QueryPlan,
+    VerificationVerdict,
+)
 from wikime_db.repositories._base import as_uuid, borrow_conn
 
 from app.chunking.chunker import OfflineTiktokenOrFallback, TokenCounter
@@ -69,6 +75,13 @@ from app.rag.v2_sufficiency import (
     SufficiencyEvaluationResult,
     SufficiencyProviderError,
     V2ExhaustiveScanStore,
+)
+from app.rag.v2_telemetry import (
+    RedactedDiagnosticEvent,
+    TokenUsageBreakdown,
+    TokenUsageStage,
+    emit_redacted_diagnostic,
+    use_provider_lane,
 )
 
 if TYPE_CHECKING:
@@ -357,22 +370,173 @@ def _build_citation_dict(
     }
 
 
-def _estimate_v2_usage(
+def _read_usage_tuple(raw: Any) -> tuple[int, int, int] | None:
+    if raw is None:
+        return None
+    if isinstance(raw, Mapping):
+        p = raw.get("prompt_tokens")
+        c = raw.get("completion_tokens")
+        t = raw.get("total_tokens")
+    else:
+        p = getattr(raw, "prompt_tokens", None)
+        c = getattr(raw, "completion_tokens", None)
+        t = getattr(raw, "total_tokens", None)
+    if p is None and c is None and t is None:
+        return None
+    prompt_tokens = max(0, int(p or 0))
+    completion_tokens = max(0, int(c or 0))
+    total_tokens = max(0, int(t)) if t is not None else prompt_tokens + completion_tokens
+    if total_tokens == 0 and (prompt_tokens + completion_tokens) > 0:
+        total_tokens = prompt_tokens + completion_tokens
+    if prompt_tokens == 0 and completion_tokens == 0 and total_tokens == 0:
+        return None
+    return prompt_tokens, completion_tokens, total_tokens
+
+
+def _resolve_chat_model(owner: Any) -> Any:
+    for attr in ("_chat_model", "_verify_model"):
+        candidate = getattr(owner, attr, None)
+        if candidate is not None:
+            return candidate
+    return owner
+
+
+def _snapshot_model_usage(
+    owner: Any,
+    model_name: str | None,
+) -> tuple[tuple[int, int, int] | None, Any, dict[str, int] | None]:
+    chat_model = _resolve_chat_model(owner)
+    by_model_before: tuple[int, int, int] | None = None
+    by_model_map = getattr(chat_model, "chat_usage_by_model", None) or getattr(
+        chat_model, "usage_by_model", None
+    )
+    if isinstance(by_model_map, Mapping) and model_name and model_name in by_model_map:
+        by_model_before = _read_usage_tuple(by_model_map[model_name])
+
+    last_obj = (
+        getattr(chat_model, "last_structured_usage", None)
+        or getattr(chat_model, "last_chat_usage", None)
+        or getattr(chat_model, "last_usage", None)
+    )
+    last_copy = dict(last_obj) if isinstance(last_obj, Mapping) else None
+    return by_model_before, last_obj, last_copy
+
+
+def _extract_upstream_stage_usage(
+    owner: Any,
+    model_name: str | None,
+    result: Any,
+    before_snapshot: tuple[tuple[int, int, int] | None, Any, dict[str, int] | None],
+) -> tuple[int, int, int] | None:
+    result_usage = _read_usage_tuple(getattr(result, "usage", None))
+    if result_usage is not None:
+        return result_usage
+
+    by_model_before, before_last_obj, before_last_copy = before_snapshot
+    chat_model = _resolve_chat_model(owner)
+    by_model_map = getattr(chat_model, "chat_usage_by_model", None) or getattr(
+        chat_model, "usage_by_model", None
+    )
+    if isinstance(by_model_map, Mapping) and model_name and model_name in by_model_map:
+        by_model_after = _read_usage_tuple(by_model_map[model_name])
+        if by_model_after is not None:
+            bp, bc, bt = by_model_before or (0, 0, 0)
+            dp = max(0, by_model_after[0] - bp)
+            dc = max(0, by_model_after[1] - bc)
+            dt = max(dp + dc, max(0, by_model_after[2] - bt))
+            if dp > 0 or dc > 0 or dt > 0:
+                return dp, dc, dt
+
+    after_last = (
+        getattr(chat_model, "last_structured_usage", None)
+        or getattr(chat_model, "last_chat_usage", None)
+        or getattr(chat_model, "last_usage", None)
+    )
+    if isinstance(after_last, Mapping) and (
+        after_last is not before_last_obj or dict(after_last) != before_last_copy
+    ):
+        return _read_usage_tuple(after_last)
+    return None
+
+
+def _record_stage_calls(
+    breakdown: TokenUsageBreakdown,
     *,
+    stage: TokenUsageStage,
+    llm_calls: int,
+    repair_attempts: int = 0,
+    model_name: str | None = None,
+    upstream_usage: tuple[int, int, int] | None = None,
+    fallback_prompt_text: str = "",
+    fallback_completion_text: str = "",
     token_counter: TokenCounter,
-    query: str,
-    evidence_pack: Any,
-    completion_text: str,
-) -> dict[str, int]:
-    prompt_parts = [query or ""]
+    force_retry_or_repair: bool = False,
+) -> None:
+    calls = max(0, int(llm_calls))
+    if calls == 0:
+        return
+
+    if upstream_usage is not None:
+        total_p, total_c, total_t = upstream_usage
+        usage_source: str = "provider"
+    else:
+        total_p = max(1, token_counter.count_tokens(fallback_prompt_text))
+        total_c = token_counter.count_tokens(fallback_completion_text) if fallback_completion_text else 0
+        total_t = total_p + total_c
+        usage_source = "estimated"
+
+    base_p, rem_p = divmod(total_p, calls)
+    base_c, rem_c = divmod(total_c, calls)
+    base_t, rem_t = divmod(total_t, calls)
+    repairs = max(0, min(calls, int(repair_attempts)))
+
+    for idx in range(calls):
+        p_i = base_p + (rem_p if idx == calls - 1 else 0)
+        c_i = base_c + (rem_c if idx == calls - 1 else 0)
+        t_i = base_t + (rem_t if idx == calls - 1 else 0)
+        is_repair = force_retry_or_repair or (repairs > 0 and idx >= max(1, calls - repairs))
+        breakdown.record_call(
+            stage,
+            prompt_tokens=p_i,
+            completion_tokens=c_i,
+            total_tokens=t_i,
+            usage_source=usage_source,  # type: ignore[arg-type]
+            is_retry_or_repair=is_repair,
+            model=model_name,
+        )
+
+
+def _elapsed_ms(started_perf: float) -> float:
+    return round(max(0.0, (time.perf_counter() - started_perf) * 1000.0), 3)
+
+
+def _format_pack_prompt_text(evidence_pack: Any) -> str:
     if evidence_pack is not None and hasattr(evidence_pack, "format_prompt_block"):
-        prompt_parts.append(str(evidence_pack.format_prompt_block() or ""))
-    prompt_tokens = max(1, token_counter.count_tokens("\n\n".join(prompt_parts)))
-    completion_tokens = token_counter.count_tokens(completion_text) if completion_text else 0
+        return str(evidence_pack.format_prompt_block() or "")
+    return ""
+
+
+def _collect_build_ids(evidence_pack: Any) -> list[str]:
+    build_ids: list[str] = []
+    for passage in getattr(evidence_pack, "passages", ()) or ():
+        bid = _clean_str(_passage_attr(passage, "build_id"))
+        if bid and bid not in build_ids:
+            build_ids.append(bid)
+    return build_ids
+
+
+def _build_coverage_summary(sufficiency: SufficiencyEvaluationResult) -> dict[str, Any]:
+    assessment = getattr(sufficiency, "assessment", None)
+    subqs = getattr(assessment, "subquestions", ()) or ()
+    covered = 0
+    for sq in subqs:
+        outcome = getattr(sq, "outcome", None)
+        if outcome == EvidenceOutcome.COMPLETE or str(getattr(outcome, "value", outcome)) == "complete":
+            covered += 1
     return {
-        "prompt_tokens": prompt_tokens,
-        "completion_tokens": completion_tokens,
-        "total_tokens": prompt_tokens + completion_tokens,
+        "covered_subquestions": covered,
+        "total_subquestions": len(subqs),
+        "outcome": sufficiency.final_outcome.value,
     }
 
 
@@ -650,38 +814,80 @@ class V2RagPipeline:
             rev = await rev
         return int(rev) if rev is not None else None
 
+    def _model_versions_snapshot(self) -> dict[str, str]:
+        raw: dict[str, Any] = {
+            "planner": getattr(self._query_planner, "model", None),
+            "embedding": getattr(self._retriever, "_embedding_model_name", None),
+            "reranker": getattr(self._reranker, "model", None),
+            "assessor": getattr(self._sufficiency_assessor, "verify_model", None),
+            "composer": getattr(self._answer_composer, "answer_model", None),
+            "verifier": getattr(self._verification_gate, "model_name", None),
+        }
+        return {k: str(v).strip() for k, v in raw.items() if isinstance(v, str) and v.strip()}
+
     async def _retrieve_rerank_and_pack(
         self,
         *,
         workspace_id: uuid.UUID | str,
         user_id: uuid.UUID | str,
         plan: QueryPlan,
+        stats_out: dict[str, int] | None = None,
     ) -> Any:
-        retrieval_result = await self._retriever.retrieve(
-            workspace_id=workspace_id,
-            user_id=user_id,
-            query=plan.standalone_query,
-            plan=plan,
-        )
-        rerank_query = build_rerank_query(
-            plan.standalone_query,
-            subquestions=plan.subquestions,
-            exact_terms=plan.exact_terms,
-        )
-        rerank_result = await self._reranker.rerank(
-            query=rerank_query,
-            candidates=retrieval_result.candidates,
-            subquestions=plan.subquestions,
-            exact_terms=plan.exact_terms,
-        )
-        return await self._evidence_pack_builder.build(
-            workspace_id=workspace_id,
-            user_id=user_id,
-            rerank_result=rerank_result,
-            subquestions=plan.subquestions,
-            historical_assertions=retrieval_result.historical_assertions,
-            time_scope=plan.time_scope or "current",
-        )
+        with use_provider_lane("chat"):
+            retrieval_result = await self._retriever.retrieve(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                query=plan.standalone_query,
+                plan=plan,
+            )
+            rerank_query = build_rerank_query(
+                plan.standalone_query,
+                subquestions=plan.subquestions,
+                exact_terms=plan.exact_terms,
+            )
+            rerank_result = await self._reranker.rerank(
+                query=rerank_query,
+                candidates=retrieval_result.candidates,
+                subquestions=plan.subquestions,
+                exact_terms=plan.exact_terms,
+            )
+            pack = await self._evidence_pack_builder.build(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                rerank_result=rerank_result,
+                subquestions=plan.subquestions,
+                historical_assertions=retrieval_result.historical_assertions,
+                time_scope=plan.time_scope or "current",
+            )
+
+        if stats_out is not None:
+            diag = getattr(retrieval_result, "diagnostics", None)
+            if diag is not None:
+                for key, attr in (
+                    ("dense_hits", "dense_hits"),
+                    ("fts_hits", "fts_hits"),
+                    ("identifier_hits", "identifier_hits"),
+                    ("summary_hits", "summary_hits"),
+                    ("fused_candidates", "fused_candidates_count"),
+                    ("verified_candidates", "verified_candidates_count"),
+                    ("stale_rejected", "stale_rejected_count"),
+                ):
+                    stats_out[key] = stats_out.get(key, 0) + max(0, int(getattr(diag, attr, 0) or 0))
+            stats_out["rerank_selected"] = stats_out.get("rerank_selected", 0) + max(
+                0, int(getattr(rerank_result, "selected_for_rerank_count", 0) or 0)
+            )
+            stats_out["rerank_passed"] = stats_out.get("rerank_passed", 0) + len(
+                getattr(rerank_result, "passed_candidates", ()) or ()
+            )
+            stats_out["rerank_dropped"] = stats_out.get("rerank_dropped", 0) + max(
+                0, int(getattr(rerank_result, "dropped_below_threshold_count", 0) or 0)
+            )
+            stats_out["packed_passages"] = len(getattr(pack, "passages", ()) or ())
+            stats_out["packed_anchors"] = max(0, int(getattr(pack, "anchor_count", 0) or 0))
+            stats_out["packed_neighbors"] = max(0, int(getattr(pack, "neighbor_count", 0) or 0))
+            stats_out["packed_tokens"] = max(0, int(getattr(pack, "total_tokens", 0) or 0))
+
+        return pack
 
     @staticmethod
     def _error_events(
@@ -693,7 +899,7 @@ class V2RagPipeline:
         retrieved_count: int = 0,
         extra_error_data: Mapping[str, Any] | None = None,
         extra_metadata: Mapping[str, Any] | None = None,
-        usage: dict[str, int] | None = None,
+        usage: Mapping[str, Any] | None = None,
     ) -> tuple[RagEvent, RagEvent]:
         error_payload: dict[str, Any] = {
             "code": code,
@@ -715,7 +921,9 @@ class V2RagPipeline:
             "retrieved_count": retrieved_count,
             "citation_count": 0,
             "retrieval_metadata": retrieval_metadata,
-            "usage": usage or {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+            "usage": dict(usage)
+            if usage is not None
+            else {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
         }
         if condensed_query:
             done_payload["condensed_query"] = condensed_query
@@ -729,8 +937,16 @@ class V2RagPipeline:
         retrieved_count: int,
         outcome: str,
         prompt_versions: Mapping[str, str],
-        usage: dict[str, int] | None = None,
+        usage: Mapping[str, Any] | None = None,
+        v2_diagnostics: Mapping[str, Any] | None = None,
     ) -> tuple[RagEvent, RagEvent]:
+        retrieval_metadata: dict[str, Any] = {
+            "pipeline_version": "v2",
+            "outcome": outcome,
+            "prompt_versions": dict(prompt_versions),
+        }
+        if v2_diagnostics is not None:
+            retrieval_metadata["v2_diagnostics"] = dict(v2_diagnostics)
         return (
             _make_event("no_answer", {"message": NO_ANSWER_MESSAGE}),
             _make_event(
@@ -740,13 +956,10 @@ class V2RagPipeline:
                     "condensed_query": condensed_query,
                     "retrieved_count": retrieved_count,
                     "citation_count": 0,
-                    "retrieval_metadata": {
-                        "pipeline_version": "v2",
-                        "outcome": outcome,
-                        "prompt_versions": dict(prompt_versions),
-                    },
-                    "usage": usage
-                    or {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+                    "retrieval_metadata": retrieval_metadata,
+                    "usage": dict(usage)
+                    if usage is not None
+                    else {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
                 },
             ),
         )
@@ -762,12 +975,56 @@ class V2RagPipeline:
         request_id: str | None = None,
     ) -> AsyncIterator[RagEvent]:
         """Execute full verified v2 RAG pipeline before streaming approved answer tokens."""
+        t_request_start = time.perf_counter()
+        breakdown = TokenUsageBreakdown(
+            user_id=str(user_id),
+            workspace_id=str(workspace_id),
+        )
+        stage_durations_ms: dict[str, float] = {}
+        model_versions = self._model_versions_snapshot()
+        prompt_versions: dict[str, str] = {}
+        candidate_counts: dict[str, int] = {}
+        coverage: dict[str, Any] = {}
+        build_ids: list[str] = []
+        repair_counts: dict[str, int] = {}
+
+        def _emit_diagnostic(
+            *,
+            error_code: str | None = None,
+            level: int = logging.INFO,
+        ) -> dict[str, Any]:
+            stage_durations_ms["total"] = _elapsed_ms(t_request_start)
+            diag_event = RedactedDiagnosticEvent(
+                request_id=request_id,
+                workspace_id=str(workspace_id),
+                user_id=str(user_id),
+                pipeline_version="v2",
+                stage_durations_ms=stage_durations_ms,
+                model_versions=model_versions,
+                prompt_versions=prompt_versions,
+                candidate_counts=candidate_counts,
+                coverage=coverage,
+                build_ids=build_ids,
+                repair_counts=repair_counts,
+                error_code=error_code,
+            )
+            if getattr(settings, "V2_DIAGNOSTIC_LOGGING_ENABLED", True):
+                return emit_redacted_diagnostic(
+                    diag_event,
+                    target_logger=logger,
+                    level=level,
+                )
+            return diag_event.to_dict()
+
         raw_query = (query or "").strip()
         if not raw_query:
+            sanitized_diag = _emit_diagnostic(error_code="EMPTY_QUERY", level=logging.WARNING)
             err_ev, done_ev = self._error_events(
                 code="EMPTY_QUERY",
                 message="Query must not be empty.",
                 retryable=False,
+                extra_metadata={"v2_diagnostics": sanitized_diag},
+                usage=breakdown.to_usage_dict(),
             )
             yield err_ev
             yield done_ev
@@ -778,20 +1035,54 @@ class V2RagPipeline:
             "status",
             {"stage": "understanding", "message": "Understanding your question..."},
         )
+        planner_model = model_versions.get("planner")
+        planner_snap = _snapshot_model_usage(self._query_planner, planner_model)
+        t_stage = time.perf_counter()
         try:
-            plan_result: QueryPlanResult = await self._query_planner.plan(raw_query, history)
+            with use_provider_lane("chat"):
+                plan_result: QueryPlanResult = await self._query_planner.plan(raw_query, history)
         except asyncio.CancelledError:
             raise
         except QueryPlannerProviderError as exc:
+            stage_durations_ms["understanding"] = _elapsed_ms(t_stage)
             logger.warning("V2 QueryPlanner provider failure (%s).", exc.__class__.__name__)
+            sanitized_diag = _emit_diagnostic(
+                error_code="PROVIDER_UNAVAILABLE",
+                level=logging.WARNING,
+            )
             err_ev, done_ev = self._error_events(
                 code="PROVIDER_UNAVAILABLE",
                 message=str(exc) or "Query planning provider is temporarily unavailable.",
                 retryable=True,
+                extra_metadata={"v2_diagnostics": sanitized_diag},
+                usage=breakdown.to_usage_dict(),
             )
             yield err_ev
             yield done_ev
             return
+
+        stage_durations_ms["understanding"] = _elapsed_ms(t_stage)
+        prompt_versions["query_planner"] = plan_result.prompt_version
+        if plan_result.repair_attempts > 0:
+            repair_counts["planner_repairs"] = plan_result.repair_attempts
+        planner_upstream = _extract_upstream_stage_usage(
+            self._query_planner,
+            planner_model,
+            plan_result,
+            planner_snap,
+        )
+        history_text = "\n".join(str(turn.get("content") or "") for turn in history)
+        _record_stage_calls(
+            breakdown,
+            stage="planner",
+            llm_calls=plan_result.llm_calls,
+            repair_attempts=plan_result.repair_attempts,
+            model_name=planner_model,
+            upstream_usage=planner_upstream,
+            fallback_prompt_text=f"{raw_query}\n{history_text}".strip(),
+            fallback_completion_text=plan_result.plan.model_dump_json(),
+            token_counter=self._token_counter,
+        )
 
         repeat_suppressed = should_suppress_repeat_clarification(history)
         if plan_result.plan.clarification and not repeat_suppressed:
@@ -802,16 +1093,16 @@ class V2RagPipeline:
             )
             yield _make_event("clarification", clarification_data)
 
+            sanitized_diag = _emit_diagnostic(error_code=None, level=logging.INFO)
             done_data = build_clarification_done_data(
                 condensed_query=plan_result.plan.standalone_query,
                 prompt_version=plan_result.prompt_version,
                 request_id=clarification_data["request_id"],
             )
             done_data["retrieval_metadata"]["pipeline_version"] = "v2"
-            done_data.setdefault(
-                "usage",
-                {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
-            )
+            done_data["retrieval_metadata"]["prompt_versions"] = dict(prompt_versions)
+            done_data["retrieval_metadata"]["v2_diagnostics"] = sanitized_diag
+            done_data["usage"] = breakdown.to_usage_dict()
             yield _make_event("done", done_data)
             return
 
@@ -821,6 +1112,7 @@ class V2RagPipeline:
         reference_clarification = extract_prior_clarification_context(history)
 
         # 2. Stage: Retrieving (lock-free revision snapshot + hybrid retrieval + rerank + pack)
+        t_snap = time.perf_counter()
         try:
             expected_knowledge_revision = await self._snapshot_knowledge_revision(
                 workspace_id=workspace_id,
@@ -829,51 +1121,78 @@ class V2RagPipeline:
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001
+            stage_durations_ms["snapshot"] = _elapsed_ms(t_snap)
             logger.warning("V2 knowledge revision snapshot failed (%s).", exc.__class__.__name__)
+            sanitized_diag = _emit_diagnostic(
+                error_code="RETRIEVAL_FAILED",
+                level=logging.WARNING,
+            )
             err_ev, done_ev = self._error_events(
                 code="RETRIEVAL_FAILED",
                 message="Failed to inspect saved knowledge state. Please retry.",
                 retryable=True,
                 condensed_query=active_query,
+                extra_metadata={"v2_diagnostics": sanitized_diag},
+                usage=breakdown.to_usage_dict(),
             )
             yield err_ev
             yield done_ev
             return
+        stage_durations_ms["snapshot"] = _elapsed_ms(t_snap)
 
         yield _make_event(
             "status",
             {"stage": "retrieving", "message": "Retrieving saved knowledge..."},
         )
+        t_ret = time.perf_counter()
         try:
             evidence_pack = await self._retrieve_rerank_and_pack(
                 workspace_id=workspace_id,
                 user_id=user_id,
                 plan=plan,
+                stats_out=candidate_counts,
             )
         except asyncio.CancelledError:
             raise
         except (RerankerProviderError, NvidiaProviderError) as exc:
+            stage_durations_ms["retrieving"] = _elapsed_ms(t_ret)
             logger.warning("V2 rerank/embed provider failure (%s).", exc.__class__.__name__)
+            sanitized_diag = _emit_diagnostic(
+                error_code="PROVIDER_UNAVAILABLE",
+                level=logging.WARNING,
+            )
             err_ev, done_ev = self._error_events(
                 code="PROVIDER_UNAVAILABLE",
                 message=str(exc) or "Model provider unavailable during retrieval.",
                 retryable=True,
                 condensed_query=active_query,
+                extra_metadata={"v2_diagnostics": sanitized_diag},
+                usage=breakdown.to_usage_dict(),
             )
             yield err_ev
             yield done_ev
             return
         except Exception as exc:  # noqa: BLE001
+            stage_durations_ms["retrieving"] = _elapsed_ms(t_ret)
             logger.warning("V2 retrieval failed (%s).", exc.__class__.__name__)
+            sanitized_diag = _emit_diagnostic(
+                error_code="RETRIEVAL_FAILED",
+                level=logging.WARNING,
+            )
             err_ev, done_ev = self._error_events(
                 code="RETRIEVAL_FAILED",
                 message=f"Saved-knowledge retrieval failed ({exc.__class__.__name__}).",
                 retryable=True,
                 condensed_query=active_query,
+                extra_metadata={"v2_diagnostics": sanitized_diag},
+                usage=breakdown.to_usage_dict(),
             )
             yield err_ev
             yield done_ev
             return
+
+        stage_durations_ms["retrieving"] = _elapsed_ms(t_ret)
+        build_ids = _collect_build_ids(evidence_pack)
 
         # 3. Stage: Checking Evidence (sufficiency assessment + 1 corrective round + exhaustive scan)
         yield _make_event(
@@ -894,27 +1213,48 @@ class V2RagPipeline:
                 subquestions=list(plan.subquestions),
                 retrieval_variants=variants,
             )
-            return await self._retrieve_rerank_and_pack(
-                workspace_id=workspace_id,
-                user_id=user_id,
-                plan=corrective_plan,
-            )
+            t_corr = time.perf_counter()
+            try:
+                return await self._retrieve_rerank_and_pack(
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    plan=corrective_plan,
+                    stats_out=candidate_counts,
+                )
+            finally:
+                stage_durations_ms["corrective_retrieval"] = round(
+                    stage_durations_ms.get("corrective_retrieval", 0.0) + _elapsed_ms(t_corr),
+                    3,
+                )
+                breakdown.record_call(
+                    "corrective_retrieval",
+                    prompt_tokens=max(1, self._token_counter.count_tokens(" ".join(variants))),
+                    completion_tokens=0,
+                    usage_source="estimated",
+                    is_retry_or_repair=True,
+                    model=model_versions.get("embedding"),
+                )
 
+        assessor_model = model_versions.get("assessor")
+        assessor_snap = _snapshot_model_usage(self._sufficiency_assessor, assessor_model)
+        t_assess = time.perf_counter()
         try:
-            sufficiency: SufficiencyEvaluationResult = await self._sufficiency_assessor.evaluate(
-                query=active_query,
-                subquestions=subquestions,
-                evidence_pack=evidence_pack,
-                corrective_retrieve_fn=_corrective_retrieve,
-                scan_store=self._exhaustive_scan_store,
-                workspace_id=workspace_id,
-                user_id=user_id,
-                intent=plan.intent,
-                scan_terms=plan.exact_terms,
-            )
+            with use_provider_lane("chat"):
+                sufficiency: SufficiencyEvaluationResult = await self._sufficiency_assessor.evaluate(
+                    query=active_query,
+                    subquestions=subquestions,
+                    evidence_pack=evidence_pack,
+                    corrective_retrieve_fn=_corrective_retrieve,
+                    scan_store=self._exhaustive_scan_store,
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    intent=plan.intent,
+                    scan_terms=plan.exact_terms,
+                )
         except asyncio.CancelledError:
             raise
         except SufficiencyProviderError as exc:
+            stage_durations_ms["checking_evidence"] = _elapsed_ms(t_assess)
             logger.warning("V2 sufficiency assessor failure (%s).", exc.__class__.__name__)
             cause = exc.cause
             if isinstance(cause, Exception) and not isinstance(
@@ -923,32 +1263,60 @@ class V2RagPipeline:
                 code = "RETRIEVAL_FAILED"
             else:
                 code = "PROVIDER_UNAVAILABLE"
+            sanitized_diag = _emit_diagnostic(error_code=code, level=logging.WARNING)
             err_ev, done_ev = self._error_events(
                 code=code,
                 message=str(exc) or "Unable to complete evidence sufficiency assessment.",
                 retryable=True,
                 condensed_query=active_query,
+                extra_metadata={"v2_diagnostics": sanitized_diag},
+                usage=breakdown.to_usage_dict(),
             )
             yield err_ev
             yield done_ev
             return
 
+        stage_durations_ms["checking_evidence"] = _elapsed_ms(t_assess)
         active_pack = sufficiency.evidence_pack
         surviving_passages = tuple(getattr(active_pack, "passages", ()) or ())
-        prompt_versions: dict[str, str] = {
-            "query_planner": plan_result.prompt_version,
-            "evidence_assessor": sufficiency.prompt_version,
-        }
+        prompt_versions["evidence_assessor"] = sufficiency.prompt_version
+        build_ids = _collect_build_ids(active_pack) or build_ids
+        coverage = _build_coverage_summary(sufficiency)
+        if sufficiency.repair_attempts > 0:
+            repair_counts["assessor_repairs"] = sufficiency.repair_attempts
+        if sufficiency.corrective_rounds_used > 0:
+            repair_counts["corrective_rounds"] = sufficiency.corrective_rounds_used
+
+        assessor_upstream = _extract_upstream_stage_usage(
+            self._sufficiency_assessor,
+            assessor_model,
+            sufficiency,
+            assessor_snap,
+        )
+        _record_stage_calls(
+            breakdown,
+            stage="assessor",
+            llm_calls=sufficiency.llm_calls,
+            repair_attempts=sufficiency.repair_attempts,
+            model_name=assessor_model,
+            upstream_usage=assessor_upstream,
+            fallback_prompt_text=f"{active_query}\n{_format_pack_prompt_text(active_pack)}".strip(),
+            fallback_completion_text=sufficiency.assessment.model_dump_json(),
+            token_counter=self._token_counter,
+        )
 
         if (
             sufficiency.final_outcome == FinalSufficiencyOutcome.UNSUPPORTED
             and not surviving_passages
         ):
+            sanitized_diag = _emit_diagnostic(error_code=None, level=logging.INFO)
             no_ans_ev, done_ev = self._no_answer_events(
                 condensed_query=active_query,
                 retrieved_count=0,
                 outcome=sufficiency.final_outcome.value,
                 prompt_versions=prompt_versions,
+                usage=breakdown.to_usage_dict(),
+                v2_diagnostics=sanitized_diag,
             )
             yield no_ans_ev
             yield done_ev
@@ -959,55 +1327,89 @@ class V2RagPipeline:
             "status",
             {"stage": "generating", "message": "Drafting grounded answer..."},
         )
+        composer_model = model_versions.get("composer")
+        composer_snap = _snapshot_model_usage(self._answer_composer, composer_model)
+        t_gen = time.perf_counter()
         try:
-            composed = await self._answer_composer.compose(
-                query=active_query,
-                sufficiency_result=sufficiency,
-                evidence_pack=active_pack,
-                reference_clarification_label=reference_clarification,
-            )
+            with use_provider_lane("chat"):
+                composed = await self._answer_composer.compose(
+                    query=active_query,
+                    sufficiency_result=sufficiency,
+                    evidence_pack=active_pack,
+                    reference_clarification_label=reference_clarification,
+                )
         except asyncio.CancelledError:
             raise
         except AnswerComposerProviderError as exc:
+            stage_durations_ms["generating"] = _elapsed_ms(t_gen)
             logger.warning("V2 answer composer provider failure (%s).", exc.__class__.__name__)
+            sanitized_diag = _emit_diagnostic(
+                error_code="PROVIDER_UNAVAILABLE",
+                level=logging.WARNING,
+            )
             err_ev, done_ev = self._error_events(
                 code="PROVIDER_UNAVAILABLE",
                 message=str(exc) or "Answer generation provider is temporarily unavailable.",
                 retryable=True,
                 condensed_query=active_query,
                 retrieved_count=len(surviving_passages),
+                extra_metadata={"v2_diagnostics": sanitized_diag},
+                usage=breakdown.to_usage_dict(),
             )
             yield err_ev
             yield done_ev
             return
         except AnswerComposerIncompleteError as exc:
+            stage_durations_ms["generating"] = _elapsed_ms(t_gen)
             logger.warning("V2 answer composer incomplete draft (%s).", exc.__class__.__name__)
+            sanitized_diag = _emit_diagnostic(
+                error_code="GENERATION_INCOMPLETE",
+                level=logging.WARNING,
+            )
             err_ev, done_ev = self._error_events(
                 code="GENERATION_INCOMPLETE",
                 message="Unable to compose a complete grounded answer draft.",
                 retryable=True,
                 condensed_query=active_query,
                 retrieved_count=len(surviving_passages),
+                extra_metadata={"v2_diagnostics": sanitized_diag},
+                usage=breakdown.to_usage_dict(),
             )
             yield err_ev
             yield done_ev
             return
 
+        stage_durations_ms["generating"] = _elapsed_ms(t_gen)
         prompt_versions["answer_composer"] = composed.prompt_version
+        if composed.repair_attempts > 0:
+            repair_counts["composer_repairs"] = composed.repair_attempts
+        composer_upstream = _extract_upstream_stage_usage(
+            self._answer_composer,
+            composed.model or composer_model,
+            composed,
+            composer_snap,
+        )
+        _record_stage_calls(
+            breakdown,
+            stage="composer",
+            llm_calls=composed.llm_calls,
+            repair_attempts=composed.repair_attempts,
+            model_name=composed.model or composer_model,
+            upstream_usage=composer_upstream,
+            fallback_prompt_text=f"{active_query}\n{_format_pack_prompt_text(active_pack)}".strip(),
+            fallback_completion_text=composed.rendered_text,
+            token_counter=self._token_counter,
+        )
 
         if composed.is_no_answer:
-            usage_payload = _estimate_v2_usage(
-                token_counter=self._token_counter,
-                query=raw_query,
-                evidence_pack=active_pack,
-                completion_text="",
-            )
+            sanitized_diag = _emit_diagnostic(error_code=None, level=logging.INFO)
             no_ans_ev, done_ev = self._no_answer_events(
                 condensed_query=active_query,
                 retrieved_count=len(surviving_passages),
                 outcome=sufficiency.final_outcome.value,
                 prompt_versions=prompt_versions,
-                usage=usage_payload,
+                usage=breakdown.to_usage_dict(),
+                v2_diagnostics=sanitized_diag,
             )
             yield no_ans_ev
             yield done_ev
@@ -1023,6 +1425,7 @@ class V2RagPipeline:
                 request_id=request_id,
             )
             yield _make_event("clarification", clarification_data)
+            sanitized_diag = _emit_diagnostic(error_code=None, level=logging.INFO)
             done_data = build_clarification_done_data(
                 condensed_query=active_query,
                 prompt_version=composed.prompt_version,
@@ -1030,10 +1433,8 @@ class V2RagPipeline:
             )
             done_data["retrieval_metadata"]["pipeline_version"] = "v2"
             done_data["retrieval_metadata"]["prompt_versions"] = dict(prompt_versions)
-            done_data.setdefault(
-                "usage",
-                {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
-            )
+            done_data["retrieval_metadata"]["v2_diagnostics"] = sanitized_diag
+            done_data["usage"] = breakdown.to_usage_dict()
             yield _make_event("done", done_data)
             return
 
@@ -1043,6 +1444,8 @@ class V2RagPipeline:
             "status",
             {"stage": "verifying", "message": "Verifying citations and accuracy..."},
         )
+
+        repair_upstream_accumulator: list[tuple[int, int, int]] = []
 
         async def _repair_draft(
             *,
@@ -1074,6 +1477,8 @@ class V2RagPipeline:
                 llm_calls=sufficiency.llm_calls,
                 downgraded=sufficiency.downgraded,
             )
+            repair_snap = _snapshot_model_usage(self._answer_composer, composer_model)
+            t_repair = time.perf_counter()
             try:
                 repaired = await self._answer_composer.compose(
                     query=question,
@@ -1082,39 +1487,137 @@ class V2RagPipeline:
                     reference_clarification_label=reference_clarification,
                 )
             except AnswerComposerProviderError as exc:
+                stage_durations_ms["repair"] = round(
+                    stage_durations_ms.get("repair", 0.0) + _elapsed_ms(t_repair),
+                    3,
+                )
                 raise AnswerVerifierProviderError(
                     str(exc),
                     cause=exc.cause or exc,
                 ) from exc
             except AnswerComposerIncompleteError as exc:
+                stage_durations_ms["repair"] = round(
+                    stage_durations_ms.get("repair", 0.0) + _elapsed_ms(t_repair),
+                    3,
+                )
                 raise ValueError(str(exc)) from exc
+
+            stage_durations_ms["repair"] = round(
+                stage_durations_ms.get("repair", 0.0) + _elapsed_ms(t_repair),
+                3,
+            )
+            if repaired.repair_attempts > 0:
+                repair_counts["composer_repairs"] = (
+                    repair_counts.get("composer_repairs", 0) + repaired.repair_attempts
+                )
+            repair_upstream = _extract_upstream_stage_usage(
+                self._answer_composer,
+                repaired.model or composer_model,
+                repaired,
+                repair_snap,
+            )
+            if repair_upstream is not None:
+                repair_upstream_accumulator.append(repair_upstream)
+            _record_stage_calls(
+                breakdown,
+                stage="repair",
+                llm_calls=max(1, repaired.llm_calls),
+                repair_attempts=max(1, repaired.llm_calls),
+                model_name=repaired.model or composer_model,
+                upstream_usage=repair_upstream,
+                fallback_prompt_text=(
+                    f"{question}\n{'; '.join(correction_notes)}\n"
+                    f"{_format_pack_prompt_text(evidence_pack)}"
+                ).strip(),
+                fallback_completion_text=repaired.rendered_text,
+                token_counter=self._token_counter,
+                force_retry_or_repair=True,
+            )
             return repaired.draft
 
+        verifier_model = model_versions.get("verifier")
+        verifier_snap = _snapshot_model_usage(self._verification_gate, verifier_model)
+        t_verify = time.perf_counter()
         try:
-            gate_result = await self._verification_gate.verify_and_release(
-                question=active_query,
-                draft=composed.draft,
-                evidence_pack=active_pack,
-                repair_fn=_repair_draft,
-            )
+            with use_provider_lane("chat"):
+                gate_result = await self._verification_gate.verify_and_release(
+                    question=active_query,
+                    draft=composed.draft,
+                    evidence_pack=active_pack,
+                    repair_fn=_repair_draft,
+                )
         except asyncio.CancelledError:
             raise
         except AnswerVerifierProviderError as exc:
+            stage_durations_ms["verifying"] = _elapsed_ms(t_verify)
             logger.warning("V2 answer verifier provider failure (%s).", exc.__class__.__name__)
+            sanitized_diag = _emit_diagnostic(
+                error_code="PROVIDER_UNAVAILABLE",
+                level=logging.WARNING,
+            )
             err_ev, done_ev = self._error_events(
                 code="PROVIDER_UNAVAILABLE",
                 message=str(exc) or "Answer verification provider is temporarily unavailable.",
                 retryable=True,
                 condensed_query=active_query,
                 retrieved_count=len(surviving_passages),
+                extra_metadata={"v2_diagnostics": sanitized_diag},
+                usage=breakdown.to_usage_dict(),
             )
             yield err_ev
             yield done_ev
             return
 
+        stage_durations_ms["verifying"] = _elapsed_ms(t_verify)
         prompt_versions["answer_verifier"] = gate_result.prompt_version
+        if gate_result.repair_attempts > 0:
+            repair_counts["verifier_repairs"] = gate_result.repair_attempts
+        if repair_counts:
+            repair_counts["total_repairs"] = sum(
+                v for k, v in repair_counts.items() if k != "total_repairs"
+            )
+
+        verifier_upstream = _extract_upstream_stage_usage(
+            self._verification_gate,
+            gate_result.model_name or verifier_model,
+            gate_result,
+            verifier_snap,
+        )
+        # If composer and verifier share the same model singleton, subtract repair's provider delta
+        # when by_model captured both inside verify_and_release.
+        if (
+            verifier_upstream is not None
+            and repair_upstream_accumulator
+            and (gate_result.model_name or verifier_model) == composer_model
+        ):
+            rep_p = sum(item[0] for item in repair_upstream_accumulator)
+            rep_c = sum(item[1] for item in repair_upstream_accumulator)
+            rep_t = sum(item[2] for item in repair_upstream_accumulator)
+            adj_p = max(0, verifier_upstream[0] - rep_p)
+            adj_c = max(0, verifier_upstream[1] - rep_c)
+            adj_t = max(adj_p + adj_c, max(0, verifier_upstream[2] - rep_t))
+            verifier_upstream = (adj_p, adj_c, adj_t) if (adj_p > 0 or adj_c > 0 or adj_t > 0) else None
+
+        _record_stage_calls(
+            breakdown,
+            stage="verifier",
+            llm_calls=gate_result.llm_calls,
+            repair_attempts=0,
+            model_name=gate_result.model_name or verifier_model,
+            upstream_usage=verifier_upstream,
+            fallback_prompt_text=(
+                f"{active_query}\n{gate_result.approved_text or composed.rendered_text}\n"
+                f"{_format_pack_prompt_text(active_pack)}"
+            ).strip(),
+            fallback_completion_text=gate_result.verification.model_dump_json(),
+            token_counter=self._token_counter,
+        )
 
         if gate_result.status == "unable_to_verify" or not (gate_result.approved_text or "").strip():
+            sanitized_diag = _emit_diagnostic(
+                error_code="VERIFICATION_FAILED",
+                level=logging.WARNING,
+            )
             err_ev, done_ev = self._error_events(
                 code="VERIFICATION_FAILED",
                 message="Unable to verify a grounded answer from your saved knowledge.",
@@ -1124,7 +1627,9 @@ class V2RagPipeline:
                 extra_metadata={
                     "verification_status": gate_result.status,
                     "prompt_versions": prompt_versions,
+                    "v2_diagnostics": sanitized_diag,
                 },
+                usage=breakdown.to_usage_dict(),
             )
             yield err_ev
             yield done_ev
@@ -1136,6 +1641,7 @@ class V2RagPipeline:
 
         recheck_result: dict[str, Any] = {"valid": True, "stale_reasons": []}
         if self._recheck_store is not None:
+            t_recheck = time.perf_counter()
             try:
                 recheck_result = await self._recheck_store.recheck_evidence_revisions(
                     workspace_id=workspace_id,
@@ -1146,20 +1652,32 @@ class V2RagPipeline:
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001
+                stage_durations_ms["pre_release_recheck"] = _elapsed_ms(t_recheck)
                 logger.warning("V2 pre-release PG recheck failed (%s).", exc.__class__.__name__)
+                sanitized_diag = _emit_diagnostic(
+                    error_code="RETRIEVAL_FAILED",
+                    level=logging.WARNING,
+                )
                 err_ev, done_ev = self._error_events(
                     code="RETRIEVAL_FAILED",
                     message="Failed to verify saved-knowledge freshness before release.",
                     retryable=True,
                     condensed_query=active_query,
                     retrieved_count=len(surviving_passages),
+                    extra_metadata={"v2_diagnostics": sanitized_diag},
+                    usage=breakdown.to_usage_dict(),
                 )
                 yield err_ev
                 yield done_ev
                 return
 
+            stage_durations_ms["pre_release_recheck"] = _elapsed_ms(t_recheck)
             if not bool(recheck_result.get("valid", False)):
                 stale_reasons = list(recheck_result.get("stale_reasons") or [])
+                sanitized_diag = _emit_diagnostic(
+                    error_code="KNOWLEDGE_CHANGED",
+                    level=logging.WARNING,
+                )
                 err_ev, done_ev = self._error_events(
                     code="KNOWLEDGE_CHANGED",
                     message=(
@@ -1174,13 +1692,16 @@ class V2RagPipeline:
                         "stale_reasons": stale_reasons,
                         "verification_status": gate_result.status,
                         "prompt_versions": prompt_versions,
+                        "v2_diagnostics": sanitized_diag,
                     },
+                    usage=breakdown.to_usage_dict(),
                 )
                 yield err_ev
                 yield done_ev
                 return
 
         # 7. Approved Progressive Delivery & Snapshot Metadata (P10.S3.T2, T3)
+        t_deliver = time.perf_counter()
         approved_text = _strip_lone_surrogates(gate_result.approved_text or "")
         snapshot_checked_at = _clean_str(recheck_result.get("checked_at")) or datetime.now(
             UTC
@@ -1203,12 +1724,9 @@ class V2RagPipeline:
             citations.append(cit)
             yield _make_event("citation", cit)
 
-        usage_payload = _estimate_v2_usage(
-            token_counter=self._token_counter,
-            query=raw_query,
-            evidence_pack=active_pack,
-            completion_text=approved_text,
-        )
+        stage_durations_ms["delivering"] = _elapsed_ms(t_deliver)
+        sanitized_diag = _emit_diagnostic(error_code=None, level=logging.INFO)
+        usage_payload = breakdown.to_usage_dict()
 
         claim_evidence_map = {
             claim_id: [span.model_dump(mode="json") for span in spans]
@@ -1235,6 +1753,7 @@ class V2RagPipeline:
                     "threshold_source": self._reranker.threshold_source,
                     "expected_knowledge_revision": expected_knowledge_revision,
                     "think_mode": bool(think_mode),
+                    "v2_diagnostics": sanitized_diag,
                 },
                 "usage": usage_payload,
             },

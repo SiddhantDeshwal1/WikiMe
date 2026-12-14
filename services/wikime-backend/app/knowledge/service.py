@@ -36,7 +36,9 @@ from app.knowledge.schemas import (
     ConflictResolveRequest,
     ConflictResolveResponse,
     DeadReportDTO,
+    EvidenceAssertionSummaryDTO,
     EvidenceExcerptDTO,
+    EvidenceInspectionResponse,
     IngestAssertionListResponse,
     IngestConflictDTO,
     IngestCorrectionRequest,
@@ -3873,6 +3875,116 @@ class MemorySearchService:
         filename = str(row["original_filename"] or file_path.name)
         media_type = str(row["detected_mime"] or "application/octet-stream")
         return file_path, filename, media_type
+
+    @staticmethod
+    def _parse_evidence_uuid(evidence_id: str | uuid.UUID) -> uuid.UUID:
+        if isinstance(evidence_id, uuid.UUID):
+            return evidence_id
+        if not isinstance(evidence_id, str):
+            raise ApiError(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                code="INVALID_EVIDENCE_ID",
+                detail="Invalid evidence identifier.",
+            )
+        if (
+            not evidence_id
+            or evidence_id != evidence_id.strip()
+            or "/" in evidence_id
+            or "\\" in evidence_id
+            or ".." in evidence_id
+            or "\x00" in evidence_id
+        ):
+            raise ApiError(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                code="INVALID_EVIDENCE_ID",
+                detail="Invalid evidence identifier.",
+            )
+        try:
+            return uuid.UUID(evidence_id)
+        except ValueError as exc:
+            raise ApiError(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                code="INVALID_EVIDENCE_ID",
+                detail="Invalid evidence identifier.",
+            ) from exc
+
+    async def get_evidence_inspection(
+        self,
+        conn: asyncpg.Connection,
+        *,
+        auth: AuthContext,
+        item_id: uuid.UUID,
+        evidence_id: str | uuid.UUID,
+        version_id: uuid.UUID | None = None,
+        source_revision_id: uuid.UUID | None = None,
+    ) -> EvidenceInspectionResponse:
+        evidence_uuid = self._parse_evidence_uuid(evidence_id)
+        record = await self._evidence_repo.get_evidence_inspection(
+            workspace_id=auth.workspace_id,
+            user_id=auth.user_id,
+            item_id=item_id,
+            evidence_id=evidence_uuid,
+            version_id=version_id,
+            source_revision_id=source_revision_id,
+            conn=conn,
+        )
+        if record is None:
+            raise ApiError(
+                status_code=status.HTTP_404_NOT_FOUND,
+                code="EVIDENCE_UNAVAILABLE",
+                detail="This evidence or its source has been deleted or is no longer accessible.",
+            )
+
+        assertions = [
+            EvidenceAssertionSummaryDTO(
+                assertion_id=a["assertion_id"],
+                source_revision_id=a["source_revision_id"],
+                text=str(a["text"]),
+                kind=str(a["kind"]),
+                polarity=str(a.get("polarity") or "affirmative"),
+                verification_status=str(a.get("verification_status") or "PENDING"),
+                status=str(a.get("status") or "INCLUDED"),
+                superseded_by_assertion_id=a.get("superseded_by_assertion_id"),
+                explicit_time=a.get("explicit_time"),
+                evidence_excerpts=[
+                    EvidenceExcerptDTO(
+                        span_id=ev["span_id"],
+                        block_id=ev["block_id"],
+                        block_type=ev.get("block_type"),
+                        start=int(ev["start"]),
+                        end=int(ev["end"]),
+                        quotation=str(ev["quotation"]),
+                        heading_path=list(ev.get("heading_path") or []),
+                    )
+                    for ev in (a.get("evidence_excerpts") or [])
+                ],
+            )
+            for a in (record.get("assertions") or [])
+        ]
+
+        return EvidenceInspectionResponse(
+            item_id=record["item_id"],
+            evidence_id=str(record["evidence_id"]),
+            chunk_id=record.get("chunk_id"),
+            item_version_id=record["item_version_id"],
+            source_revision_id=record.get("source_revision_id"),
+            build_id=record.get("build_id"),
+            chunk_index=int(record["chunk_index"]),
+            title=str(record["title"]),
+            filename=record.get("filename"),
+            source_url=record.get("source_url"),
+            source_kind=str(record["source_kind"]),
+            revision_number=record.get("revision_number"),
+            version_number=int(record.get("version_number") or 1),
+            source_created_at=record.get("source_created_at"),
+            excerpt=str(record["excerpt"]),
+            contextual_prefix=str(record.get("contextual_prefix") or ""),
+            section_heading_path=list(record.get("section_heading_path") or []),
+            source_spans=list(record.get("source_spans") or []),
+            assertions=assertions,
+            is_historical=bool(record.get("is_historical", False)),
+            available=bool(record.get("available", True)),
+        )
 
     async def search(
         self,

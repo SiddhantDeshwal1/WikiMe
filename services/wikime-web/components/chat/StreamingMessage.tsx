@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ShieldCheck } from 'lucide-react';
 import { CitationItemDTO } from '@/lib/dtos';
 import type { ThinkingStage } from '@/hooks/useChatStream';
 import { WikiMeMark } from '@/components/brand/WikiMeMark';
@@ -30,7 +31,14 @@ interface ResolvedThoughtStep {
   liveStatus?: string | null;
 }
 
-const ORDERED_STAGES = ['preparing', 'retrieving', 'generating'] as const;
+const ORDERED_STAGES = [
+  'preparing',
+  'understanding',
+  'retrieving',
+  'checking_evidence',
+  'generating',
+  'verifying',
+] as const;
 type OrderedStage = (typeof ORDERED_STAGES)[number];
 
 const STAGE_DEFINITIONS: Record<OrderedStage, { label: string; detail: string }> = {
@@ -38,13 +46,25 @@ const STAGE_DEFINITIONS: Record<OrderedStage, { label: string; detail: string }>
     label: 'Preparing your request',
     detail: 'Validating query and preparing workspace context',
   },
+  understanding: {
+    label: 'Understanding your question',
+    detail: 'Interpreting intent and clarifying key terms',
+  },
   retrieving: {
     label: 'Searching saved knowledge',
     detail: 'Retrieving and ranking relevant passages from your saved notes',
   },
+  checking_evidence: {
+    label: 'Checking evidence sufficiency',
+    detail: 'Evaluating coverage and checking for gaps across saved sources',
+  },
   generating: {
     label: 'Preparing your answer',
-    detail: 'Synthesizing a grounded response with inline citations',
+    detail: 'Drafting a grounded response from retrieved evidence',
+  },
+  verifying: {
+    label: 'Verifying citations and accuracy',
+    detail: 'Waiting for verified answer before releasing response',
   },
 };
 
@@ -52,8 +72,11 @@ function inferStageFromLegacyStatus(status: string | null): ThinkingStage {
   const normalized = status?.trim().toLowerCase() || '';
   if (!normalized) return 'preparing';
   if (normalized.includes('preparing')) return 'preparing';
+  if (normalized.includes('understanding')) return 'understanding';
   if (normalized.includes('retrieving') || normalized.includes('searching')) return 'retrieving';
-  if (normalized.includes('generating')) return 'generating';
+  if (normalized.includes('checking evidence')) return 'checking_evidence';
+  if (normalized.includes('generating') || normalized.includes('drafting')) return 'generating';
+  if (normalized.includes('verifying')) return 'verifying';
   return 'unknown';
 }
 
@@ -217,12 +240,18 @@ export function StreamingMessage({
         )}
 
         {hasContent && (
-          <div className="text-[15px] leading-7 text-[var(--text-primary)] whitespace-pre-wrap break-words select-text">
-            {content}
-            <span
-              className="inline-block w-[2px] h-4 bg-[var(--accent)] align-text-bottom ml-1 select-none"
-              aria-label="streaming cursor"
-            />
+          <div className="space-y-1.5">
+            <div className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(76,195,138,0.3)] bg-[rgba(76,195,138,0.1)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--semantic-positive,#4CC38A)]">
+              <ShieldCheck className="w-3 h-3 shrink-0" strokeWidth={2} aria-hidden="true" />
+              <span>Verified response</span>
+            </div>
+            <div className="text-[15px] leading-7 text-[var(--text-primary)] whitespace-pre-wrap break-words select-text">
+              {content}
+              <span
+                className="inline-block w-[2px] h-4 bg-[var(--accent)] align-text-bottom ml-1 select-none"
+                aria-label="streaming cursor"
+              />
+            </div>
           </div>
         )}
 

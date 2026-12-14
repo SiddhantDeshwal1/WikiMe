@@ -1,6 +1,6 @@
 # AI_PLAN — Sequential Implementation of WikiMe's Text Knowledge Layer
 
-**Status:** Approved implementation plan; runtime implementation has not started. All runtime checkboxes intentionally remain unchecked.
+**Status:** Implementation in progress. The phase and stage checkboxes below record verified progress; unchecked work remains pending.
 
 **Delivery branch:** `main` (local phased commits; push only upon explicit user approval). **Task ID:** `V1_044` (documentation lineage: `V1_041`). **Plan date:** 2026-12-13 (aligned to `main` on 2026-12-14). **Baseline:** `main` at `9f868cd` (`V1_043`).
 
@@ -8,7 +8,7 @@
 
 ## Execution protocol — mandatory for every agent
 
-1. Execute phases, stages, and checkboxes in document order. Only one checklist task may be in progress. Do not start the next task until the current task's implementation, verification, and evidence are complete.
+1. Execute phases, stages, and checkboxes in document order, except that the final acceptance addendum after Phase 12 is executed immediately before `P12.S2.T1`. Only one checklist task may be in progress. Do not start the next task until the current task's implementation, verification, and evidence are complete.
 2. A checkbox means **implemented AND verified**, never merely read, attempted, delegated, or described. Do not check a phase gate while earlier tasks remain unchecked.
 3. For every completed task, append a compact execution record: task ID, commit, relevant test command, result, and evidence/artifact path. Store evidence under `docs/history/ai-implementation/`; do not include credentials, raw personal notes, or hidden model reasoning.
 4. A failure, missing model capability, missing ground truth, ambiguous requirement, or migration conflict blocks the current task. Record the blocker and ask for the missing decision. Do not skip, silently weaken the test, or substitute mock results for real-provider evidence.
@@ -304,19 +304,19 @@ Use new v2 evidence tables alongside baseline tables to avoid breaking `memory_c
 
 ### Stage 11.1 — Chat and evidence UX
 
-- [ ] **P11.S1.T1:** Extend `useChatStream` and DTOs for clarification and understanding/checking-evidence/verifying stages. Keep unknown-stage fallback and existing Stop behavior. **Verify:** old/new event payload compatibility and no duplicate auto-retries.
-- [ ] **P11.S1.T2:** Update progress UI to show waiting accurately; do not show a fabricated live thought process. After verification, progressively render approved text without implying that it is unverified live model output. **Verify:** loading, first approved token, error, cancellation, and reduced-motion transitions.
-- [ ] **P11.S1.T3:** Add citation inspection using backend-resolved excerpts, source revision/date, and claim mappings. Add `GET /api/v1/memories/{id}/evidence/{evidence_id}` with authorization and optional version context; never accept arbitrary filesystem/source paths. **Verify:** deleted/inaccessible evidence renders an honest unavailable state.
-- [ ] **P11.S1.T4:** Show partial answers, conflicts, and missing information distinctly, with clarification continuation accessible on mobile/keyboard. **Verify:** Playwright workflows cover English/Hinglish, corrections, conflicts, and temporary chat.
-- [ ] **P11.S1.GATE:** Frontend type/lint/unit/build/E2E checks pass and reviewed screenshots demonstrate usable review and evidence inspection.
+- [x] **P11.S1.T1:** Extend `useChatStream` and DTOs for clarification and understanding/checking-evidence/verifying stages. Keep unknown-stage fallback and existing Stop behavior. **Verify:** old/new event payload compatibility and no duplicate auto-retries.
+- [x] **P11.S1.T2:** Update progress UI to show waiting accurately; do not show a fabricated live thought process. After verification, progressively render approved text without implying that it is unverified live model output. **Verify:** loading, first approved token, error, cancellation, and reduced-motion transitions.
+- [x] **P11.S1.T3:** Add citation inspection using backend-resolved excerpts, source revision/date, and claim mappings. Add `GET /api/v1/memories/{id}/evidence/{evidence_id}` with authorization and optional version context; never accept arbitrary filesystem/source paths. **Verify:** deleted/inaccessible evidence renders an honest unavailable state.
+- [x] **P11.S1.T4:** Show partial answers, conflicts, and missing information distinctly, with clarification continuation accessible on mobile/keyboard. **Verify:** Playwright workflows cover English/Hinglish, corrections, conflicts, and temporary chat.
+- [x] **P11.S1.GATE:** Frontend type/lint/unit/build/E2E checks pass and reviewed screenshots demonstrate usable review and evidence inspection.
 
 ### Stage 11.2 — Operational controls and cost accounting
 
-- [ ] **P11.S2.T1:** Extend existing token usage accounting to planner, contextualizer, verifier, repair, and corrective retrieval calls. Record provider usage when available and label estimates. **Verify:** a retry or repair is counted once per actual request and attributed to the correct user/workspace.
-- [ ] **P11.S2.T2:** Record stage durations, model/prompt versions, candidate counts, coverage, build IDs, repair counts, and typed errors. Keep raw notes, prompts, draft prose, and private reasoning out of default logs. **Verify:** redacted diagnostic fixtures and privacy-consent boundaries.
-- [ ] **P11.S2.T3:** Bound worker queues, provider calls, and memory use. Reserve AI request capacity for active chat within each process; worker processes use their own low cap. Observe aggregate throttling before changing concurrency. **Verify:** ingestion floods do not cause unbounded tasks or retries.
-- [ ] **P11.S2.T4:** Add lease recovery, cancellation, deadline, and cleanup metrics. Define alerts for repeated failed builds, verifier rejection spikes, retrieval/provider failures, and sustained latency regressions using baseline-derived thresholds recorded in the runbook. **Verify:** alerts distinguish quality failures from infrastructure outages.
-- [ ] **P11.S2.GATE:** Reliability/load tests and token-accounting tests pass without collecting new private content by default.
+- [x] **P11.S2.T1:** Extend existing token usage accounting to planner, contextualizer, verifier, repair, and corrective retrieval calls. Record provider usage when available and label estimates. **Verify:** a retry or repair is counted once per actual request and attributed to the correct user/workspace.
+- [x] **P11.S2.T2:** Record stage durations, model/prompt versions, candidate counts, coverage, build IDs, repair counts, and typed errors. Keep raw notes, prompts, draft prose, and private reasoning out of default logs. **Verify:** redacted diagnostic fixtures and privacy-consent boundaries.
+- [x] **P11.S2.T3:** Bound worker queues, provider calls, and memory use. Reserve AI request capacity for active chat within each process; worker processes use their own low cap. Observe aggregate throttling before changing concurrency. **Verify:** ingestion floods do not cause unbounded tasks or retries.
+- [x] **P11.S2.T4:** Add lease recovery, cancellation, deadline, and cleanup metrics. Define alerts for repeated failed builds, verifier rejection spikes, retrieval/provider failures, and sustained latency regressions using baseline-derived thresholds recorded in the runbook. **Verify:** alerts distinguish quality failures from infrastructure outages.
+- [x] **P11.S2.GATE:** Reliability/load tests and token-accounting tests pass without collecting new private content by default.
 
 ## Phase 12 — Legacy compatibility, backfill, and final acceptance
 
@@ -344,6 +344,16 @@ Use new v2 evidence tables alongside baseline tables to avoid breaking `memory_c
 - [ ] **P12.S3.T2:** After explicit user approval, push to `origin main` without force, verify remote SHA, and monitor `.github/workflows/ci-deploy.yml` runs for that SHA. **Verify:** no premature push occurs before Phase 12 acceptance gates and user confirmation.
 - [ ] **P12.S3.T3:** Publish the release-readiness report in repository docs, including tested model versions and outstanding blockers. Keep v2 production flags off until rollout is separately authorized. **Verify:** no unauthorized production migration or live cutover occurred.
 - [ ] **P12.S3.GATE:** Implementation is verified and ready for explicitly authorized release. Any production rollout must follow the deployment skill, register/reconcile its rollout work, and use staging/canary/rollback evidence; it is not an automatic continuation of local phased commits.
+
+## Additions to complete before final acceptance
+
+This section is placed after the last phase for review, but its requirements amend the unfinished Phase 12 gate. Complete and verify these checkboxes **before** freezing the configuration or running the held-out set in `P12.S2.T1`. If they change an already completed contract, follow execution protocol item 9 and rerun the affected earlier gate. `P12.S2.GATE` and `P12.S3.GATE` cannot pass while any checkbox here is open.
+
+- [ ] **A1 — Access and tag synchronization:** Define PostgreSQL as the canonical owner of editable topic tags and sharing/access rules; distinguish descriptive tags from authorization filters. Specify how each edit updates the Qdrant payload or active generation, how retries reconcile a failed update, and how a query checks current access in PostgreSQL before returning evidence. A permission revocation must take effect immediately even if the vector update is delayed. **Verify:** tag edits change filter results, stale vector payloads cannot disclose revoked or cross-workspace content, and delayed/replayed update jobs converge on the current revision.
+- [ ] **A2 — Embedding compatibility and rebuild:** Record the exact embedding provider, model/version, dimension, query/passage input types, and index-generation fingerprint in the build manifest. Reject queries whose embedding configuration is incompatible with the active collection. Re-embed into a separate generation with resumable checkpoints and bounded batches; validate coverage, dimensions, and development-set retrieval quality before switching the active generation. Keep the prior compatible generation for safe rollback without restoring superseded or deleted source content. **Verify:** model or dimension mismatch fails closed, interrupted rebuilds resume without duplicates, and activation/rollback preserves source revisions and access checks.
+- [ ] **A3 — Explicit retrieval and answer evaluation:** Freeze metric definitions before the held-out run. Report gold-evidence Recall@80 after scoped candidate selection and Recall@12 in the final evidence pack, plus complete-evidence recall for multi-part questions; use the actual candidate/passage caps if they change. Define ranking relevance (for example, graded nDCG@12), answer faithfulness as supported factual claims with correct citations, and answer relevance/completeness against each question's human-labeled requirements. Report denominators and per-category/language results alongside the existing Phase 12 thresholds. Human labels remain the reference; an LLM judge may provide diagnostic scores only, with agreement against human labels reported, and cannot override release gates. **Verify:** the evaluation runner reproduces each metric from frozen labels and identifies missing spans, unsupported claims, and off-topic but cited answers.
+
+Keep BM25, vector quantization, and provider prompt-prefix caching as measured follow-up experiments: add them only if lexical quality, index size/latency, or prompt-cost evidence justifies them. Semantic answer caching remains outside this plan. An LLM judge is diagnostic, not a replacement for human-labeled acceptance.
 
 ## Verification commands and evidence conventions
 

@@ -8,6 +8,7 @@ import logging
 import os
 import signal
 import socket
+import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
@@ -45,8 +46,15 @@ from app.extraction.runner import (
 )
 from app.extraction.text_md import parse_structured_paragraphs
 from app.nvidia import NvidiaModelProvider
+from app.nvidia.client import NvidiaHttpClient
 from app.nvidia.protocols import ModelProvider
 from app.nvidia.schemas import NvidiaProviderError
+from app.rag.v2_telemetry import (
+    ProviderLaneLimiter,
+    RedactedDiagnosticEvent,
+    WorkerReliabilityMetrics,
+    use_provider_lane,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -143,6 +151,10 @@ class KnowledgeWorkerRunner:
         lease_seconds: int = DEFAULT_LEASE_SECONDS,
         heartbeat_interval_seconds: float = DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
         now_fn: Callable[[], datetime] = _utc_now,
+        metrics: WorkerReliabilityMetrics | None = None,
+        lane_limiter: ProviderLaneLimiter | None = None,
+        job_deadline_seconds: float | None = None,
+        max_active_worker_tasks: int | None = None,
     ) -> None:
         self._cfg = cfg
         self._pool = pool
@@ -171,6 +183,39 @@ class KnowledgeWorkerRunner:
         self._heartbeat_interval_seconds = max(0.5, float(heartbeat_interval_seconds))
         self._now_fn = now_fn
         self._stop_event = asyncio.Event()
+        self._metrics = metrics or WorkerReliabilityMetrics()
+        self._job_deadline_seconds = max(
+            0.001,
+            float(
+                job_deadline_seconds
+                if job_deadline_seconds is not None
+                else cfg.WORKER_JOB_DEADLINE_SECONDS
+            ),
+        )
+        resolved_max_tasks = max(
+            1,
+            int(
+                max_active_worker_tasks
+                if max_active_worker_tasks is not None
+                else cfg.MAX_ACTIVE_WORKER_TASKS
+            ),
+        )
+        client = getattr(model_provider, "client", None)
+        if lane_limiter is not None:
+            self._lane_limiter = lane_limiter
+        elif isinstance(client, NvidiaHttpClient):
+            client.lane_limiter.configure_worker_limits(
+                worker_max_concurrent=cfg.WORKER_MAX_CONCURRENT_PROVIDER_REQUESTS,
+                max_active_worker_tasks=resolved_max_tasks,
+            )
+            self._lane_limiter = client.lane_limiter
+        else:
+            self._lane_limiter = ProviderLaneLimiter.from_settings(
+                cfg,
+                max_active_worker_tasks=resolved_max_tasks,
+            )
+        self._job_stage_started_mono: dict[str, float] = {}
+        self._job_stage_durations_ms: dict[str, dict[str, float]] = {}
 
         self._chunker = TokenAwareChunker(target_tokens=400, overlap_tokens=50)
         self._summarizer = MapReduceSummarizer(
@@ -188,6 +233,14 @@ class KnowledgeWorkerRunner:
     @property
     def claim_owner(self) -> str:
         return self._claim_owner
+
+    @property
+    def metrics(self) -> WorkerReliabilityMetrics:
+        return self._metrics
+
+    @property
+    def lane_limiter(self) -> ProviderLaneLimiter:
+        return self._lane_limiter
 
     def request_stop(self) -> None:
         """Signal the worker loop to exit cleanly after the current job."""
@@ -250,6 +303,16 @@ class KnowledgeWorkerRunner:
         stage_ref: list[str],
         stage: str,
     ) -> None:
+        job_key = str(job_id)
+        prev_stage = stage_ref[0]
+        now_mono = time.monotonic()
+        prev_started = self._job_stage_started_mono.get(job_key)
+        if prev_started is not None and prev_stage != stage:
+            elapsed_ms = max(0.0, (now_mono - prev_started) * 1000.0)
+            self._metrics.observe_stage_latency(prev_stage, elapsed_ms)
+            durations = self._job_stage_durations_ms.setdefault(job_key, {})
+            durations[prev_stage] = round(durations.get(prev_stage, 0.0) + elapsed_ms, 3)
+        self._job_stage_started_mono[job_key] = now_mono
         stage_ref[0] = stage
         self.touch_heartbeat()
         await self._job_repo.heartbeat_job(
@@ -971,69 +1034,181 @@ class KnowledgeWorkerRunner:
                         now,
                     )
 
-        await self._delete_storage_files_for_sources(list(dict.fromkeys(storage_keys)))
+        deleted_files = await self._delete_storage_files_for_sources(
+            list(dict.fromkeys(storage_keys))
+        )
+        items_removed = deleted_files + len(expired)
+        self._metrics.record_cleanup_run(items_removed=items_removed)
         return "CLEANED_UP"
 
+    async def _dispatch_job(
+        self,
+        job: Mapping[str, Any],
+        stage_ref: list[str],
+    ) -> str:
+        job_type = job["job_type"]
+        if job_type == "PROCESS_UPLOAD":
+            return await self._handle_process_upload(job, stage_ref)
+        if job_type == "PUBLISH_MEMORY":
+            return await self._handle_publish_memory(job, stage_ref)
+        if job_type == "REBUILD_VECTORS":
+            return await self._handle_rebuild_vectors(job, stage_ref)
+        if job_type == "CLEANUP_EXPIRED_DRAFTS":
+            return await self._handle_cleanup_expired_drafts(job, stage_ref)
+        raise _JobStageError(
+            stage="DISPATCH",
+            code="UNKNOWN_JOB_TYPE",
+            message=f"Unsupported job_type: {job_type}",
+            retryable=False,
+        )
+
+    def _emit_job_diagnostic(
+        self,
+        *,
+        job: Mapping[str, Any],
+        stage_durations_ms: Mapping[str, float],
+        error_code: str | None = None,
+        level: int = logging.INFO,
+    ) -> None:
+        if not getattr(self._cfg, "V2_DIAGNOSTIC_LOGGING_ENABLED", True):
+            return
+        RedactedDiagnosticEvent(
+            request_id=str(job["id"]),
+            workspace_id=str(job["workspace_id"]) if job.get("workspace_id") is not None else None,
+            user_id=str(job["user_id"]) if job.get("user_id") is not None else None,
+            pipeline_version="worker",
+            stage_durations_ms=dict(stage_durations_ms),
+            error_code=error_code,
+        ).emit_log(logger, level=level, message="worker.job.diagnostic")
+
+    def _finalize_stage_timing(self, job_key: str, active_stage: str) -> dict[str, float]:
+        now_mono = time.monotonic()
+        started = self._job_stage_started_mono.pop(job_key, None)
+        durations = self._job_stage_durations_ms.pop(job_key, {})
+        if started is not None:
+            elapsed_ms = max(0.0, (now_mono - started) * 1000.0)
+            self._metrics.observe_stage_latency(active_stage, elapsed_ms)
+            durations[active_stage] = round(durations.get(active_stage, 0.0) + elapsed_ms, 3)
+        return durations
+
     async def process_job(self, job: Mapping[str, Any]) -> str:
-        """Execute a single claimed knowledge_jobs record and mark completion or failure."""
+        """Execute a single claimed knowledge_jobs record with bounded tasks, lane isolation, and metrics."""
         job_id = job["id"]
+        job_key = str(job_id)
         job_type = job["job_type"]
         stage_ref = [str(job.get("last_stage") or "CLAIMED")]
-        hb_task = asyncio.create_task(
-            self._heartbeat_loop(job_id=job_id, stage_ref=stage_ref)
-        )
-        try:
-            if job_type == "PROCESS_UPLOAD":
-                final_stage = await self._handle_process_upload(job, stage_ref)
-            elif job_type == "PUBLISH_MEMORY":
-                final_stage = await self._handle_publish_memory(job, stage_ref)
-            elif job_type == "REBUILD_VECTORS":
-                final_stage = await self._handle_rebuild_vectors(job, stage_ref)
-            elif job_type == "CLEANUP_EXPIRED_DRAFTS":
-                final_stage = await self._handle_cleanup_expired_drafts(job, stage_ref)
-            else:
-                raise _JobStageError(
-                    stage="DISPATCH",
-                    code="UNKNOWN_JOB_TYPE",
-                    message=f"Unsupported job_type: {job_type}",
-                    retryable=False,
+
+        async with self._lane_limiter.acquire_worker_task(), use_provider_lane("worker"):
+            started_mono = time.monotonic()
+            self._job_stage_started_mono[job_key] = started_mono
+            self._job_stage_durations_ms[job_key] = {}
+            hb_task = asyncio.create_task(
+                self._heartbeat_loop(job_id=job_id, stage_ref=stage_ref)
+            )
+            try:
+                final_stage = await asyncio.wait_for(
+                    self._dispatch_job(job, stage_ref),
+                    timeout=self._job_deadline_seconds,
                 )
 
-            await self._job_repo.complete_job(
-                job_id=job_id,
-                worker_id=self._claim_owner,
-                stage=final_stage,
-                now=self._now_fn(),
-            )
-            return final_stage
-        except _JobStageError as exc:
-            await self._job_repo.fail_job(
-                job_id=job_id,
-                worker_id=self._claim_owner,
-                error_code=exc.code,
-                error_message=exc.message,
-                retryable=exc.retryable,
-                stage=exc.stage,
-                now=self._now_fn(),
-            )
-            return f"FAILED:{exc.stage}"
-        except Exception as exc:  # noqa: BLE001
-            retryable = bool(getattr(exc, "retryable", True))
-            code = getattr(exc, "code", exc.__class__.__name__.upper())
-            await self._job_repo.fail_job(
-                job_id=job_id,
-                worker_id=self._claim_owner,
-                error_code=code,
-                error_message=str(exc)[:1000] or exc.__class__.__name__,
-                retryable=retryable,
-                stage=stage_ref[0],
-                now=self._now_fn(),
-            )
-            return f"FAILED:{stage_ref[0]}"
-        finally:
-            hb_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await hb_task
+                await self._job_repo.complete_job(
+                    job_id=job_id,
+                    worker_id=self._claim_owner,
+                    stage=final_stage,
+                    now=self._now_fn(),
+                )
+                total_ms = max(0.0, (time.monotonic() - started_mono) * 1000.0)
+                stage_durations = self._finalize_stage_timing(job_key, stage_ref[0])
+                self._metrics.record_job_completed(job_type=job_type, duration_ms=total_ms)
+                self._emit_job_diagnostic(job=job, stage_durations_ms=stage_durations)
+                return final_stage
+            except TimeoutError:
+                stage_durations = self._finalize_stage_timing(job_key, stage_ref[0])
+                self._metrics.record_job_deadline_exceeded(job_type=job_type)
+                self._metrics.record_job_failed("JOB_DEADLINE_EXCEEDED", job_type=job_type)
+                await self._job_repo.fail_job(
+                    job_id=job_id,
+                    worker_id=self._claim_owner,
+                    error_code="JOB_DEADLINE_EXCEEDED",
+                    error_message=f"Worker job exceeded deadline ({self._job_deadline_seconds:.1f}s).",
+                    retryable=True,
+                    stage=stage_ref[0],
+                    now=self._now_fn(),
+                )
+                self._emit_job_diagnostic(
+                    job=job,
+                    stage_durations_ms=stage_durations,
+                    error_code="JOB_DEADLINE_EXCEEDED",
+                    level=logging.WARNING,
+                )
+                return f"FAILED:{stage_ref[0]}"
+            except asyncio.CancelledError:
+                stage_durations = self._finalize_stage_timing(job_key, stage_ref[0])
+                self._metrics.record_job_cancelled(job_type=job_type)
+                self._emit_job_diagnostic(
+                    job=job,
+                    stage_durations_ms=stage_durations,
+                    error_code="JOB_CANCELLED",
+                    level=logging.WARNING,
+                )
+                raise
+            except _JobStageError as exc:
+                stage_durations = self._finalize_stage_timing(job_key, exc.stage)
+                is_provider = isinstance(exc.__cause__, NvidiaProviderError) or (
+                    "NVIDIA" in exc.code or "RATE_LIMIT" in exc.code or "PROVIDER" in exc.code
+                )
+                self._metrics.record_job_failed(
+                    exc.code,
+                    job_type=job_type,
+                    is_provider_failure=is_provider,
+                )
+                await self._job_repo.fail_job(
+                    job_id=job_id,
+                    worker_id=self._claim_owner,
+                    error_code=exc.code,
+                    error_message=exc.message,
+                    retryable=exc.retryable,
+                    stage=exc.stage,
+                    now=self._now_fn(),
+                )
+                self._emit_job_diagnostic(
+                    job=job,
+                    stage_durations_ms=stage_durations,
+                    error_code=exc.code,
+                    level=logging.WARNING,
+                )
+                return f"FAILED:{exc.stage}"
+            except Exception as exc:  # noqa: BLE001
+                stage_durations = self._finalize_stage_timing(job_key, stage_ref[0])
+                retryable = bool(getattr(exc, "retryable", True))
+                code = str(getattr(exc, "code", exc.__class__.__name__.upper()))
+                self._metrics.record_job_failed(
+                    code,
+                    job_type=job_type,
+                    is_provider_failure=isinstance(exc, NvidiaProviderError),
+                )
+                await self._job_repo.fail_job(
+                    job_id=job_id,
+                    worker_id=self._claim_owner,
+                    error_code=code,
+                    error_message=str(exc)[:1000] or exc.__class__.__name__,
+                    retryable=retryable,
+                    stage=stage_ref[0],
+                    now=self._now_fn(),
+                )
+                self._emit_job_diagnostic(
+                    job=job,
+                    stage_durations_ms=stage_durations,
+                    error_code=code,
+                    level=logging.WARNING,
+                )
+                return f"FAILED:{stage_ref[0]}"
+            finally:
+                self._job_stage_started_mono.pop(job_key, None)
+                self._job_stage_durations_ms.pop(job_key, None)
+                hb_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await hb_task
 
     def _next_idle_delay(self) -> float:
         """Compute exponential backoff delay when no knowledge jobs are queued."""
@@ -1048,7 +1223,9 @@ class KnowledgeWorkerRunner:
         """Reap exhausted leases, claim at most one job, and execute it."""
         self.touch_heartbeat()
         now = self._now_fn()
-        await self._job_repo.reap_exhausted_leases(now=now)
+        reaped = await self._job_repo.reap_exhausted_leases(now=now)
+        if reaped:
+            self._metrics.record_leases_reaped(int(reaped))
         job = await self._job_repo.claim_next_job(
             worker_id=self._claim_owner,
             lease_seconds=self._lease_seconds,

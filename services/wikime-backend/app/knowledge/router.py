@@ -25,6 +25,7 @@ from app.knowledge.schemas import (
     DeleteMemoryResponse,
     DiscardIngestRequest,
     DiscardIngestResponse,
+    EvidenceInspectionResponse,
     IngestAssertionListResponse,
     IngestCorrectionRequest,
     IngestCorrectionResponse,
@@ -486,6 +487,30 @@ async def download_memory_source(
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "private, no-store",
         },
+    )
+
+
+@router.get(
+    "/memories/{item_id}/evidence/{evidence_id:path}",
+    response_model=EvidenceInspectionResponse,
+    summary="Inspect grounded evidence excerpt and claim mappings for a memory",
+)
+async def inspect_memory_evidence(
+    item_id: uuid.UUID,
+    evidence_id: str,
+    auth: KnowledgeAuthDep,
+    conn: DbConnDep,
+    svc: MemorySvcDep,
+    version_id: Annotated[uuid.UUID | None, Query()] = None,
+    source_revision_id: Annotated[uuid.UUID | None, Query()] = None,
+):
+    return await svc.get_evidence_inspection(
+        conn,
+        auth=auth,
+        item_id=item_id,
+        evidence_id=evidence_id,
+        version_id=version_id,
+        source_revision_id=source_revision_id,
     )
 
 

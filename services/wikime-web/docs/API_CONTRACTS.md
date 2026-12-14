@@ -271,6 +271,7 @@ export interface AuthCapabilitiesDTO {
 - **`GET /api/v1/memories/{item_id}`** -> `200 OK` `MemoryDetailDTO`.
 - **`DELETE /api/v1/memories/{item_id}`** -> `200 OK` `{ item_id, status: "DELETED" }`.
 - **`GET /api/v1/memories/{item_id}/sources/{source_id}`** -> Authenticated binary attachment download.
+- **`GET /api/v1/memories/{item_id}/evidence/{evidence_id}`** (`?version_id=&source_revision_id=`) -> `200 OK` `EvidenceInspectionDTO` (authoritative excerpt, revision/date, `source_spans`, linked assertions; `404 EVIDENCE_UNAVAILABLE` when deleted/inaccessible).
 - **`GET /api/v1/search?q=&category=all|memories|chats&limit=20`** -> `200 OK` `{ results: SearchResultDTO[], total: number }`.
 - **`GET /api/v1/dead-reports`** -> Returns failed ingest extractions if any, or honest empty list `[]`.
 

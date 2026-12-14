@@ -16,6 +16,7 @@ import type {
   DeleteMemoryResponseDTO,
   DiscardIngestPayloadDTO,
   DiscardIngestResponseDTO,
+  EvidenceInspectionDTO,
   IngestAssertionListResponseDTO,
   IngestCorrectionPayloadDTO,
   IngestCorrectionResponseDTO,
@@ -851,6 +852,34 @@ export async function getMemory(itemId: string, signal?: AbortSignal): Promise<M
     throw await parseApiErrorResponse(response, 'Unable to load memory details.');
   }
   return (await response.json()) as MemoryDetailDTO;
+}
+
+export async function getMemoryEvidence(
+  itemId: string,
+  evidenceId: string,
+  options?: {
+    versionId?: string | null;
+    sourceRevisionId?: string | null;
+    signal?: AbortSignal;
+  },
+): Promise<EvidenceInspectionDTO> {
+  const url = API_ENDPOINTS.MEMORY_EVIDENCE(itemId, evidenceId, {
+    versionId: options?.versionId,
+    sourceRevisionId: options?.sourceRevisionId,
+  });
+  const response = await apiFetch(url, {
+    method: 'GET',
+    signal: options?.signal,
+  });
+  if (!response.ok) {
+    throw await parseApiErrorResponse(
+      response,
+      response.status === 404
+        ? 'Source evidence is unavailable or deleted.'
+        : 'Unable to load source evidence.',
+    );
+  }
+  return (await response.json()) as EvidenceInspectionDTO;
 }
 
 export async function deleteMemory(

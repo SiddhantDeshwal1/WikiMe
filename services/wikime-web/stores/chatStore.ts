@@ -25,7 +25,7 @@ export interface ChatState {
   appendUserMessage: (text: string) => void;
   appendTokenChunk: (chunk: string) => void;
   addCitation: (citation: CitationItemDTO) => void;
-  commitTurn: () => void;
+  commitTurn: (retrievalMetadata?: Record<string, unknown>) => void;
   commitClarification: (clarification: ClarificationPromptDTO) => void;
   setConfirmModal: (modal: ActionConfirmEventDTO | null) => void;
   setStreaming: (isStreaming: boolean) => void;
@@ -83,12 +83,17 @@ export const useChatStore = create<ChatState>((set, get) => ({
     });
   },
 
-  commitTurn: () => {
+  commitTurn: (retrievalMetadata?: Record<string, unknown>) => {
     const { streamBuffer, citations, messages } = get();
     if (!streamBuffer.trim() && citations.length === 0) {
       set({ isStreaming: false });
       return;
     }
+
+    const cleanedMetadata =
+      retrievalMetadata && Object.keys(retrievalMetadata).length > 0
+        ? retrievalMetadata
+        : undefined;
 
     const assistantMessage: ChatMessageDTO = {
       id: generateId(),
@@ -96,6 +101,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       content: streamBuffer,
       timestamp: new Date().toISOString(),
       citations: citations.length > 0 ? [...citations] : undefined,
+      ...(cleanedMetadata ? { retrieval_metadata: cleanedMetadata } : {}),
     };
 
     set({

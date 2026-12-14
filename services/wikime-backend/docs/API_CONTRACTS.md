@@ -105,6 +105,7 @@ Confirms review and resolves any mandatory conflicts (`>= 0.90` similarity or de
 | `GET /api/v1/memories/{item_id}` | — | `200 OK` `MemoryDetailDTO` | Includes `sources[]`, `chunks_count`, `version_number`, `topics`, `entities`, `claims`, `extracted_text`. |
 | `DELETE /api/v1/memories/{item_id}` | — | `200 OK` `{ "item_id": string, "status": "DELETED" }` | Soft-deletes in PG, purges Qdrant vectors, cleans up `wikime_uploads_data` files. |
 | `GET /api/v1/memories/{item_id}/sources/{source_id}` | — | `200 OK` Binary file stream | Authenticated `FileResponse` / stream with `Content-Disposition: attachment` and `X-Content-Type-Options: nosniff`. |
+| `GET /api/v1/memories/{item_id}/evidence/{evidence_id}` | `?version_id=&source_revision_id=` | `200 OK` `EvidenceInspectionResponse` | UUID-only authorized evidence excerpt, revision/date, `source_spans`, and assertion inspection (`400 INVALID_EVIDENCE_ID` on path/non-UUID, `404 EVIDENCE_UNAVAILABLE` if deleted/inaccessible). |
 | `GET /api/v1/search` | `?q=&category=all\|memories\|chats&limit=20` | `200 OK` `{ "results": SearchResultDTO[], "total": number }` | Unified search across saved memories (PG FTS + optional `/internal/v1/search/semantic`) and chats. |
 
 ---

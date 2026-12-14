@@ -18,6 +18,18 @@ export const API_ENDPOINTS = {
     `/api/v1/memories/${encodeURIComponent(itemId)}/corrections`,
   MEMORY_SOURCE: (itemId: string, sourceId: string) =>
     `/api/v1/memories/${encodeURIComponent(itemId)}/sources/${encodeURIComponent(sourceId)}`,
+  MEMORY_EVIDENCE: (
+    itemId: string,
+    evidenceId: string,
+    opts?: { versionId?: string | null; sourceRevisionId?: string | null },
+  ) => {
+    const base = `/api/v1/memories/${encodeURIComponent(itemId)}/evidence/${encodeURIComponent(evidenceId)}`;
+    const qs = new URLSearchParams();
+    if (opts?.versionId) qs.set('version_id', opts.versionId);
+    if (opts?.sourceRevisionId) qs.set('source_revision_id', opts.sourceRevisionId);
+    const query = qs.toString();
+    return query ? `${base}?${query}` : base;
+  },
   SEARCH: '/api/v1/search',
   CONFLICTS: '/api/v1/conflicts',
   CONFLICT_RESOLVE: (conflictId: string) =>

@@ -65,7 +65,10 @@ class Settings(BaseSettings):
 
     # Concurrency, timeouts & threshold budgets
     AI_MAX_CONCURRENT_PROVIDER_REQUESTS: int = Field(default=2, ge=1)
+    WORKER_MAX_CONCURRENT_PROVIDER_REQUESTS: int = Field(default=1, ge=1, le=64)
     WORKER_CONCURRENCY: int = Field(default=1, ge=1)
+    MAX_ACTIVE_WORKER_TASKS: int = Field(default=1, ge=1, le=64)
+    WORKER_JOB_DEADLINE_SECONDS: float = Field(default=300.0, gt=0.0)
     KNOWLEDGE_WORKER_POLL_SECONDS: float = Field(default=2.0, ge=0.05)
     KNOWLEDGE_WORKER_IDLE_POLL_SECONDS: float = Field(default=360.0, ge=0.05)
     RERANK_RELEVANCE_THRESHOLD: float = Field(default=0.35, ge=0.0, le=1.0)
@@ -75,6 +78,8 @@ class Settings(BaseSettings):
     # Knowledge Accuracy v2 feature gating & budgets (server-controlled only)
     KNOWLEDGE_ACCURACY_V2_ENABLED: bool = False
     KNOWLEDGE_ACCURACY_V2_ALLOWED_WORKSPACES: str = ""
+    V2_TELEMETRY_ENABLED: bool = True
+    V2_DIAGNOSTIC_LOGGING_ENABLED: bool = True
 
     MAX_SOURCE_CHARS: int = Field(default=200_000, ge=1, le=10_000_000)
     CHUNK_TARGET_TOKENS: int = Field(default=400, ge=1, le=8_192)

@@ -279,15 +279,15 @@ flowchart TD
 ### 5.2 Real-Time Conversational Chat View (`ChatStreamView`, `useChatStream`, & `ThoughtChain`)
 
 #### Event Stream Channels (`POST /api/v1/chat`):
-* `event: status`: Emits pipeline progress with an optional machine-readable `stage` (`"retrieving"`, `"generating"`) alongside backward-compatible human `message` text (`"Retrieving saved knowledge..."`, `"Reranking passages..."`, `"Generating grounded answer..."`).
-* `event: token`: Emits incremental answer tokens, batched via `requestAnimationFrame` (`rAF`) into `chatStore.streamBuffer`.
-* `event: citation`: Emits verified source provenance (`item_id`, `title`, `source_filename`, `source_id`, `chunk_index`, `excerpt`, `score`).
+* `event: status`: Emits pipeline progress with an optional machine-readable `stage` (`"understanding"`, `"retrieving"`, `"checking_evidence"`, `"generating"`, `"verifying"`, plus `"unknown"` fallback) alongside human `message` text without fabricating live reasoning prose.
+* `event: token`: Emits approved answer tokens, batched via `requestAnimationFrame` (`rAF`) into `chatStore.streamBuffer`, accompanied by a `"Verified response"` indicator.
+* `event: citation`: Emits verified source provenance (`item_id`, `version_id`, `evidence_id`/`chunk_id`, `source_revision_id`, `title`, `filename`, `chunk_index`, `snippet`, `source_spans`, `claim_ids`, `source_unavailable`). Supports explicit backend inspection via `GET /api/v1/memories/{item_id}/evidence/{evidence_id}`.
 * `event: no_answer`: Emits strict negative-grounding message (`"Nothing found in your saved knowledge."`) when unsupported.
-* `event: error`: Emits real provider/backend error without silent duplicate auto-retries.
-* `event: done`: Closes the stream and persists finalized turn (`conversation_id`, `message_id`). Supports immediate **Stop generation** via `AbortController`.
+* `event: error`: Emits real provider/backend error (`KNOWLEDGE_CHANGED`, `VERIFICATION_FAILED`, `PROVIDER_UNAVAILABLE`, etc.) without silent duplicate auto-retries.
+* `event: done`: Closes the stream and persists finalized turn (`conversation_id`, `message_id`, `retrieval_metadata` including `missing_information`, `conflicts`, `snapshot_disclaimer`, `outcome`). Supports immediate **Stop generation** via `AbortController`.
 
 #### Thinking-Phase Progression & `ThoughtChain` UI (`components/ui/thought-chain.tsx`, `StreamingMessage.tsx`):
-* **Monotonic Stage Tracking (`useChatStream`)**: `sendMessage` initializes `thinkingStage` to `'preparing'` (`"Preparing your request"`), advances monotonically (`preparing` $\rightarrow$ `retrieving` $\rightarrow$ `generating`) via `resolveStatusStage` (preferring `stage`, falling back to `message` prefix matching), maps unrecognized statuses to `'unknown'`, and resets cleanly on `no_answer`, `error`, `done`, `stopGeneration`, or `loadConversation`.
+* **Monotonic Stage Tracking (`useChatStream`)**: `sendMessage` initializes `thinkingStage` to `'preparing'` (`"Preparing your request"`), advances monotonically (`preparing` $\rightarrow$ `understanding` $\rightarrow$ `retrieving` $\rightarrow$ `checking_evidence` $\rightarrow$ `generating` $\rightarrow$ `verifying`) via `resolveStatusStage` (preferring `stage`, falling back to `message` prefix matching), maps unrecognized statuses to `'unknown'`, and resets cleanly on `no_answer`, `error`, `done`, `stopGeneration`, or `loadConversation`.
 * **`ThoughtChain` Primitives**: Composes `ThoughtChain`, `ThoughtChainStep` (omitting the vertical `w-px` connector on the final step via `!isLast` and `group-last/step:hidden`), `ThoughtChainTrigger` (`pending` hollow circle, `active` `.wm-spin-750` spinner + `ShimmerText` + `"In progress"` `Badge`, `done` check icon, `error` alert icon), `ThoughtChainContent` (`.wm-collapse` `CollapsibleContent` with `inert` and `aria-hidden` when collapsed), and `ThoughtChainItem`.
 * **Disclosure & First-Token Exit**: Before tokens arrive, `StreamingMessage` renders `ThoughtChain` with the active step auto-expanded while honoring user disclosure toggle overrides (`userExpandedSteps`). On the first token, `ThoughtChain` collapses smoothly over `180ms` (`.wm-thought-exit`, instant under `prefers-reduced-motion`) without delaying streaming answer tokens.
 

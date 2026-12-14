@@ -140,17 +140,34 @@ async function extractHttpErrorMessage(response: Response): Promise<string> {
   return `Chat request failed with status ${response.status}.`;
 }
 
-export type ThinkingStage = 'preparing' | 'retrieving' | 'generating' | 'unknown';
+export type ThinkingStage =
+  | 'preparing'
+  | 'understanding'
+  | 'retrieving'
+  | 'checking_evidence'
+  | 'generating'
+  | 'verifying'
+  | 'unknown';
 
 const STAGE_ORDER: Record<Exclude<ThinkingStage, 'unknown'>, number> = {
   preparing: 0,
-  retrieving: 1,
-  generating: 2,
+  understanding: 1,
+  retrieving: 2,
+  checking_evidence: 3,
+  generating: 4,
+  verifying: 5,
 };
 
 function resolveStatusStage(parsed: Record<string, unknown> | null): ThinkingStage {
   const rawStage = typeof parsed?.stage === 'string' ? parsed.stage.trim().toLowerCase() : '';
-  if (rawStage === 'retrieving' || rawStage === 'generating') {
+  if (
+    rawStage === 'preparing' ||
+    rawStage === 'understanding' ||
+    rawStage === 'retrieving' ||
+    rawStage === 'checking_evidence' ||
+    rawStage === 'generating' ||
+    rawStage === 'verifying'
+  ) {
     return rawStage;
   }
   if (rawStage) {
@@ -158,15 +175,25 @@ function resolveStatusStage(parsed: Record<string, unknown> | null): ThinkingSta
   }
 
   const rawMessage = typeof parsed?.message === 'string' ? parsed.message.trim().toLowerCase() : '';
+  if (rawMessage.startsWith('understanding')) {
+    return 'understanding';
+  }
   if (rawMessage === 'retrieving saved knowledge...' || rawMessage.startsWith('retrieving')) {
     return 'retrieving';
+  }
+  if (rawMessage.startsWith('checking evidence')) {
+    return 'checking_evidence';
   }
   if (
     rawMessage === 'generating grounded answer...' ||
     rawMessage === 'generating answer...' ||
-    rawMessage.startsWith('generating')
+    rawMessage.startsWith('generating') ||
+    rawMessage.startsWith('drafting grounded answer')
   ) {
     return 'generating';
+  }
+  if (rawMessage.startsWith('verifying')) {
+    return 'verifying';
   }
 
   return 'unknown';
@@ -177,6 +204,7 @@ export interface UseChatStreamResult {
   streamingStatus: string | null;
   thinkingStage: ThinkingStage | null;
   streamError: string | null;
+  streamErrorCode: string | null;
   sendMessage: (query: string) => Promise<void>;
   stopGeneration: () => void;
   loadConversation: (conversationId: string) => Promise<ConversationDetailDTO>;
@@ -199,6 +227,7 @@ export function useChatStream(): UseChatStreamResult {
   const [streamingStatus, setStreamingStatus] = useState<string | null>(null);
   const [thinkingStage, setThinkingStage] = useState<ThinkingStage | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
+  const [streamErrorCode, setStreamErrorCode] = useState<string | null>(null);
 
   const isStreamingRef = useRef(false);
   const thinkingStageRef = useRef<ThinkingStage | null>(null);
@@ -292,6 +321,7 @@ export function useChatStream(): UseChatStreamResult {
 
   const clearError = useCallback(() => {
     setStreamError(null);
+    setStreamErrorCode(null);
   }, []);
 
   const loadConversation = useCallback(
@@ -307,6 +337,7 @@ export function useChatStream(): UseChatStreamResult {
       setStreaming(false);
       clearThinkingState();
       setStreamError(null);
+      setStreamErrorCode(null);
       clearStreamBuffer();
 
       const detail = await getConversation(conversationId);
@@ -363,6 +394,7 @@ export function useChatStream(): UseChatStreamResult {
       pendingTokensRef.current = '';
       cancelScheduledFlush();
       setStreamError(null);
+      setStreamErrorCode(null);
       thinkingStageRef.current = 'preparing';
       setThinkingStage('preparing');
       setStreamingStatus('Preparing your request');
@@ -490,9 +522,28 @@ export function useChatStream(): UseChatStreamResult {
               typeof parsed?.message === 'string' && parsed.message.trim()
                 ? parsed.message.trim()
                 : 'Unable to generate a response.';
+            const errCode =
+              typeof parsed?.code === 'string' && parsed.code.trim()
+                ? parsed.code.trim()
+                : null;
+            const staleReasons = Array.isArray(parsed?.stale_reasons)
+              ? parsed.stale_reasons.filter(
+                  (item): item is string => typeof item === 'string' && item.trim().length > 0,
+                )
+              : undefined;
             setStreamError(errMsg);
+            setStreamErrorCode(errCode);
             toast.error(errMsg);
-            commitTurn();
+            const errorMeta: Record<string, unknown> | undefined =
+              errCode || (staleReasons && staleReasons.length > 0)
+                ? {
+                    ...(errCode ? { error_code: errCode } : {}),
+                    ...(staleReasons && staleReasons.length > 0
+                      ? { stale_reasons: staleReasons }
+                      : {}),
+                  }
+                : undefined;
+            commitTurn(errorMeta);
             turnCommitted = true;
             clearThinkingState();
             break;
@@ -506,8 +557,44 @@ export function useChatStream(): UseChatStreamResult {
             ) {
               setConversationId(parsed.conversation_id);
             }
+            const rawMeta =
+              parsed?.retrieval_metadata &&
+              typeof parsed.retrieval_metadata === 'object' &&
+              !Array.isArray(parsed.retrieval_metadata)
+                ? (parsed.retrieval_metadata as Record<string, unknown>)
+                : null;
+            const disclaimer =
+              typeof parsed?.snapshot_disclaimer === 'string' &&
+              parsed.snapshot_disclaimer.trim()
+                ? parsed.snapshot_disclaimer.trim()
+                : undefined;
+            const doneErrorCode =
+              typeof parsed?.error_code === 'string' && parsed.error_code.trim()
+                ? parsed.error_code.trim()
+                : undefined;
+            const deliveryStatus =
+              typeof parsed?.delivery_status === 'string' && parsed.delivery_status.trim()
+                ? parsed.delivery_status.trim()
+                : undefined;
+
+            let mergedMetadata: Record<string, unknown> | undefined;
+            if (rawMeta || disclaimer || doneErrorCode || deliveryStatus) {
+              mergedMetadata = {
+                ...(rawMeta ?? {}),
+                ...(disclaimer && !rawMeta?.snapshot_disclaimer
+                  ? { snapshot_disclaimer: disclaimer }
+                  : {}),
+                ...(doneErrorCode && !rawMeta?.error_code
+                  ? { error_code: doneErrorCode }
+                  : {}),
+                ...(deliveryStatus && !rawMeta?.delivery_status
+                  ? { delivery_status: deliveryStatus }
+                  : {}),
+              };
+            }
+
             if (!turnCommitted) {
-              commitTurn();
+              commitTurn(mergedMetadata);
               turnCommitted = true;
             }
             clearThinkingState();
@@ -630,6 +717,7 @@ export function useChatStream(): UseChatStreamResult {
     streamingStatus,
     thinkingStage,
     streamError,
+    streamErrorCode,
     sendMessage,
     stopGeneration,
     loadConversation,

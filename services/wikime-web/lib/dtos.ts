@@ -307,19 +307,71 @@ export interface SearchResponseDTO {
   total: number;
 }
 
+export interface EvidenceSourceSpanDTO {
+  span_id?: string;
+  block_id?: string;
+  char_start?: number;
+  char_end?: number;
+  start?: number;
+  end?: number;
+  quotation?: string;
+}
+
+export interface EvidenceAssertionSummaryDTO {
+  assertion_id: string;
+  text: string;
+  kind?: string | null;
+  polarity?: string | null;
+  verification_status?: string | null;
+  source_revision_id?: string | null;
+}
+
+export interface EvidenceInspectionDTO {
+  item_id?: string;
+  evidence_id?: string;
+  chunk_id?: string | null;
+  version_id?: string | null;
+  source_revision_id?: string | null;
+  title?: string | null;
+  filename?: string | null;
+  excerpt: string | null;
+  contextual_prefix?: string | null;
+  revision_number?: number | null;
+  version_number?: number | null;
+  source_created_at?: string | null;
+  section_heading_path?: string[] | null;
+  source_spans?: EvidenceSourceSpanDTO[] | null;
+  assertions?: EvidenceAssertionSummaryDTO[] | null;
+  is_historical?: boolean;
+  available: boolean;
+  reason?: string | null;
+}
+
 export interface CitationItemDTO {
   item_id: string;
   version_id?: string | null;
+  item_version_id?: string | null;
   chunk_id?: string | null;
+  evidence_id?: string | null;
+  label?: string | null;
+  source_revision_id?: string | null;
+  build_id?: string | null;
+  chunk_index?: number | null;
   title: string;
   filename?: string | null;
   page_number?: number | null;
   snippet: string;
   rerank_score?: number | null;
-  similarity: number;
+  similarity?: number;
   url?: string | null;
   source_url?: string | null;
   source_download_url?: string | null;
+  source_spans?: EvidenceSourceSpanDTO[] | null;
+  claim_ids?: string[] | null;
+  snapshot_checked_at?: string | null;
+  source_unavailable?: boolean;
+  reason?: string | null;
+  available?: boolean;
 }
 
 export interface ActionConfirmEventDTO {

@@ -171,6 +171,19 @@
 - [x] **P10.S3.T4:** Separated `KNOWLEDGE_CHANGED`, `VERIFICATION_FAILED`, `PROVIDER_UNAVAILABLE`, `RETRIEVAL_FAILED`, and `GENERATION_INCOMPLETE` error taxonomy from genuine `no_answer`; kept `think_mode` fully verification-gated with zero leaked reasoning.
 - [x] **P10.S3.GATE:** Full `wikime-db` (`143 passed` on PG 18), `wikime-backend` (`137 passed` on PG 18), `wikime-ai` (`491 passed, 3 xfailed`), and `ruff check` pass cleanly.
 
-## Phases 11–12
+## Phase 11 — Frontend integration, observability, and reliability
 
-Track canonically in [`docs/AI_PLAN.md`](docs/AI_PLAN.md) (`P11` through `P12`). Phase details will be expanded/verified here sequentially only after user confirmation at each phase boundary.
+- [x] **P11.S1.T1:** Extended `useChatStream.ts`, `chatStore.ts`, `dtos.ts`, and `constants.ts` for `understanding`, `checking_evidence`, and `verifying` SSE stages, `done` metadata (`claim_evidence_map`, `snapshot_disclaimer`, `delivery_status`), unknown-stage fallback, and `AbortController` `stopGeneration`.
+- [x] **P11.S1.T2:** Updated `StreamingMessage.tsx` with non-fabricated waiting stage progress (`"Waiting for verified answer before releasing response"`), `"Verified response"` progressive approved text display, and `prefers-reduced-motion` support.
+- [x] **P11.S1.T3:** Implemented `GET /api/v1/memories/{item_id}/evidence/{evidence_id}` (`wikime-db` `get_evidence_inspection` + `wikime-backend/app/knowledge/*`, strict UUID path-traversal blocking, optional `version_id`/`source_revision_id`, `404 EVIDENCE_UNAVAILABLE` on deleted/inaccessible evidence) and wired `CitationCardsTray.tsx` + `apiClient.getMemoryEvidence`.
+- [x] **P11.S1.T4:** Rendered `"Partial answer"`, `"Conflicting sources"`, `"Missing from saved knowledge"`, `"Source disagreements"`, `snapshot_disclaimer`, `KNOWLEDGE_CHANGED`/typed error callouts, and mobile/keyboard clarification flows in `ChatMessage.tsx` + `e2e/v2-chat-knowledge-ux.spec.ts`.
+- [x] **P11.S1.GATE:** Passed Vitest (`29 files / 213 tests`), `pnpm lint`, `pnpm typecheck`, `pnpm build`, Playwright (`2/2` in `e2e/v2-chat-knowledge-ux.spec.ts`), and `test_v2_evidence_inspection_api.py` (`6 passed` on PG 18).
+- [x] **P11.S2.T1:** Added multi-stage `TokenUsageBreakdown` (`v2_telemetry.py` + `v2_pipeline.py` + `chat/router.py`) attributing provider/estimated usage and exact `request_count` once per retry/repair to `auth.user_id`.
+- [x] **P11.S2.T2:** Added allowlisted `RedactedDiagnosticEvent` & `sanitize_diagnostic_payload` keeping raw notes, prompts, drafts, queries, and private reasoning strictly out of logs (`test_v2_observability_and_bounds.py` + `test_v2_token_accounting_and_telemetry.py`).
+- [x] **P11.S2.T3:** Added dedicated chat-vs-worker provider capacity isolation (`app/nvidia/lanes.py`, `client.py`, `config.py`, `worker.py`) preventing ingestion floods from starving active chat or triggering unbounded worker tasks.
+- [x] **P11.S2.T4:** Added `WorkerReliabilityMetrics`, quality-vs-infrastructure `DEFAULT_ALERT_THRESHOLDS`, and [`docs/deployment/observability-and-alerts.md`](docs/deployment/observability-and-alerts.md).
+- [x] **P11.S2.GATE:** Passed full `wikime-db` (`143 passed` on PG 18), `wikime-backend` (`146 passed` on PG 18), `wikime-ai` (`499 passed, 3 xfailed`), `wikime-web` (`29/29`, `build`, `e2e`), and `ruff check`.
+
+## Phase 12
+
+Track canonically in [`docs/AI_PLAN.md`](docs/AI_PLAN.md) (`P12.S1` through `P12.S3`). Phase 12 execution & final once-only held-out evaluation will be completed and committed separately.

@@ -5,14 +5,22 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import random
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
-from typing import Any
+from types import TracebackType
+from typing import Any, Self
 
 import httpx
 
+from app.nvidia.lanes import (
+    ProviderLane,
+    ProviderLaneLimiter,
+    get_active_provider_lane,
+    use_provider_lane,
+)
 from app.nvidia.protocols import JitterFn, NowFn, SleepFn
 from app.nvidia.schemas import (
     NvidiaAuthError,
@@ -47,7 +55,7 @@ def parse_retry_after(
 
     try:
         numeric = float(raw)
-        if numeric != numeric:  # NaN guard
+        if math.isnan(numeric):  # NaN guard
             return None
         return min(max(0.0, numeric), max_delay_seconds)
     except ValueError:
@@ -77,6 +85,7 @@ class NvidiaHttpClient:
         api_key: str,
         base_url: str = "https://integrate.api.nvidia.com/v1",
         max_concurrent_requests: int = 2,
+        worker_max_concurrent_requests: int | None = None,
         max_retries: int = 3,
         timeout_seconds: float = 60.0,
         base_retry_delay_seconds: float = 0.5,
@@ -85,20 +94,32 @@ class NvidiaHttpClient:
         sleep_fn: SleepFn | None = None,
         now_fn: NowFn | None = None,
         jitter_fn: JitterFn | None = None,
+        lane_limiter: ProviderLaneLimiter | None = None,
     ) -> None:
         if max_concurrent_requests < 1:
             raise ValueError("max_concurrent_requests must be >= 1")
+        if worker_max_concurrent_requests is not None and worker_max_concurrent_requests < 1:
+            raise ValueError("worker_max_concurrent_requests must be >= 1")
         if max_retries < 0:
             raise ValueError("max_retries must be >= 0")
 
         self._api_key = api_key.strip()
         self._base_url = base_url.rstrip("/")
         self._max_concurrent = max_concurrent_requests
+        self._worker_max_concurrent = (
+            worker_max_concurrent_requests
+            if worker_max_concurrent_requests is not None
+            else 1
+        )
         self._max_retries = max_retries
         self._timeout_seconds = timeout_seconds
         self._base_retry_delay_seconds = base_retry_delay_seconds
         self._max_retry_delay_seconds = max_retry_delay_seconds
-        self._semaphore = asyncio.Semaphore(max_concurrent_requests)
+        self._lane_limiter = lane_limiter or ProviderLaneLimiter(
+            chat_max_concurrent=max_concurrent_requests,
+            worker_max_concurrent=self._worker_max_concurrent,
+        )
+        self._semaphore = self._lane_limiter.semaphore_for("chat")
 
         self._client = http_client
         self._owns_client = http_client is None
@@ -106,17 +127,27 @@ class NvidiaHttpClient:
         self._now_fn: NowFn = now_fn or _utc_now
         self._jitter_fn: JitterFn = jitter_fn or _default_jitter
 
-    async def __aenter__(self) -> NvidiaHttpClient:
+    @property
+    def lane_limiter(self) -> ProviderLaneLimiter:
+        return self._lane_limiter
+
+    async def __aenter__(self) -> Self:
         self._ensure_client()
         return self
 
-    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
         await self.aclose()
 
     def _ensure_client(self) -> httpx.AsyncClient:
         if self._client is None:
-            pool_max = max(10, self._max_concurrent * 4)
-            keepalive_max = max(5, self._max_concurrent * 2)
+            total_slots = self._max_concurrent + self._worker_max_concurrent
+            pool_max = max(10, total_slots * 4)
+            keepalive_max = max(5, total_slots * 2)
             self._client = httpx.AsyncClient(
                 timeout=httpx.Timeout(self._timeout_seconds),
                 limits=httpx.Limits(
@@ -133,7 +164,7 @@ class NvidiaHttpClient:
             self._client = None
 
     def _resolve_url(self, url_or_path: str) -> str:
-        if url_or_path.startswith("http://") or url_or_path.startswith("https://"):
+        if url_or_path.startswith(("http://", "https://")):
             return url_or_path
         return f"{self._base_url}/{url_or_path.lstrip('/')}"
 
@@ -194,15 +225,18 @@ class NvidiaHttpClient:
         self,
         url_or_path: str,
         payload: dict[str, Any],
+        *,
+        lane: ProviderLane | None = None,
     ) -> dict[str, Any]:
-        """Execute a JSON POST request with bounded concurrency and retry/Retry-After."""
+        """Execute a JSON POST request with lane-isolated concurrency and retry/Retry-After."""
         url = self._resolve_url(url_or_path)
         headers = self._build_headers()
         client = self._ensure_client()
+        resolved_lane = lane if lane is not None else get_active_provider_lane()
 
         for attempt in range(self._max_retries + 1):
             try:
-                async with self._semaphore:
+                async with self._lane_limiter.acquire_provider_slot(resolved_lane):
                     response = await client.post(url, headers=headers, json=payload)
             except (httpx.TimeoutException, httpx.TransportError) as exc:
                 if attempt < self._max_retries:
@@ -224,6 +258,9 @@ class NvidiaHttpClient:
 
             status_code = response.status_code
             retry_after_header = response.headers.get("Retry-After")
+
+            if status_code == 429:
+                self._lane_limiter.observe_throttle(resolved_lane, status_code=status_code)
 
             if status_code == 429 or status_code >= 500:
                 if attempt < self._max_retries:
@@ -266,15 +303,20 @@ class NvidiaHttpClient:
         self,
         url_or_path: str,
         payload: dict[str, Any],
+        *,
+        lane: ProviderLane | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
-        """Stream SSE JSON events with pre-stream retries and cancellation-safe cleanup."""
+        """Stream SSE JSON events with lane-isolated concurrency and cancellation-safe cleanup."""
         url = self._resolve_url(url_or_path)
         headers = self._build_headers()
         headers["Accept"] = "text/event-stream"
         client = self._ensure_client()
+        resolved_lane = lane if lane is not None else get_active_provider_lane()
+        lane_sem = self._lane_limiter.semaphore_for(resolved_lane)
 
         for attempt in range(self._max_retries + 1):
-            await self._semaphore.acquire()
+            await lane_sem.acquire()
+            self._lane_limiter.record_enter(resolved_lane)
             acquired = True
             response_ctx = client.stream("POST", url, headers=headers, json=payload)
             entered = False
@@ -282,7 +324,8 @@ class NvidiaHttpClient:
             def _release_semaphore() -> None:
                 nonlocal acquired
                 if acquired:
-                    self._semaphore.release()
+                    self._lane_limiter.record_exit(resolved_lane)
+                    lane_sem.release()
                     acquired = False
 
             try:
@@ -290,6 +333,9 @@ class NvidiaHttpClient:
                 entered = True
                 status_code = response.status_code
                 retry_after_header = response.headers.get("Retry-After")
+
+                if status_code == 429:
+                    self._lane_limiter.observe_throttle(resolved_lane, status_code=status_code)
 
                 if status_code == 429 or status_code >= 500:
                     await response_ctx.__aexit__(None, None, None)
@@ -359,3 +405,12 @@ class NvidiaHttpClient:
                     await response_ctx.__aexit__(None, None, None)
                     entered = False
                 _release_semaphore()
+
+
+__all__ = [
+    "NvidiaHttpClient",
+    "ProviderLane",
+    "ProviderLaneLimiter",
+    "parse_retry_after",
+    "use_provider_lane",
+]

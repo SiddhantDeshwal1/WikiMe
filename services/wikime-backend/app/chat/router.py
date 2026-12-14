@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import uuid
 from collections.abc import AsyncIterator, Mapping
 from datetime import UTC, date, datetime, timedelta
@@ -45,6 +46,100 @@ def _format_sse(event: str, data: dict[str, Any]) -> str:
     return f"event: {event}\ndata: {json.dumps(data, separators=(',', ':'))}\n\n"
 
 
+_ALLOWED_USAGE_STAGES = frozenset(
+    {
+        "planner",
+        "contextualizer",
+        "assessor",
+        "corrective_retrieval",
+        "composer",
+        "verifier",
+        "repair",
+        "answer",
+    }
+)
+_ALLOWED_USAGE_SOURCES = frozenset({"provider", "estimated", "mixed"})
+_ALLOWED_DIAGNOSTIC_FIELDS = frozenset(
+    {
+        "stage_durations_ms",
+        "model_versions",
+        "prompt_versions",
+        "candidate_counts",
+        "coverage",
+        "build_ids",
+        "repair_counts",
+        "error_code",
+        "request_id",
+        "workspace_id",
+        "user_id",
+        "pipeline_version",
+    }
+)
+_ALLOWED_COVERAGE_FIELDS = frozenset(
+    {"covered_subquestions", "total_subquestions", "outcome"}
+)
+_SENSITIVE_TELEMETRY_KEYS = frozenset(
+    {
+        "text",
+        "prompt",
+        "prompts",
+        "message",
+        "messages",
+        "draft",
+        "prose",
+        "raw_text",
+        "extracted_text",
+        "excerpt",
+        "snippet",
+        "query",
+        "queries",
+        "question",
+        "questions",
+        "reasoning",
+        "thought",
+        "thoughts",
+        "chunk_text",
+        "exact_text",
+        "content",
+        "note",
+        "notes",
+        "body",
+        "answer",
+        "secret",
+        "token",
+        "api_key",
+        "password",
+        "authorization",
+    }
+)
+
+
+def _is_sensitive_telemetry_key(key: str) -> bool:
+    normalized = key.strip().lower()
+    if normalized in _SENSITIVE_TELEMETRY_KEYS:
+        return True
+    parts = [part for part in normalized.replace("-", "_").split("_") if part]
+    return any(part in _SENSITIVE_TELEMETRY_KEYS for part in parts)
+
+
+def _clean_short_telemetry_str(value: Any, *, max_len: int = 160) -> str | None:
+    if value is None or isinstance(value, (dict, list, tuple, set)):
+        return None
+    cleaned = " ".join(str(value).split()).strip()
+    if not cleaned:
+        return None
+    return cleaned[:max_len]
+
+
+def _coerce_nonneg_int(value: Any, *, default: int = 0) -> int:
+    if value is None or isinstance(value, bool):
+        return default
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError):
+        return default
+
+
 def _extract_usage_dict(raw: Any) -> dict[str, int] | None:
     if not isinstance(raw, dict):
         return None
@@ -65,6 +160,134 @@ def _extract_usage_dict(raw: Any) -> dict[str, int] | None:
         "completion_tokens": completion_tokens,
         "total_tokens": total_tokens,
     }
+
+
+def _sanitize_usage_by_stage(raw: Any) -> dict[str, dict[str, Any]] | None:
+    if not isinstance(raw, Mapping):
+        return None
+    cleaned: dict[str, dict[str, Any]] = {}
+    for stage_key, stage_val in raw.items():
+        stage_name = str(stage_key).strip().lower()
+        if stage_name not in _ALLOWED_USAGE_STAGES or not isinstance(stage_val, Mapping):
+            continue
+        entry: dict[str, Any] = {
+            "prompt_tokens": _coerce_nonneg_int(stage_val.get("prompt_tokens")),
+            "completion_tokens": _coerce_nonneg_int(stage_val.get("completion_tokens")),
+            "total_tokens": _coerce_nonneg_int(stage_val.get("total_tokens")),
+            "call_count": _coerce_nonneg_int(
+                stage_val.get("call_count", stage_val.get("request_count"))
+            ),
+            "request_count": _coerce_nonneg_int(
+                stage_val.get("request_count", stage_val.get("call_count"))
+            ),
+            "retry_or_repair_count": _coerce_nonneg_int(
+                stage_val.get("retry_or_repair_count")
+            ),
+        }
+        for opt_int_key in ("provider_total_tokens", "estimated_total_tokens"):
+            if opt_int_key in stage_val:
+                entry[opt_int_key] = _coerce_nonneg_int(stage_val.get(opt_int_key))
+        raw_src = stage_val.get("usage_source")
+        if isinstance(raw_src, str) and raw_src.strip().lower() in _ALLOWED_USAGE_SOURCES:
+            entry["usage_source"] = raw_src.strip().lower()
+        raw_models = stage_val.get("models")
+        if isinstance(raw_models, list):
+            models = [
+                cleaned_model
+                for m in raw_models[:8]
+                if (cleaned_model := _clean_short_telemetry_str(m, max_len=160)) is not None
+            ]
+            if models:
+                entry["models"] = models
+        cleaned[stage_name] = entry
+    return cleaned or None
+
+
+def _parse_captured_usage(raw: Any) -> dict[str, Any] | None:
+    base = _extract_usage_dict(raw)
+    if base is None or not isinstance(raw, Mapping):
+        return None
+    raw_req = raw.get("request_count")
+    if raw_req is None:
+        raw_req = raw.get("call_count")
+    request_count = max(1, _coerce_nonneg_int(raw_req, default=1))
+    parsed: dict[str, Any] = {
+        **base,
+        "request_count": request_count,
+    }
+    raw_source = raw.get("usage_source")
+    if (
+        isinstance(raw_source, str)
+        and raw_source.strip().lower() in _ALLOWED_USAGE_SOURCES
+    ):
+        parsed["usage_source"] = raw_source.strip().lower()
+    by_stage = _sanitize_usage_by_stage(raw.get("by_stage"))
+    if by_stage is not None:
+        parsed["by_stage"] = by_stage
+    return parsed
+
+
+def _sanitize_v2_diagnostics(raw: Any) -> dict[str, Any] | None:
+    if not isinstance(raw, Mapping):
+        return None
+    sanitized: dict[str, Any] = {}
+    for raw_key, raw_val in raw.items():
+        key = str(raw_key).strip()
+        if key not in _ALLOWED_DIAGNOSTIC_FIELDS:
+            continue
+        if key == "stage_durations_ms" and isinstance(raw_val, Mapping):
+            durations: dict[str, float] = {}
+            for k, v in raw_val.items():
+                sk = _clean_short_telemetry_str(k, max_len=80)
+                if not sk or _is_sensitive_telemetry_key(sk) or isinstance(v, bool):
+                    continue
+                try:
+                    num = float(v)
+                except (TypeError, ValueError):
+                    continue
+                if math.isfinite(num) and num >= 0.0:
+                    durations[sk] = round(num, 3)
+            sanitized[key] = durations
+        elif key in {"model_versions", "prompt_versions"} and isinstance(raw_val, Mapping):
+            str_map: dict[str, str] = {}
+            for k, v in raw_val.items():
+                sk = _clean_short_telemetry_str(k, max_len=80)
+                sv = _clean_short_telemetry_str(v, max_len=160)
+                if sk and sv and not _is_sensitive_telemetry_key(sk):
+                    str_map[sk] = sv
+            sanitized[key] = str_map
+        elif key in {"candidate_counts", "repair_counts"} and isinstance(raw_val, Mapping):
+            int_map: dict[str, int] = {}
+            for k, v in raw_val.items():
+                sk = _clean_short_telemetry_str(k, max_len=80)
+                if sk and not _is_sensitive_telemetry_key(sk) and not isinstance(v, bool):
+                    int_map[sk] = _coerce_nonneg_int(v)
+            sanitized[key] = int_map
+        elif key == "coverage" and isinstance(raw_val, Mapping):
+            cov: dict[str, Any] = {}
+            for k, v in raw_val.items():
+                ck = str(k).strip()
+                if ck not in _ALLOWED_COVERAGE_FIELDS or _is_sensitive_telemetry_key(ck):
+                    continue
+                if ck in {"covered_subquestions", "total_subquestions"} and not isinstance(v, bool):
+                    cov[ck] = _coerce_nonneg_int(v)
+                elif ck == "outcome":
+                    ov = _clean_short_telemetry_str(v, max_len=80)
+                    if ov is not None:
+                        cov[ck] = ov
+            sanitized[key] = cov
+        elif key == "build_ids" and isinstance(raw_val, list):
+            bids: list[str] = []
+            for item in raw_val:
+                bid = _clean_short_telemetry_str(item, max_len=128)
+                if bid is not None and bid not in bids:
+                    bids.append(bid)
+            sanitized[key] = bids
+        elif key in {"error_code", "request_id", "workspace_id", "user_id", "pipeline_version"}:
+            scalar = _clean_short_telemetry_str(raw_val, max_len=128)
+            if scalar is not None:
+                sanitized[key] = scalar
+    return sanitized or None
 
 
 def _row_to_conversation_dto(row: dict[str, Any]) -> ConversationDTO:
@@ -630,6 +853,7 @@ async def stream_chat(
         prompt_tokens: int,
         completion_tokens: int,
         total_tokens: int,
+        request_increment: int = 1,
     ) -> None:
         try:
             async with pool.acquire() as usage_conn:
@@ -639,7 +863,7 @@ async def stream_chat(
                     prompt_tokens=prompt_tokens,
                     completion_tokens=completion_tokens,
                     total_tokens=total_tokens,
-                    request_increment=1,
+                    request_increment=max(1, int(request_increment)),
                     conn=usage_conn,
                 )
             await cache.invalidate_token_usage(auth.user_id)
@@ -653,7 +877,7 @@ async def stream_chat(
         tokens: list[str] = []
         citations: list[dict[str, Any]] = []
         retrieval_metadata: dict[str, Any] = {}
-        captured_usage: dict[str, int] | None = None
+        captured_usage: dict[str, Any] | None = None
         final_status = "completed"
         finish_reason = "stop"
         no_answer_text = ""
@@ -753,6 +977,15 @@ async def stream_chat(
                     )
                     if isinstance(evt_data.get("retrieval_metadata"), dict):
                         retrieval_metadata.update(evt_data["retrieval_metadata"])
+                    if "v2_diagnostics" in retrieval_metadata or "v2_diagnostics" in evt_data:
+                        raw_diag = retrieval_metadata.get(
+                            "v2_diagnostics", evt_data.get("v2_diagnostics")
+                        )
+                        sanitized_diag = _sanitize_v2_diagnostics(raw_diag)
+                        if sanitized_diag is not None:
+                            retrieval_metadata["v2_diagnostics"] = sanitized_diag
+                        else:
+                            retrieval_metadata.pop("v2_diagnostics", None)
                     retrieval_metadata["error_code"] = error_code
                     retrieval_metadata["retryable"] = error_retryable
                     if stale_reasons is not None:
@@ -772,7 +1005,7 @@ async def stream_chat(
                         if isinstance(evt_data.get("usage"), dict)
                         else evt_data
                     )
-                    parsed_usage = _extract_usage_dict(usage_candidate)
+                    parsed_usage = _parse_captured_usage(usage_candidate)
                     if parsed_usage is not None:
                         captured_usage = parsed_usage
                 elif evt_name == "done":
@@ -789,6 +1022,15 @@ async def stream_chat(
                             and evt_data[verified_key] is not None
                         ):
                             retrieval_metadata[verified_key] = evt_data[verified_key]
+                    if "v2_diagnostics" in retrieval_metadata or "v2_diagnostics" in evt_data:
+                        raw_diag = retrieval_metadata.get(
+                            "v2_diagnostics", evt_data.get("v2_diagnostics")
+                        )
+                        sanitized_diag = _sanitize_v2_diagnostics(raw_diag)
+                        if sanitized_diag is not None:
+                            retrieval_metadata["v2_diagnostics"] = sanitized_diag
+                        else:
+                            retrieval_metadata.pop("v2_diagnostics", None)
 
                     cleaned_disclaimer = _extract_non_empty_disclaimer(
                         retrieval_metadata.get("snapshot_disclaimer")
@@ -806,7 +1048,7 @@ async def stream_chat(
                         finish_reason = "error"
                     elif evt_data.get("finish_reason"):
                         finish_reason = str(evt_data["finish_reason"])
-                    parsed_usage = _extract_usage_dict(evt_data.get("usage"))
+                    parsed_usage = _parse_captured_usage(evt_data.get("usage"))
                     if parsed_usage is not None:
                         captured_usage = parsed_usage
                     yield _format_sse(
@@ -927,6 +1169,14 @@ async def stream_chat(
                 )
                 retrieval_metadata["generation_valid"] = final_status == "no_answer"
 
+            if captured_usage is not None:
+                if "usage_source" in captured_usage:
+                    retrieval_metadata.setdefault(
+                        "usage_source", captured_usage["usage_source"]
+                    )
+                if "by_stage" in captured_usage:
+                    retrieval_metadata.setdefault("by_stage", captured_usage["by_stage"])
+
             if not payload.temporary and assistant_msg_id is not None:
                 await asyncio.shield(
                     _persist_completion(
@@ -939,13 +1189,17 @@ async def stream_chat(
 
             completion_text = "".join(tokens)
             if captured_usage is not None:
-                prompt_tokens = captured_usage["prompt_tokens"]
-                completion_tokens = captured_usage["completion_tokens"]
-                total_tokens = captured_usage["total_tokens"]
+                prompt_tokens = int(captured_usage["prompt_tokens"])
+                completion_tokens = int(captured_usage["completion_tokens"])
+                total_tokens = int(captured_usage["total_tokens"])
+                request_increment = max(
+                    1, int(captured_usage.get("request_count") or 1)
+                )
             else:
                 prompt_tokens = max(1, len(query) // 4)
                 completion_tokens = len(completion_text) // 4
                 total_tokens = prompt_tokens + completion_tokens
+                request_increment = 1
 
             await asyncio.shield(
                 _persist_token_usage(
@@ -953,6 +1207,7 @@ async def stream_chat(
                     prompt_tokens=prompt_tokens,
                     completion_tokens=completion_tokens,
                     total_tokens=total_tokens,
+                    request_increment=request_increment,
                 )
             )
 
