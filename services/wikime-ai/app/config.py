@@ -1,7 +1,9 @@
+import uuid
 from dataclasses import dataclass
 from functools import lru_cache
+from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,6 +17,8 @@ class ModelRoleConfig:
     embedding_model: str
     rerank_model: str
     embedding_dimension: int
+    query_model: str = ""
+    verify_model: str = ""
 
 
 class Settings(BaseSettings):
@@ -34,9 +38,12 @@ class Settings(BaseSettings):
     # Independent configurable NVIDIA NIM model roles
     STRUCTURE_MODEL: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     CONFLICT_MODEL: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    QUERY_MODEL: str = ""
     ANSWER_MODEL: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
+    VERIFY_MODEL: str = ""
     EMBEDDING_MODEL: str = "nvidia/nemotron-3.5-embed-1b"
     RERANK_MODEL: str = "nvidia/nemotron-3.5-rerank-1b"
+    RERANK_SCORE_FORMAT: Literal["auto", "logit", "probability"] = "logit"
     EMBEDDING_DIMENSION: int = Field(default=2048, ge=1)
 
     # NVIDIA NIM endpoints & auth
@@ -62,13 +69,105 @@ class Settings(BaseSettings):
     KNOWLEDGE_WORKER_POLL_SECONDS: float = Field(default=2.0, ge=0.05)
     KNOWLEDGE_WORKER_IDLE_POLL_SECONDS: float = Field(default=360.0, ge=0.05)
     RERANK_RELEVANCE_THRESHOLD: float = Field(default=0.35, ge=0.0, le=1.0)
-    MAX_EXTRACTED_CHARS: int = Field(default=200_000, ge=1)
+    MAX_EXTRACTED_CHARS: int = Field(default=200_000, ge=1, le=10_000_000)
     MAX_PDF_PAGES: int = Field(default=100, ge=1)
+
+    # Knowledge Accuracy v2 feature gating & budgets (server-controlled only)
+    KNOWLEDGE_ACCURACY_V2_ENABLED: bool = False
+    KNOWLEDGE_ACCURACY_V2_ALLOWED_WORKSPACES: str = ""
+
+    MAX_SOURCE_CHARS: int = Field(default=200_000, ge=1, le=10_000_000)
+    CHUNK_TARGET_TOKENS: int = Field(default=400, ge=1, le=8_192)
+    CHUNK_HARD_MAX_TOKENS: int = Field(default=600, ge=1, le=16_384)
+    CHUNK_OVERLAP_TOKENS: int = Field(default=50, ge=0, le=4_096)
+    MAX_SUBQUESTIONS: int = Field(default=3, ge=1, le=20)
+    MAX_RETRIEVAL_VARIANTS: int = Field(default=4, ge=1, le=20)
+    MAX_CORRECTIVE_ROUNDS: int = Field(default=1, ge=0, le=5)
+    MAX_CORRECTIVE_QUERIES: int = Field(default=2, ge=1, le=20)
+    DENSE_CANDIDATES_PER_VARIANT: int = Field(default=40, ge=1, le=500)
+    LEXICAL_CANDIDATES_PER_VARIANT: int = Field(default=40, ge=1, le=500)
+    IDENTIFIER_CANDIDATES_PER_VARIANT: int = Field(default=20, ge=1, le=500)
+    SUMMARY_CANDIDATES_PER_VARIANT: int = Field(default=5, ge=1, le=100)
+    CHILD_CANDIDATES_PER_SUMMARY: int = Field(default=8, ge=1, le=100)
+    RRF_K: int = Field(default=60, ge=1, le=1_000)
+    MAX_RERANK_CANDIDATES: int = Field(default=80, ge=1, le=1_000)
+    MAX_EVIDENCE_PASSAGES: int = Field(default=12, ge=1, le=100)
+    MAX_EVIDENCE_TOKENS: int = Field(default=10_000, ge=1, le=200_000)
+    MAX_JSON_FORMAT_REPAIRS: int = Field(default=1, ge=0, le=5)
+    MAX_ANSWER_SEMANTIC_REPAIRS: int = Field(default=1, ge=0, le=5)
 
     NVIDIA_REQUEST_TIMEOUT_SECONDS: float = Field(default=60.0, gt=0.0)
     NVIDIA_MAX_RETRIES: int = Field(default=3, ge=0, le=10)
     EXTRACTION_TIMEOUT_SECONDS: float = Field(default=30.0, gt=0.0)
     EXTRACTION_MEMORY_LIMIT_BYTES: int = Field(default=512 * 1024 * 1024, ge=64 * 1024 * 1024)
+
+    @field_validator("KNOWLEDGE_ACCURACY_V2_ALLOWED_WORKSPACES", mode="after")
+    @classmethod
+    def _validate_accuracy_v2_allowed_workspaces(cls, value: str) -> str:
+        _parse_workspace_uuid_allowlist(value)
+        return value
+
+    @model_validator(mode="after")
+    def _validate_accuracy_v2_budgets(self) -> "Settings":
+        fields_set = self.model_fields_set
+        if "MAX_SOURCE_CHARS" in fields_set and "MAX_EXTRACTED_CHARS" not in fields_set:
+            self.MAX_EXTRACTED_CHARS = self.MAX_SOURCE_CHARS
+        elif "MAX_EXTRACTED_CHARS" in fields_set and "MAX_SOURCE_CHARS" not in fields_set:
+            self.MAX_SOURCE_CHARS = self.MAX_EXTRACTED_CHARS
+        elif (
+            "MAX_SOURCE_CHARS" in fields_set
+            and "MAX_EXTRACTED_CHARS" in fields_set
+            and self.MAX_SOURCE_CHARS != self.MAX_EXTRACTED_CHARS
+        ):
+            raise ValueError(
+                "MAX_SOURCE_CHARS and MAX_EXTRACTED_CHARS must match when both are configured."
+            )
+
+        if self.CHUNK_TARGET_TOKENS > self.CHUNK_HARD_MAX_TOKENS:
+            raise ValueError("CHUNK_TARGET_TOKENS must be <= CHUNK_HARD_MAX_TOKENS.")
+        if self.CHUNK_OVERLAP_TOKENS >= self.CHUNK_TARGET_TOKENS:
+            raise ValueError("CHUNK_OVERLAP_TOKENS must be < CHUNK_TARGET_TOKENS.")
+        if self.MAX_EVIDENCE_PASSAGES > self.MAX_RERANK_CANDIDATES:
+            raise ValueError("MAX_EVIDENCE_PASSAGES must be <= MAX_RERANK_CANDIDATES.")
+
+        self.QUERY_MODEL = self.QUERY_MODEL.strip() or self.ANSWER_MODEL
+        self.VERIFY_MODEL = self.VERIFY_MODEL.strip() or self.ANSWER_MODEL
+        return self
+
+    @property
+    def resolved_query_model(self) -> str:
+        return self.QUERY_MODEL.strip() or self.ANSWER_MODEL
+
+    @property
+    def resolved_verify_model(self) -> str:
+        return self.VERIFY_MODEL.strip() or self.ANSWER_MODEL
+
+    @property
+    def knowledge_accuracy_v2_allowed_workspace_set(self) -> frozenset[uuid.UUID]:
+        return _parse_workspace_uuid_allowlist(self.KNOWLEDGE_ACCURACY_V2_ALLOWED_WORKSPACES)
+
+    def is_accuracy_v2_enabled_for_workspace(
+        self, workspace_id: uuid.UUID | str | None
+    ) -> bool:
+        """Evaluate v2 master flag and server-controlled workspace UUID allowlist."""
+        if not self.KNOWLEDGE_ACCURACY_V2_ENABLED:
+            return False
+        if workspace_id is None:
+            return False
+        if isinstance(workspace_id, uuid.UUID):
+            parsed_workspace_id = workspace_id
+        else:
+            raw = str(workspace_id).strip()
+            if not raw:
+                return False
+            try:
+                parsed_workspace_id = uuid.UUID(raw)
+            except ValueError:
+                return False
+        allowlist = self.knowledge_accuracy_v2_allowed_workspace_set
+        if not allowlist:
+            return True
+        return parsed_workspace_id in allowlist
 
     def model_roles(self) -> ModelRoleConfig:
         """Return immutable role-to-model mapping for Dependency Inversion."""
@@ -79,7 +178,24 @@ class Settings(BaseSettings):
             embedding_model=self.EMBEDDING_MODEL,
             rerank_model=self.RERANK_MODEL,
             embedding_dimension=self.EMBEDDING_DIMENSION,
+            query_model=self.resolved_query_model,
+            verify_model=self.resolved_verify_model,
         )
+
+
+def _parse_workspace_uuid_allowlist(raw_value: str) -> frozenset[uuid.UUID]:
+    parsed: list[uuid.UUID] = []
+    for raw_item in raw_value.split(","):
+        token = raw_item.strip()
+        if not token:
+            continue
+        try:
+            parsed.append(uuid.UUID(token))
+        except ValueError as exc:
+            raise ValueError(
+                f"KNOWLEDGE_ACCURACY_V2_ALLOWED_WORKSPACES contains invalid UUID: {token!r}"
+            ) from exc
+    return frozenset(parsed)
 
 
 @lru_cache

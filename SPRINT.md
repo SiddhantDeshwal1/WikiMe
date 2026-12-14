@@ -157,7 +157,7 @@
 ## Sprint Checklist (`V1_044`)
 
 - [x] Phase 0: Establish an executable baseline (Stage 0.1 inventory & baseline suites; Stage 0.2 300-question benchmark corpus, split, opt-in runner, baseline run & defect reproductions)
-- [ ] Phase 1: Shared contracts and provider capabilities (Stage 1.1 typed contracts, manifests & flags; Stage 1.2 `QUERY_MODEL`/`VERIFY_MODEL`, lossless tokenizer & readiness gate)
+- [x] Phase 1: Shared contracts and provider capabilities (Stage 1.1 typed contracts, manifests & flags; Stage 1.2 `QUERY_MODEL`/`VERIFY_MODEL`, lossless tokenizer & readiness gate)
 - [ ] Phase 2: Authoritative source and evidence storage (Stage 2.1 forward-only v2 schema & migrations; Stage 2.2 tenant-safe repositories, revision concurrency, build lifecycle & exact hashing)
 - [ ] Phase 3: Lossless parsing, chunking, and context (Stage 3.1 lossless Unicode parsing & structural blocks; Stage 3.2 bounded chunks, overlap & verified contextual prefixes)
 - [ ] Phase 4: Assertion extraction and verification (Stage 4.1 versioned prompt execution & span matching; Stage 4.2 deterministic/semantic verification, faithful summaries & checkpointing)

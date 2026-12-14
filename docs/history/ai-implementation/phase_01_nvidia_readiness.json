@@ -1,0 +1,256 @@
+{
+  "timestamp": "2026-12-14T03:26:30.639808+00:00",
+  "configured": true,
+  "skipped": false,
+  "all_ok": true,
+  "embedding_dimension": 2048,
+  "tokenizer": {
+    "version": "tiktoken-0.14.0:cl100k_base",
+    "backend": "tiktoken_cl100k_base",
+    "using_fallback": false,
+    "cache_verified": true,
+    "cache_path": "/tmp/data-gym-cache/9b5ad71b2ce5302211f9c61530b329a4922fc6a4",
+    "sha256": "223921b76ee99bde995b7ff738513eef100fb51d18c93597a113bcffe865b2a7",
+    "expected_sha256": "223921b76ee99bde995b7ff738513eef100fb51d18c93597a113bcffe865b2a7",
+    "error": null,
+    "lossless_roundtrip_ok": true
+  },
+  "limits": {
+    "max_source_chars": 200000,
+    "chunk_target_tokens": 400,
+    "chunk_hard_max_tokens": 600,
+    "max_evidence_tokens": 10000,
+    "max_rerank_candidates": 80,
+    "probe_structured_max_tokens": 64,
+    "probe_answer_max_tokens": 48,
+    "embedding_batch_size": 32,
+    "measured_max_probe_payload_tokens": 158
+  },
+  "roles": [
+    {
+      "role": "STRUCTURE_MODEL",
+      "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "ok": true,
+      "latency_ms": 1647.68,
+      "detail": "structured_json_en_hi_ok",
+      "error": null,
+      "capabilities": {
+        "probe_type": "structured_json",
+        "json_schema_supported": true,
+        "enable_thinking": false,
+        "scripts_tested": [
+          "en",
+          "hi-en"
+        ],
+        "schema_tokens": 41,
+        "max_output_tokens": 64,
+        "measured_payload_tokens": {
+          "en": 129,
+          "hi-en": 158
+        },
+        "safe_input_token_budget": 10000,
+        "fallback_attempted": false,
+        "tokenizer_version": "tiktoken-0.14.0:cl100k_base",
+        "english_ok": true,
+        "hinglish_ok": true
+      }
+    },
+    {
+      "role": "CONFLICT_MODEL",
+      "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "ok": true,
+      "latency_ms": 1831.02,
+      "detail": "structured_json_en_hi_ok",
+      "error": null,
+      "capabilities": {
+        "probe_type": "structured_json",
+        "json_schema_supported": true,
+        "enable_thinking": false,
+        "scripts_tested": [
+          "en",
+          "hi-en"
+        ],
+        "schema_tokens": 41,
+        "max_output_tokens": 64,
+        "measured_payload_tokens": {
+          "en": 129,
+          "hi-en": 158
+        },
+        "safe_input_token_budget": 10000,
+        "fallback_attempted": false,
+        "tokenizer_version": "tiktoken-0.14.0:cl100k_base",
+        "english_ok": true,
+        "hinglish_ok": true
+      }
+    },
+    {
+      "role": "QUERY_MODEL",
+      "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "ok": true,
+      "latency_ms": 1967.25,
+      "detail": "structured_json_en_hi_ok",
+      "error": null,
+      "capabilities": {
+        "probe_type": "structured_json",
+        "json_schema_supported": true,
+        "enable_thinking": false,
+        "scripts_tested": [
+          "en",
+          "hi-en"
+        ],
+        "schema_tokens": 41,
+        "max_output_tokens": 64,
+        "measured_payload_tokens": {
+          "en": 129,
+          "hi-en": 158
+        },
+        "safe_input_token_budget": 10000,
+        "fallback_attempted": false,
+        "tokenizer_version": "tiktoken-0.14.0:cl100k_base",
+        "english_ok": true,
+        "hinglish_ok": true
+      }
+    },
+    {
+      "role": "VERIFY_MODEL",
+      "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "ok": true,
+      "latency_ms": 2135.51,
+      "detail": "structured_json_en_hi_ok",
+      "error": null,
+      "capabilities": {
+        "probe_type": "structured_json",
+        "json_schema_supported": true,
+        "enable_thinking": false,
+        "scripts_tested": [
+          "en",
+          "hi-en"
+        ],
+        "schema_tokens": 41,
+        "max_output_tokens": 64,
+        "measured_payload_tokens": {
+          "en": 129,
+          "hi-en": 158
+        },
+        "safe_input_token_budget": 10000,
+        "fallback_attempted": false,
+        "tokenizer_version": "tiktoken-0.14.0:cl100k_base",
+        "english_ok": true,
+        "hinglish_ok": true
+      }
+    },
+    {
+      "role": "ANSWER_MODEL",
+      "model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+      "ok": true,
+      "latency_ms": 2367.04,
+      "detail": "stream_chunks_en=1,hi=11",
+      "error": null,
+      "capabilities": {
+        "probe_type": "streaming_chat",
+        "streaming": true,
+        "enable_thinking": false,
+        "scripts_tested": [
+          "en",
+          "hi-en"
+        ],
+        "max_output_tokens": 48,
+        "measured_payload_tokens": {
+          "en": 67,
+          "hi-en": 88
+        },
+        "safe_input_token_budget": 10000,
+        "fallback_attempted": false,
+        "tokenizer_version": "tiktoken-0.14.0:cl100k_base",
+        "thinking_tag_leak": false,
+        "english_ok": true,
+        "hinglish_ok": true,
+        "measured_output_tokens": {
+          "en": 1,
+          "hi-en": 35
+        }
+      }
+    },
+    {
+      "role": "EMBEDDING_MODEL",
+      "model": "nvidia/nemotron-3.5-embed-1b",
+      "ok": true,
+      "latency_ms": 2993.54,
+      "detail": "dimension=2048,input_types=passage+query",
+      "error": null,
+      "capabilities": {
+        "probe_type": "embedding",
+        "expected_dimension": 2048,
+        "tested_input_types": [
+          "passage",
+          "query"
+        ],
+        "scripts_tested": [
+          "en",
+          "hi-en"
+        ],
+        "max_batch_size": 32,
+        "measured_input_tokens": {
+          "passage": [
+            9,
+            22
+          ],
+          "query": [
+            7,
+            13
+          ]
+        },
+        "fallback_attempted": false,
+        "tokenizer_version": "tiktoken-0.14.0:cl100k_base",
+        "observed_dimension": 2048,
+        "observed_dimensions": {
+          "passage": [
+            2048,
+            2048
+          ],
+          "query": [
+            2048,
+            2048
+          ]
+        },
+        "passage_ok": true,
+        "query_ok": true
+      }
+    },
+    {
+      "role": "RERANK_MODEL",
+      "model": "nvidia/nemotron-3.5-rerank-1b",
+      "ok": true,
+      "latency_ms": 2293.09,
+      "detail": "score_format=logit,en_top=0,hi_top=0,score=0.0328,raw=-3.3841",
+      "error": null,
+      "capabilities": {
+        "probe_type": "rerank",
+        "scripts_tested": [
+          "en",
+          "hi-en"
+        ],
+        "max_rerank_candidates": 80,
+        "measured_input_tokens": {
+          "en": 23,
+          "hi-en": 46
+        },
+        "fallback_attempted": false,
+        "tokenizer_version": "tiktoken-0.14.0:cl100k_base",
+        "score_format": "logit",
+        "english_ok": true,
+        "hinglish_ok": true,
+        "english_top": {
+          "index": 0,
+          "raw_score": -3.384123,
+          "score": 0.032795
+        },
+        "hinglish_top": {
+          "index": 0,
+          "raw_score": -3.496256,
+          "score": 0.029419
+        }
+      }
+    }
+  ]
+}

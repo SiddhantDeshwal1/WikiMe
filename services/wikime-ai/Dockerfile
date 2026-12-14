@@ -4,7 +4,8 @@ FROM python:3.11-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    TIKTOKEN_CACHE_DIR=/opt/tiktoken-cache
+    TIKTOKEN_CACHE_DIR=/opt/tiktoken-cache \
+    WIKIME_TOKENIZER_VERSION="tiktoken-0.14.0:cl100k_base"
 
 WORKDIR /build
 
@@ -19,14 +20,15 @@ RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir /tmp/wikime-db && \
     rm -rf /tmp/wikime-db && \
     mkdir -p /opt/tiktoken-cache && \
-    python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"
+    python -c "import hashlib, pathlib, tiktoken; enc = tiktoken.get_encoding('cl100k_base'); assert enc.name == 'cl100k_base'; asset = pathlib.Path('/opt/tiktoken-cache/9b5ad71b2ce5302211f9c61530b329a4922fc6a4'); assert asset.is_file(), f'Missing tiktoken cache asset: {asset}'; digest = hashlib.sha256(asset.read_bytes()).hexdigest(); assert digest == '223921b76ee99bde995b7ff738513eef100fb51d18c93597a113bcffe865b2a7', f'SHA-256 mismatch: {digest}'"
 
 FROM python:3.11-slim AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/opt/venv/bin:$PATH" \
-    TIKTOKEN_CACHE_DIR=/opt/tiktoken-cache
+    TIKTOKEN_CACHE_DIR=/opt/tiktoken-cache \
+    WIKIME_TOKENIZER_VERSION="tiktoken-0.14.0:cl100k_base"
 
 WORKDIR /app
 

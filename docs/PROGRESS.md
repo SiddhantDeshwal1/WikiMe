@@ -310,7 +310,7 @@ The former multimodal blueprint, high-level specifications, and PHASE/STEP check
 
 - [ ] **V1_044: Sequential Implementation of WikiMe's Text Knowledge Layer (`AI_PLAN.md`)**
   - [x] Phase 0: Establish an executable baseline (repository/code/migration/test-resource inventory, 300-question benchmark corpus & 150/150 split, opt-in live-provider runner, baseline development run & defect reproductions)
-  - [ ] Phase 1: Shared contracts and provider capabilities (`EvidenceRef`, `Assertion`, `QueryPlan`, `AnswerDraft`/`AnswerVerification`, manifests, `KNOWLEDGE_ACCURACY_V2_ENABLED`, `QUERY_MODEL`/`VERIFY_MODEL`, lossless tokenizer & readiness gate)
+  - [x] Phase 1: Shared contracts and provider capabilities (`EvidenceRef`, `Assertion`, `QueryPlan`, `AnswerDraft`/`AnswerVerification`, manifests, `KNOWLEDGE_ACCURACY_V2_ENABLED`, `QUERY_MODEL`/`VERIFY_MODEL`, lossless tokenizer & readiness gate)
   - [ ] Phase 2: Authoritative source and evidence storage (forward-only v2 schema & migrations, tenant-safe repositories, revision-aware workflows, build lifecycle, shared exact hashing)
   - [ ] Phase 3: Lossless parsing, chunking, and context (lossless source slicing & Unicode handling, structural blocks, parent links, bounded chunks & overlap, verified contextual prefixes)
   - [ ] Phase 4: Assertion extraction and verification (versioned prompt templates, section-batched extraction, exact span resolution, deterministic & semantic support verification, faithful summaries, checkpointing)

@@ -2,10 +2,36 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
+from typing import Literal
 
 from app.nvidia.client import NvidiaHttpClient
 from app.nvidia.schemas import NvidiaUpstreamError, RerankResult, sigmoid
+
+
+def _parse_finite_float(raw_value: object) -> float:
+    if isinstance(raw_value, bool):
+        raise NvidiaUpstreamError(
+            "NVIDIA rerank score must be numeric, not boolean.",
+            retryable=False,
+            code="RERANK_INVALID_SCORE",
+        )
+    try:
+        value = float(raw_value)  # type: ignore[arg-type]
+    except (TypeError, ValueError) as exc:
+        raise NvidiaUpstreamError(
+            "NVIDIA rerank returned non-numeric score.",
+            retryable=False,
+            code="RERANK_INVALID_SCORE",
+        ) from exc
+    if not math.isfinite(value):
+        raise NvidiaUpstreamError(
+            "NVIDIA rerank returned non-finite score (NaN or Inf).",
+            retryable=False,
+            code="RERANK_INVALID_SCORE",
+        )
+    return value
 
 
 class NvidiaRerankAdapter:
@@ -17,10 +43,18 @@ class NvidiaRerankAdapter:
         *,
         rerank_url: str = "https://ai.api.nvidia.com/v1/retrieval/nvidia/nemotron-3.5-rerank-1b/reranking",
         default_model: str = "nvidia/nemotron-3.5-rerank-1b",
+        score_format: Literal["auto", "logit", "probability"] = "logit",
     ) -> None:
+        if score_format not in ("auto", "logit", "probability"):
+            raise ValueError(f"Unsupported rerank score_format: {score_format!r}")
         self._client = client
         self._rerank_url = rerank_url
         self._default_model = default_model
+        self._score_format: Literal["auto", "logit", "probability"] = score_format
+
+    @property
+    def score_format(self) -> Literal["auto", "logit", "probability"]:
+        return self._score_format
 
     async def rerank_passages(
         self,
@@ -51,7 +85,7 @@ class NvidiaRerankAdapter:
                 retryable=True,
             )
 
-        results: list[RerankResult] = []
+        parsed_entries: list[tuple[int, float, bool]] = []
         for item in rankings:
             if not isinstance(item, dict) or "index" not in item:
                 raise NvidiaUpstreamError(
@@ -65,22 +99,57 @@ class NvidiaRerankAdapter:
                     retryable=True,
                 )
 
-            if "logit" in item:
-                raw_score = float(item["logit"])
-            elif "score" in item:
-                raw_score = float(item["score"])
-            else:
+            has_logit = "logit" in item and item["logit"] is not None
+            has_score = "score" in item and item["score"] is not None
+            if not has_logit and not has_score:
                 raise NvidiaUpstreamError(
                     "NVIDIA rerank ranking entry missing 'logit'/'score'.",
                     retryable=True,
                 )
+
+            if self._score_format == "probability":
+                raw_val = item["score"] if has_score else item["logit"]
+                is_documented_logit = False
+            else:
+                raw_val = item["logit"] if has_logit else item["score"]
+                is_documented_logit = has_logit
+
+            raw_score = _parse_finite_float(raw_val)
+            parsed_entries.append((idx, raw_score, is_documented_logit))
+
+        if self._score_format == "logit":
+            effective_kind: Literal["logit", "probability"] = "logit"
+        elif self._score_format == "probability":
+            effective_kind = "probability"
+        else:
+            # In auto mode, treat the batch as logits if any item carries an explicit
+            # "logit" key or any "score" lies outside [0.0, 1.0].
+            any_logit = any(
+                is_logit or raw_score < 0.0 or raw_score > 1.0
+                for _, raw_score, is_logit in parsed_entries
+            )
+            effective_kind = "logit" if any_logit else "probability"
+
+        results: list[RerankResult] = []
+        for idx, raw_score, _ in parsed_entries:
+            if effective_kind == "probability":
+                if raw_score < 0.0 or raw_score > 1.0:
+                    raise NvidiaUpstreamError(
+                        f"NVIDIA rerank probability score {raw_score} is outside [0.0, 1.0].",
+                        retryable=False,
+                        code="RERANK_INVALID_SCORE",
+                    )
+                normalized_score = raw_score
+            else:
+                normalized_score = sigmoid(raw_score)
 
             results.append(
                 RerankResult(
                     index=idx,
                     text=passages[idx],
                     raw_score=raw_score,
-                    score=sigmoid(raw_score),
+                    score=normalized_score,
+                    raw_score_kind=effective_kind,
                 )
             )
 

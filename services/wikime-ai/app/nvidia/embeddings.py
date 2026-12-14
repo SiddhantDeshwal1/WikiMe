@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from typing import Literal
 
@@ -76,13 +77,36 @@ class NvidiaEmbeddingAdapter:
                         "NVIDIA embeddings item missing 'embedding' list.",
                         retryable=True,
                     )
-                vec = [float(v) for v in item["embedding"]]
-                if len(vec) != self._expected_dimension:
+                raw_embedding = item["embedding"]
+                if len(raw_embedding) != self._expected_dimension:
                     raise NvidiaUpstreamError(
-                        f"NVIDIA embedding dimension mismatch: expected {self._expected_dimension}, got {len(vec)}.",
+                        f"NVIDIA embedding dimension mismatch: expected {self._expected_dimension}, got {len(raw_embedding)}.",
                         retryable=False,
                         code="EMBEDDING_DIMENSION_MISMATCH",
                     )
+                vec: list[float] = []
+                for raw_val in raw_embedding:
+                    if isinstance(raw_val, bool):
+                        raise NvidiaUpstreamError(
+                            "NVIDIA embedding vector contains non-numeric boolean value.",
+                            retryable=False,
+                            code="EMBEDDING_INVALID_FLOAT",
+                        )
+                    try:
+                        val = float(raw_val)
+                    except (TypeError, ValueError) as exc:
+                        raise NvidiaUpstreamError(
+                            "NVIDIA embedding vector contains non-numeric value.",
+                            retryable=False,
+                            code="EMBEDDING_INVALID_FLOAT",
+                        ) from exc
+                    if not math.isfinite(val):
+                        raise NvidiaUpstreamError(
+                            "NVIDIA embedding vector contains non-finite float (NaN or Inf).",
+                            retryable=False,
+                            code="EMBEDDING_INVALID_FLOAT",
+                        )
+                    vec.append(val)
                 all_vectors.append(vec)
 
         return all_vectors

@@ -19,14 +19,18 @@ if str(_SERVICE_ROOT) not in sys.path:
 
 from app.config import Settings  # noqa: E402
 from app.nvidia import (  # noqa: E402
+    ChatUsage,
     NvidiaAuthError,
     NvidiaChatAdapter,
     NvidiaEmbeddingAdapter,
     NvidiaHttpClient,
+    NvidiaModelProvider,
     NvidiaRateLimitError,
     NvidiaRerankAdapter,
     NvidiaUpstreamError,
     StructuredOutputError,
+    StructuredTruncationError,
+    parse_bounded_json_response,
     parse_retry_after,
     sigmoid,
     strip_thinking_and_fences,
@@ -476,10 +480,12 @@ async def test_readiness_probe_skips_cleanly_without_api_key(monkeypatch: pytest
 
     assert report["configured"] is False
     assert report["skipped"] is True
-    assert len(report["roles"]) == 5
+    assert len(report["roles"]) == 7
     assert {r["role"] for r in report["roles"]} == {
         "STRUCTURE_MODEL",
         "CONFLICT_MODEL",
+        "QUERY_MODEL",
+        "VERIFY_MODEL",
         "ANSWER_MODEL",
         "EMBEDDING_MODEL",
         "RERANK_MODEL",
@@ -542,3 +548,275 @@ async def test_stream_chat_captures_usage_and_falls_back_on_400_422() -> None:
     assert "stream_options" in fallback_payloads[0]
     assert "stream_options" not in fallback_payloads[1]
     assert stream.usage is None
+
+
+@pytest.mark.asyncio
+async def test_provider_from_settings_routes_query_verify_and_rerank_format_with_single_client() -> None:
+    cfg = Settings(
+        _env_file=None,
+        NVIDIA_API_KEY="nvapi-test",
+        STRUCTURE_MODEL="model/structure",
+        CONFLICT_MODEL="model/conflict",
+        ANSWER_MODEL="model/answer",
+        QUERY_MODEL="model/query",
+        VERIFY_MODEL="",
+        RERANK_SCORE_FORMAT="auto",
+    )
+    provider = NvidiaModelProvider.from_settings(cfg)
+    try:
+        assert provider.query_model == "model/query"
+        assert provider.verify_model == "model/answer"
+        assert provider.roles is not None
+        assert provider.roles.query_model == "model/query"
+        assert provider.roles.verify_model == "model/answer"
+        assert provider.rerank.score_format == "auto"
+        assert provider.chat._client is provider.client
+        assert provider.embeddings._client is provider.client
+        assert provider.rerank._client is provider.client
+    finally:
+        await provider.aclose()
+
+
+@pytest.mark.asyncio
+async def test_structured_truncation_and_bounded_json_parsing() -> None:
+    # 1. finish_reason == "length" raises StructuredTruncationError immediately without repair retry
+    calls = 0
+
+    async def truncated_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "length",
+                        "message": {"content": '{"title": "Partial"'},
+                    }
+                ],
+                "usage": {"prompt_tokens": 12, "completion_tokens": 64, "total_tokens": 76},
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(truncated_handler)) as async_client:
+        client = NvidiaHttpClient(api_key="nvapi-key", http_client=async_client)
+        chat = NvidiaChatAdapter(client)
+        with pytest.raises(StructuredTruncationError) as exc_info:
+            await chat.generate_structured(
+                messages=[{"role": "user", "content": "Extract"}],
+                response_model=_DemoSchema,
+                max_tokens=64,
+            )
+
+    assert calls == 1
+    assert isinstance(exc_info.value, StructuredOutputError)
+    assert exc_info.value.code == "STRUCTURED_OUTPUT_TRUNCATED"
+    assert exc_info.value.retryable is False
+    assert chat.last_structured_usage == {
+        "prompt_tokens": 12,
+        "completion_tokens": 64,
+        "total_tokens": 76,
+    }
+
+    # 2. Oversized structured payload is rejected with bounded size guard
+    oversized = '{"title": "' + ("x" * 200) + '", "score": 1}'
+    with pytest.raises(StructuredOutputError) as size_exc:
+        parse_bounded_json_response(oversized, _DemoSchema, max_chars=100)
+    assert size_exc.value.code == "STRUCTURED_OUTPUT_TOO_LARGE"
+    assert size_exc.value.retryable is False
+
+
+@pytest.mark.asyncio
+async def test_token_accounting_across_structured_and_streamed_roles() -> None:
+    seen_models: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        model = body["model"]
+        seen_models.append(model)
+        if body.get("stream"):
+            sse = (
+                b'data: {"choices":[{"delta":{"content":"Verified answer."}}]}\n\n'
+                b'data: {"choices":[],"usage":{"prompt_tokens":50,"completion_tokens":20,"total_tokens":70}}\n\n'
+                b"data: [DONE]\n\n"
+            )
+            return httpx.Response(200, headers={"Content-Type": "text/event-stream"}, content=sse)
+
+        if model == "model/structure" and len(seen_models) == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{"finish_reason": "stop", "message": {"content": "{bad json"}}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "finish_reason": "stop",
+                        "message": {"content": json.dumps({"title": model, "score": 9})},
+                    }
+                ],
+                "usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30},
+            },
+        )
+
+    cfg = Settings(
+        _env_file=None,
+        NVIDIA_API_KEY="nvapi-key",
+        STRUCTURE_MODEL="model/structure",
+        CONFLICT_MODEL="model/conflict",
+        QUERY_MODEL="model/query",
+        ANSWER_MODEL="model/answer",
+        VERIFY_MODEL="model/verify",
+    )
+    roles = cfg.model_roles()
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as async_client:
+        client = NvidiaHttpClient(api_key="nvapi-key", http_client=async_client)
+        provider = NvidiaModelProvider(
+            client=client,
+            chat=NvidiaChatAdapter(client, default_model=roles.structure_model),
+            embeddings=NvidiaEmbeddingAdapter(client),
+            rerank=NvidiaRerankAdapter(client),
+            roles=roles,
+            query_model=roles.query_model,
+            verify_model=roles.verify_model,
+        )
+
+        # STRUCTURE (with 1 repair -> 15 + 30 = 45 total_tokens)
+        struct_cb: list[dict[str, int]] = []
+        s_res = await provider.generate_structured(
+            messages=[{"role": "user", "content": "s"}],
+            response_model=_DemoSchema,
+            model=roles.structure_model,
+            usage_callback=struct_cb.append,
+        )
+        assert s_res == _DemoSchema(title="model/structure", score=9)
+        assert struct_cb == [{"prompt_tokens": 30, "completion_tokens": 15, "total_tokens": 45}]
+        assert provider.last_structured_usage == {
+            "prompt_tokens": 30,
+            "completion_tokens": 15,
+            "total_tokens": 45,
+        }
+
+        # CONFLICT, QUERY, VERIFY structured roles
+        for m in (roles.conflict_model, provider.query_model, provider.verify_model):
+            res = await provider.generate_structured(
+                messages=[{"role": "user", "content": "q"}],
+                response_model=_DemoSchema,
+                model=m,
+            )
+            assert res.title == m
+
+        # ANSWER streamed role
+        answer_tokens = [
+            tok
+            async for tok in provider.stream_chat(
+                messages=[{"role": "user", "content": "a"}],
+                model=roles.answer_model,
+            )
+        ]
+        assert "".join(answer_tokens) == "Verified answer."
+
+    assert provider.last_chat_usage == {
+        "prompt_tokens": 50,
+        "completion_tokens": 20,
+        "total_tokens": 70,
+    }
+    assert provider.chat_usage_by_model == {
+        "model/structure": ChatUsage(prompt_tokens=30, completion_tokens=15, total_tokens=45),
+        "model/conflict": ChatUsage(prompt_tokens=20, completion_tokens=10, total_tokens=30),
+        "model/query": ChatUsage(prompt_tokens=20, completion_tokens=10, total_tokens=30),
+        "model/verify": ChatUsage(prompt_tokens=20, completion_tokens=10, total_tokens=30),
+        "model/answer": ChatUsage(prompt_tokens=50, completion_tokens=20, total_tokens=70),
+    }
+
+
+@pytest.mark.asyncio
+async def test_embeddings_reject_nan_and_inf_vectors() -> None:
+    for bad_token in ("NaN", "Infinity", "-Infinity"):
+        async def bad_float_handler(request: httpx.Request, token: str = bad_token) -> httpx.Response:
+            raw = '{"data": [{"index": 0, "embedding": [0.5, ' + token + ", 0.25, 0.75]}]}"
+            return httpx.Response(200, content=raw.encode("utf-8"), headers={"Content-Type": "application/json"})
+
+        async with httpx.AsyncClient(transport=httpx.MockTransport(bad_float_handler)) as async_client:
+            client = NvidiaHttpClient(api_key="nvapi-key", http_client=async_client)
+            embedder = NvidiaEmbeddingAdapter(client, expected_dimension=4)
+            with pytest.raises(NvidiaUpstreamError) as exc_info:
+                await embedder.embed_texts(["q"], input_type="query")
+            assert exc_info.value.code == "EMBEDDING_INVALID_FLOAT"
+            assert exc_info.value.retryable is False
+
+
+@pytest.mark.asyncio
+async def test_reranker_score_formats_and_invalid_score_guards() -> None:
+    # 1. Probability mode preserves [0, 1] scores without double-sigmoiding
+    async def prob_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"rankings": [{"index": 0, "score": 0.85}, {"index": 1, "score": 0.12}]},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(prob_handler)) as async_client:
+        client = NvidiaHttpClient(api_key="nvapi-key", http_client=async_client)
+        reranker = NvidiaRerankAdapter(client, score_format="probability")
+        res = await reranker.rerank_passages("q", ["a", "b"])
+    assert res[0].raw_score == pytest.approx(0.85)
+    assert res[0].score == pytest.approx(0.85)
+    assert res[0].raw_score_kind == "probability"
+    assert res[1].score == pytest.approx(0.12)
+    assert res[1].raw_score_kind == "probability"
+
+    # 2. Probability mode rejects out-of-range scores (<0 or >1)
+    async def oob_prob_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"rankings": [{"index": 0, "score": 1.25}]})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(oob_prob_handler)) as async_client:
+        client = NvidiaHttpClient(api_key="nvapi-key", http_client=async_client)
+        reranker = NvidiaRerankAdapter(client, score_format="probability")
+        with pytest.raises(NvidiaUpstreamError) as oob_exc:
+            await reranker.rerank_passages("q", ["a"])
+    assert oob_exc.value.code == "RERANK_INVALID_SCORE"
+    assert oob_exc.value.retryable is False
+
+    # 3. Auto mode preserves probability when only "score" in [0, 1], but applies sigmoid for "logit" or out-of-[0,1]
+    async with httpx.AsyncClient(transport=httpx.MockTransport(prob_handler)) as async_client:
+        client = NvidiaHttpClient(api_key="nvapi-key", http_client=async_client)
+        reranker = NvidiaRerankAdapter(client, score_format="auto")
+        auto_prob = await reranker.rerank_passages("q", ["a", "b"])
+    assert auto_prob[0].score == pytest.approx(0.85)
+    assert auto_prob[0].raw_score_kind == "probability"
+
+    async def mixed_logit_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"rankings": [{"index": 0, "score": 0.95}, {"index": 1, "score": 2.5}]},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(mixed_logit_handler)) as async_client:
+        client = NvidiaHttpClient(api_key="nvapi-key", http_client=async_client)
+        reranker = NvidiaRerankAdapter(client, score_format="auto")
+        auto_logit = await reranker.rerank_passages("q", ["a", "b"])
+    assert auto_logit[0].index == 1
+    assert auto_logit[0].raw_score_kind == "logit"
+    assert auto_logit[0].score == pytest.approx(sigmoid(2.5))
+    assert auto_logit[1].score == pytest.approx(sigmoid(0.95))
+
+    # 4. NaN / Inf rerank scores are rejected with typed NvidiaUpstreamError
+    async def nan_rerank_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            content=b'{"rankings": [{"index": 0, "logit": NaN}]}',
+            headers={"Content-Type": "application/json"},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(nan_rerank_handler)) as async_client:
+        client = NvidiaHttpClient(api_key="nvapi-key", http_client=async_client)
+        reranker = NvidiaRerankAdapter(client, score_format="logit")
+        with pytest.raises(NvidiaUpstreamError) as nan_exc:
+            await reranker.rerank_passages("q", ["a"])
+    assert nan_exc.value.code == "RERANK_INVALID_SCORE"
+    assert nan_exc.value.retryable is False

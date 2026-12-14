@@ -1,8 +1,9 @@
 import json
+import uuid
 from functools import lru_cache
 from typing import Annotated, Any
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 _ALLOWED_JWT_ALGORITHMS = frozenset({"HS256", "HS384", "HS512"})
@@ -103,6 +104,30 @@ class Settings(BaseSettings):
     KNOWLEDGE_RAG_ENABLED: bool = True
     KNOWLEDGE_RAG_ALLOWED_EMAILS: str = ""
 
+    # Knowledge Accuracy v2 feature gating & budgets (server-controlled only)
+    KNOWLEDGE_ACCURACY_V2_ENABLED: bool = False
+    KNOWLEDGE_ACCURACY_V2_ALLOWED_WORKSPACES: str = ""
+
+    MAX_SOURCE_CHARS: int = Field(default=200_000, ge=1, le=10_000_000)
+    CHUNK_TARGET_TOKENS: int = Field(default=400, ge=1, le=8_192)
+    CHUNK_HARD_MAX_TOKENS: int = Field(default=600, ge=1, le=16_384)
+    CHUNK_OVERLAP_TOKENS: int = Field(default=50, ge=0, le=4_096)
+    MAX_SUBQUESTIONS: int = Field(default=3, ge=1, le=20)
+    MAX_RETRIEVAL_VARIANTS: int = Field(default=4, ge=1, le=20)
+    MAX_CORRECTIVE_ROUNDS: int = Field(default=1, ge=0, le=5)
+    MAX_CORRECTIVE_QUERIES: int = Field(default=2, ge=1, le=20)
+    DENSE_CANDIDATES_PER_VARIANT: int = Field(default=40, ge=1, le=500)
+    LEXICAL_CANDIDATES_PER_VARIANT: int = Field(default=40, ge=1, le=500)
+    IDENTIFIER_CANDIDATES_PER_VARIANT: int = Field(default=20, ge=1, le=500)
+    SUMMARY_CANDIDATES_PER_VARIANT: int = Field(default=5, ge=1, le=100)
+    CHILD_CANDIDATES_PER_SUMMARY: int = Field(default=8, ge=1, le=100)
+    RRF_K: int = Field(default=60, ge=1, le=1_000)
+    MAX_RERANK_CANDIDATES: int = Field(default=80, ge=1, le=1_000)
+    MAX_EVIDENCE_PASSAGES: int = Field(default=12, ge=1, le=100)
+    MAX_EVIDENCE_TOKENS: int = Field(default=10_000, ge=1, le=200_000)
+    MAX_JSON_FORMAT_REPAIRS: int = Field(default=1, ge=0, le=5)
+    MAX_ANSWER_SEMANTIC_REPAIRS: int = Field(default=1, ge=0, le=5)
+
     MAX_UPLOAD_FILES: int = Field(default=5, ge=1)
     MAX_UPLOAD_FILE_BYTES: int = Field(default=10485760, ge=1)
     MAX_UPLOAD_TOTAL_BYTES: int = Field(default=26214400, ge=1)
@@ -168,6 +193,17 @@ class Settings(BaseSettings):
             and self.GITHUB_REDIRECT_URI.strip()
         )
 
+    @field_validator("KNOWLEDGE_ACCURACY_V2_ALLOWED_WORKSPACES", mode="after")
+    @classmethod
+    def _validate_accuracy_v2_allowed_workspaces(cls, value: str) -> str:
+        _parse_workspace_uuid_allowlist(value)
+        return value
+
+    @model_validator(mode="after")
+    def _validate_accuracy_v2_budgets(self) -> "Settings":
+        _validate_v2_budget_consistency(self)
+        return self
+
     @property
     def knowledge_allowed_email_set(self) -> frozenset[str]:
         return frozenset(
@@ -187,6 +223,57 @@ class Settings(BaseSettings):
             return False
         return email.strip().lower() in allowlist
 
+    @property
+    def knowledge_accuracy_v2_allowed_workspace_set(self) -> frozenset[uuid.UUID]:
+        return _parse_workspace_uuid_allowlist(self.KNOWLEDGE_ACCURACY_V2_ALLOWED_WORKSPACES)
+
+    def is_accuracy_v2_enabled_for_workspace(
+        self, workspace_id: uuid.UUID | str | None
+    ) -> bool:
+        """Evaluate v2 master flag and server-controlled workspace UUID allowlist."""
+        if not self.KNOWLEDGE_ACCURACY_V2_ENABLED:
+            return False
+        if workspace_id is None:
+            return False
+        if isinstance(workspace_id, uuid.UUID):
+            parsed_workspace_id = workspace_id
+        else:
+            raw = str(workspace_id).strip()
+            if not raw:
+                return False
+            try:
+                parsed_workspace_id = uuid.UUID(raw)
+            except ValueError:
+                return False
+        allowlist = self.knowledge_accuracy_v2_allowed_workspace_set
+        if not allowlist:
+            return True
+        return parsed_workspace_id in allowlist
+
+
+def _parse_workspace_uuid_allowlist(raw_value: str) -> frozenset[uuid.UUID]:
+    parsed: list[uuid.UUID] = []
+    for raw_item in raw_value.split(","):
+        token = raw_item.strip()
+        if not token:
+            continue
+        try:
+            parsed.append(uuid.UUID(token))
+        except ValueError as exc:
+            raise ValueError(
+                f"KNOWLEDGE_ACCURACY_V2_ALLOWED_WORKSPACES contains invalid UUID: {token!r}"
+            ) from exc
+    return frozenset(parsed)
+
+
+def _validate_v2_budget_consistency(cfg: Settings) -> None:
+    if cfg.CHUNK_TARGET_TOKENS > cfg.CHUNK_HARD_MAX_TOKENS:
+        raise ValueError("CHUNK_TARGET_TOKENS must be <= CHUNK_HARD_MAX_TOKENS.")
+    if cfg.CHUNK_OVERLAP_TOKENS >= cfg.CHUNK_TARGET_TOKENS:
+        raise ValueError("CHUNK_OVERLAP_TOKENS must be < CHUNK_TARGET_TOKENS.")
+    if cfg.MAX_EVIDENCE_PASSAGES > cfg.MAX_RERANK_CANDIDATES:
+        raise ValueError("MAX_EVIDENCE_PASSAGES must be <= MAX_RERANK_CANDIDATES.")
+
 
 def _is_insecure_or_placeholder(value: str) -> bool:
     lowered = value.strip().lower()
@@ -197,6 +284,9 @@ def _is_insecure_or_placeholder(value: str) -> bool:
 
 def validate_runtime_settings(cfg: Settings) -> None:
     """Validate security-critical settings before serving traffic."""
+    _parse_workspace_uuid_allowlist(cfg.KNOWLEDGE_ACCURACY_V2_ALLOWED_WORKSPACES)
+    _validate_v2_budget_consistency(cfg)
+
     if cfg.JWT_ALGORITHM not in _ALLOWED_JWT_ALGORITHMS:
         raise ValueError(
             f"Unsupported JWT_ALGORITHM '{cfg.JWT_ALGORITHM}'. "

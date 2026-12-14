@@ -57,9 +57,11 @@ Rather than running LiteLLM Proxy or gRPC, `wikime-ai` uses a direct pooled `htt
   | `STRUCTURE_MODEL` | `nvidia/nemotron-3.5-super-vl-120b-a12b` | Title, summary, topics, entities, claims, and map-reduce synthesis (`enable_thinking=False`) |
   | `CONFLICT_MODEL` | `nvidia/nemotron-3.5-super-vl-120b-a12b` | Claim comparison for `>= 0.90` overlaps and merge-draft synthesis (`enable_thinking=False`) |
   | `ANSWER_MODEL` | `nvidia/nemotron-3.5-super-vl-120b-a12b` | Grounded RAG answer streaming (and optional query condensation) |
+  | `QUERY_MODEL` | inherits `ANSWER_MODEL` | Target v2 query planning & bounded retrieval variants (`V1_044` Phase 1) |
+  | `VERIFY_MODEL` | inherits `ANSWER_MODEL` | Target v2 assertion/evidence/answer verification (`V1_044` Phase 1) |
   | `EMBEDDING_MODEL` | `nvidia/nemotron-3.5-embed-1b` | `2048`-dim embeddings with explicit `input_type="passage"` or `input_type="query"` |
-  | `RERANK_MODEL` | `nvidia/nemotron-3.5-rerank-1b` | Cross-encoder passage reranking with raw-logit/sigmoid score normalization |
-  *(Ultra 253B is deprecated and not used.)*
+  | `RERANK_MODEL` | `nvidia/nemotron-3.5-rerank-1b` | Cross-encoder passage reranking with `RERANK_SCORE_FORMAT` (`logit`/`probability`/`auto`) normalization |
+  *(Ultra 253B is deprecated and not used. `KNOWLEDGE_ACCURACY_V2_ENABLED` defaults to `false`; tokenizer asset `tiktoken-0.14.0:cl100k_base` is SHA-256 pinned in `Dockerfile`.)*
 
 - **Resilience & Reliability Controls**:
   - **`asyncio.Semaphore(2)`** concurrency cap to avoid upstream NVIDIA API throttling bursts.

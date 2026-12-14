@@ -93,15 +93,42 @@ class StructuredOutputError(NvidiaProviderError):
         message: str,
         *,
         retryable: bool = True,
+        code: str = "STRUCTURED_OUTPUT_ERROR",
         validation_detail: str | None = None,
     ) -> None:
         super().__init__(
             message,
             status_code=None,
             retryable=retryable,
-            code="STRUCTURED_OUTPUT_ERROR",
+            code=code,
         )
         self.validation_detail = validation_detail
+
+
+class StructuredTruncationError(StructuredOutputError):
+    """Raised when structured JSON generation is truncated (finish_reason == 'length')."""
+
+    def __init__(
+        self,
+        message: str = "NVIDIA chat completion truncated structured output (finish_reason='length').",
+        *,
+        retryable: bool = False,
+        validation_detail: str | None = None,
+    ) -> None:
+        super().__init__(
+            message,
+            retryable=retryable,
+            code="STRUCTURED_OUTPUT_TRUNCATED",
+            validation_detail=validation_detail,
+        )
+
+
+class ChatUsage(BaseModel):
+    """Normalized token usage counters for structured and streamed chat calls."""
+
+    prompt_tokens: int = Field(default=0, ge=0)
+    completion_tokens: int = Field(default=0, ge=0)
+    total_tokens: int = Field(default=0, ge=0)
 
 
 class ChatMessage(BaseModel):
@@ -112,12 +139,13 @@ class ChatMessage(BaseModel):
 
 
 class RerankResult(BaseModel):
-    """Reranked passage preserving raw logit and sigmoid-normalized [0, 1] score."""
+    """Reranked passage preserving raw score (logit or probability) and [0, 1] score."""
 
     index: int = Field(..., ge=0)
     text: str
     raw_score: float
     score: float = Field(..., ge=0.0, le=1.0)
+    raw_score_kind: Literal["logit", "probability"] = "logit"
 
 
 class StructuredDocumentExtraction(BaseModel):

@@ -12,12 +12,16 @@ from pydantic import BaseModel, ValidationError
 
 from app.nvidia.client import NvidiaHttpClient
 from app.nvidia.schemas import (
+    ChatUsage,
     NvidiaProviderError,
     NvidiaUpstreamError,
     StructuredOutputError,
+    StructuredTruncationError,
 )
 
 TModel = TypeVar("TModel", bound=BaseModel)
+
+DEFAULT_MAX_STRUCTURED_RESPONSE_CHARS = 256_000
 
 _THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", flags=re.IGNORECASE | re.DOTALL)
 _CODE_FENCE_RE = re.compile(
@@ -40,6 +44,37 @@ def strip_thinking_and_fences(raw_text: str) -> str:
     if fence_match:
         cleaned = fence_match.group(1).strip()
     return cleaned
+
+
+def parse_bounded_json_response(
+    raw_content: str,
+    response_model: type[TModel],
+    *,
+    finish_reason: str | None = None,
+    max_chars: int = DEFAULT_MAX_STRUCTURED_RESPONSE_CHARS,
+) -> TModel:
+    """Parse and validate structured JSON with explicit size bounds and truncation detection."""
+    if finish_reason == "length":
+        raise StructuredTruncationError(
+            f"Structured output truncated at max_tokens (finish_reason='length') for {response_model.__name__}.",
+            retryable=False,
+            validation_detail="finish_reason=length",
+        )
+    if max_chars < 1:
+        raise ValueError("max_chars must be >= 1")
+    if len(raw_content) > max_chars:
+        raise StructuredOutputError(
+            f"Structured output exceeded maximum allowed length of {max_chars} chars ({len(raw_content)}).",
+            retryable=False,
+            code="STRUCTURED_OUTPUT_TOO_LARGE",
+            validation_detail=f"len={len(raw_content)} > max_chars={max_chars}",
+        )
+
+    cleaned = strip_thinking_and_fences(raw_content)
+    if not cleaned:
+        raise ValueError("Empty JSON response after stripping thinking/fences.")
+    parsed = json.loads(cleaned)
+    return response_model.model_validate(parsed)
 
 
 def _ensure_strict_json_schema(node: Any) -> Any:
@@ -264,11 +299,62 @@ class NvidiaChatAdapter:
         default_model: str = "nvidia/nemotron-3.5-super-vl-120b-a12b",
         allow_json_object_fallback: bool = True,
         allow_stream_usage_fallback: bool = True,
+        max_structured_chars: int = DEFAULT_MAX_STRUCTURED_RESPONSE_CHARS,
+        usage_callback: Callable[[dict[str, int]], None] | None = None,
     ) -> None:
+        if max_structured_chars < 1:
+            raise ValueError("max_structured_chars must be >= 1")
         self._client = client
         self._default_model = default_model
         self._allow_json_object_fallback = allow_json_object_fallback
         self._allow_stream_usage_fallback = allow_stream_usage_fallback
+        self._max_structured_chars = max_structured_chars
+        self._usage_callback = usage_callback
+        self.last_structured_usage: dict[str, int] | None = None
+        self.last_usage: dict[str, int] | None = None
+        self._usage_by_model: dict[str, dict[str, int]] = {}
+
+    @property
+    def usage_by_model(self) -> dict[str, ChatUsage]:
+        """Return cumulative token usage per model across structured and streamed calls."""
+        return {
+            model: ChatUsage(**counts)
+            for model, counts in self._usage_by_model.items()
+        }
+
+    def _record_model_usage(self, model: str, delta: dict[str, int]) -> None:
+        bucket = self._usage_by_model.setdefault(
+            model,
+            {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+        )
+        bucket["prompt_tokens"] += max(0, delta.get("prompt_tokens", 0))
+        bucket["completion_tokens"] += max(0, delta.get("completion_tokens", 0))
+        bucket["total_tokens"] += max(0, delta.get("total_tokens", 0))
+
+    def _emit_usage_callbacks(
+        self,
+        usage: dict[str, int],
+        per_call_callback: Callable[[dict[str, int]], None] | None,
+    ) -> None:
+        if per_call_callback is not None:
+            per_call_callback(dict(usage))
+        if self._usage_callback is not None and self._usage_callback is not per_call_callback:
+            self._usage_callback(dict(usage))
+
+    @staticmethod
+    def _accumulate_usage(
+        total: dict[str, int] | None,
+        addition: dict[str, int] | None,
+    ) -> dict[str, int] | None:
+        if addition is None:
+            return total
+        if total is None:
+            return dict(addition)
+        return {
+            "prompt_tokens": total["prompt_tokens"] + addition["prompt_tokens"],
+            "completion_tokens": total["completion_tokens"] + addition["completion_tokens"],
+            "total_tokens": total["total_tokens"] + addition["total_tokens"],
+        }
 
     def _build_structured_payload(
         self,
@@ -290,7 +376,7 @@ class NvidiaChatAdapter:
             payload["max_tokens"] = max_tokens
         return payload
 
-    async def _request_structured_content(
+    async def _request_structured_response(
         self,
         *,
         model: str,
@@ -299,7 +385,7 @@ class NvidiaChatAdapter:
         max_tokens: int | None,
         schema_name: str,
         strict_schema: dict[str, Any],
-    ) -> str:
+    ) -> tuple[str, str | None, dict[str, int] | None]:
         json_schema_format: dict[str, Any] = {
             "type": "json_schema",
             "json_schema": {
@@ -335,10 +421,33 @@ class NvidiaChatAdapter:
             else:
                 raise
 
-        return self._extract_message_content(response_data)
+        return self._extract_structured_payload(response_data)
+
+    async def _request_structured_content(
+        self,
+        *,
+        model: str,
+        messages: Sequence[dict[str, Any]],
+        temperature: float,
+        max_tokens: int | None,
+        schema_name: str,
+        strict_schema: dict[str, Any],
+    ) -> str:
+        content, _, _ = await self._request_structured_response(
+            model=model,
+            messages=messages,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            schema_name=schema_name,
+            strict_schema=strict_schema,
+        )
+        return content
 
     @staticmethod
-    def _extract_message_content(response_data: dict[str, Any]) -> str:
+    def _extract_structured_payload(
+        response_data: dict[str, Any],
+    ) -> tuple[str, str | None, dict[str, int] | None]:
+        usage = _normalize_usage(response_data.get("usage"))
         choices = response_data.get("choices")
         if not isinstance(choices, list) or not choices:
             raise NvidiaUpstreamError(
@@ -351,27 +460,48 @@ class NvidiaChatAdapter:
                 "NVIDIA chat completion returned malformed choice.",
                 retryable=True,
             )
+        raw_finish_reason = first.get("finish_reason")
+        finish_reason = (
+            raw_finish_reason.strip().lower()
+            if isinstance(raw_finish_reason, str)
+            else None
+        )
         message = first.get("message")
         if not isinstance(message, dict):
+            if finish_reason == "length":
+                return "", finish_reason, usage
             raise NvidiaUpstreamError(
                 "NVIDIA chat completion missing message object.",
                 retryable=True,
             )
         content = message.get("content")
         if not isinstance(content, str):
+            if finish_reason == "length":
+                return "", finish_reason, usage
             raise NvidiaUpstreamError(
                 "NVIDIA chat completion missing string content.",
                 retryable=True,
             )
+        return content, finish_reason, usage
+
+    @classmethod
+    def _extract_message_content(cls, response_data: dict[str, Any]) -> str:
+        content, _, _ = cls._extract_structured_payload(response_data)
         return content
 
-    @staticmethod
-    def _parse_and_validate(raw_content: str, response_model: type[TModel]) -> TModel:
-        cleaned = strip_thinking_and_fences(raw_content)
-        if not cleaned:
-            raise ValueError("Empty JSON response after stripping thinking/fences.")
-        parsed = json.loads(cleaned)
-        return response_model.model_validate(parsed)
+    def _parse_and_validate(
+        self,
+        raw_content: str,
+        response_model: type[TModel],
+        *,
+        finish_reason: str | None = None,
+    ) -> TModel:
+        return parse_bounded_json_response(
+            raw_content,
+            response_model,
+            finish_reason=finish_reason,
+            max_chars=self._max_structured_chars,
+        )
 
     async def generate_structured(
         self,
@@ -382,55 +512,76 @@ class NvidiaChatAdapter:
         temperature: float = 0.0,
         max_tokens: int | None = None,
         json_schema_name: str | None = None,
+        usage_callback: Callable[[dict[str, int]], None] | None = None,
     ) -> TModel:
         """Generate strict JSON output with at most 1 schema-repair retry."""
         resolved_model = model or self._default_model
         schema_name = json_schema_name or response_model.__name__
         strict_schema = _ensure_strict_json_schema(response_model.model_json_schema())
-
-        raw_content = await self._request_structured_content(
-            model=resolved_model,
-            messages=messages,
-            temperature=temperature,
-            max_tokens=max_tokens,
-            schema_name=schema_name,
-            strict_schema=strict_schema,
-        )
+        accumulated_usage: dict[str, int] | None = None
 
         try:
-            return self._parse_and_validate(raw_content, response_model)
-        except (ValidationError, json.JSONDecodeError, ValueError) as first_err:
-            error_summary = str(first_err)[:600]
-            repair_messages = [
-                *messages,
-                {"role": "assistant", "content": raw_content[:2000]},
-                {
-                    "role": "user",
-                    "content": (
-                        "Your previous response did not match the required JSON schema. "
-                        f"Validation error: {error_summary}\n"
-                        "Return ONLY strictly valid JSON matching the schema with no markdown fences or commentary."
-                    ),
-                },
-            ]
-
-            repaired_content = await self._request_structured_content(
+            raw_content, finish_reason, first_usage = await self._request_structured_response(
                 model=resolved_model,
-                messages=repair_messages,
-                temperature=0.0,
+                messages=messages,
+                temperature=temperature,
                 max_tokens=max_tokens,
                 schema_name=schema_name,
                 strict_schema=strict_schema,
             )
+            accumulated_usage = self._accumulate_usage(accumulated_usage, first_usage)
 
             try:
-                return self._parse_and_validate(repaired_content, response_model)
-            except (ValidationError, json.JSONDecodeError, ValueError) as second_err:
-                raise StructuredOutputError(
-                    f"Structured output failed schema validation after 1 repair attempt for {schema_name}.",
-                    retryable=True,
-                    validation_detail=str(second_err)[:600],
-                ) from second_err
+                return self._parse_and_validate(
+                    raw_content, response_model, finish_reason=finish_reason
+                )
+            except (ValidationError, json.JSONDecodeError, ValueError) as first_err:
+                error_summary = str(first_err)[:600]
+                repair_messages = [
+                    *messages,
+                    {"role": "assistant", "content": raw_content[:2000]},
+                    {
+                        "role": "user",
+                        "content": (
+                            "Your previous response did not match the required JSON schema. "
+                            f"Validation error: {error_summary}\n"
+                            "Return ONLY strictly valid JSON matching the schema with no markdown fences or commentary."
+                        ),
+                    },
+                ]
+
+                (
+                    repaired_content,
+                    repaired_finish_reason,
+                    repair_usage,
+                ) = await self._request_structured_response(
+                    model=resolved_model,
+                    messages=repair_messages,
+                    temperature=0.0,
+                    max_tokens=max_tokens,
+                    schema_name=schema_name,
+                    strict_schema=strict_schema,
+                )
+                accumulated_usage = self._accumulate_usage(accumulated_usage, repair_usage)
+
+                try:
+                    return self._parse_and_validate(
+                        repaired_content,
+                        response_model,
+                        finish_reason=repaired_finish_reason,
+                    )
+                except (ValidationError, json.JSONDecodeError, ValueError) as second_err:
+                    raise StructuredOutputError(
+                        f"Structured output failed schema validation after 1 repair attempt for {schema_name}.",
+                        retryable=True,
+                        validation_detail=str(second_err)[:600],
+                    ) from second_err
+        finally:
+            if accumulated_usage is not None:
+                self.last_structured_usage = dict(accumulated_usage)
+                self.last_usage = dict(accumulated_usage)
+                self._record_model_usage(resolved_model, accumulated_usage)
+                self._emit_usage_callbacks(accumulated_usage, usage_callback)
 
     def stream_chat(
         self,
@@ -455,10 +606,29 @@ class NvidiaChatAdapter:
         if max_tokens is not None:
             payload["max_tokens"] = max_tokens
 
+        previous_stream_usage: dict[str, int] | None = None
+
+        def _on_stream_usage(usage: dict[str, int]) -> None:
+            nonlocal previous_stream_usage
+            prev = previous_stream_usage or {
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+            }
+            delta = {
+                "prompt_tokens": max(0, usage["prompt_tokens"] - prev["prompt_tokens"]),
+                "completion_tokens": max(0, usage["completion_tokens"] - prev["completion_tokens"]),
+                "total_tokens": max(0, usage["total_tokens"] - prev["total_tokens"]),
+            }
+            previous_stream_usage = dict(usage)
+            self.last_usage = dict(usage)
+            self._record_model_usage(resolved_model, delta)
+            self._emit_usage_callbacks(usage, usage_callback)
+
         return _UsageTrackingChatStream(
             client=self._client,
             payload=payload,
             include_usage=include_usage,
             allow_stream_usage_fallback=self._allow_stream_usage_fallback,
-            usage_callback=usage_callback,
+            usage_callback=_on_stream_usage,
         )
