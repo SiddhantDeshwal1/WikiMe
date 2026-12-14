@@ -100,6 +100,10 @@ Rather than running LiteLLM Proxy or gRPC, `wikime-ai` uses a direct pooled `htt
    - When no verified passages support the user's question, `wikime-ai` emits `event: no_answer` / `"Nothing found in your saved knowledge."` rather than fabricating facts.
    - When saved knowledge only partially covers a question, the answer explicitly states the missing gaps.
    - Client disconnects cancel upstream streaming tasks cleanly.
+6. **Target v2 Retrieval & Calibration Components (`app/rag/v2_*.py`, `KNOWLEDGE_ACCURACY_V2_ENABLED`)**:
+   - `V2HybridRetriever` (`app/rag/v2_retriever.py`) executes per-variant scoped Qdrant dense chunk search (`40`), PostgreSQL `simple` + `english` relaxed/strict FTS (`40`), exact vs folded identifier lookup (`20`), summary-to-child routing (`<= 5` summaries -> `<= 8` children, never equating summary to `chunk 0`), canonical RRF (`k=60`) deduplication, authoritative PG `verify_v2_chunks` filtering with bounded overfetch recovery, and gated historical assertion lookup (`search_historical_assertions`).
+   - `V2Reranker` (`app/rag/v2_reranker.py`) performs subquestion-balanced candidate selection (`<= 80`), batched `RERANK_MODEL` scoring preserving raw scores without percentage-confidence framing, and deterministic tie-breaking.
+   - `v2_calibration.py` provides dev-split-only threshold calibration (enforcing `HeldOutLeakageError`) and 6-ablation per-category/per-language regression checks (`tests/eval/v2_benchmark/calibration_dev_report.json`).
 
 ---
 

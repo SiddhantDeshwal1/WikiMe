@@ -317,7 +317,7 @@ The former multimodal blueprint, high-level specifications, and PHASE/STEP check
   - [x] Phase 5: Review, corrections, and conflict resolution (additive review/correction APIs, assertion-level conflict candidate retrieval & bounded comparison, explicit user decisions & merges, `IngestReviewCard` inspection)
   - [x] Phase 6: Crash-safe publication and derived indexing (build artifacts & deterministic UUIDv5 Qdrant indexing, short advisory-locked activation without long DB locks, deletion & correction propagation)
   - [x] Phase 7: Query understanding and clarification (`QueryPlanner` & bounded variants, SSE `clarification` transport & continuation)
-  - [ ] Phase 8: Hybrid retrieval, routing, and relevance (40/40/20 dense/lexical/identifier search, summary-to-child routing, RRF `k=60`, PG scope/version verification, calibrated reranking & ablations)
+  - [x] Phase 8: Hybrid retrieval, routing, and relevance (40/40/20 dense/lexical/identifier search, summary-to-child routing, RRF `k=60`, PG scope/version verification, calibrated reranking & ablations)
   - [ ] Phase 9: Evidence assembly and sufficiency (12-passage/10,000-token source-preserving pack with 4 expansion slots, sufficiency assessor, 1-round corrective retrieval, scoped exhaustive scan)
   - [ ] Phase 10: Drafting, verification, and approved delivery (server-side structured composer, full-prose verification & 1-shot repair, pre-release PG recheck, progressive verified SSE & atomic persistence)
   - [ ] Phase 11: Frontend integration, observability, and reliability (`useChatStream`, waiting/verification UI, citation inspection, clarification/conflict UX, token accounting, redacted diagnostics & load bounds)

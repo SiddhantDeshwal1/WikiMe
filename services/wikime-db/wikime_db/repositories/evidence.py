@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
@@ -129,6 +130,111 @@ def _row_to_version(row: asyncpg.Record) -> dict[str, Any]:
     ):
         data[field_name] = decode_jsonb(data.get(field_name), default=fallback)
     return data
+
+
+_WEBSEARCH_NOISE_RE = re.compile(r'["()\[\]{}<>]+')
+_EDGE_PUNCT_STRIP = "\"'.,!?;:+-*"
+
+_V2_SOURCE_FILENAME_SQL = """
+    COALESCE(
+        NULLIF(ksr.metadata->>'original_filename', ''),
+        NULLIF(ksr.metadata->>'filename', ''),
+        (
+            SELECT us.original_filename
+            FROM upload_sources us
+            WHERE us.ingest_id = ksr.ingest_id
+              AND us.workspace_id = ksr.workspace_id
+              AND us.user_id = ksr.user_id
+              AND us.deleted_at IS NULL
+              AND us.original_filename IS NOT NULL
+            ORDER BY us.created_at ASC
+            LIMIT 1
+        )
+    )
+"""
+
+_V2_SOURCE_URL_SQL = """
+    COALESCE(
+        NULLIF(ksr.metadata->>'canonical_url', ''),
+        NULLIF(ksr.metadata->>'source_url', ''),
+        i.canonical_url
+    )
+"""
+
+_V2_ACTIVE_CHUNK_JOINS = """
+    FROM knowledge_chunks kc
+    JOIN knowledge_index_builds b
+      ON b.id = kc.build_id
+     AND b.workspace_id = kc.workspace_id
+     AND b.user_id = kc.user_id
+    JOIN items i
+      ON i.id = kc.item_id
+     AND i.workspace_id = kc.workspace_id
+     AND i.user_id = kc.user_id
+    JOIN knowledge_source_revisions ksr
+      ON ksr.id = kc.source_revision_id
+     AND ksr.workspace_id = kc.workspace_id
+     AND ksr.user_id = kc.user_id
+"""
+
+_V2_ACTIVE_CHUNK_WHERE = """
+    kc.workspace_id = $1
+      AND kc.user_id = $2
+      AND b.state = 'ACTIVE'
+      AND i.active_knowledge_build_id = b.id
+      AND b.item_version_id = i.current_version_id
+      AND kc.item_version_id = i.current_version_id
+      AND i.deleted_at IS NULL
+      AND i.lifecycle_status = 'INDEXED'
+      AND ksr.deleted_at IS NULL
+"""
+
+
+def _build_relaxed_or_query_text(query_text: str) -> str:
+    """Extract sanitized tokens joined with ` OR ` for relaxed websearch_to_tsquery matching."""
+    if not isinstance(query_text, str):
+        return ""
+    normalized = _WEBSEARCH_NOISE_RE.sub(" ", query_text)
+    tokens: list[str] = []
+    seen: set[str] = set()
+    for raw in normalized.split():
+        cleaned = raw.strip(_EDGE_PUNCT_STRIP)
+        if not cleaned:
+            continue
+        folded = cleaned.casefold()
+        if folded == "or" or folded in seen:
+            continue
+        seen.add(folded)
+        tokens.append(cleaned)
+        if len(tokens) >= 24:
+            break
+    return " OR ".join(tokens)
+
+
+def _escape_ilike(term: str) -> str:
+    """Escape LIKE/ILIKE metacharacters using backslash as the SQL ESCAPE char."""
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _weighted_chunk_rank_sql(
+    *,
+    strict_simple_col: str = "qt.strict_simple",
+    strict_english_col: str = "qt.strict_english",
+    or_simple_col: str = "qt.or_simple",
+    or_english_col: str = "qt.or_english",
+) -> str:
+    return f"""
+        (
+            (CASE WHEN {strict_simple_col} <> ''::tsquery AND kc.tsv_simple @@ {strict_simple_col}
+                  THEN ts_rank_cd(kc.tsv_simple, {strict_simple_col}) ELSE 0.0 END) * 2.0
+            + (CASE WHEN {strict_english_col} <> ''::tsquery AND kc.tsv_english @@ {strict_english_col}
+                    THEN ts_rank_cd(kc.tsv_english, {strict_english_col}) ELSE 0.0 END) * 1.5
+            + (CASE WHEN {or_simple_col} <> ''::tsquery AND kc.tsv_simple @@ {or_simple_col}
+                    THEN ts_rank_cd(kc.tsv_simple, {or_simple_col}) ELSE 0.0 END) * 1.0
+            + (CASE WHEN {or_english_col} <> ''::tsquery AND kc.tsv_english @@ {or_english_col}
+                    THEN ts_rank_cd(kc.tsv_english, {or_english_col}) ELSE 0.0 END) * 0.8
+        )::float8
+    """
 
 
 class KnowledgeEvidenceRepository:
@@ -3652,3 +3758,538 @@ class KnowledgeEvidenceRepository:
                 "pruned_source_revision_ids": pruned_source_revision_ids,
                 "knowledge_revision": int(new_ws_rev),
             }
+
+    # ------------------------------------------------------------------
+    # Stage 8.1 Scoped v2 Retrieval & Historical Lookup (P08.S1.T1-T5)
+    # ------------------------------------------------------------------
+
+    async def search_active_chunks_fts(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        query_text: str,
+        limit: int = 40,
+        conn: asyncpg.Connection | None = None,
+    ) -> list[dict[str, Any]]:
+        """Execute dual simple+english FTS (strict AND + relaxed OR) on active v2 chunks."""
+        cleaned = query_text.strip() if isinstance(query_text, str) else ""
+        relaxed_or = _build_relaxed_or_query_text(cleaned)
+        if not cleaned or not relaxed_or:
+            return []
+
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        clamped_limit = max(1, int(limit))
+        rank_sql = _weighted_chunk_rank_sql()
+
+        sql = f"""
+            WITH qt AS (
+                SELECT
+                    websearch_to_tsquery('simple', $3::text) AS strict_simple,
+                    websearch_to_tsquery('english', $3::text) AS strict_english,
+                    websearch_to_tsquery('simple', $4::text) AS or_simple,
+                    websearch_to_tsquery('english', $4::text) AS or_english
+            )
+            SELECT
+                kc.*,
+                i.title AS item_title,
+                {_V2_SOURCE_FILENAME_SQL} AS source_filename,
+                i.source_kind,
+                {_V2_SOURCE_URL_SQL} AS source_url,
+                {rank_sql} AS fts_score
+            {_V2_ACTIVE_CHUNK_JOINS}
+            CROSS JOIN qt
+            WHERE {_V2_ACTIVE_CHUNK_WHERE}
+              AND (
+                  (qt.strict_simple <> ''::tsquery AND kc.tsv_simple @@ qt.strict_simple)
+                  OR (qt.strict_english <> ''::tsquery AND kc.tsv_english @@ qt.strict_english)
+                  OR (qt.or_simple <> ''::tsquery AND kc.tsv_simple @@ qt.or_simple)
+                  OR (qt.or_english <> ''::tsquery AND kc.tsv_english @@ qt.or_english)
+              )
+            ORDER BY fts_score DESC, kc.chunk_index ASC, kc.id ASC
+            LIMIT $5;
+        """
+
+        async with borrow_conn(self._pool, conn) as db:
+            rows = await db.fetch(
+                sql,
+                ws_id,
+                uid,
+                cleaned,
+                relaxed_or,
+                clamped_limit,
+            )
+            results: list[dict[str, Any]] = []
+            for row in rows:
+                item = _row_to_chunk(row)
+                item["fts_score"] = float(item.get("fts_score") or 0.0)
+                results.append(item)
+            return results
+
+    async def search_exact_identifiers(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        terms: Sequence[str],
+        limit: int = 20,
+        conn: asyncpg.Connection | None = None,
+    ) -> list[dict[str, Any]]:
+        """Search exact and case-folded identifiers on active v2 chunks, preferring exact matches."""
+        exact_terms = list(
+            dict.fromkeys(
+                t.strip() for t in terms if isinstance(t, str) and t.strip()
+            )
+        )
+        if not exact_terms:
+            return []
+        folded_terms = list(dict.fromkeys(t.casefold() for t in exact_terms))
+
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        clamped_limit = max(1, int(limit))
+
+        sql = f"""
+            SELECT
+                kc.*,
+                i.title AS item_title,
+                {_V2_SOURCE_FILENAME_SQL} AS source_filename,
+                i.source_kind,
+                {_V2_SOURCE_URL_SQL} AS source_url,
+                COUNT(*) FILTER (WHERE kci.exact_identifier = ANY($3::text[]))::int AS exact_match_count,
+                COUNT(*) FILTER (WHERE kci.folded_identifier = ANY($4::text[]))::int AS folded_match_count,
+                ARRAY_AGG(DISTINCT kci.exact_identifier ORDER BY kci.exact_identifier) AS matched_identifiers
+            FROM knowledge_chunk_identifiers kci
+            JOIN knowledge_chunks kc
+              ON kc.id = kci.chunk_id
+             AND kc.build_id = kci.build_id
+             AND kc.source_revision_id = kci.source_revision_id
+             AND kc.workspace_id = kci.workspace_id
+             AND kc.user_id = kci.user_id
+            JOIN knowledge_index_builds b
+              ON b.id = kc.build_id
+             AND b.workspace_id = kc.workspace_id
+             AND b.user_id = kc.user_id
+            JOIN items i
+              ON i.id = kc.item_id
+             AND i.workspace_id = kc.workspace_id
+             AND i.user_id = kc.user_id
+            JOIN knowledge_source_revisions ksr
+              ON ksr.id = kc.source_revision_id
+             AND ksr.workspace_id = kc.workspace_id
+             AND ksr.user_id = kc.user_id
+            WHERE {_V2_ACTIVE_CHUNK_WHERE}
+              AND (
+                  kci.exact_identifier = ANY($3::text[])
+                  OR kci.folded_identifier = ANY($4::text[])
+              )
+            GROUP BY
+                kc.id,
+                i.title,
+                i.source_kind,
+                ksr.metadata,
+                ksr.ingest_id,
+                ksr.workspace_id,
+                ksr.user_id,
+                i.canonical_url
+            ORDER BY exact_match_count DESC, folded_match_count DESC, kc.chunk_index ASC, kc.id ASC
+            LIMIT $5;
+        """
+
+        async with borrow_conn(self._pool, conn) as db:
+            rows = await db.fetch(
+                sql,
+                ws_id,
+                uid,
+                exact_terms,
+                folded_terms,
+                clamped_limit,
+            )
+            results: list[dict[str, Any]] = []
+            for row in rows:
+                item = _row_to_chunk(row)
+                item["exact_match_count"] = int(item.get("exact_match_count") or 0)
+                item["folded_match_count"] = int(item.get("folded_match_count") or 0)
+                item["matched_identifiers"] = list(
+                    item.get("matched_identifiers") or []
+                )
+                results.append(item)
+            return results
+
+    async def search_child_chunks_for_versions(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        item_version_ids: Sequence[uuid.UUID | str],
+        query_text: str = "",
+        per_document_limit: int = 8,
+        build_ids: Sequence[uuid.UUID | str] = (),
+        conn: asyncpg.Connection | None = None,
+    ) -> list[dict[str, Any]]:
+        """Fetch up to per_document_limit child chunks per nominated active document ranked by lexical signal."""
+        parsed_version_ids = list(
+            dict.fromkeys(as_uuid(vid) for vid in item_version_ids)
+        )
+        parsed_build_ids = list(dict.fromkeys(as_uuid(bid) for bid in build_ids))
+        if not parsed_version_ids and not parsed_build_ids:
+            return []
+
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        cleaned = query_text.strip() if isinstance(query_text, str) else ""
+        relaxed_or = _build_relaxed_or_query_text(cleaned)
+        clamped_per_doc = max(1, int(per_document_limit))
+        rank_sql = _weighted_chunk_rank_sql()
+
+        sql = f"""
+            WITH qt AS (
+                SELECT
+                    CASE
+                        WHEN $5::text <> '' THEN websearch_to_tsquery('simple', $5::text)
+                        ELSE ''::tsquery
+                    END AS strict_simple,
+                    CASE
+                        WHEN $5::text <> '' THEN websearch_to_tsquery('english', $5::text)
+                        ELSE ''::tsquery
+                    END AS strict_english,
+                    CASE
+                        WHEN $6::text <> '' THEN websearch_to_tsquery('simple', $6::text)
+                        ELSE ''::tsquery
+                    END AS or_simple,
+                    CASE
+                        WHEN $6::text <> '' THEN websearch_to_tsquery('english', $6::text)
+                        ELSE ''::tsquery
+                    END AS or_english
+            ),
+            scored AS (
+                SELECT
+                    kc.*,
+                    i.title AS item_title,
+                    {_V2_SOURCE_FILENAME_SQL} AS source_filename,
+                    i.source_kind,
+                    {_V2_SOURCE_URL_SQL} AS source_url,
+                    {rank_sql} AS child_lexical_score
+                {_V2_ACTIVE_CHUNK_JOINS}
+                CROSS JOIN qt
+                WHERE {_V2_ACTIVE_CHUNK_WHERE}
+                  AND (cardinality($3::uuid[]) = 0 OR kc.item_version_id = ANY($3::uuid[]))
+                  AND (cardinality($4::uuid[]) = 0 OR kc.build_id = ANY($4::uuid[]))
+            ),
+            ranked AS (
+                SELECT
+                    scored.*,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY scored.item_id
+                        ORDER BY scored.child_lexical_score DESC, scored.chunk_index ASC, scored.id ASC
+                    ) AS rn
+                FROM scored
+            )
+            SELECT *
+            FROM ranked
+            WHERE rn <= $7
+            ORDER BY child_lexical_score DESC, item_id ASC, chunk_index ASC, id ASC;
+        """
+
+        async with borrow_conn(self._pool, conn) as db:
+            rows = await db.fetch(
+                sql,
+                ws_id,
+                uid,
+                parsed_version_ids,
+                parsed_build_ids,
+                cleaned,
+                relaxed_or,
+                clamped_per_doc,
+            )
+            results: list[dict[str, Any]] = []
+            for row in rows:
+                item = _row_to_chunk(row)
+                item.pop("rn", None)
+                item["child_lexical_score"] = float(
+                    item.get("child_lexical_score") or 0.0
+                )
+                results.append(item)
+            return results
+
+    async def verify_v2_chunks(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        chunk_ids: Sequence[uuid.UUID | str] = (),
+        chunk_keys: Sequence[tuple[uuid.UUID | str, uuid.UUID | str, int]] = (),
+        conn: asyncpg.Connection | None = None,
+    ) -> list[dict[str, Any]]:
+        """Authoritatively verify candidate chunks against active builds, current versions, and tenant scope."""
+        parsed_chunk_ids = list(dict.fromkeys(as_uuid(cid) for cid in chunk_ids))
+        parsed_keys = list(
+            dict.fromkeys(
+                (as_uuid(bid), as_uuid(srid), int(cidx))
+                for bid, srid, cidx in chunk_keys
+            )
+        )
+        if not parsed_chunk_ids and not parsed_keys:
+            return []
+
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        key_build_ids = [k[0] for k in parsed_keys]
+        key_source_rev_ids = [k[1] for k in parsed_keys]
+        key_chunk_indices = [k[2] for k in parsed_keys]
+
+        sql = f"""
+            SELECT DISTINCT
+                kc.*,
+                i.title AS item_title,
+                {_V2_SOURCE_FILENAME_SQL} AS source_filename,
+                i.source_kind,
+                {_V2_SOURCE_URL_SQL} AS source_url,
+                iv.version_number
+            {_V2_ACTIVE_CHUNK_JOINS}
+            JOIN item_versions iv
+              ON iv.id = kc.item_version_id
+             AND iv.workspace_id = kc.workspace_id
+             AND iv.user_id = kc.user_id
+            WHERE {_V2_ACTIVE_CHUNK_WHERE}
+              AND (
+                  (cardinality($3::uuid[]) > 0 AND kc.id = ANY($3::uuid[]))
+                  OR (
+                      cardinality($4::uuid[]) > 0
+                      AND EXISTS (
+                          SELECT 1
+                          FROM unnest($4::uuid[], $5::uuid[], $6::int[]) AS k(build_id, source_revision_id, chunk_index)
+                          WHERE kc.build_id = k.build_id
+                            AND kc.source_revision_id = k.source_revision_id
+                            AND kc.chunk_index = k.chunk_index
+                      )
+                  )
+              )
+            ORDER BY kc.item_id ASC, kc.chunk_index ASC, kc.id ASC;
+        """
+
+        async with borrow_conn(self._pool, conn) as db:
+            rows = await db.fetch(
+                sql,
+                ws_id,
+                uid,
+                parsed_chunk_ids,
+                key_build_ids,
+                key_source_rev_ids,
+                key_chunk_indices,
+            )
+            return [_row_to_chunk(row) for row in rows]
+
+    async def search_historical_assertions(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        query_text: str,
+        terms: Sequence[str] = (),
+        limit: int = 20,
+        conn: asyncpg.Connection | None = None,
+    ) -> list[dict[str, Any]]:
+        """Explicitly query active, superseded, and historical assertions while excluding deleted sources/items."""
+        cleaned_query = query_text.strip() if isinstance(query_text, str) else ""
+        cleaned_terms = list(
+            dict.fromkeys(
+                t.strip() for t in terms if isinstance(t, str) and t.strip()
+            )
+        )
+        if not cleaned_query and not cleaned_terms:
+            return []
+
+        relaxed_or = _build_relaxed_or_query_text(cleaned_query)
+        ilike_sources = list(cleaned_terms)
+        if cleaned_query and cleaned_query not in ilike_sources and len(cleaned_query) <= 120:
+            ilike_sources.append(cleaned_query)
+        ilike_patterns = [f"%{_escape_ilike(t)}%" for t in ilike_sources]
+
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        clamped_limit = max(1, int(limit))
+
+        assertion_doc_expr = (
+            "concat_ws(' ', ka.assertion_text, COALESCE(ka.subject, ''), "
+            "COALESCE(ka.relation, ''), COALESCE(ka.value, ''))"
+        )
+
+        sql = rf"""
+            WITH qt AS (
+                SELECT
+                    CASE
+                        WHEN $3::text <> '' THEN websearch_to_tsquery('simple', $3::text)
+                        ELSE ''::tsquery
+                    END AS strict_simple,
+                    CASE
+                        WHEN $3::text <> '' THEN websearch_to_tsquery('english', $3::text)
+                        ELSE ''::tsquery
+                    END AS strict_english,
+                    CASE
+                        WHEN $4::text <> '' THEN websearch_to_tsquery('simple', $4::text)
+                        ELSE ''::tsquery
+                    END AS or_simple,
+                    CASE
+                        WHEN $4::text <> '' THEN websearch_to_tsquery('english', $4::text)
+                        ELSE ''::tsquery
+                    END AS or_english
+            ),
+            matched_base AS (
+                SELECT DISTINCT ON (ka.id)
+                    ka.id AS assertion_id,
+                    ka.source_revision_id,
+                    ka.assertion_text,
+                    CASE
+                        WHEN mva.inclusion_status = 'SUPERSEDED' THEN 'SUPERSEDED'
+                        WHEN EXISTS (
+                            SELECT 1
+                            FROM assertion_relationships ar
+                            WHERE ar.existing_assertion_id = ka.id
+                              AND ar.workspace_id = ka.workspace_id
+                              AND ar.user_id = ka.user_id
+                              AND ar.resolution_status = 'RESOLVED'
+                              AND ar.relationship_type IN ('SUPERSEDES', 'TEMPORAL_CHANGE')
+                        ) THEN 'SUPERSEDED'
+                        WHEN iv.status = 'SUPERSEDED' OR i.lifecycle_status = 'SUPERSEDED' THEN 'HISTORICAL'
+                        ELSE 'ACTIVE'
+                    END AS assertion_status,
+                    ka.assertion_kind AS assertion_type,
+                    ka.subject,
+                    ka.relation AS predicate,
+                    ka.value AS object_text,
+                    COALESCE(iv.indexed_at, iv.approved_at, ksr.ingested_at, ka.created_at) AS effective_from,
+                    CASE
+                        WHEN mva.inclusion_status = 'SUPERSEDED' THEN mva.decision_at
+                        WHEN iv.status = 'SUPERSEDED' OR i.lifecycle_status = 'SUPERSEDED'
+                            THEN COALESCE(mva.decision_at, i.updated_at)
+                        ELSE NULL
+                    END AS effective_to,
+                    ka.created_at,
+                    COALESCE(mva.decision_at, mva.created_at, ka.created_at) AS updated_at,
+                    COALESCE(
+                        mva.superseded_by_assertion_id,
+                        (
+                            SELECT ar.incoming_assertion_id
+                            FROM assertion_relationships ar
+                            WHERE ar.existing_assertion_id = ka.id
+                              AND ar.workspace_id = ka.workspace_id
+                              AND ar.user_id = ka.user_id
+                              AND ar.resolution_status = 'RESOLVED'
+                              AND ar.relationship_type IN ('SUPERSEDES', 'TEMPORAL_CHANGE')
+                            ORDER BY ar.decision_at DESC NULLS LAST, ar.created_at DESC
+                            LIMIT 1
+                        )
+                    ) AS superseded_by_assertion_id,
+                    i.id AS item_id,
+                    i.title AS item_title,
+                    iv.version_number,
+                    {_V2_SOURCE_FILENAME_SQL} AS source_filename,
+                    {_V2_SOURCE_URL_SQL} AS source_url,
+                    (
+                        (CASE
+                            WHEN qt.strict_simple <> ''::tsquery
+                             AND to_tsvector('simple', {assertion_doc_expr}) @@ qt.strict_simple
+                            THEN ts_rank_cd(to_tsvector('simple', {assertion_doc_expr}), qt.strict_simple)
+                            ELSE 0.0
+                        END) * 2.0
+                        + (CASE
+                            WHEN qt.strict_english <> ''::tsquery
+                             AND to_tsvector('english', {assertion_doc_expr}) @@ qt.strict_english
+                            THEN ts_rank_cd(to_tsvector('english', {assertion_doc_expr}), qt.strict_english)
+                            ELSE 0.0
+                        END) * 1.5
+                        + (CASE
+                            WHEN qt.or_simple <> ''::tsquery
+                             AND to_tsvector('simple', {assertion_doc_expr}) @@ qt.or_simple
+                            THEN ts_rank_cd(to_tsvector('simple', {assertion_doc_expr}), qt.or_simple)
+                            ELSE 0.0
+                        END) * 1.0
+                        + (CASE
+                            WHEN qt.or_english <> ''::tsquery
+                             AND to_tsvector('english', {assertion_doc_expr}) @@ qt.or_english
+                            THEN ts_rank_cd(to_tsvector('english', {assertion_doc_expr}), qt.or_english)
+                            ELSE 0.0
+                        END) * 0.8
+                        + (
+                            SELECT COUNT(*)::float8 * 0.5
+                            FROM unnest($5::text[]) AS p(pattern)
+                            WHERE ka.assertion_text ILIKE p.pattern ESCAPE '\'
+                               OR COALESCE(ka.subject, '') ILIKE p.pattern ESCAPE '\'
+                               OR COALESCE(ka.value, '') ILIKE p.pattern ESCAPE '\'
+                        )
+                    )::float8 AS historical_score
+                FROM knowledge_assertions ka
+                CROSS JOIN qt
+                JOIN knowledge_source_revisions ksr
+                  ON ksr.id = ka.source_revision_id
+                 AND ksr.workspace_id = ka.workspace_id
+                 AND ksr.user_id = ka.user_id
+                LEFT JOIN memory_version_assertions mva
+                  ON mva.assertion_id = ka.id
+                 AND mva.workspace_id = ka.workspace_id
+                 AND mva.user_id = ka.user_id
+                LEFT JOIN item_versions iv
+                  ON iv.id = mva.item_version_id
+                 AND iv.workspace_id = mva.workspace_id
+                 AND iv.user_id = mva.user_id
+                LEFT JOIN items i
+                  ON i.id = iv.item_id
+                 AND i.workspace_id = iv.workspace_id
+                 AND i.user_id = iv.user_id
+                WHERE ksr.workspace_id = $1
+                  AND ksr.user_id = $2
+                  AND ksr.deleted_at IS NULL
+                  AND ka.deleted_at IS NULL
+                  AND (mva.id IS NULL OR mva.inclusion_status IN ('INCLUDED', 'SUPERSEDED'))
+                  AND (iv.id IS NULL OR iv.status NOT IN ('DELETED', 'DISCARDED'))
+                  AND (i.id IS NULL OR (i.deleted_at IS NULL AND i.lifecycle_status <> 'DELETED'))
+                  AND (
+                      (qt.strict_simple <> ''::tsquery AND to_tsvector('simple', {assertion_doc_expr}) @@ qt.strict_simple)
+                      OR (qt.strict_english <> ''::tsquery AND to_tsvector('english', {assertion_doc_expr}) @@ qt.strict_english)
+                      OR (qt.or_simple <> ''::tsquery AND to_tsvector('simple', {assertion_doc_expr}) @@ qt.or_simple)
+                      OR (qt.or_english <> ''::tsquery AND to_tsvector('english', {assertion_doc_expr}) @@ qt.or_english)
+                      OR EXISTS (
+                          SELECT 1
+                          FROM unnest($5::text[]) AS p(pattern)
+                          WHERE ka.assertion_text ILIKE p.pattern ESCAPE '\'
+                             OR COALESCE(ka.subject, '') ILIKE p.pattern ESCAPE '\'
+                             OR COALESCE(ka.value, '') ILIKE p.pattern ESCAPE '\'
+                      )
+                  )
+                ORDER BY
+                    ka.id,
+                    (mva.inclusion_status = 'SUPERSEDED') DESC NULLS LAST,
+                    iv.version_number DESC NULLS LAST,
+                    mva.decision_at DESC NULLS LAST,
+                    mva.created_at DESC NULLS LAST
+            )
+            SELECT *
+            FROM matched_base
+            WHERE assertion_status IN ('ACTIVE', 'SUPERSEDED', 'HISTORICAL')
+            ORDER BY
+                historical_score DESC,
+                (assertion_status = 'SUPERSEDED') DESC,
+                created_at DESC,
+                assertion_id ASC
+            LIMIT $6;
+        """
+
+        async with borrow_conn(self._pool, conn) as db:
+            rows = await db.fetch(
+                sql,
+                ws_id,
+                uid,
+                cleaned_query,
+                relaxed_or,
+                ilike_patterns,
+                clamped_limit,
+            )
+            results: list[dict[str, Any]] = []
+            for row in rows:
+                item = dict(row)
+                item["is_historical"] = True
+                item["historical_score"] = float(item.get("historical_score") or 0.0)
+                results.append(item)
+            return results

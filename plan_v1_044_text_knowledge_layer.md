@@ -127,6 +127,20 @@
 - [x] **P07.S2.T3:** Rendered concise accessible clarification cards and keyboard-selectable option buttons in `ChatMessage.tsx` / `ChatMessageList.tsx` / `app/(dashboard)/chat/page.tsx` while safely ignoring unknown additive SSE events in `useChatStream.ts`.
 - [x] **P07.S2.GATE:** Full `wikime-ai` (`386 passed, 3 xfailed`), `wikime-db` (`129 passed` on PG 18), `wikime-backend` (`129 passed` on PG 18), `wikime-web` (`28 files / 209 tests passed`, `tsc`, `eslint`), and `ruff check` pass cleanly.
 
-## Phases 8–12
+## Phase 8 — Hybrid retrieval, routing, and relevance
 
-Track canonically in [`docs/AI_PLAN.md`](docs/AI_PLAN.md) (`P08` through `P12`). Phase details will be expanded/verified here sequentially only after user confirmation at each phase boundary.
+- [x] **P08.S1.T1:** Implemented `KnowledgeEvidenceRepository` v2 scoped routes (`search_active_chunks_fts` with weighted `tsv_simple` + `tsv_english`, `search_exact_identifiers`) and `V2HybridRetriever` (`app/rag/v2_retriever.py`) with 40 dense, 40 FTS, and 20 identifier caps per variant.
+- [x] **P08.S1.T2:** Built case-sensitive `exact_identifier` vs `folded_identifier` preference and relaxed `OR` tokenization (`_build_relaxed_or_query_text`) so conversational filler never eliminates candidates while full/exact matches rank higher.
+- [x] **P08.S1.T3:** Implemented summary-to-child routing (`<= 5` summary candidates per variant -> `<= 8` child chunks via dense + `search_child_chunks_for_versions`), strictly treating summaries as routing metadata without mapping to `chunk 0`.
+- [x] **P08.S1.T4:** Implemented deterministic RRF (`k=60`) deduplicating canonical `(build_id, source_revision_id, chunk_index)` identities and preserving `route_ranks`, `matched_routes`, and `covered_subquestions`.
+- [x] **P08.S1.T5:** Added authoritative PG `verify_v2_chunks` check rejecting stale builds, superseded item versions, deleted sources, and cross-tenant hits before exposing text downstream (with bounded overfetch recovery), plus separate explicit historical assertion lookup (`search_historical_assertions`).
+- [x] **P08.S1.GATE:** Passed real PG 18 (`test_v2_evidence_retrieval_repo.py`: `5 passed`) and live PG 18 + Qdrant (`test_v2_hybrid_retrieval_integration.py`: `4 passed`) integration suites.
+- [x] **P08.S2.T1:** Implemented subquestion-preserving fair-share candidate selector (`select_candidates_for_rerank`) capped at `80` verified candidates.
+- [x] **P08.S2.T2:** Implemented `V2Reranker` (`app/rag/v2_reranker.py`) with batched cross-encoder calls, finite raw-score/logit preservation without confidence percentages, deterministic tie-breaking, and `RerankerProviderError` propagation.
+- [x] **P08.S2.T3:** Added dev-only calibration (`app/rag/v2_calibration.py`) enforcing `HeldOutLeakageError` guards, recording SHA-256 checksums, and selecting threshold `0.8` (`recall=1.0`, `precision=1.0`, `negative_false_positive_rate=0.0`).
+- [x] **P08.S2.T4:** Added 6-ablation evaluation (`dense_only`, `lexical_only`, `hybrid`, `contextual_prefixes`, `identifier_route`, `child_routing`) with per-category and per-language metrics and explicit `regression_blockers` (`calibration_dev_report.json`).
+- [x] **P08.S2.GATE:** Passed `wikime-db` (`134 passed` on PG 18), `wikime-ai` (`425 passed, 4 skipped offline [4/4 passed live PG 18 + Qdrant], 3 xfailed`), `wikime-backend` regression slice (`11 passed` on PG 18), and `ruff check`.
+
+## Phases 9–12
+
+Track canonically in [`docs/AI_PLAN.md`](docs/AI_PLAN.md) (`P09` through `P12`). Phase details will be expanded/verified here sequentially only after user confirmation at each phase boundary.
