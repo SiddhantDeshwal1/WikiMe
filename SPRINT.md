@@ -160,7 +160,7 @@
 - [x] Phase 1: Shared contracts and provider capabilities (Stage 1.1 typed contracts, manifests & flags; Stage 1.2 `QUERY_MODEL`/`VERIFY_MODEL`, lossless tokenizer & readiness gate)
 - [x] Phase 2: Authoritative source and evidence storage (Stage 2.1 forward-only v2 schema & migrations; Stage 2.2 tenant-safe repositories, revision concurrency, build lifecycle & exact hashing)
 - [x] Phase 3: Lossless parsing, chunking, and context (Stage 3.1 lossless Unicode parsing & structural blocks; Stage 3.2 bounded chunks, overlap & verified contextual prefixes)
-- [ ] Phase 4: Assertion extraction and verification (Stage 4.1 versioned prompt execution & span matching; Stage 4.2 deterministic/semantic verification, faithful summaries & checkpointing)
+- [x] Phase 4: Assertion extraction and verification (Stage 4.1 versioned prompt execution & span matching; Stage 4.2 deterministic/semantic verification, faithful summaries & checkpointing)
 - [ ] Phase 5: Review, corrections, and conflict resolution (Stage 5.1 additive review/correction APIs; Stage 5.2 assertion-level conflict retrieval & comparison; Stage 5.3 explicit decisions, merges & UI inspection)
 - [ ] Phase 6: Crash-safe publication and derived indexing (Stage 6.1 build artifacts & Qdrant indexing; Stage 6.2 short advisory-locked activation; Stage 6.3 deletion & correction propagation)
 - [ ] Phase 7: Query understanding and clarification (Stage 7.1 `QueryPlanner` & bounded variants; Stage 7.2 SSE `clarification` transport & continuation)

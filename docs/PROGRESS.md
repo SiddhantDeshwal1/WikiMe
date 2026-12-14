@@ -313,7 +313,7 @@ The former multimodal blueprint, high-level specifications, and PHASE/STEP check
   - [x] Phase 1: Shared contracts and provider capabilities (`EvidenceRef`, `Assertion`, `QueryPlan`, `AnswerDraft`/`AnswerVerification`, manifests, `KNOWLEDGE_ACCURACY_V2_ENABLED`, `QUERY_MODEL`/`VERIFY_MODEL`, lossless tokenizer & readiness gate)
   - [x] Phase 2: Authoritative source and evidence storage (forward-only v2 schema & migrations, tenant-safe repositories, revision-aware workflows, build lifecycle, shared exact hashing)
   - [x] Phase 3: Lossless parsing, chunking, and context (lossless source slicing & Unicode handling, structural blocks, parent links, bounded chunks & overlap, verified contextual prefixes)
-  - [ ] Phase 4: Assertion extraction and verification (versioned prompt templates, section-batched extraction, exact span resolution, deterministic & semantic support verification, faithful summaries, checkpointing)
+  - [x] Phase 4: Assertion extraction and verification (versioned prompt templates, section-batched extraction, exact span resolution, deterministic & semantic support verification, faithful summaries, checkpointing)
   - [ ] Phase 5: Review, corrections, and conflict resolution (additive review/correction APIs, assertion-level conflict candidate retrieval & bounded comparison, explicit user decisions & merges, `IngestReviewCard` inspection)
   - [ ] Phase 6: Crash-safe publication and derived indexing (build artifacts & deterministic UUIDv5 Qdrant indexing, short advisory-locked activation without long DB locks, deletion & correction propagation)
   - [ ] Phase 7: Query understanding and clarification (`QueryPlanner` & bounded variants, SSE `clarification` transport & continuation)

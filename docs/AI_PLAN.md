@@ -143,18 +143,18 @@ Use new v2 evidence tables alongside baseline tables to avoid breaking `memory_c
 
 ### Stage 4.1 — Versioned prompt execution
 
-- [ ] **P04.S1.T1:** Install approved shared/structurer/verifier prompt templates from the prompt catalog, with explicit version IDs and schemas. Keep source text in data messages. **Verify:** injected source instructions cannot change schema, tools, tenant scope, or publication state.
-- [ ] **P04.S1.T2:** Implement single-source and section-batched extraction using real prompt budgets. For long notes, persist map outputs and evidence before generating a document summary. **Verify:** later sections and low-frequency details remain in assertion/chunk storage even if absent from summary.
-- [ ] **P04.S1.T3:** Validate model-provided block references and quotations by exact matching within the specified block; reject missing or ambiguous spans rather than guessing. **Verify:** repeated text, escaped delimiters, and mixed scripts resolve correctly.
-- [ ] **P04.S1.GATE:** Extraction produces typed, source-linked candidates with no unsupported offset assumptions.
+- [x] **P04.S1.T1:** Install approved shared/structurer/verifier prompt templates from the prompt catalog, with explicit version IDs and schemas. Keep source text in data messages. **Verify:** injected source instructions cannot change schema, tools, tenant scope, or publication state.
+- [x] **P04.S1.T2:** Implement single-source and section-batched extraction using real prompt budgets. For long notes, persist map outputs and evidence before generating a document summary. **Verify:** later sections and low-frequency details remain in assertion/chunk storage even if absent from summary.
+- [x] **P04.S1.T3:** Validate model-provided block references and quotations by exact matching within the specified block; reject missing or ambiguous spans rather than guessing. **Verify:** repeated text, escaped delimiters, and mixed scripts resolve correctly.
+- [x] **P04.S1.GATE:** Extraction produces typed, source-linked candidates with no unsupported offset assumptions.
 
 ### Stage 4.2 — Support validation and faithful summaries
 
-- [ ] **P04.S2.T1:** Add deterministic checks for source spans, exact quoted identifiers, and typed numbers/units when asserted. Do not normalize away uncertainty, attribution, or negation. **Verify:** proposals and questions never become completed decisions/facts by schema coercion.
-- [ ] **P04.S2.T2:** Verify each candidate against its original evidence as supported/partial/contradicted/unsupported. A suggested correction must itself be verified before acceptance. **Verify:** unsupported assertions remain review warnings and are excluded from assertion search aids.
-- [ ] **P04.S2.T3:** Generate a factual summary from supported source material and validate its factual statements with the same support machinery. Keep user-edited presentation separate; novel user facts require correction/evidence workflow. **Verify:** a summary cannot become an unverified route to fabricated answer facts.
-- [ ] **P04.S2.T4:** Checkpoint all successful section outputs by revision and manifest. On retry, reuse only matching checkpoints. Record bounded progress and typed failures. **Verify:** crash/retry neither duplicates assertions nor mixes revisions.
-- [ ] **P04.S2.GATE:** Development extraction cases pass human review for polarity, qualifiers, dates, attribution, and evidence precision; real-model failures are retained as regressions.
+- [x] **P04.S2.T1:** Add deterministic checks for source spans, exact quoted identifiers, and typed numbers/units when asserted. Do not normalize away uncertainty, attribution, or negation. **Verify:** proposals and questions never become completed decisions/facts by schema coercion.
+- [x] **P04.S2.T2:** Verify each candidate against its original evidence as supported/partial/contradicted/unsupported. A suggested correction must itself be verified before acceptance. **Verify:** unsupported assertions remain review warnings and are excluded from assertion search aids.
+- [x] **P04.S2.T3:** Generate a factual summary from supported source material and validate its factual statements with the same support machinery. Keep user-edited presentation separate; novel user facts require correction/evidence workflow. **Verify:** a summary cannot become an unverified route to fabricated answer facts.
+- [x] **P04.S2.T4:** Checkpoint all successful section outputs by revision and manifest. On retry, reuse only matching checkpoints. Record bounded progress and typed failures. **Verify:** crash/retry neither duplicates assertions nor mixes revisions.
+- [x] **P04.S2.GATE:** Development extraction cases pass human review for polarity, qualifiers, dates, attribution, and evidence precision; real-model failures are retained as regressions.
 
 ## Phase 5 — Review, corrections, and conflict resolution
 

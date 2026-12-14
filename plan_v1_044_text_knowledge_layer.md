@@ -68,6 +68,18 @@
 - [x] **P03.S2.T4:** Implemented `ManifestChunkArtifact` with separate `exact_text`, `deterministic_prefix`, `contextual_prefix`, `retrieval_text`, exact/retrieval token counts, `source_spans`, and deterministic UUIDv5 IDs keyed by `ProcessingManifest.manifest_fingerprint`.
 - [x] **P03.S2.GATE:** Full `wikime-ai` (`213 passed, 3 xfailed`), `wikime-db` (`107 passed`), `wikime-backend` (`111 passed`), and `ruff check` (`All checks passed!`) pass cleanly.
 
-## Phases 4–12
+## Phase 4 — Assertion extraction and verification
 
-Track canonically in [`docs/AI_PLAN.md`](docs/AI_PLAN.md) (`P04` through `P12`). Phase details will be expanded/verified here sequentially only after user confirmation at each phase boundary.
+- [x] **P04.S1.T1:** Installed versioned Shared/Structurer/Section-Structurer/Assertion-Verifier/Faithful-Summary prompts (`app/extraction/v2_prompts.py`), `<untrusted_source_data>` escaping, and real token budget counters.
+- [x] **P04.S1.T2:** Implemented `V2KnowledgeStructurer` and `plan_section_batches` (`app/extraction/v2_structurer.py`) executing single-source and section-batched extraction with per-section evidence persistence prior to summary aggregation.
+- [x] **P04.S1.T3:** Built exact block-ref and quotation resolver (`app/extraction/v2_span_resolver.py`) rejecting missing, non-verbatim, mismatched, or ambiguous same-block quotes without guessing.
+- [x] **P04.S1.GATE:** Stage 4.1 extraction & span resolution suites (`37 passed`) pass cleanly.
+- [x] **P04.S2.T1:** Added deterministic support validator (`app/extraction/deterministic_support.py`) checking spans, case-sensitive identifiers, typed numbers/units/dates, polarity/negation, attribution, conditions, and proposal/question coercion (`53 passed`).
+- [x] **P04.S2.T2:** Implemented `V2AssertionVerifier` (`app/extraction/assertion_verifier.py`) combining deterministic veto, `VERIFY_MODEL` classification, 1-shot re-verified correction gating, and strict `is_retrieval_aid`/`review_warning` separation (`15 passed`).
+- [x] **P04.S2.T3:** Implemented `V2FaithfulSummarySynthesizer` (`app/extraction/v2_summary.py`) synthesizing summaries strictly from verified supported assertions and auditing presentation edits for novel unverified claims (`8 passed`).
+- [x] **P04.S2.T4:** Implemented `InMemoryExtractionCheckpointStore` and `PostgresJobCheckpointStore` (`app/extraction/v2_checkpoints.py`) keyed strictly by `(source_revision_id, manifest_fingerprint)` with bounded failure history (`5 passed`).
+- [x] **P04.S2.GATE:** Full `wikime-ai` (`314 passed, 3 xfailed`), `wikime-db` (`107 passed`), `wikime-backend` (`111 passed`), and `ruff check` (`All checks passed!`) pass cleanly.
+
+## Phases 5–12
+
+Track canonically in [`docs/AI_PLAN.md`](docs/AI_PLAN.md) (`P05` through `P12`). Phase details will be expanded/verified here sequentially only after user confirmation at each phase boundary.

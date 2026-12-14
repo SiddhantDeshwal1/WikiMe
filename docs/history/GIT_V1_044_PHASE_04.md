@@ -1,0 +1,22 @@
+# GIT Summary: `[V1_044]` Phase 4 — Assertion Extraction, Deterministic/Semantic Verification, Faithful Summaries & Checkpoints
+
+- **Task ID & Title:** `[V1_044]` Sequential Implementation of WikiMe's Text Knowledge Layer (`Phase 4`)
+- **Branch:** `main` (local phased commit; not pushed to `origin/main`)
+- **Changes Summary:**
+  - **Stage 4.1 (`P04.S1.T1`–`P04.S1.GATE`):**
+    - Added `services/wikime-ai/app/extraction/v2_prompts.py` (`V2_PROMPT_VERSIONS`, versioned system prompts from Sections 1–3 + faithful summary synthesis, `<untrusted_source_data>` escaping, and real budget calculation via `PinnedLosslessTokenizer`).
+    - Added `services/wikime-ai/app/extraction/v2_span_resolver.py` (`resolve_evidence_refs`, `resolve_assertion_candidates`, `build_deterministic_assertion_id`) validating model citations verbatim against unmodified `LosslessParsedDocument` blocks without guessing.
+    - Added `services/wikime-ai/app/extraction/v2_structurer.py` (`V2KnowledgeStructurer`, `plan_section_batches`, `PromptBudgetExceededError`) executing single-source and section-batched extraction with per-section evidence persistence prior to document summary reduction.
+    - Added `tests/test_v2_prompts.py`, `tests/test_v2_span_resolver.py`, and `tests/test_v2_structurer.py`.
+  - **Stage 4.2 (`P04.S2.T1`–`P04.S2.GATE`):**
+    - Added `services/wikime-ai/app/extraction/deterministic_support.py` (`check_assertion_deterministically`, `extract_identifiers`) enforcing span, case-sensitive identifier, number/unit/date, polarity, attribution, condition, and proposal/question coercion guards.
+    - Added `services/wikime-ai/app/extraction/assertion_verifier.py` (`V2AssertionVerifier`, `VerifiedAssertionOutcome`) combining deterministic veto, `VERIFY_MODEL` verification, 1-shot re-verified correction promotion, and strict `is_retrieval_aid`/`review_warning` separation.
+    - Added `services/wikime-ai/app/extraction/v2_summary.py` (`V2FaithfulSummarySynthesizer`, `PresentationSummaryAudit`) generating verified summaries solely from supported assertions and flagging novel claims in user presentation edits.
+    - Added `services/wikime-ai/app/extraction/v2_checkpoints.py` (`InMemoryExtractionCheckpointStore`, `PostgresJobCheckpointStore`, `reusable_cached_sections`) keyed strictly by `(source_revision_id, manifest_fingerprint)` with bounded failure logs.
+    - Exported Phase 4 APIs in `services/wikime-ai/app/extraction/__init__.py`, added `services/wikime-ai/tests/test_deterministic_support.py`, `test_assertion_verifier.py`, `test_v2_summary.py`, `test_v2_checkpoints.py`, and `test_v2_extraction_pipeline.py`, and updated `docs/AI_PLAN.md`, `plan_v1_044_text_knowledge_layer.md`, `docs/PROGRESS.md`, `SPRINT.md`, `services/wikime-ai/docs/ARCHITECTURE.md`, `services/wikime-ai/docs/SCHEMAS_AND_PROMPTS.md`, and `docs/history/ai-implementation/phase_04_assertion_extraction.md`.
+- **Verification:**
+  - `ruff check` (`wikime-db` + Phase 4 `wikime-ai` files): `All checks passed!`
+  - `wikime-ai`: `314 passed, 3 xfailed in 25.10s`
+  - `wikime-db`: `107 passed in 34.47s` (disposable PG 18)
+  - `wikime-backend`: `111 passed in 35.26s` (disposable PG 18)
+  - Root governance: `diff -u AGENTS.md GEMINI.md`, `validate-oci-secrets-map.py`, `git diff --check`
