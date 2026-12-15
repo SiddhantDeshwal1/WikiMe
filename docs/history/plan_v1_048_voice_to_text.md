@@ -26,5 +26,5 @@
 - [x] Add Vitest suites (`__tests__/wav-encoder.test.ts` and `__tests__/voice-input.test.tsx`) verifying WAV headers/PCM encoding, `MediaRecorder` -> `/api/v1/audio/transcribe` flow, no fake transcript fallback in `liveMode`, and error handling
 
 ## Phase 4 — Verification, Commits, CI & Production Rollout
-- [ ] Run full `infra`, `wikime-ai`, `wikime-backend`, and `wikime-web` checks (`format:check`, `lint`, `typecheck`, `test`, `build`, `pytest`)
-- [ ] Commit in feature-grouped commits (`GENAI=YES`), push to `origin/main`, watch `.github/workflows/ci-deploy.yml` until passing, and verify live deployment on `alpha-home-01`
+- [x] Run full `infra`, `wikime-ai`, `wikime-backend`, and `wikime-web` checks (`format:check`, `lint`, `typecheck`, `test`, `build`, `pytest`)
+- [x] Commit in feature-grouped commits (`GENAI=YES`), push to `origin/main`, watch `.github/workflows/ci-deploy.yml` until passing, and verify live deployment + `POST /api/v1/audio/transcribe` + `Permissions-Policy: microphone=(self)` on `alpha-home-01`

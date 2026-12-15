@@ -13,13 +13,13 @@
 ## Phase 2 — Local Verification & Readiness Checks
 - [x] Run infra validation & tests (`validate-oci-secrets-map.py`, `test_oci_naming.py`, `test_fetch_oci_secrets.py`, `test_pull_deploy.sh`, `test_deploy_oci_vault.sh`, `bash -n`, `diff -u AGENTS.md GEMINI.md`)
 - [x] Run service test suites (`wikime-db` 164/164 PG18, `wikime-backend` 163/163 PG18, `wikime-ai` 513 passed / 23 env-skipped, `wikime-web` lint/typecheck/format/213 unit tests)
-- [ ] Verify NVIDIA NIM readiness (`services/wikime-ai/scripts/check_nvidia_readiness.py`) — local dev env returned HTTP 403 (`NVIDIA_API_KEY` invalid locally); will verify on `alpha-home-01` using Vault-injected `alpha-home-01-wikime-nvidia-api-key` in Phase 4
+- [x] Verify NVIDIA NIM readiness (`services/wikime-ai/scripts/check_nvidia_readiness.py`) — verified live inside `wikime-ai` on `alpha-home-01` (`all_ok: true`, all 7 Nemotron 3.5 role probes passed)
 
 ## Phase 3 — Feature-Grouped Commits, Push & CI Monitoring
-- [ ] Complete `GIT.md` / `SPRINT.md` / `docs/PROGRESS.md` governance steps via `git-commit` workflow and create clean feature-grouped commits (`GENAI=YES`)
-- [ ] Push to `origin/main` and watch `.github/workflows/ci-deploy.yml` until all test jobs and dual-arch GHCR `:production` image builds pass
+- [x] Complete `GIT.md` / `SPRINT.md` / `docs/PROGRESS.md` governance steps via `git-commit` workflow and create clean feature-grouped commits (`GENAI=YES`)
+- [x] Push to `origin/main` and watch `.github/workflows/ci-deploy.yml` until all test jobs and dual-arch GHCR `:production` image builds pass
 
 ## Phase 4 — Production Host Rollout & End-to-End Verification (`alpha-home-01`)
-- [ ] Sync `alpha-home-01` configuration via Ansible / `/opt/wikime` and verify host OCI Vault readiness (`bash scripts/authentication/check-host-secrets.sh`)
-- [ ] Confirm `wikime-db-migrate` (`0007`–`0010` + `ensure-qdrant` `wikime_memories_v1_2048`), `wikime-redis`, `wikime-ai`, `wikime-knowledge-worker`, `wikime-backend`, and `wikime-web` are healthy (`/readyz` on backend & AI)
-- [ ] Verify end-to-end live pipeline: signup/login -> upload note/file -> review & confirm (`INDEXED`) -> `/chat` hybrid RAG streaming Q&A with citations (and clean up any temporary smoke-test data)
+- [x] Sync `alpha-home-01` configuration (`prod.env`, `oci-secrets.json`, `Caddyfile`, `wikime-redis.container`, `/opt/wikime/bin/*`) and verify host OCI Vault readiness (`fetch-oci-secrets.py --check-only` passed all 9 secrets)
+- [x] Confirm `wikime-db-migrate` (`ensure-qdrant` `wikime_memories_v1_2048`), `wikime-redis`, `wikime-ai`, `wikime-knowledge-worker`, `wikime-backend`, and `wikime-web` are healthy (`/readyz` HTTP 200 on backend & AI)
+- [x] Verify end-to-end live pipeline: HTTPS login -> upload `.txt` -> worker `AWAITING_REVIEW` -> confirm (`INDEXED`) -> `/chat` hybrid RAG streaming Q&A with `[E1]` citation + negative grounding `no_answer` -> cleanup

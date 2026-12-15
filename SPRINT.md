@@ -205,26 +205,28 @@
 - **Author/Assignee:** @siddhantdeshwal1
 - **Task:** V1_047 - Enable Live AI, Uploads & Hybrid RAG Retrieval (v1 Production Rollout)
 - **Started:** 2026-12-15 17:13:00
+- **Finished:** 2026-12-15 18:11:00
 
 ## Sprint Checklist (`V1_047`)
 
 - [x] Phase 1: Wire `NVIDIA_API_KEY` & `AI_INTERNAL_TOKEN` in `oci-secrets.json`, reconcile Nemotron 3.5 models & enable `wikime_ai_enabled` / `wikime_knowledge_rag_enabled` in `main.yml` (keeping `KNOWLEDGE_ACCURACY_V2_ENABLED=False`), and sync docs
-- [x] Phase 2: Run all local infra validators, unit/integration suites (`db`, `backend`, `ai`, `web`), and isolated NVIDIA NIM readiness checks *(local dev NVIDIA key returned 403; Vault key will be verified on `alpha-home-01` in Phase 4)*
-- [ ] Phase 3: Create feature-grouped commits (`GENAI=YES`), push to `origin/main`, and monitor `.github/workflows/ci-deploy.yml` until passing
-- [ ] Phase 4: Sync `alpha-home-01` (Ansible bootstrap + read-only Vault check + auto-deploy rollout) and verify live `/readyz`, upload -> confirm (`INDEXED`), and `/chat` RAG streaming retrieval
+- [x] Phase 2: Run all local infra validators, unit/integration suites (`db`, `backend`, `ai`, `web`), and live NVIDIA NIM readiness (`check_nvidia_readiness.py --require-key` `all_ok: true` on `alpha-home-01`)
+- [x] Phase 3: Create feature-grouped commits (`GENAI=YES`), push to `origin/main`, and monitor `.github/workflows/ci-deploy.yml` until passing
+- [x] Phase 4: Sync `alpha-home-01` (`prod.env`, `oci-secrets.json`, `Caddyfile`, `wikime-redis`, `/opt/wikime/bin/*` + `--check-only` + `pull-deploy.sh` rollout) and verify live `/readyz`, upload -> confirm (`INDEXED`), and `/chat` RAG streaming retrieval + negative grounding
 
 ---
 
 - **Author/Assignee:** @siddhantdeshwal1
 - **Task:** V1_048 - Full Cross-Browser Voice-to-Text Pipeline (Browser Audio Capture + Backend/NVIDIA NIM ASR)
 - **Started:** 2026-12-15 17:27:00
+- **Finished:** 2026-12-15 18:11:00
 
 ## Sprint Checklist (`V1_048`)
 
-- [x] Phase 1: `wikime-ai` NVIDIA NIM ASR adapter (`POST /internal/v1/audio/transcribe`, `ASR_MODEL`, `NVIDIA_ASR_URL`) & infra Ansible/env wiring (incl. Caddy `microphone=(self)`)
+- [x] Phase 1: `wikime-ai` NVIDIA NIM ASR adapter (`POST /internal/v1/audio/transcribe`, `ASR_MODEL=nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`, `NVIDIA_ASR_URL=https://integrate.api.nvidia.com/v1/chat/completions`) & infra Ansible/env wiring (incl. Caddy `microphone=(self)`)
 - [x] Phase 2: `wikime-backend` `POST /api/v1/audio/transcribe` authenticated proxy with magic-byte/size validation & `AiServiceClient.transcribe_audio`
 - [x] Phase 3: `wikime-web` cross-browser `MediaRecorder` + 16 kHz mono WAV encoder, honest error states (no fake `liveMode` demo fallback), and `POST /api/v1/audio/transcribe` wiring in `GlyphMoundVoiceInput` / `ChatComposer`
-- [ ] Phase 4: Full `ai`, `backend`, `web`, and `infra` test verification, feature-grouped commits (`GENAI=YES`), push to `origin/main`, CI watch, and live verification on `alpha-home-01`
+- [x] Phase 4: Full `ai`, `backend`, `web`, and `infra` test verification, feature-grouped commits (`GENAI=YES`), push to `origin/main`, CI watch, and live `/api/v1/audio/transcribe` verification on `alpha-home-01`
 
 ---
 
@@ -237,11 +239,11 @@
   - After push & image deploy, verify Vault readiness on `alpha-home-01` via `bash scripts/authentication/check-host-secrets.sh` (confirming `alpha-home-01-wikime-qdrant-01`).
   - Once verified `POST /api/v1/webhooks/resend` is deployed, add `alpha-home-01-wikime-resend-webhook-secret` from laptop only (`oci-secret-add alpha-vault-01 alpha-home-01 wikime-resend-webhook-secret`), map `RESEND_WEBHOOK_SECRET` to `backend` in `infra/config/oci-secrets.json`, set `wikime_resend_webhook_enabled: "true"`, deploy, and activate the Resend webhook subscription (`email.delivered`, `email.delivery_delayed`, `email.bounced`, `email.complained`, `email.failed`).
   - Observe Neon for 24–48h post-deploy (confirming 0 idle WikiMe sessions 90s after work, compute suspension, flat CU-hours, and end of 401 polling loop) while verifying `wikime-redis` is active and signup/outbox flow works.
-- [ ] **Ops 3 — Enable Live Chat & Upload in Production (v1 path):**
-  - [ ] Laptop-only: add `alpha-home-01-wikime-nvidia-api-key` and `alpha-home-01-wikime-ai-internal-token` to `alpha-vault-01` via `oci-secret-add alpha-vault-01 alpha-home-01 wikime-nvidia-api-key` and `oci-secret-add alpha-vault-01 alpha-home-01 wikime-ai-internal-token`
-  - [ ] Map `NVIDIA_API_KEY` (`when:AI_ENABLED=true`, `targets: ["ai", "knowledge_worker"]`) and `AI_INTERNAL_TOKEN` (`when:AI_ENABLED=true`, `targets: ["backend", "ai"]`) in `infra/config/oci-secrets.json` + `secret_keys`
-  - [ ] Reconcile model names in `infra/ansible/group_vars/all/main.yml` to 2,048-dim `nvidia/nemotron-3.5-super-vl-120b-a12b`, `nvidia/nemotron-3.5-embed-1b`, `nvidia/nemotron-3.5-rerank-1b`, and flip `wikime_ai_enabled: "true"` + `wikime_knowledge_rag_enabled: "true"` (keeping `KNOWLEDGE_ACCURACY_V2_ENABLED=False`)
-  - [ ] Validate `python3 scripts/authentication/validate-oci-secrets-map.py`, push to `origin/main`, wait for GHCR `:production` images
-  - [ ] Sync host config via Ansible bootstrap on `alpha-home-01`, verify `bash scripts/authentication/check-host-secrets.sh`, confirm `wikime-redis`, `wikime-db-migrate` (`0007`–`0010` + `ensure-qdrant` `wikime_memories_v1_2048`), `wikime-ai`, and `wikime-knowledge-worker` start cleanly, run `check_nvidia_readiness.py` with isolated credentials, verify `/readyz` on backend & AI, and smoke-test live signup -> file/note upload -> confirm (`INDEXED`) -> `/chat` streaming Q&A
+- [x] **Ops 3 — Enable Live Chat & Upload in Production (v1 path):** *(completed via `V1_047`)*
+  - [x] Laptop-only: `alpha-home-01-wikime-nvidia-api-key` and `alpha-home-01-wikime-ai-internal-token` active in `alpha-vault-01`
+  - [x] Mapped `NVIDIA_API_KEY` (`when:AI_ENABLED=true`, `targets: ["ai", "knowledge_worker"]`) and `AI_INTERNAL_TOKEN` (`when:AI_ENABLED=true`, `targets: ["backend", "ai"]`) in `infra/config/oci-secrets.json` + `secret_keys`
+  - [x] Reconciled model names in `infra/ansible/group_vars/all/main.yml` to 2,048-dim `nvidia/nemotron-3.5-super-vl-120b-a12b`, `nvidia/nemotron-3.5-embed-1b`, `nvidia/nemotron-3.5-rerank-1b` (`RERANK_RELEVANCE_THRESHOLD=0.022`), and flipped `wikime_ai_enabled: "true"` + `wikime_knowledge_rag_enabled: "true"` (keeping `KNOWLEDGE_ACCURACY_V2_ENABLED=False`)
+  - [x] Validated `python3 scripts/authentication/validate-oci-secrets-map.py`, pushed to `origin/main`, verified GHCR `:production` images
+  - [x] Synced host config on `alpha-home-01`, verified `fetch-oci-secrets.py --check-only`, confirmed `wikime-redis`, `wikime-db-migrate` (`ensure-qdrant` `wikime_memories_v1_2048`), `wikime-ai`, and `wikime-knowledge-worker` healthy, ran `check_nvidia_readiness.py --require-key` (`all_ok: true`), verified `/readyz` on backend & AI, and smoke-tested live file upload -> confirm (`INDEXED`) -> `/chat` streaming Q&A + negative grounding
 - [ ] **Ops 4 — `V1_044` Knowledge Accuracy v2 Release Gate (`P12.S2.GATE`):**
   - Address `unanswerable_abstention_rate` blocker (`3/9 < 0.95`) on dev fixtures, run a documented re-evaluation strategy (Protocol item 9 after A1/A2) + opt-in live NVIDIA NIM staging benchmark before ever enabling `KNOWLEDGE_ACCURACY_V2_ENABLED=true`.
