@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 import uuid
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
@@ -59,6 +60,7 @@ from app.knowledge.schemas import (
     SearchResultDTO,
     SourceAffectedMemoryDTO,
     SourceDeleteResponse,
+    project_ingest_display,
 )
 from app.knowledge.storage import (
     StagedUploadFile,
@@ -275,11 +277,19 @@ def _draft_to_dto(
         or c.get("resolution_status") == "RESOLVED"
     ]
 
+    draft_status = str(draft["status"])
+    display_stage, display_message, can_review, can_retry = project_ingest_display(
+        draft_status,
+        failure_message=draft.get("failure_message"),
+        retryable=bool(draft.get("retryable", False)),
+    )
+    conv_uuid = _parse_optional_uuid(draft.get("conversation_id"))
+
     return IngestDraftDTO(
         ingest_id=draft["id"],
         item_id=draft.get("item_id"),
         item_version_id=draft.get("item_version_id"),
-        status=str(draft["status"]),
+        status=draft_status,
         review_revision=current_rev,
         title=draft.get("proposed_title"),
         summary=draft.get("proposed_summary"),
@@ -302,6 +312,12 @@ def _draft_to_dto(
         total_assertions_count=int(total_assertions_count),
         extraction_warnings=list(extraction_warnings),
         expires_at=draft.get("expires_at"),
+        display_stage=display_stage,
+        display_message=display_message,
+        can_review=can_review,
+        can_retry=can_retry,
+        conversation_id=conv_uuid,
+        chat_id=conv_uuid.hex if conv_uuid else None,
     )
 
 
@@ -906,6 +922,8 @@ class IngestService:
         title: str | None,
         staged_files: list[StagedUploadFile],
         idempotency_key: str | None,
+        conversation_id: uuid.UUID | None = None,
+        chat_origin: bool = False,
     ) -> tuple[int, dict[str, Any]]:
         cleaned_text = (text or "").strip() or None
         cleaned_title = (title or "").strip() or None
@@ -923,6 +941,11 @@ class IngestService:
         if cleaned_text is not None:
             sources_payload.append(build_pasted_text_source_record(cleaned_text))
         for staged in staged_files:
+            ext_meta: dict[str, Any] = {}
+            if staged.source_extension is not None:
+                ext_meta["source_extension"] = staged.source_extension
+            if staged.language is not None:
+                ext_meta["language"] = staged.language
             sources_payload.append(
                 {
                     "source_kind": "file",
@@ -933,7 +956,7 @@ class IngestService:
                     "sha256_hash": staged.sha256_hash,
                     "storage_key": staged.storage_key,
                     "extraction_status": "PENDING",
-                    "extraction_metadata": {},
+                    "extraction_metadata": ext_meta,
                 }
             )
 
@@ -941,6 +964,8 @@ class IngestService:
             {
                 "text": cleaned_text or "",
                 "title": cleaned_title or "",
+                "conversation_id": str(conversation_id) if conversation_id else "",
+                "chat_origin": bool(chat_origin),
                 "files": [
                     {
                         "name": f.original_filename,
@@ -955,6 +980,7 @@ class IngestService:
         now = self._now()
         replay_result: tuple[int, dict[str, Any]] | None = None
         response_obj: dict[str, Any] | None = None
+        conv_repo = ConversationRepository()
         try:
             async with conn.transaction():
                 if idempotency_key:
@@ -989,11 +1015,45 @@ class IngestService:
                         )
 
                 if replay_result is None:
+                    resolved_conv_id: uuid.UUID | None = conversation_id
+                    if resolved_conv_id is not None:
+                        existing_conv = await conv_repo.get_conversation(
+                            conversation_id=resolved_conv_id,
+                            workspace_id=auth.workspace_id,
+                            user_id=auth.user_id,
+                            conn=conn,
+                        )
+                        if existing_conv is None:
+                            raise ApiError(
+                                status_code=status.HTTP_404_NOT_FOUND,
+                                code="CONVERSATION_NOT_FOUND",
+                                detail="Conversation not found.",
+                            )
+                    elif chat_origin:
+                        first_filename = (
+                            staged_files[0].original_filename if staged_files else None
+                        )
+                        conv_title = (
+                            cleaned_title
+                            or first_filename
+                            or (cleaned_text[:80] if cleaned_text else None)
+                            or "Uploaded files"
+                        )
+                        created_conv = await conv_repo.create_conversation(
+                            workspace_id=auth.workspace_id,
+                            user_id=auth.user_id,
+                            title=conv_title,
+                            now=now,
+                            conn=conn,
+                        )
+                        resolved_conv_id = created_conv["id"]
+
                     draft = await self._ingest_repo.create_draft(
                         workspace_id=auth.workspace_id,
                         user_id=auth.user_id,
                         raw_text_input=cleaned_text,
                         sources=sources_payload,
+                        conversation_id=resolved_conv_id,
                         now=now,
                         conn=conn,
                     )
@@ -1002,6 +1062,22 @@ class IngestService:
                             "UPDATE ingest_drafts SET proposed_title = $2 WHERE id = $1;",
                             draft["id"],
                             cleaned_title,
+                        )
+
+                    if resolved_conv_id is not None:
+                        await conv_repo.append_message(
+                            conversation_id=resolved_conv_id,
+                            workspace_id=auth.workspace_id,
+                            user_id=auth.user_id,
+                            role="assistant",
+                            content="",
+                            status="completed",
+                            retrieval_metadata={
+                                "interaction_kind": "upload",
+                                "ingest_id": str(draft["id"]),
+                            },
+                            now=now,
+                            conn=conn,
                         )
 
                     job = await self._job_repo.enqueue_job(
@@ -1026,16 +1102,28 @@ class IngestService:
                         payload={
                             "job_id": str(job["id"]),
                             "source_count": len(sources_payload),
+                            "conversation_id": (
+                                str(resolved_conv_id) if resolved_conv_id else None
+                            ),
                         },
                         now=now,
                         conn=conn,
                     )
 
+                    display_stage, display_message, can_review, can_retry = (
+                        project_ingest_display("QUEUED")
+                    )
                     response_obj = IngestSubmitResponse(
                         ingest_id=draft["id"],
                         job_id=job["id"],
                         status="QUEUED",
                         review_revision=1,
+                        display_stage=display_stage,
+                        display_message=display_message,
+                        can_review=can_review,
+                        can_retry=can_retry,
+                        conversation_id=resolved_conv_id,
+                        chat_id=resolved_conv_id.hex if resolved_conv_id else None,
                     ).model_dump(mode="json")
 
                     if idempotency_key:
@@ -1064,6 +1152,7 @@ class IngestService:
         *,
         auth: AuthContext,
         status_filter: str = "active",
+        conversation_id: uuid.UUID | None = None,
         limit: int = 50,
         offset: int = 0,
     ) -> list[IngestDraftDTO]:
@@ -1077,6 +1166,7 @@ class IngestService:
             workspace_id=auth.workspace_id,
             user_id=auth.user_id,
             status_filter=status_filter,
+            conversation_id=conversation_id,
             limit=limit,
             offset=offset,
             conn=conn,
@@ -2771,6 +2861,7 @@ class IngestService:
         idempotency_key: str | None = None,
         request_id: str | None = None,
     ) -> tuple[int, dict[str, Any]]:
+        started_mono = time.perf_counter()
         req_hash = compute_request_hash(body.model_dump(mode="json"))
         now = self._now()
         idem_scope = f"ingest_confirm:{ingest_id}"
@@ -3425,6 +3516,13 @@ class IngestService:
         assert confirm_result is not None
         if confirm_result[0] == status.HTTP_202_ACCEPTED:
             await _notify_knowledge_worker(self._cfg)
+        confirm_accept_ms = round((time.perf_counter() - started_mono) * 1000.0, 2)
+        logger.info(
+            "Ingest confirm processed ingest_id=%s status=%d confirm_accept_ms=%.2f",
+            ingest_id,
+            confirm_result[0],
+            confirm_accept_ms,
+        )
         return confirm_result
 
     async def list_conflicts(

@@ -14,13 +14,21 @@ from typing import Annotated, Any
 import asyncpg
 from fastapi import APIRouter, Depends, File, Form, Query, Request, UploadFile, status
 from fastapi.responses import StreamingResponse
-from wikime_db.repositories import ConversationRepository, TokenUsageRepository
+from wikime_db.repositories import (
+    ConflictRepository,
+    ConversationRepository,
+    IdempotencyRepository,
+    IngestRepository,
+    TokenUsageRepository,
+    compute_request_hash,
+)
 
 from app.ai_client import AiClientProtocol, AiServiceError, get_ai_client
 from app.auth.deps import ApiError, AuthContextDep, KnowledgeAuthDep
 from app.cache import CacheDep, build_cached_json_response
 from app.chat.schemas import (
     AudioTranscriptionResponse,
+    ChatCapabilitiesResponse,
     ChatMessageDTO,
     ChatRequest,
     ConversationDetailDTO,
@@ -28,12 +36,23 @@ from app.chat.schemas import (
     ConversationListResponse,
     DailyTokenUsageItemDTO,
     DeleteConversationResponse,
+    ModelProfileCapabilityDTO,
     TokenLimitWindowDTO,
     TokenUsageResponseDTO,
+    UploadCapabilitiesDTO,
+    parse_chat_ref,
 )
 from app.config import Settings, get_settings
 from app.db import get_conn, get_db_pool
-from app.knowledge.storage import STREAM_CHUNK_BYTES, sanitize_filename
+from app.knowledge.schemas import IngestDraftDTO
+from app.knowledge.service import _draft_to_dto
+from app.knowledge.storage import (
+    ALLOWED_EXTENSIONS,
+    ALLOWED_FILENAMES,
+    STREAM_CHUNK_BYTES,
+    get_mime_hints,
+    sanitize_filename,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -531,19 +550,118 @@ def _build_done_payload(
     conversation_id: uuid.UUID | None,
     message_id: uuid.UUID | None,
     finish_reason: str,
+    model_profile: str = "everyday",
+    effort: str = "low",
+    effective_model: str | None = None,
+    intent: str | None = None,
+    response_mode: str | None = None,
     error_code: str | None = None,
     snapshot_disclaimer: str | None = None,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "conversation_id": str(conversation_id) if conversation_id else None,
+        "chat_id": conversation_id.hex if conversation_id else None,
         "message_id": str(message_id) if message_id else None,
         "finish_reason": finish_reason,
+        "model_profile": model_profile,
+        "effort": effort,
+        "effective_model": effective_model
+        or _MODEL_BY_PROFILE.get(model_profile, _MODEL_BY_PROFILE["everyday"]),
+        "intent": intent,
+        "response_mode": response_mode,
     }
     if error_code is not None:
         payload["error_code"] = error_code
     if snapshot_disclaimer:
         payload["snapshot_disclaimer"] = snapshot_disclaimer
     return payload
+
+
+_MODEL_BY_PROFILE: dict[str, str] = {
+    "everyday": "nvidia/nemotron-3-nano-30b-a3b",
+    "reasoning": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+}
+
+_INTERNAL_DIAGNOSTIC_MARKERS: tuple[str, ...] = (
+    "traceback (most recent call last)",
+    'file "/',
+    "httpx.",
+    "asyncpg.",
+    "http://wikime-ai",
+    "https://wikime-ai",
+    "127.0.0.1",
+    "[errno ",
+    "stack trace",
+)
+
+_ALLOWLISTED_ERROR_BY_CODE: dict[str, str] = {
+    "RATE_LIMITED": "Too many requests right now. Please wait a moment and try again.",
+    "AI_RATE_LIMITED": "Too many requests right now. Please wait a moment and try again.",
+    "AI_SERVICE_TIMEOUT": "The AI service timed out. Please try again.",
+    "AI_STREAM_TIMEOUT": "The AI response timed out. Please try again.",
+    "AI_SERVICE_UNAVAILABLE": "The AI service is temporarily unavailable. Please try again.",
+    "AI_STREAM_ERROR": "Unable to complete the response stream. Please try again.",
+    "AI_SERVICE_ERROR": "AI service failed while generating an answer.",
+    "PROVIDER_UNAVAILABLE": "Model provider is temporarily unavailable. Please try again.",
+    "RETRIEVAL_FAILED": "Unable to retrieve saved knowledge right now. Please try again.",
+    "VERIFICATION_FAILED": "Unable to verify a grounded answer from your saved knowledge.",
+    "KNOWLEDGE_CHANGED": "Your saved knowledge changed while generating this answer. Please retry.",
+    "CHAT_STREAM_ERROR": "Unexpected error while streaming chat response.",
+}
+
+
+def _contains_internal_leak(text: str) -> bool:
+    lowered = text.lower()
+    return any(marker in lowered for marker in _INTERNAL_DIAGNOSTIC_MARKERS)
+
+
+def _sanitize_public_status_payload(raw_data: Mapping[str, Any]) -> dict[str, Any]:
+    cleaned: dict[str, Any] = {}
+    if "stage" in raw_data:
+        stage = _clean_short_telemetry_str(raw_data.get("stage"), max_len=64)
+        if stage is not None:
+            cleaned["stage"] = stage
+    if "step" in raw_data:
+        step = _clean_short_telemetry_str(raw_data.get("step"), max_len=64)
+        if step is not None:
+            cleaned["step"] = step
+    if "show_progress" in raw_data:
+        cleaned["show_progress"] = bool(raw_data.get("show_progress"))
+    raw_msg = raw_data.get("message")
+    if raw_msg is not None:
+        msg_str = " ".join(str(raw_msg).split()).strip()
+        if msg_str and not _contains_internal_leak(msg_str):
+            cleaned["message"] = msg_str[:200]
+        else:
+            cleaned["message"] = "Working on your request..."
+    return cleaned
+
+
+def _sanitize_public_error_message(code: str, raw_message: Any) -> str:
+    fallback = _ALLOWLISTED_ERROR_BY_CODE.get(
+        code, "Unable to complete this request right now. Please try again."
+    )
+    if raw_message is None:
+        return fallback
+    text = str(raw_message).strip()
+    if not text or "\n" in text or len(text) > 280 or _contains_internal_leak(text):
+        return fallback
+    return " ".join(text.split())
+
+
+def _sanitize_save_proposal_payload(
+    raw_data: Mapping[str, Any],
+    *,
+    fallback_request_id: str,
+) -> dict[str, str]:
+    raw_req_id = raw_data.get("request_id")
+    req_id = (
+        raw_req_id.strip()
+        if isinstance(raw_req_id, str)
+        else str(raw_req_id or "").strip()
+    ) or fallback_request_id
+    text = str(raw_data.get("text") or "").strip()
+    return {"request_id": req_id[:128], "text": text}
 
 
 def _extract_non_empty_disclaimer(raw_value: Any) -> str | None:
@@ -569,17 +687,59 @@ async def _replay_existing_response_sse(
     *,
     conversation_id: uuid.UUID,
     assistant_msg: dict[str, Any],
+    request_id: str | None = None,
 ) -> AsyncIterator[str]:
+    yield _format_sse(
+        "conversation",
+        {
+            "conversation_id": str(conversation_id),
+            "chat_id": conversation_id.hex,
+            "request_id": request_id,
+        },
+    )
+
     msg_status = str(assistant_msg.get("status") or "completed")
     content = str(assistant_msg.get("content") or "")
     citations = list(assistant_msg.get("citations") or [])
     retrieval_meta = assistant_msg.get("retrieval_metadata")
     meta_mapping = retrieval_meta if isinstance(retrieval_meta, Mapping) else {}
-    is_clarification = (
-        str(meta_mapping.get("interaction_kind") or "").strip().lower()
-        == "clarification"
-    )
+    interaction_kind = str(meta_mapping.get("interaction_kind") or "").strip().lower()
+    is_clarification = interaction_kind == "clarification"
+    is_save_proposal = interaction_kind == "save_proposal"
     replay_error_code: str | None = None
+
+    intent_val = _clean_short_telemetry_str(meta_mapping.get("intent"), max_len=64)
+    response_mode_val = _clean_short_telemetry_str(
+        meta_mapping.get("response_mode"), max_len=64
+    )
+    model_profile_val = (
+        str(meta_mapping.get("model_profile") or "everyday").strip().lower()
+    )
+    if model_profile_val not in _MODEL_BY_PROFILE:
+        model_profile_val = "everyday"
+    effort_val = str(meta_mapping.get("effort") or "low").strip().lower()
+    if effort_val not in {"low", "medium", "high"}:
+        effort_val = "low"
+    effective_model_val = (
+        _clean_short_telemetry_str(meta_mapping.get("effective_model"), max_len=160)
+        or _MODEL_BY_PROFILE[model_profile_val]
+    )
+
+    if intent_val is not None or response_mode_val is not None:
+        show_progress_val = bool(
+            meta_mapping.get(
+                "show_progress",
+                response_mode_val in {"general", "grounded", "ingest"},
+            )
+        )
+        yield _format_sse(
+            "intent",
+            {
+                "intent": intent_val,
+                "response_mode": response_mode_val,
+                "show_progress": show_progress_val,
+            },
+        )
 
     if msg_status == "no_answer":
         yield _format_sse(
@@ -593,7 +753,7 @@ async def _replay_existing_response_sse(
         retryable = True if raw_retryable is None else bool(raw_retryable)
         error_payload: dict[str, Any] = {
             "code": replay_error_code,
-            "message": content or "Chat generation failed.",
+            "message": _sanitize_public_error_message(replay_error_code, content),
             "retryable": retryable,
         }
         stale_reasons = meta_mapping.get("stale_reasons")
@@ -622,6 +782,22 @@ async def _replay_existing_response_sse(
             }
         yield _format_sse("clarification", clar_payload)
         finish_reason = "clarification"
+    elif is_save_proposal:
+        save_meta = meta_mapping.get("save_proposal")
+        if isinstance(save_meta, Mapping):
+            save_payload = _sanitize_save_proposal_payload(
+                save_meta,
+                fallback_request_id=str(assistant_msg["id"]),
+            )
+        else:
+            save_payload = {
+                "request_id": str(assistant_msg["id"]),
+                "text": content,
+            }
+        if content and content != save_payload["text"]:
+            yield _format_sse("token", {"token": content})
+        yield _format_sse("save_proposal", save_payload)
+        finish_reason = str(meta_mapping.get("finish_reason") or "stop")
     else:
         if content:
             yield _format_sse("token", {"token": content})
@@ -631,8 +807,14 @@ async def _replay_existing_response_sse(
 
     done_payload: dict[str, Any] = {
         "conversation_id": str(conversation_id),
+        "chat_id": conversation_id.hex,
         "message_id": str(assistant_msg["id"]),
         "finish_reason": finish_reason,
+        "model_profile": model_profile_val,
+        "effort": effort_val,
+        "effective_model": effective_model_val,
+        "intent": intent_val,
+        "response_mode": response_mode_val,
         "replayed": True,
     }
     if msg_status == "failed" and replay_error_code is not None:
@@ -649,6 +831,49 @@ async def _replay_existing_response_sse(
             done_payload["snapshot_disclaimer"] = snapshot_disclaimer
 
     yield _format_sse("done", done_payload)
+
+
+@router.get(
+    "/chat/capabilities",
+    response_model=ChatCapabilitiesResponse,
+    summary="Get authenticated chat model profiles, efforts, and upload limits",
+)
+async def get_chat_capabilities(
+    auth: AuthContextDep,
+    cfg: SettingsDep,
+):
+    del auth
+    return ChatCapabilitiesResponse(
+        default_model_profile="everyday",
+        default_effort="low",
+        model_profiles={
+            "everyday": ModelProfileCapabilityDTO(
+                id="everyday",
+                label="Everyday — Nemotron Nano",
+                default_effort="low",
+                supported_efforts=["low", "medium", "high"],
+                enabled=True,
+            ),
+            "reasoning": ModelProfileCapabilityDTO(
+                id="reasoning",
+                label="Deep reasoning — Nemotron Super",
+                default_effort="high",
+                supported_efforts=["low", "medium", "high"],
+                enabled=True,
+            ),
+        },
+        efforts=["low", "medium", "high"],
+        upload=UploadCapabilitiesDTO(
+            max_files=cfg.MAX_UPLOAD_FILES,
+            max_file_bytes=cfg.MAX_UPLOAD_FILE_BYTES,
+            max_total_bytes=cfg.MAX_UPLOAD_TOTAL_BYTES,
+            max_extracted_chars=cfg.MAX_SOURCE_CHARS,
+            max_pdf_pages=cfg.MAX_PDF_PAGES,
+            allowed_extensions=sorted(ALLOWED_EXTENSIONS),
+            allowed_filenames=list(ALLOWED_FILENAMES),
+            mime_hints=get_mime_hints(),
+        ),
+    )
 
 
 @router.post(
@@ -671,8 +896,16 @@ async def stream_chat(
         )
 
     request_id = request.headers.get("x-request-id")
+    resolved_effort: str = (
+        payload.effort
+        if payload.effort is not None
+        else ("high" if payload.think_mode else "low")
+    )
+    default_effective_model = _MODEL_BY_PROFILE[payload.model_profile]
+
     conv_repo = ConversationRepository()
     usage_repo = TokenUsageRepository()
+    idempotency_repo = IdempotencyRepository()
     pool = get_db_pool()
 
     conv_id: uuid.UUID | None = None if payload.temporary else payload.conversation_id
@@ -680,66 +913,133 @@ async def stream_chat(
     history: list[dict[str, Any]] = []
 
     if not payload.temporary:
+        header_idem_key = (request.headers.get("idempotency-key") or "").strip() or None
+        client_req_id = (payload.client_request_id or "").strip() or None
+        effective_client_req_id = client_req_id or header_idem_key
+        chat_start_key = header_idem_key or client_req_id
+
         async with pool.acquire() as conn:
-            if conv_id is not None:
-                existing_conv = await conv_repo.get_conversation(
-                    conversation_id=conv_id,
-                    workspace_id=auth.workspace_id,
-                    user_id=auth.user_id,
-                    conn=conn,
+            if conv_id is None and chat_start_key is not None:
+                start_hash = compute_request_hash(
+                    {
+                        "query": query,
+                        "model_profile": payload.model_profile,
+                        "effort": resolved_effort,
+                    }
                 )
-                if existing_conv is None:
-                    raise ApiError(
-                        status_code=status.HTTP_404_NOT_FOUND,
-                        code="CONVERSATION_NOT_FOUND",
-                        detail="Conversation not found.",
+                now = datetime.now(UTC)
+                replay_conv_id: uuid.UUID | None = None
+                replay_client_req_id: str = effective_client_req_id or chat_start_key
+                created_new = False
+
+                async with conn.transaction():
+                    idem = await idempotency_repo.get_or_reserve(
+                        user_id=auth.user_id,
+                        workspace_id=auth.workspace_id,
+                        scope="chat_start",
+                        idempotency_key=chat_start_key,
+                        request_hash=start_hash,
+                        now=now,
+                        conn=conn,
                     )
-                for msg in existing_conv.get("messages") or []:
-                    if msg.get("role") in {"user", "assistant"} and msg.get("status") in {
-                        "completed",
-                        "no_answer",
-                    }:
-                        turn: dict[str, Any] = {
-                            "role": str(msg["role"]),
-                            "content": str(msg.get("content") or ""),
-                        }
-                        msg_meta = msg.get("retrieval_metadata")
-                        if (
-                            turn["role"] == "assistant"
-                            and isinstance(msg_meta, Mapping)
-                            and str(msg_meta.get("interaction_kind") or "")
-                            .strip()
-                            .lower()
-                            == "clarification"
-                        ):
-                            turn["retrieval_metadata"] = dict(msg_meta)
-                        history.append(turn)
-                history = history[-10:]
-            else:
-                created_conv = await conv_repo.create_conversation(
-                    workspace_id=auth.workspace_id,
-                    user_id=auth.user_id,
-                    title=query[:80],
-                    conn=conn,
-                )
-                conv_id = created_conv["id"]
-                await cache.invalidate_conversations(auth.workspace_id, auth.user_id)
+                    if idem.status == "conflict":
+                        raise ApiError(
+                            status_code=status.HTTP_409_CONFLICT,
+                            code="IDEMPOTENCY_CONFLICT",
+                            detail="Idempotency key already used with a different chat payload.",
+                        )
+                    if idem.status == "in_progress":
+                        raise ApiError(
+                            status_code=status.HTTP_409_CONFLICT,
+                            code="CLIENT_REQUEST_IN_PROGRESS",
+                            detail="A response for this client_request_id is already in progress.",
+                        )
+                    if idem.status == "replay" and idem.record is not None:
+                        body = dict(idem.record.get("response_body") or {})
+                        raw_conv = body.get("conversation_id")
+                        if not raw_conv:
+                            raise ApiError(
+                                status_code=status.HTTP_409_CONFLICT,
+                                code="CLIENT_REQUEST_IN_PROGRESS",
+                                detail="A response for this client_request_id is already in progress.",
+                            )
+                        replay_conv_id = uuid.UUID(str(raw_conv))
+                        if body.get("client_request_id"):
+                            replay_client_req_id = str(body["client_request_id"])
+                    else:
+                        created_conv = await conv_repo.create_conversation(
+                            workspace_id=auth.workspace_id,
+                            user_id=auth.user_id,
+                            title=query[:80],
+                            now=now,
+                            conn=conn,
+                        )
+                        conv_id = created_conv["id"]
+                        assert conv_id is not None
+                        assistant_req_id = f"{replay_client_req_id}:assistant"
+                        try:
+                            await conv_repo.append_message(
+                                conversation_id=conv_id,
+                                workspace_id=auth.workspace_id,
+                                user_id=auth.user_id,
+                                role="user",
+                                content=query,
+                                status="completed",
+                                client_request_id=replay_client_req_id,
+                                now=now,
+                                conn=conn,
+                            )
+                            assistant_row = await conv_repo.append_message(
+                                conversation_id=conv_id,
+                                workspace_id=auth.workspace_id,
+                                user_id=auth.user_id,
+                                role="assistant",
+                                content="",
+                                status="streaming",
+                                client_request_id=assistant_req_id,
+                                now=now + timedelta(microseconds=1),
+                                conn=conn,
+                            )
+                            assistant_msg_id = assistant_row["id"]
+                        except asyncpg.UniqueViolationError as exc:
+                            raise ApiError(
+                                status_code=status.HTTP_409_CONFLICT,
+                                code="CLIENT_REQUEST_IN_PROGRESS",
+                                detail="Duplicate client_request_id is already being processed.",
+                            ) from exc
 
-            assert conv_id is not None
-            client_req_id = (payload.client_request_id or "").strip() or None
-            assistant_req_id = f"{client_req_id}:assistant" if client_req_id else None
+                        await idempotency_repo.store_response(
+                            user_id=auth.user_id,
+                            workspace_id=auth.workspace_id,
+                            scope="chat_start",
+                            idempotency_key=chat_start_key,
+                            response_status=status.HTTP_200_OK,
+                            response_body={
+                                "conversation_id": str(conv_id),
+                                "chat_id": conv_id.hex,
+                                "client_request_id": replay_client_req_id,
+                            },
+                            conn=conn,
+                        )
+                        created_new = True
 
-            if client_req_id is not None:
-                prior_user = await conv_repo.get_message_by_client_request_id(
-                    conversation_id=conv_id,
-                    client_request_id=client_req_id,
-                    conn=conn,
-                )
-                if prior_user is not None:
+                if replay_conv_id is not None:
+                    existing_conv = await conv_repo.get_conversation(
+                        conversation_id=replay_conv_id,
+                        workspace_id=auth.workspace_id,
+                        user_id=auth.user_id,
+                        conn=conn,
+                    )
+                    if existing_conv is None:
+                        raise ApiError(
+                            status_code=status.HTTP_404_NOT_FOUND,
+                            code="CONVERSATION_NOT_FOUND",
+                            detail="Conversation not found.",
+                        )
                     prior_assistant = (
                         await conv_repo.get_message_by_client_request_id(
-                            conversation_id=conv_id,
-                            client_request_id=assistant_req_id or "",
+                            conversation_id=replay_conv_id,
+                            client_request_id=f"{replay_client_req_id}:assistant",
                             conn=conn,
                         )
                     )
@@ -762,8 +1062,9 @@ async def stream_chat(
                     )[0]
                     return StreamingResponse(
                         _replay_existing_response_sse(
-                            conversation_id=conv_id,
+                            conversation_id=replay_conv_id,
                             assistant_msg=sanitized_prior,
+                            request_id=request_id,
                         ),
                         media_type="text/event-stream",
                         headers={
@@ -772,39 +1073,137 @@ async def stream_chat(
                             "X-Accel-Buffering": "no",
                         },
                     )
+                if created_new:
+                    await cache.invalidate_conversations(auth.workspace_id, auth.user_id)
+            else:
+                if conv_id is not None:
+                    existing_conv = await conv_repo.get_conversation(
+                        conversation_id=conv_id,
+                        workspace_id=auth.workspace_id,
+                        user_id=auth.user_id,
+                        conn=conn,
+                    )
+                    if existing_conv is None:
+                        raise ApiError(
+                            status_code=status.HTTP_404_NOT_FOUND,
+                            code="CONVERSATION_NOT_FOUND",
+                            detail="Conversation not found.",
+                        )
+                    for msg in existing_conv.get("messages") or []:
+                        if msg.get("role") in {"user", "assistant"} and msg.get("status") in {
+                            "completed",
+                            "no_answer",
+                        }:
+                            turn: dict[str, Any] = {
+                                "role": str(msg["role"]),
+                                "content": str(msg.get("content") or ""),
+                            }
+                            msg_meta = msg.get("retrieval_metadata")
+                            if (
+                                turn["role"] == "assistant"
+                                and isinstance(msg_meta, Mapping)
+                                and str(msg_meta.get("interaction_kind") or "")
+                                .strip()
+                                .lower()
+                                == "clarification"
+                            ):
+                                turn["retrieval_metadata"] = dict(msg_meta)
+                            history.append(turn)
+                    history = history[-10:]
+                else:
+                    created_conv = await conv_repo.create_conversation(
+                        workspace_id=auth.workspace_id,
+                        user_id=auth.user_id,
+                        title=query[:80],
+                        conn=conn,
+                    )
+                    conv_id = created_conv["id"]
+                    await cache.invalidate_conversations(auth.workspace_id, auth.user_id)
 
-            now = datetime.now(UTC)
-            try:
-                async with conn.transaction():
-                    await conv_repo.append_message(
+                assert conv_id is not None
+                assistant_req_id = (
+                    f"{effective_client_req_id}:assistant"
+                    if effective_client_req_id
+                    else None
+                )
+
+                if effective_client_req_id is not None:
+                    prior_user = await conv_repo.get_message_by_client_request_id(
                         conversation_id=conv_id,
-                        workspace_id=auth.workspace_id,
-                        user_id=auth.user_id,
-                        role="user",
-                        content=query,
-                        status="completed",
-                        client_request_id=client_req_id,
-                        now=now,
+                        client_request_id=effective_client_req_id,
                         conn=conn,
                     )
-                    assistant_row = await conv_repo.append_message(
-                        conversation_id=conv_id,
-                        workspace_id=auth.workspace_id,
-                        user_id=auth.user_id,
-                        role="assistant",
-                        content="",
-                        status="streaming",
-                        client_request_id=assistant_req_id,
-                        now=now + timedelta(microseconds=1),
-                        conn=conn,
-                    )
-                    assistant_msg_id = assistant_row["id"]
-            except asyncpg.UniqueViolationError as exc:
-                raise ApiError(
-                    status_code=status.HTTP_409_CONFLICT,
-                    code="CLIENT_REQUEST_IN_PROGRESS",
-                    detail="Duplicate client_request_id is already being processed.",
-                ) from exc
+                    if prior_user is not None:
+                        prior_assistant = (
+                            await conv_repo.get_message_by_client_request_id(
+                                conversation_id=conv_id,
+                                client_request_id=assistant_req_id or "",
+                                conn=conn,
+                            )
+                        )
+                        if prior_assistant is None or prior_assistant["status"] in {
+                            "pending",
+                            "streaming",
+                        }:
+                            raise ApiError(
+                                status_code=status.HTTP_409_CONFLICT,
+                                code="CLIENT_REQUEST_IN_PROGRESS",
+                                detail="A response for this client_request_id is already in progress.",
+                            )
+                        sanitized_prior = (
+                            await _sanitize_message_citations(
+                                [prior_assistant],
+                                workspace_id=auth.workspace_id,
+                                user_id=auth.user_id,
+                                conn=conn,
+                            )
+                        )[0]
+                        return StreamingResponse(
+                            _replay_existing_response_sse(
+                                conversation_id=conv_id,
+                                assistant_msg=sanitized_prior,
+                                request_id=request_id,
+                            ),
+                            media_type="text/event-stream",
+                            headers={
+                                "Cache-Control": "no-cache",
+                                "Connection": "keep-alive",
+                                "X-Accel-Buffering": "no",
+                            },
+                        )
+
+                now = datetime.now(UTC)
+                try:
+                    async with conn.transaction():
+                        await conv_repo.append_message(
+                            conversation_id=conv_id,
+                            workspace_id=auth.workspace_id,
+                            user_id=auth.user_id,
+                            role="user",
+                            content=query,
+                            status="completed",
+                            client_request_id=effective_client_req_id,
+                            now=now,
+                            conn=conn,
+                        )
+                        assistant_row = await conv_repo.append_message(
+                            conversation_id=conv_id,
+                            workspace_id=auth.workspace_id,
+                            user_id=auth.user_id,
+                            role="assistant",
+                            content="",
+                            status="streaming",
+                            client_request_id=assistant_req_id,
+                            now=now + timedelta(microseconds=1),
+                            conn=conn,
+                        )
+                        assistant_msg_id = assistant_row["id"]
+                except asyncpg.UniqueViolationError as exc:
+                    raise ApiError(
+                        status_code=status.HTTP_409_CONFLICT,
+                        code="CLIENT_REQUEST_IN_PROGRESS",
+                        detail="Duplicate client_request_id is already being processed.",
+                    ) from exc
     else:
         for turn_dto in payload.history:
             cleaned_content = (turn_dto.content or "").strip()
@@ -879,7 +1278,11 @@ async def stream_chat(
     async def _event_stream() -> AsyncIterator[str]:
         tokens: list[str] = []
         citations: list[dict[str, Any]] = []
-        retrieval_metadata: dict[str, Any] = {}
+        retrieval_metadata: dict[str, Any] = {
+            "model_profile": payload.model_profile,
+            "effort": resolved_effort,
+            "effective_model": default_effective_model,
+        }
         captured_usage: dict[str, Any] | None = None
         final_status = "completed"
         finish_reason = "stop"
@@ -888,6 +1291,12 @@ async def stream_chat(
         error_code: str | None = None
         clarification_payload: dict[str, Any] | None = None
         clarification_text = ""
+        save_proposal_payload: dict[str, str] | None = None
+        save_proposal_text = ""
+        intent_value: str | None = None
+        response_mode_value: str | None = None
+        show_progress_value: bool | None = None
+        effective_model_value: str = default_effective_model
         done_emitted = False
 
         if conv_id is not None:
@@ -908,7 +1317,7 @@ async def stream_chat(
             history=history,
             think_mode=payload.think_mode,
             model_profile=payload.model_profile,
-            effort=payload.effort,
+            effort=resolved_effort,
             request_id=request_id,
         )
 
@@ -928,8 +1337,36 @@ async def stream_chat(
                 if final_status == "failed" and evt_name not in {"done", "usage"}:
                     continue
 
-                if evt_name == "status":
-                    yield _format_sse("status", evt_data)
+                if evt_name == "intent":
+                    intent_value = _clean_short_telemetry_str(
+                        evt_data.get("intent"), max_len=64
+                    )
+                    response_mode_value = _clean_short_telemetry_str(
+                        evt_data.get("response_mode"), max_len=64
+                    )
+                    show_progress_value = bool(evt_data.get("show_progress", False))
+                    if evt_data.get("effective_model"):
+                        cleaned_eff = _clean_short_telemetry_str(
+                            evt_data.get("effective_model"), max_len=160
+                        )
+                        if cleaned_eff is not None:
+                            effective_model_value = cleaned_eff
+                    if intent_value is not None:
+                        retrieval_metadata["intent"] = intent_value
+                    if response_mode_value is not None:
+                        retrieval_metadata["response_mode"] = response_mode_value
+                    retrieval_metadata["show_progress"] = show_progress_value
+                    retrieval_metadata["effective_model"] = effective_model_value
+                    yield _format_sse(
+                        "intent",
+                        {
+                            "intent": intent_value,
+                            "response_mode": response_mode_value,
+                            "show_progress": show_progress_value,
+                        },
+                    )
+                elif evt_name == "status":
+                    yield _format_sse("status", _sanitize_public_status_payload(evt_data))
                 elif evt_name == "token":
                     token_piece = str(
                         evt_data["token"]
@@ -963,6 +1400,26 @@ async def stream_chat(
                     retrieval_metadata["interaction_kind"] = "clarification"
                     retrieval_metadata["clarification"] = clar_payload
                     yield _format_sse("clarification", clar_payload)
+                elif evt_name == "save_proposal":
+                    fallback_req_id = (
+                        (
+                            request_id.strip()
+                            if isinstance(request_id, str) and request_id.strip()
+                            else ""
+                        )
+                        or (str(assistant_msg_id) if assistant_msg_id else "")
+                        or str(uuid.uuid4())
+                    )
+                    save_payload = _sanitize_save_proposal_payload(
+                        evt_data,
+                        fallback_request_id=fallback_req_id,
+                    )
+                    save_proposal_payload = save_payload
+                    save_proposal_text = save_payload["text"]
+                    final_status = "completed"
+                    retrieval_metadata["interaction_kind"] = "save_proposal"
+                    retrieval_metadata["save_proposal"] = save_payload
+                    yield _format_sse("save_proposal", save_payload)
                 elif evt_name == "no_answer":
                     final_status = "no_answer"
                     finish_reason = "no_answer"
@@ -974,15 +1431,17 @@ async def stream_chat(
                 elif evt_name == "error":
                     final_status = "failed"
                     finish_reason = "error"
-                    error_code = str(evt_data.get("code") or "AI_SERVICE_ERROR")
+                    error_code = (
+                        _clean_short_telemetry_str(evt_data.get("code"), max_len=64)
+                        or "AI_SERVICE_ERROR"
+                    )
                     raw_retryable = evt_data.get("retryable")
                     error_retryable = (
                         True if raw_retryable is None else bool(raw_retryable)
                     )
-                    error_text = str(
-                        evt_data.get("message")
-                        or evt_data.get("detail")
-                        or "AI service failed while generating an answer."
+                    error_text = _sanitize_public_error_message(
+                        error_code,
+                        evt_data.get("message") or evt_data.get("detail"),
                     )
                     raw_stale = evt_data.get("stale_reasons")
                     stale_reasons = (
@@ -1055,10 +1514,45 @@ async def stream_chat(
                     else:
                         retrieval_metadata.pop("snapshot_disclaimer", None)
 
+                    done_effective_model = _clean_short_telemetry_str(
+                        evt_data.get("effective_model")
+                        or retrieval_metadata.get("effective_model"),
+                        max_len=160,
+                    )
+                    if done_effective_model is not None:
+                        effective_model_value = done_effective_model
+                    if intent_value is None:
+                        intent_value = _clean_short_telemetry_str(
+                            evt_data.get("intent") or retrieval_metadata.get("intent"),
+                            max_len=64,
+                        )
+                    if response_mode_value is None:
+                        response_mode_value = _clean_short_telemetry_str(
+                            evt_data.get("response_mode")
+                            or retrieval_metadata.get("response_mode"),
+                            max_len=64,
+                        )
+
+                    retrieval_metadata["model_profile"] = payload.model_profile
+                    retrieval_metadata["effort"] = resolved_effort
+                    retrieval_metadata["effective_model"] = effective_model_value
+                    if intent_value is not None:
+                        retrieval_metadata["intent"] = intent_value
+                    if response_mode_value is not None:
+                        retrieval_metadata["response_mode"] = response_mode_value
+                    if show_progress_value is not None:
+                        retrieval_metadata["show_progress"] = show_progress_value
+
                     if clarification_payload is not None:
                         retrieval_metadata["interaction_kind"] = "clarification"
                         retrieval_metadata["clarification"] = clarification_payload
                         finish_reason = "clarification"
+                    elif save_proposal_payload is not None:
+                        retrieval_metadata["interaction_kind"] = "save_proposal"
+                        retrieval_metadata["save_proposal"] = save_proposal_payload
+                        if evt_data.get("finish_reason"):
+                            finish_reason = str(evt_data["finish_reason"])
+                        retrieval_metadata["finish_reason"] = finish_reason
                     elif final_status == "failed":
                         finish_reason = "error"
                     elif evt_data.get("finish_reason"):
@@ -1072,6 +1566,11 @@ async def stream_chat(
                             conversation_id=conv_id,
                             message_id=assistant_msg_id,
                             finish_reason=finish_reason,
+                            model_profile=payload.model_profile,
+                            effort=resolved_effort,
+                            effective_model=effective_model_value,
+                            intent=intent_value,
+                            response_mode=response_mode_value,
                             error_code=error_code,
                             snapshot_disclaimer=(
                                 cleaned_disclaimer
@@ -1090,6 +1589,11 @@ async def stream_chat(
                         conversation_id=conv_id,
                         message_id=assistant_msg_id,
                         finish_reason=finish_reason,
+                        model_profile=payload.model_profile,
+                        effort=resolved_effort,
+                        effective_model=effective_model_value,
+                        intent=intent_value,
+                        response_mode=response_mode_value,
                         error_code=error_code,
                     ),
                 )
@@ -1103,14 +1607,14 @@ async def stream_chat(
             final_status = "failed"
             finish_reason = "error"
             error_code = exc.code
-            error_text = exc.detail
+            error_text = _sanitize_public_error_message(exc.code, exc.detail)
             retrieval_metadata["error_code"] = exc.code
             retrieval_metadata["retryable"] = exc.retryable
             yield _format_sse(
                 "error",
                 {
                     "code": exc.code,
-                    "message": exc.detail,
+                    "message": error_text,
                     "retryable": exc.retryable,
                 },
             )
@@ -1120,6 +1624,11 @@ async def stream_chat(
                     conversation_id=conv_id,
                     message_id=assistant_msg_id,
                     finish_reason="error",
+                    model_profile=payload.model_profile,
+                    effort=resolved_effort,
+                    effective_model=effective_model_value,
+                    intent=intent_value,
+                    response_mode=response_mode_value,
                     error_code=exc.code,
                 ),
             )
@@ -1146,6 +1655,11 @@ async def stream_chat(
                     conversation_id=conv_id,
                     message_id=assistant_msg_id,
                     finish_reason="error",
+                    model_profile=payload.model_profile,
+                    effort=resolved_effort,
+                    effective_model=effective_model_value,
+                    intent=intent_value,
+                    response_mode=response_mode_value,
                     error_code=error_code,
                 ),
             )
@@ -1171,6 +1685,21 @@ async def stream_chat(
                     final_status = "completed"
                     retrieval_metadata["interaction_kind"] = "clarification"
                     retrieval_metadata["clarification"] = clarification_payload
+                elif save_proposal_payload is not None and final_status != "stopped":
+                    final_content = save_proposal_text or "Proposed saving a memory."
+                    final_status = "completed"
+                    retrieval_metadata["interaction_kind"] = "save_proposal"
+                    retrieval_metadata["save_proposal"] = save_proposal_payload
+
+            retrieval_metadata["model_profile"] = payload.model_profile
+            retrieval_metadata["effort"] = resolved_effort
+            retrieval_metadata["effective_model"] = effective_model_value
+            if intent_value is not None:
+                retrieval_metadata["intent"] = intent_value
+            if response_mode_value is not None:
+                retrieval_metadata["response_mode"] = response_mode_value
+            if show_progress_value is not None:
+                retrieval_metadata["show_progress"] = show_progress_value
 
             if final_status == "stopped":
                 retrieval_metadata["delivery_status"] = "interrupted"
@@ -1277,15 +1806,16 @@ async def list_conversations(
 
 
 @router.get(
-    "/conversations/{conversation_id}",
+    "/conversations/{chat_ref}",
     response_model=ConversationDetailDTO,
     summary="Get conversation detail with messages",
 )
 async def get_conversation(
-    conversation_id: uuid.UUID,
+    chat_ref: str,
     auth: KnowledgeAuthDep,
     conn: DbConnDep,
 ):
+    conversation_id = parse_chat_ref(chat_ref)
     repo = ConversationRepository()
     conv = await repo.get_conversation(
         conversation_id=conversation_id,
@@ -1306,23 +1836,47 @@ async def get_conversation(
         user_id=auth.user_id,
         conn=conn,
     )
+    draft_rows = await IngestRepository().list_drafts(
+        workspace_id=auth.workspace_id,
+        user_id=auth.user_id,
+        status_filter="all",
+        conversation_id=conversation_id,
+        conn=conn,
+    )
+    ingests: list[IngestDraftDTO] = []
+    if draft_rows:
+        all_conflicts = await ConflictRepository().list_conflicts(
+            workspace_id=auth.workspace_id,
+            user_id=auth.user_id,
+            status=None,
+            conn=conn,
+        )
+        by_ingest: dict[uuid.UUID, list[dict[str, Any]]] = {}
+        for conflict in all_conflicts:
+            by_ingest.setdefault(conflict["ingest_id"], []).append(conflict)
+        ingests = [
+            _draft_to_dto(d, by_ingest.get(d["id"], []))
+            for d in draft_rows
+        ]
     return ConversationDetailDTO(
         **base.model_dump(),
         messages=[_row_to_message_dto(m) for m in sanitized_messages],
+        ingests=ingests,
     )
 
 
 @router.delete(
-    "/conversations/{conversation_id}",
+    "/conversations/{chat_ref}",
     response_model=DeleteConversationResponse,
     summary="Soft-delete a conversation",
 )
 async def delete_conversation(
-    conversation_id: uuid.UUID,
+    chat_ref: str,
     auth: KnowledgeAuthDep,
     conn: DbConnDep,
     cache: CacheDep,
 ):
+    conversation_id = parse_chat_ref(chat_ref)
     repo = ConversationRepository()
     deleted = await repo.soft_delete_conversation(
         conversation_id=conversation_id,

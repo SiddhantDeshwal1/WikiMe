@@ -158,6 +158,18 @@ Confirms review and resolves any mandatory conflicts (`>= 0.90` similarity or de
 
 ---
 
+### 1.6 V1_049 Chat Capabilities, Model Preferences, Canonical Chat IDs & Public Ingest Projection
+
+- **`GET /api/v1/chat/capabilities`** (authenticated): Returns enabled NVIDIA model profiles (`everyday`: `"Everyday — Nemotron Nano"`, `reasoning`: `"Deep reasoning — Nemotron Super"`), effort levels (`low`, `medium`, `high`), and upload limits/allowed extensions (`47` text/code/document extensions + `Dockerfile`, `Makefile`).
+- **`PATCH /api/v1/auth/preferences`** & `UserSummary`: Persists `preferred_model_profile`, `preferred_effort_everyday`, and `preferred_effort_reasoning` per user.
+- **`POST /api/v1/chat`**: Accepts optional `model_profile` (`everyday | reasoning`), `effort` (`low | medium | high`, falling back to `think_mode` when omitted), and either UUID or 32-char lowercase hex `conversation_id`. Uses `IdempotencyRepository` (`scope="chat_start"`) for first-request conversation creation safety, emits `conversation` immediately (`{conversation_id, chat_id, request_id}`), emits `intent` (`{intent, response_mode, show_progress}`), supports `save_proposal` (`{request_id, text}`), and includes effective `model_profile`/`effort`/`effective_model` in `done`.
+- **`POST /api/v1/ingest` & `GET /api/v1/ingest` / `GET /api/v1/conversations/{chat_ref}`**:
+  - `POST /api/v1/ingest` accepts optional `conversation_id` (UUID or 32-hex) and `chat_origin` (`bool`) to associate chat-origin uploads atomically with a conversation timeline entry while keeping Quick Capture/triage unassociated.
+  - `IngestSubmitResponse` & `IngestDraftDTO` expose server-projected `display_stage` (`Parsing | Review | Saving | Done | Could not finish | Discarded`), `display_message`, `can_review`, `can_retry`, `conversation_id`, and `chat_id`.
+  - `GET /api/v1/conversations/{chat_ref}` accepts UUID or 32-hex `chat_id` and includes conversation-scoped `ingests[]`.
+
+---
+
 ### 1.6 Authentication, Signup & OAuth Endpoints (`/api/v1/auth/*`)
 
 All session-issuing endpoints (`login`, `refresh`, `signup/verify`, `oauth/exchange`) set `Set-Cookie: wikime_refresh=<OPAQUE_TOKEN>; HttpOnly; SameSite=Lax; Path=/api/v1/auth` (`Secure` per `COOKIE_SECURE`) and return the shared `TokenResponse` contract:

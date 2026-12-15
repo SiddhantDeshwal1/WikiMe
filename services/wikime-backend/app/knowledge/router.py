@@ -14,6 +14,8 @@ from wikime_db import VectorIndex
 
 from app.ai_client import AiClientProtocol, get_ai_client
 from app.auth.deps import ApiError, KnowledgeAuthDep
+from app.cache import CacheDep
+from app.chat.schemas import parse_chat_ref
 from app.config import Settings, get_settings
 from app.db import get_conn
 from app.knowledge.schemas import (
@@ -87,6 +89,7 @@ async def submit_ingest(
     conn: DbConnDep,
     cfg: SettingsDep,
     svc: IngestSvcDep,
+    cache: CacheDep,
 ):
     """Accept multipart/form-data or application/json ingestion requests."""
     content_type = (request.headers.get("content-type") or "").lower()
@@ -94,6 +97,8 @@ async def submit_ingest(
 
     text: str | None = None
     title: str | None = None
+    conversation_id: uuid.UUID | None = None
+    chat_origin = False
     staged_files: list[StagedUploadFile] = []
 
     if "application/json" in content_type:
@@ -113,6 +118,8 @@ async def submit_ingest(
             )
         raw_text = raw_body.get("text")
         raw_title = raw_body.get("title")
+        raw_conv_id = raw_body.get("conversation_id")
+        raw_chat_origin = raw_body.get("chat_origin", False)
         if raw_text is not None and not isinstance(raw_text, str):
             raise ApiError(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -125,14 +132,46 @@ async def submit_ingest(
                 code="INVALID_TITLE_FIELD",
                 detail="'title' must be a string.",
             )
+        if raw_conv_id is not None:
+            if not isinstance(raw_conv_id, str):
+                raise ApiError(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    code="INVALID_CHAT_ID",
+                    detail="Invalid conversation identifier.",
+                )
+            if raw_conv_id.strip():
+                conversation_id = parse_chat_ref(raw_conv_id)
+        if not isinstance(raw_chat_origin, bool):
+            raise ApiError(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                code="INVALID_CHAT_ORIGIN",
+                detail="'chat_origin' must be a boolean.",
+            )
         text = raw_text
         title = raw_title
+        chat_origin = raw_chat_origin
     elif "multipart/form-data" in content_type:
         form = await request.form()
         raw_text = form.get("text")
         raw_title = form.get("title")
+        raw_conv_id = form.get("conversation_id")
+        raw_chat_origin = form.get("chat_origin")
         text = raw_text if isinstance(raw_text, str) else None
         title = raw_title if isinstance(raw_title, str) else None
+        if isinstance(raw_conv_id, str) and raw_conv_id.strip():
+            conversation_id = parse_chat_ref(raw_conv_id)
+        if isinstance(raw_chat_origin, str):
+            normalized_origin = raw_chat_origin.strip().lower()
+            if normalized_origin in {"true", "1", "yes", "on"}:
+                chat_origin = True
+            elif normalized_origin in {"", "false", "0", "no", "off"}:
+                chat_origin = False
+            else:
+                raise ApiError(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    code="INVALID_CHAT_ORIGIN",
+                    detail="'chat_origin' must be a boolean.",
+                )
 
         upload_items: list[UploadFile] = []
         for field_name in ("files", "files[]"):
@@ -164,7 +203,11 @@ async def submit_ingest(
         title=title,
         staged_files=staged_files,
         idempotency_key=idempotency_key,
+        conversation_id=conversation_id,
+        chat_origin=chat_origin,
     )
+    if response_body.get("conversation_id"):
+        await cache.invalidate_conversations(auth.workspace_id, auth.user_id)
     return JSONResponse(status_code=status_code, content=response_body)
 
 
@@ -178,13 +221,20 @@ async def list_ingests(
     conn: DbConnDep,
     svc: IngestSvcDep,
     status_filter: str = Query("active", alias="status"),
+    conversation_id: str | None = Query(None),
     limit: int = Query(50, ge=1, le=100),
     offset: int = Query(0, ge=0),
 ):
+    parsed_conv_id = (
+        parse_chat_ref(conversation_id)
+        if conversation_id is not None and conversation_id.strip()
+        else None
+    )
     items = await svc.list_drafts(
         conn,
         auth=auth,
         status_filter=status_filter,
+        conversation_id=parsed_conv_id,
         limit=limit,
         offset=offset,
     )

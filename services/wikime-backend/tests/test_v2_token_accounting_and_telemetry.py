@@ -442,7 +442,7 @@ async def test_error_diagnostics_and_request_count_floor_never_leak_private_text
         )
     assert resp.status_code == 200
     events = _parse_sse(resp.text)
-    assert [name for name, _ in events] == ["error", "done"]
+    assert [name for name, _ in events] == ["conversation", "error", "done"]
     msg_id = events[-1][1]["message_id"]
 
     rows = await usage_repo.get_daily_usage(

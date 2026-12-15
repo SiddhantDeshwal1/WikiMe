@@ -160,6 +160,15 @@ def _build_user_and_workspace(
 ) -> tuple[UserSummary, WorkspaceSummary | None]:
     privacy_ack_at = _record_field(row, "privacy_notice_acknowledged_at")
     share_testing_data = bool(_record_field(row, "share_testing_data", False))
+    preferred_model_profile = str(
+        _record_field(row, "preferred_model_profile", "everyday") or "everyday"
+    )
+    preferred_effort_everyday = str(
+        _record_field(row, "preferred_effort_everyday", "low") or "low"
+    )
+    preferred_effort_reasoning = str(
+        _record_field(row, "preferred_effort_reasoning", "high") or "high"
+    )
     user = UserSummary(
         id=row["user_id"],
         email=row["email"],
@@ -168,6 +177,9 @@ def _build_user_and_workspace(
         share_testing_data=share_testing_data,
         privacy_notice_acknowledged=privacy_ack_at is not None,
         privacy_notice_acknowledged_at=privacy_ack_at,
+        preferred_model_profile=preferred_model_profile,  # type: ignore[arg-type]
+        preferred_effort_everyday=preferred_effort_everyday,  # type: ignore[arg-type]
+        preferred_effort_reasoning=preferred_effort_reasoning,  # type: ignore[arg-type]
     )
     workspace: WorkspaceSummary | None = None
     if row["workspace_id"] is not None:
@@ -1387,13 +1399,20 @@ async def update_preferences(
                 detail="Display name must not be blank.",
             )
 
-    await repository.update_user_preferences(
-        conn,
-        user_id=record["user_id"],
-        display_name=cleaned_display_name,
-        share_testing_data=payload.share_testing_data,
-        acknowledge_privacy_notice=payload.acknowledge_privacy_notice,
-    )
+    pref_kwargs: dict[str, Any] = {
+        "user_id": record["user_id"],
+        "display_name": cleaned_display_name,
+        "share_testing_data": payload.share_testing_data,
+        "acknowledge_privacy_notice": payload.acknowledge_privacy_notice,
+    }
+    if payload.preferred_model_profile is not None:
+        pref_kwargs["preferred_model_profile"] = payload.preferred_model_profile
+    if payload.preferred_effort_everyday is not None:
+        pref_kwargs["preferred_effort_everyday"] = payload.preferred_effort_everyday
+    if payload.preferred_effort_reasoning is not None:
+        pref_kwargs["preferred_effort_reasoning"] = payload.preferred_effort_reasoning
+
+    await repository.update_user_preferences(conn, **pref_kwargs)
     await cache.invalidate_auth_context(record["user_id"])
     await cache.invalidate_me(record["user_id"])
 

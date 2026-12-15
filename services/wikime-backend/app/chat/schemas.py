@@ -2,12 +2,49 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import date as dt_date
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from fastapi import status
+from pydantic import BaseModel, Field, field_validator
+
+from app.auth.deps import ApiError
+from app.knowledge.schemas import IngestDraftDTO
+
+ModelProfileLiteral = Literal["everyday", "reasoning"]
+EffortLiteral = Literal["low", "medium", "high"]
+
+_HEX32_LOWER_RE = re.compile(r"^[0-9a-f]{32}$")
+_UUID_HYPHEN_RE = re.compile(
+    r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+)
+
+
+def coerce_chat_uuid(raw: str | uuid.UUID) -> uuid.UUID:
+    """Parse either a standard hyphenated UUID or 32-lowercase-hex chat_id."""
+    if isinstance(raw, uuid.UUID):
+        return raw
+    cleaned = str(raw).strip()
+    if _HEX32_LOWER_RE.fullmatch(cleaned):
+        return uuid.UUID(hex=cleaned)
+    if _UUID_HYPHEN_RE.fullmatch(cleaned):
+        return uuid.UUID(cleaned)
+    raise ValueError("Invalid conversation identifier.")
+
+
+def parse_chat_ref(raw: str | uuid.UUID) -> uuid.UUID:
+    """Parse a chat_ref or raise ApiError(422) for invalid strings."""
+    try:
+        return coerce_chat_uuid(raw)
+    except (TypeError, ValueError) as exc:
+        raise ApiError(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            code="INVALID_CHAT_ID",
+            detail="Invalid conversation identifier.",
+        ) from exc
 
 
 class ChatHistoryTurnDTO(BaseModel):
@@ -22,9 +59,45 @@ class ChatRequest(BaseModel):
     client_request_id: str | None = Field(default=None, max_length=128)
     temporary: bool = False
     think_mode: bool = False
-    model_profile: Literal["everyday", "reasoning"] = "everyday"
-    effort: Literal["low", "medium", "high"] | None = None
+    model_profile: ModelProfileLiteral = "everyday"
+    effort: EffortLiteral | None = None
     history: list[ChatHistoryTurnDTO] = Field(default_factory=list, max_length=20)
+
+    @field_validator("conversation_id", mode="before")
+    @classmethod
+    def _validate_conversation_id(cls, value: Any) -> uuid.UUID | None:
+        if value is None:
+            return None
+        if not isinstance(value, (str, uuid.UUID)):
+            raise TypeError("Invalid conversation identifier.")
+        return coerce_chat_uuid(value)
+
+
+class ModelProfileCapabilityDTO(BaseModel):
+    id: ModelProfileLiteral
+    label: str
+    default_effort: EffortLiteral
+    supported_efforts: list[EffortLiteral]
+    enabled: bool = True
+
+
+class UploadCapabilitiesDTO(BaseModel):
+    max_files: int
+    max_file_bytes: int
+    max_total_bytes: int
+    max_extracted_chars: int
+    max_pdf_pages: int = 100
+    allowed_extensions: list[str]
+    allowed_filenames: list[str]
+    mime_hints: dict[str, str]
+
+
+class ChatCapabilitiesResponse(BaseModel):
+    default_model_profile: ModelProfileLiteral = "everyday"
+    default_effort: EffortLiteral = "low"
+    model_profiles: dict[ModelProfileLiteral, ModelProfileCapabilityDTO]
+    efforts: list[EffortLiteral] = Field(default_factory=lambda: ["low", "medium", "high"])
+    upload: UploadCapabilitiesDTO
 
 
 class ChatMessageDTO(BaseModel):
@@ -54,6 +127,7 @@ class ConversationListResponse(BaseModel):
 
 class ConversationDetailDTO(ConversationDTO):
     messages: list[ChatMessageDTO] = Field(default_factory=list)
+    ingests: list[IngestDraftDTO] = Field(default_factory=list)
 
 
 class DeleteConversationResponse(BaseModel):

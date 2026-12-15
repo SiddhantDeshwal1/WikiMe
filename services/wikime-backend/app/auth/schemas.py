@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, EmailStr, Field
@@ -81,6 +82,9 @@ class UserSummary(BaseModel):
     share_testing_data: bool = False
     privacy_notice_acknowledged: bool = False
     privacy_notice_acknowledged_at: datetime | None = None
+    preferred_model_profile: Literal["everyday", "reasoning"] = "everyday"
+    preferred_effort_everyday: Literal["low", "medium", "high"] = "low"
+    preferred_effort_reasoning: Literal["low", "medium", "high"] = "high"
 
 
 class UpdatePreferencesRequest(BaseModel):
@@ -89,6 +93,9 @@ class UpdatePreferencesRequest(BaseModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=100)
     share_testing_data: bool | None = None
     acknowledge_privacy_notice: bool = False
+    preferred_model_profile: Literal["everyday", "reasoning"] | None = None
+    preferred_effort_everyday: Literal["low", "medium", "high"] | None = None
+    preferred_effort_reasoning: Literal["low", "medium", "high"] | None = None
 
 
 class WorkspaceSummary(BaseModel):

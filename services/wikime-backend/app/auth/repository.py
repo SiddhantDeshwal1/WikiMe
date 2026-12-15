@@ -21,6 +21,9 @@ async def get_user_auth_by_email(
             u.is_active,
             u.share_testing_data,
             u.privacy_notice_acknowledged_at,
+            u.preferred_model_profile,
+            u.preferred_effort_everyday,
+            u.preferred_effort_reasoning,
             uc.password_hash,
             uc.failed_attempts,
             uc.locked_until,
@@ -60,6 +63,9 @@ async def get_user_with_workspace_by_id(
             u.is_active,
             u.share_testing_data,
             u.privacy_notice_acknowledged_at,
+            u.preferred_model_profile,
+            u.preferred_effort_everyday,
+            u.preferred_effort_reasoning,
             w.id AS workspace_id,
             w.org_id AS org_id,
             w.name AS workspace_name,
@@ -177,6 +183,9 @@ async def get_refresh_session_by_hash(
             u.is_active,
             u.share_testing_data,
             u.privacy_notice_acknowledged_at,
+            u.preferred_model_profile,
+            u.preferred_effort_everyday,
+            u.preferred_effort_reasoning,
             w.id AS workspace_id,
             w.org_id AS org_id,
             w.name AS workspace_name,
@@ -536,7 +545,9 @@ async def verify_and_consume_signup_challenge(
                     INSERT INTO users (email, display_name, is_active, email_verified_at)
                     VALUES ($1, $2, TRUE, NOW())
                     RETURNING id, email, display_name, is_active,
-                              share_testing_data, privacy_notice_acknowledged_at
+                              share_testing_data, privacy_notice_acknowledged_at,
+                              preferred_model_profile, preferred_effort_everyday,
+                              preferred_effort_reasoning
                     """,
                     email,
                     challenge["display_name"],
@@ -611,6 +622,9 @@ async def verify_and_consume_signup_challenge(
                 "is_active": user_row["is_active"],
                 "share_testing_data": bool(user_row["share_testing_data"]),
                 "privacy_notice_acknowledged_at": user_row["privacy_notice_acknowledged_at"],
+                "preferred_model_profile": user_row["preferred_model_profile"],
+                "preferred_effort_everyday": user_row["preferred_effort_everyday"],
+                "preferred_effort_reasoning": user_row["preferred_effort_reasoning"],
                 "workspace_id": workspace_id,
                 "org_id": org_id,
                 "workspace_name": "Personal",
@@ -1057,9 +1071,19 @@ async def update_user_preferences(
     display_name: str | None = None,
     share_testing_data: bool | None = None,
     acknowledge_privacy_notice: bool = False,
+    preferred_model_profile: str | None = None,
+    preferred_effort_everyday: str | None = None,
+    preferred_effort_reasoning: str | None = None,
 ) -> None:
-    """Update user profile display_name, testing data opt-in, and privacy acknowledgement."""
-    if display_name is None and share_testing_data is None and not acknowledge_privacy_notice:
+    """Update user profile display_name, testing data opt-in, privacy acknowledgement, and model preferences."""
+    if (
+        display_name is None
+        and share_testing_data is None
+        and not acknowledge_privacy_notice
+        and preferred_model_profile is None
+        and preferred_effort_everyday is None
+        and preferred_effort_reasoning is None
+    ):
         return
 
     await conn.execute(
@@ -1072,6 +1096,9 @@ async def update_user_preferences(
                 WHEN $4 THEN COALESCE(privacy_notice_acknowledged_at, NOW())
                 ELSE privacy_notice_acknowledged_at
             END,
+            preferred_model_profile = COALESCE($5, preferred_model_profile),
+            preferred_effort_everyday = COALESCE($6, preferred_effort_everyday),
+            preferred_effort_reasoning = COALESCE($7, preferred_effort_reasoning),
             updated_at = NOW()
         WHERE id = $1
         """,
@@ -1079,4 +1106,7 @@ async def update_user_preferences(
         display_name,
         share_testing_data,
         acknowledge_privacy_notice,
+        preferred_model_profile,
+        preferred_effort_everyday,
+        preferred_effort_reasoning,
     )

@@ -74,7 +74,8 @@ async def test_chat_sse_persistence_citations_history_and_idempotency(
 
     events = _parse_sse(resp.text)
     event_names = [name for name, _ in events]
-    assert event_names == ["status", "token", "token", "citation", "done"]
+    assert event_names == ["conversation", "status", "token", "token", "citation", "done"]
+    assert events[0][1]["chat_id"] == uuid.UUID(events[0][1]["conversation_id"]).hex
     done_data = events[-1][1]
     conv_id = done_data["conversation_id"]
     msg_id = done_data["message_id"]
@@ -124,7 +125,8 @@ async def test_chat_sse_persistence_citations_history_and_idempotency(
     )
     assert turn2.status_code == 200
     turn2_events = _parse_sse(turn2.text)
-    assert turn2_events[0][0] == "no_answer"
+    assert turn2_events[0][0] == "conversation"
+    assert turn2_events[1][0] == "no_answer"
     assert len(knowledge_harness.ai_client.chat_calls[-1]["history"]) == 2
 
     # Temporary chat does NOT persist conversation or messages
@@ -174,7 +176,8 @@ async def test_chat_error_is_never_masked_as_no_answer_and_disconnect_closes_str
     names = [n for n, _ in events]
     assert "error" in names
     assert "no_answer" not in names
-    assert events[0][1]["code"] == "RATE_LIMITED"
+    assert events[0][0] == "conversation"
+    assert events[1][1]["code"] == "RATE_LIMITED"
     assert knowledge_harness.ai_client.stream_closed is True
 
     # 2. Mid-stream disconnection closes upstream AI stream

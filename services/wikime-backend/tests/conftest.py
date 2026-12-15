@@ -577,6 +577,8 @@ class FakeAiClient:
         query: str,
         history: Any = (),
         think_mode: bool = False,
+        model_profile: str = "everyday",
+        effort: str | None = None,
         request_id: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         import asyncio
@@ -589,6 +591,9 @@ class FakeAiClient:
                 "query": query,
                 "history": list(history),
                 "think_mode": think_mode,
+                "model_profile": model_profile,
+                "effort": effort,
+                "request_id": request_id,
             }
         )
         try:

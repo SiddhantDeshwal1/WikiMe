@@ -19,9 +19,132 @@ from app.auth.deps import ApiError
 
 STREAM_CHUNK_BYTES = 65536  # 64 KiB
 logger = logging.getLogger(__name__)
-ALLOWED_EXTENSIONS = frozenset({".pdf", ".docx", ".txt", ".md", ".markdown"})
-_TEXT_EXTENSIONS = frozenset({".txt", ".md", ".markdown"})
+ALLOWED_FILENAMES: tuple[str, ...] = ("Dockerfile", "Makefile")
+_ALLOWED_FILENAME_MAP: dict[str, tuple[str, str]] = {
+    "dockerfile": ("Dockerfile", "dockerfile"),
+    "makefile": ("Makefile", "makefile"),
+}
+_TEXT_MIME_BY_EXTENSION: dict[str, str] = {
+    ".txt": "text/plain",
+    ".md": "text/markdown",
+    ".markdown": "text/markdown",
+    ".mdx": "text/markdown",
+    ".rst": "text/x-rst",
+    ".log": "text/plain",
+    ".py": "text/x-python",
+    ".js": "text/javascript",
+    ".jsx": "text/jsx",
+    ".mjs": "text/javascript",
+    ".cjs": "text/javascript",
+    ".ts": "text/typescript",
+    ".tsx": "text/tsx",
+    ".java": "text/x-java-source",
+    ".c": "text/x-c",
+    ".h": "text/x-c",
+    ".cpp": "text/x-c++",
+    ".hpp": "text/x-c++",
+    ".cs": "text/x-csharp",
+    ".go": "text/x-go",
+    ".rs": "text/x-rust",
+    ".rb": "text/x-ruby",
+    ".php": "text/x-php",
+    ".swift": "text/x-swift",
+    ".kt": "text/x-kotlin",
+    ".kts": "text/x-kotlin",
+    ".scala": "text/x-scala",
+    ".sh": "text/x-shellscript",
+    ".bash": "text/x-shellscript",
+    ".zsh": "text/x-shellscript",
+    ".sql": "application/sql",
+    ".html": "text/html",
+    ".htm": "text/html",
+    ".css": "text/css",
+    ".scss": "text/x-scss",
+    ".json": "application/json",
+    ".jsonl": "application/x-ndjson",
+    ".yaml": "application/yaml",
+    ".yml": "application/yaml",
+    ".toml": "application/toml",
+    ".ini": "text/plain",
+    ".cfg": "text/plain",
+    ".xml": "application/xml",
+    ".csv": "text/csv",
+    ".tsv": "text/tab-separated-values",
+}
+_LANGUAGE_BY_EXTENSION: dict[str, str] = {
+    ".pdf": "pdf",
+    ".docx": "docx",
+    ".txt": "text",
+    ".md": "markdown",
+    ".markdown": "markdown",
+    ".mdx": "mdx",
+    ".rst": "rst",
+    ".log": "log",
+    ".py": "python",
+    ".js": "javascript",
+    ".jsx": "jsx",
+    ".mjs": "javascript",
+    ".cjs": "javascript",
+    ".ts": "typescript",
+    ".tsx": "tsx",
+    ".java": "java",
+    ".c": "c",
+    ".h": "c",
+    ".cpp": "cpp",
+    ".hpp": "cpp",
+    ".cs": "csharp",
+    ".go": "go",
+    ".rs": "rust",
+    ".rb": "ruby",
+    ".php": "php",
+    ".swift": "swift",
+    ".kt": "kotlin",
+    ".kts": "kotlin",
+    ".scala": "scala",
+    ".sh": "shell",
+    ".bash": "bash",
+    ".zsh": "zsh",
+    ".sql": "sql",
+    ".html": "html",
+    ".htm": "html",
+    ".css": "css",
+    ".scss": "scss",
+    ".json": "json",
+    ".jsonl": "jsonl",
+    ".yaml": "yaml",
+    ".yml": "yaml",
+    ".toml": "toml",
+    ".ini": "ini",
+    ".cfg": "ini",
+    ".xml": "xml",
+    ".csv": "csv",
+    ".tsv": "tsv",
+}
+_TEXT_EXTENSIONS = frozenset(_TEXT_MIME_BY_EXTENSION.keys())
+ALLOWED_EXTENSIONS = frozenset({".pdf", ".docx", *_TEXT_EXTENSIONS})
+_ALLOWED_CONTROL_BYTES = frozenset({9, 10, 11, 12, 13})  # \t, \n, \v, \f, \r
+_BINARY_SIGNATURES: tuple[bytes, ...] = (
+    b"\x89PNG\r\n\x1a\n",
+    b"\xff\xd8\xff",
+    b"GIF87a",
+    b"GIF89a",
+    b"\x7fELF",
+    b"PK\x03\x04",
+    b"PK\x05\x06",
+)
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def get_mime_hints() -> dict[str, str]:
+    """Return sorted extension and special-filename MIME hints for capabilities."""
+    hints: dict[str, str] = {
+        ".pdf": "application/pdf",
+        ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    }
+    hints.update(_TEXT_MIME_BY_EXTENSION)
+    for canonical_name in ALLOWED_FILENAMES:
+        hints[canonical_name] = "text/plain"
+    return {k: hints[k] for k in sorted(hints.keys())}
 
 
 @dataclass(slots=True, frozen=True)
@@ -36,11 +159,14 @@ class StagedUploadFile:
     sha256_hash: str
     storage_key: str
     staged_path: Path
+    source_extension: str | None = None
+    language: str | None = None
 
 
 def sanitize_filename(raw_name: str | None, fallback_ext: str = "") -> str:
     """Return a safe display filename stripped of directory components."""
-    base = Path(raw_name or "upload").name.strip()
+    normalized = (raw_name or "upload").replace("\\", "/")
+    base = Path(normalized).name.strip()
     if not base:
         base = f"upload{fallback_ext}"
     cleaned = _SAFE_FILENAME_RE.sub("_", base).strip("._")
@@ -103,10 +229,30 @@ def delete_staged_files(
     return deleted_count
 
 
+def _has_disallowed_binary_bytes(raw_bytes: bytes) -> str | None:
+    """Detect binary signatures, NUL bytes, or disallowed control characters."""
+    if raw_bytes.startswith(_BINARY_SIGNATURES):
+        return "binary signature"
+    if raw_bytes.startswith(b"MZ") and (
+        len(raw_bytes) == 2
+        or any(
+            (b < 32 and b not in _ALLOWED_CONTROL_BYTES) or b >= 127
+            for b in raw_bytes[2:64]
+        )
+    ):
+        return "binary signature"
+    if b"\x00" in raw_bytes:
+        return "NUL bytes"
+    if any(b < 32 and b not in _ALLOWED_CONTROL_BYTES for b in raw_bytes):
+        return "disallowed binary control bytes"
+    return None
+
+
 def _validate_staged_file_content(
     *,
     path: Path,
     ext: str,
+    special_filename: str | None,
     original_filename: str,
     max_file_bytes: int,
 ) -> str:
@@ -160,13 +306,14 @@ def _validate_staged_file_content(
             ) from exc
         return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
-    if ext in _TEXT_EXTENSIONS:
+    if ext in _TEXT_EXTENSIONS or special_filename is not None:
         raw_bytes = path.read_bytes()
-        if b"\x00" in raw_bytes:
+        binary_reason = _has_disallowed_binary_bytes(raw_bytes)
+        if binary_reason is not None:
             raise ApiError(
                 status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
                 code="BINARY_CONTENT_IN_TEXT_FILE",
-                detail=f"File '{original_filename}' contains NUL bytes and is not valid text.",
+                detail=f"File '{original_filename}' contains {binary_reason} and is not valid text.",
             )
         try:
             decoded = raw_bytes.decode("utf-8-sig")
@@ -182,7 +329,9 @@ def _validate_staged_file_content(
                 code="EMPTY_FILE",
                 detail=f"Uploaded file '{original_filename}' contains no text.",
             )
-        return "text/markdown" if ext in {".md", ".markdown"} else "text/plain"
+        if special_filename is not None:
+            return "text/plain"
+        return _TEXT_MIME_BY_EXTENSION.get(ext, "text/plain")
 
     raise ApiError(
         status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
@@ -230,20 +379,33 @@ async def stream_and_validate_uploads(
         batch_dir.mkdir(parents=True, exist_ok=True)
         for upload in files:
             raw_name = upload.filename or "upload"
-            ext = Path(raw_name).suffix.lower()
-            if ext not in ALLOWED_EXTENSIONS:
+            base_name = Path(raw_name.replace("\\", "/")).name.strip()
+            ext = Path(base_name).suffix.lower()
+            special_entry = (
+                _ALLOWED_FILENAME_MAP.get(base_name.lower()) if ext == "" else None
+            )
+            if ext not in ALLOWED_EXTENSIONS and special_entry is None:
                 raise ApiError(
                     status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
                     code="UNSUPPORTED_FILE_TYPE",
                     detail=(
-                        f"Unsupported file type '{ext or 'unknown'}'. "
-                        "Supported formats: .pdf, .docx, .txt, .md."
+                        f"Unsupported file type '{ext or base_name or 'unknown'}'. "
+                        "Supported formats include PDF, DOCX, Markdown, text, code, and config files."
                     ),
                 )
 
-            safe_name = sanitize_filename(raw_name, fallback_ext=ext)
+            if special_entry is not None:
+                safe_name, language = special_entry
+                storage_ext = f".{language}"
+                source_extension = ""
+            else:
+                safe_name = sanitize_filename(raw_name, fallback_ext=ext)
+                storage_ext = ext
+                source_extension = ext
+                language = _LANGUAGE_BY_EXTENSION.get(ext)
+
             source_id = uuid.uuid4()
-            storage_key = (batch_rel / f"{source_id}{ext}").as_posix()
+            storage_key = (batch_rel / f"{source_id}{storage_ext}").as_posix()
             target_path = resolve_source_path(root, storage_key)
             staged_keys.append(storage_key)
 
@@ -281,6 +443,7 @@ async def stream_and_validate_uploads(
             detected_mime = _validate_staged_file_content(
                 path=target_path,
                 ext=ext,
+                special_filename=special_entry[0] if special_entry is not None else None,
                 original_filename=safe_name,
                 max_file_bytes=max_file_bytes,
             )
@@ -295,6 +458,8 @@ async def stream_and_validate_uploads(
                     sha256_hash=hasher.hexdigest(),
                     storage_key=storage_key,
                     staged_path=target_path,
+                    source_extension=source_extension,
+                    language=language,
                 )
             )
         return staged

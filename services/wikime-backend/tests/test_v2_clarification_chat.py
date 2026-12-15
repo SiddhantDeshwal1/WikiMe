@@ -81,16 +81,16 @@ async def test_persistent_clarification_forwarding_persistence_replay_and_contin
 
     events = _parse_sse(resp.text)
     event_names = [name for name, _ in events]
-    assert event_names == ["status", "clarification", "done"]
+    assert event_names == ["conversation", "status", "clarification", "done"]
     assert "token" not in event_names
 
-    clar_data = events[1][1]
+    clar_data = events[2][1]
     assert clar_data == {
         "request_id": "clar-req-001",
         "question": clar_question,
         "options": clar_options,
     }
-    done_data = events[2][1]
+    done_data = events[3][1]
     conv_id = done_data["conversation_id"]
     msg_id = done_data["message_id"]
     assert conv_id is not None
@@ -127,16 +127,22 @@ async def test_persistent_clarification_forwarding_persistence_replay_and_contin
     )
     assert replay_resp.status_code == 200
     replay_events = _parse_sse(replay_resp.text)
-    assert [name for name, _ in replay_events] == ["clarification", "done"]
-    assert replay_events[0][1] == {
+    assert [name for name, _ in replay_events] == ["conversation", "clarification", "done"]
+    assert replay_events[1][1] == {
         "request_id": "clar-req-001",
         "question": clar_question,
         "options": clar_options,
     }
-    assert replay_events[1][1] == {
+    assert replay_events[2][1] == {
         "conversation_id": conv_id,
+        "chat_id": uuid.UUID(conv_id).hex,
         "message_id": msg_id,
         "finish_reason": "clarification",
+        "model_profile": "everyday",
+        "effort": "low",
+        "effective_model": "nvidia/nemotron-3-nano-30b-a3b",
+        "intent": None,
+        "response_mode": None,
         "replayed": True,
     }
     assert len(knowledge_harness.ai_client.chat_calls) == 1
@@ -172,7 +178,7 @@ async def test_persistent_clarification_forwarding_persistence_replay_and_contin
     )
     assert turn2_resp.status_code == 200
     turn2_events = _parse_sse(turn2_resp.text)
-    assert [name for name, _ in turn2_events] == ["token", "token", "citation", "done"]
+    assert [name for name, _ in turn2_events] == ["conversation", "token", "token", "citation", "done"]
     assert turn2_events[-1][1]["finish_reason"] == "stop"
 
     assert len(knowledge_harness.ai_client.chat_calls) == 2
@@ -241,8 +247,14 @@ async def test_temporary_clarification_emits_events_writes_nothing_and_accepts_s
     }
     assert events_1[1][1] == {
         "conversation_id": None,
+        "chat_id": None,
         "message_id": None,
         "finish_reason": "clarification",
+        "model_profile": "everyday",
+        "effort": "low",
+        "effective_model": "nvidia/nemotron-3-nano-30b-a3b",
+        "intent": None,
+        "response_mode": None,
     }
 
     # Verify zero rows persisted in PostgreSQL
@@ -293,8 +305,14 @@ async def test_temporary_clarification_emits_events_writes_nothing_and_accepts_s
     assert events_2[0][1] == {"token": "Alpha roadmap launches Q3."}
     assert events_2[1][1] == {
         "conversation_id": None,
+        "chat_id": None,
         "message_id": None,
         "finish_reason": "stop",
+        "model_profile": "everyday",
+        "effort": "low",
+        "effective_model": "nvidia/nemotron-3-nano-30b-a3b",
+        "intent": None,
+        "response_mode": None,
     }
 
     sent_temp_history = knowledge_harness.ai_client.chat_calls[-1]["history"]
@@ -385,14 +403,20 @@ async def test_clarification_replay_reconstructs_when_nested_clarification_metad
     )
     assert replay_resp.status_code == 200
     replay_events = _parse_sse(replay_resp.text)
-    assert [name for name, _ in replay_events] == ["clarification", "done"]
-    assert replay_events[0][1] == {
+    assert [name for name, _ in replay_events] == ["conversation", "clarification", "done"]
+    assert replay_events[1][1] == {
         "request_id": str(assistant_msg_id),
         "question": "Did you mean Note A or Note B?",
     }
-    assert replay_events[1][1] == {
+    assert replay_events[2][1] == {
         "conversation_id": str(conv_id),
+        "chat_id": conv_id.hex,
         "message_id": str(assistant_msg_id),
         "finish_reason": "clarification",
+        "model_profile": "everyday",
+        "effort": "low",
+        "effective_model": "nvidia/nemotron-3-nano-30b-a3b",
+        "intent": None,
+        "response_mode": None,
         "replayed": True,
     }

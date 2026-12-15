@@ -16,12 +16,46 @@ ConflictActionLiteral = Literal[
 ]
 
 
+def project_ingest_display(
+    status: str,
+    failure_message: str | None = None,
+    retryable: bool = False,
+) -> tuple[str, str, bool, bool]:
+    """Project internal ingest lifecycle status into public display fields."""
+    normalized = str(status or "").strip().upper()
+    if normalized in {"QUEUED", "EXTRACTING", "ANALYZING"}:
+        return ("Parsing", "Preparing your review", False, False)
+    if normalized == "AWAITING_REVIEW":
+        return ("Review", "Ready for your review", True, False)
+    if normalized == "INDEXING":
+        return ("Saving", "Saving\u2026", False, False)
+    if normalized == "INDEXED":
+        return (
+            "Done",
+            "Done \u2014 saved to memory and available for questions",
+            False,
+            False,
+        )
+    if normalized == "FAILED":
+        msg = (failure_message or "").strip() or "Could not finish processing this upload."
+        return ("Could not finish", msg, False, bool(retryable))
+    if normalized == "DISCARDED":
+        return ("Discarded", "Discarded", False, False)
+    return (normalized or "Parsing", "Preparing your review", False, False)
+
+
 class IngestSubmitResponse(BaseModel):
     ingest_id: uuid.UUID
     job_id: uuid.UUID
     status: str = "QUEUED"
     review_revision: int = 1
     message: str = "Upload received—processing."
+    display_stage: str = "Parsing"
+    display_message: str = "Preparing your review"
+    can_review: bool = False
+    can_retry: bool = False
+    conversation_id: uuid.UUID | None = None
+    chat_id: str | None = None
 
 
 class IngestSourceDTO(BaseModel):
@@ -178,6 +212,12 @@ class IngestDraftDTO(BaseModel):
     total_assertions_count: int = 0
     extraction_warnings: list[dict[str, Any]] = Field(default_factory=list)
     expires_at: datetime | None = None
+    display_stage: str = "Parsing"
+    display_message: str = "Preparing your review"
+    can_review: bool = False
+    can_retry: bool = False
+    conversation_id: uuid.UUID | None = None
+    chat_id: str | None = None
 
 
 class IngestListResponse(BaseModel):

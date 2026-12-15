@@ -111,6 +111,7 @@ async def test_verified_delivery_persists_evidence_map_atomically_and_replays_cl
     assert resp.status_code == 200
     events = _parse_sse(resp.text)
     assert [name for name, _ in events] == [
+        "conversation",
         "status",
         "status",
         "token",
@@ -167,10 +168,10 @@ async def test_verified_delivery_persists_evidence_map_atomically_and_replays_cl
     assert replay_resp.status_code == 200
     assert len(knowledge_harness.ai_client.chat_calls) == 1
     replay_events = _parse_sse(replay_resp.text)
-    assert [name for name, _ in replay_events] == ["token", "citation", "done"]
-    assert replay_events[0][1] == {"token": "Production runs on Neon PostgreSQL 18.7."}
-    assert replay_events[1][1] == citation_payload
-    replay_done = replay_events[2][1]
+    assert [name for name, _ in replay_events] == ["conversation", "token", "citation", "done"]
+    assert replay_events[1][1] == {"token": "Production runs on Neon PostgreSQL 18.7."}
+    assert replay_events[2][1] == citation_payload
+    replay_done = replay_events[3][1]
     assert replay_done["conversation_id"] == conv_id
     assert replay_done["message_id"] == msg_id
     assert replay_done["finish_reason"] == "stop"
@@ -236,11 +237,11 @@ async def test_error_taxonomy_preserved_live_persisted_and_replayed(
     )
     assert resp.status_code == 200
     events = _parse_sse(resp.text)
-    assert [name for name, _ in events] == ["status", "error", "done"]
+    assert [name for name, _ in events] == ["conversation", "status", "error", "done"]
     assert "no_answer" not in [name for name, _ in events]
     assert "token" not in [name for name, _ in events]
 
-    err_evt = events[1][1]
+    err_evt = events[2][1]
     assert err_evt["code"] == code
     assert err_evt["message"] == error_msg
     assert err_evt["retryable"] is retryable
@@ -249,7 +250,7 @@ async def test_error_taxonomy_preserved_live_persisted_and_replayed(
     else:
         assert "stale_reasons" not in err_evt
 
-    done_evt = events[2][1]
+    done_evt = events[3][1]
     assert done_evt["finish_reason"] == "error"
     assert done_evt["error_code"] == code
     conv_id = done_evt["conversation_id"]
@@ -287,15 +288,15 @@ async def test_error_taxonomy_preserved_live_persisted_and_replayed(
     assert replay_resp.status_code == 200
     assert len(knowledge_harness.ai_client.chat_calls) == 1
     replay_events = _parse_sse(replay_resp.text)
-    assert [name for name, _ in replay_events] == ["error", "done"]
-    assert replay_events[0][1]["code"] == code
-    assert replay_events[0][1]["retryable"] is retryable
+    assert [name for name, _ in replay_events] == ["conversation", "error", "done"]
+    assert replay_events[1][1]["code"] == code
+    assert replay_events[1][1]["retryable"] is retryable
     if stale_reasons is not None:
-        assert replay_events[0][1]["stale_reasons"] == stale_reasons
-    assert replay_events[1][1]["finish_reason"] == "error"
-    assert replay_events[1][1]["error_code"] == code
-    assert replay_events[1][1]["replayed"] is True
-    assert replay_events[1][1]["delivery_status"] == "delivered"
+        assert replay_events[1][1]["stale_reasons"] == stale_reasons
+    assert replay_events[2][1]["finish_reason"] == "error"
+    assert replay_events[2][1]["error_code"] == code
+    assert replay_events[2][1]["replayed"] is True
+    assert replay_events[2][1]["delivery_status"] == "delivered"
 
     # Failed turn must NOT be counted or forwarded as completed/no_answer assistant history
     knowledge_harness.ai_client.chat_events = [
@@ -362,7 +363,7 @@ async def test_client_disconnect_mid_token_tracks_interrupted_delivery_and_repla
     )
     assert resp.status_code == 200
     live_events = _parse_sse(resp.text)
-    assert [name for name, _ in live_events] == ["status", "token", "token"]
+    assert [name for name, _ in live_events] == ["conversation", "status", "token", "token"]
 
     async with db_pool.acquire() as conn:
         row = await conn.fetchrow(
@@ -395,9 +396,9 @@ async def test_client_disconnect_mid_token_tracks_interrupted_delivery_and_repla
     assert replay_resp.status_code == 200
     assert len(knowledge_harness.ai_client.chat_calls) == 1
     replay_events = _parse_sse(replay_resp.text)
-    assert [name for name, _ in replay_events] == ["token", "done"]
-    assert replay_events[0][1]["token"] == "chunk0 chunk1 "
-    replay_done = replay_events[1][1]
+    assert [name for name, _ in replay_events] == ["conversation", "token", "done"]
+    assert replay_events[1][1]["token"] == "chunk0 chunk1 "
+    replay_done = replay_events[2][1]
     assert replay_done["finish_reason"] == "stopped"
     assert replay_done["replayed"] is True
     assert replay_done["delivery_status"] == "interrupted"
@@ -427,7 +428,7 @@ async def test_client_disconnect_mid_token_tracks_interrupted_delivery_and_repla
         },
     )
     assert pre_token_resp.status_code == 200
-    assert [name for name, _ in _parse_sse(pre_token_resp.text)] == ["status"]
+    assert [name for name, _ in _parse_sse(pre_token_resp.text)] == ["conversation", "status"]
 
     async with db_pool.acquire() as conn:
         pre_row = await conn.fetchrow(
@@ -530,8 +531,9 @@ async def test_cancelled_error_mid_token_tracks_interrupted_delivery(
         async for chunk in response.body_iterator:
             emitted.append(chunk)
 
-    assert len(emitted) == 1
-    assert "partial verified " in emitted[0]
+    assert len(emitted) == 2
+    assert "conversation" in emitted[0]
+    assert "partial verified " in emitted[1]
 
     async with db_pool.acquire() as conn:
         row = await conn.fetchrow(
@@ -600,8 +602,14 @@ async def test_temporary_mode_forwards_verified_delivery_and_errors_without_pers
     assert ok_events[1][1] == citation_payload
     assert ok_events[2][1] == {
         "conversation_id": None,
+        "chat_id": None,
         "message_id": None,
         "finish_reason": "stop",
+        "model_profile": "everyday",
+        "effort": "low",
+        "effective_model": "nvidia/nemotron-3-nano-30b-a3b",
+        "intent": None,
+        "response_mode": None,
         "snapshot_disclaimer": disclaimer,
     }
 
@@ -625,8 +633,14 @@ async def test_temporary_mode_forwards_verified_delivery_and_errors_without_pers
     blank_events = _parse_sse(blank_disc_resp.text)
     assert blank_events[-1][1] == {
         "conversation_id": None,
+        "chat_id": None,
         "message_id": None,
         "finish_reason": "stop",
+        "model_profile": "everyday",
+        "effort": "low",
+        "effective_model": "nvidia/nemotron-3-nano-30b-a3b",
+        "intent": None,
+        "response_mode": None,
     }
 
     # 3. Temporary KNOWLEDGE_CHANGED error preserves error taxonomy
@@ -657,8 +671,14 @@ async def test_temporary_mode_forwards_verified_delivery_and_errors_without_pers
     }
     assert err_events[1][1] == {
         "conversation_id": None,
+        "chat_id": None,
         "message_id": None,
         "finish_reason": "error",
+        "model_profile": "everyday",
+        "effort": "low",
+        "effective_model": "nvidia/nemotron-3-nano-30b-a3b",
+        "intent": None,
+        "response_mode": None,
         "error_code": "KNOWLEDGE_CHANGED",
     }
 

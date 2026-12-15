@@ -137,6 +137,7 @@ class Settings(BaseSettings):
     MAX_UPLOAD_FILES: int = Field(default=5, ge=1)
     MAX_UPLOAD_FILE_BYTES: int = Field(default=10485760, ge=1)
     MAX_UPLOAD_TOTAL_BYTES: int = Field(default=26214400, ge=1)
+    MAX_PDF_PAGES: int = Field(default=100, ge=1)
     MAX_AUDIO_UPLOAD_BYTES: int = Field(default=10 * 1024 * 1024, ge=1024)
 
     REDIS_URL: str = ""
