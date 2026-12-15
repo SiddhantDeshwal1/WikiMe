@@ -52,7 +52,7 @@ class Settings(BaseSettings):
     EMBEDDING_MODEL: str = "nvidia/nemotron-3.5-embed-1b"
     RERANK_MODEL: str = "nvidia/nemotron-3.5-rerank-1b"
     RERANK_SCORE_FORMAT: Literal["auto", "logit", "probability"] = "logit"
-    ASR_MODEL: str = "nvidia/parakeet-ctc-1.1b-asr"
+    ASR_MODEL: str = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
     ASR_LANGUAGE: str = ""
     EMBEDDING_DIMENSION: int = Field(default=2048, ge=1)
 
@@ -61,7 +61,7 @@ class Settings(BaseSettings):
     NVIDIA_RERANK_URL: str = (
         "https://ai.api.nvidia.com/v1/retrieval/nvidia/nemotron-3.5-rerank-1b/reranking"
     )
-    NVIDIA_ASR_URL: str = "https://integrate.api.nvidia.com/v1/audio/transcriptions"
+    NVIDIA_ASR_URL: str = "https://integrate.api.nvidia.com/v1/chat/completions"
     NVIDIA_API_KEY: str = ""
     AI_INTERNAL_TOKEN: str = ""
     AI_ENABLED: bool = True

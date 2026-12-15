@@ -60,11 +60,11 @@ def _flac_bytes() -> bytes:
 
 def test_asr_settings_defaults_and_model_role_config(monkeypatch: pytest.MonkeyPatch) -> None:
     cfg = Settings(_env_file=None)
-    assert cfg.ASR_MODEL == "nvidia/parakeet-ctc-1.1b-asr"
-    assert cfg.NVIDIA_ASR_URL == "https://integrate.api.nvidia.com/v1/audio/transcriptions"
+    assert cfg.ASR_MODEL == "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
+    assert cfg.NVIDIA_ASR_URL == "https://integrate.api.nvidia.com/v1/chat/completions"
     assert cfg.ASR_LANGUAGE == ""
     assert cfg.MAX_AUDIO_UPLOAD_BYTES == 10 * 1024 * 1024
-    assert cfg.model_roles().asr_model == "nvidia/parakeet-ctc-1.1b-asr"
+    assert cfg.model_roles().asr_model == "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
 
     legacy_roles = ModelRoleConfig(
         structure_model="s",
@@ -224,6 +224,62 @@ async def test_post_multipart_concurrency_semaphore_caps_in_flight() -> None:
 
 
 @pytest.mark.asyncio
+async def test_transcribe_adapter_chat_completions_omni_default() -> None:
+    seen_payloads: list[dict[str, Any]] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://integrate.api.nvidia.com/v1/chat/completions"
+        import json as _json
+
+        body = _json.loads(request.read())
+        seen_payloads.append(body)
+        audio_part = body["messages"][0]["content"][1]["input_audio"]
+        if audio_part["data"].startswith("UklGRiQAAABXQVZFfmtg") or len(seen_payloads) == 2:
+            return httpx.Response(
+                200,
+                json={"choices": [{"message": {"role": "assistant", "content": "NO_SPEECH"}}]},
+            )
+        return httpx.Response(
+            200,
+            json={
+                "model": "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "<think>listening</think>\n  What is SkyBridge-2048?  ",
+                        }
+                    }
+                ],
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as async_client:
+        client = NvidiaHttpClient(api_key="nvapi-key", http_client=async_client)
+        adapter = NvidiaTranscribeAdapter(client, default_language="en")
+        res = await adapter.transcribe_audio(
+            _wav_bytes(),
+            filename="note.wav",
+            content_type="audio/wav",
+        )
+        res_empty = await adapter.transcribe_audio(
+            _wav_bytes(),
+            filename="silence.wav",
+            content_type="audio/wav",
+        )
+
+    assert res == AudioTranscriptionResult(
+        text="What is SkyBridge-2048?",
+        language="en",
+        model="nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
+        duration_seconds=None,
+    )
+    assert res_empty.text == ""
+    assert seen_payloads[0]["messages"][0]["content"][1]["input_audio"]["format"] == "wav"
+    assert "chat_template_kwargs" not in seen_payloads[0]
+
+
+@pytest.mark.asyncio
 async def test_transcribe_adapter_and_provider_from_settings() -> None:
     seen_bodies: list[bytes] = []
 
@@ -241,7 +297,12 @@ async def test_transcribe_adapter_and_provider_from_settings() -> None:
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as async_client:
         client = NvidiaHttpClient(api_key="nvapi-key", http_client=async_client)
-        adapter = NvidiaTranscribeAdapter(client, default_language="en")
+        adapter = NvidiaTranscribeAdapter(
+            client,
+            asr_url="https://integrate.api.nvidia.com/v1/audio/transcriptions",
+            default_model="nvidia/parakeet-ctc-1.1b-asr",
+            default_language="en",
+        )
         res = await adapter.transcribe_audio(
             _webm_bytes(),
             filename="note.webm",
@@ -273,7 +334,10 @@ async def test_transcribe_adapter_rejects_missing_text_and_bad_duration() -> Non
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(missing_text_handler)) as async_client:
         client = NvidiaHttpClient(api_key="nvapi-key", http_client=async_client)
-        adapter = NvidiaTranscribeAdapter(client)
+        adapter = NvidiaTranscribeAdapter(
+            client,
+            asr_url="https://integrate.api.nvidia.com/v1/audio/transcriptions",
+        )
         with pytest.raises(NvidiaUpstreamError) as exc_info:
             await adapter.transcribe_audio(
                 _wav_bytes(),
@@ -287,7 +351,10 @@ async def test_transcribe_adapter_rejects_missing_text_and_bad_duration() -> Non
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(bad_duration_handler)) as async_client:
         client = NvidiaHttpClient(api_key="nvapi-key", http_client=async_client)
-        adapter = NvidiaTranscribeAdapter(client)
+        adapter = NvidiaTranscribeAdapter(
+            client,
+            asr_url="https://integrate.api.nvidia.com/v1/audio/transcriptions",
+        )
         with pytest.raises(NvidiaUpstreamError) as dur_exc:
             await adapter.transcribe_audio(
                 _wav_bytes(),
@@ -451,7 +518,7 @@ def test_transcribe_endpoint_accepts_supported_audio_formats(
     assert fake_provider.calls[0]["content_type"] == expected_ct
     assert fake_provider.calls[0]["language"] == "en"
     assert fake_provider.calls[0]["prompt"] == "WikiMe"
-    assert fake_provider.calls[0]["model"] == "nvidia/parakeet-ctc-1.1b-asr"
+    assert fake_provider.calls[0]["model"] == "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
 
 
 @pytest.mark.parametrize(
