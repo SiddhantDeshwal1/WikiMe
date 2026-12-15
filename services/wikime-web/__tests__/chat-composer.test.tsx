@@ -212,7 +212,7 @@ describe('ChatComposer', () => {
     await user.click(screen.getByRole('textbox', { name: 'Prompt' }));
 
     const trigger = screen.getByRole('button', {
-      name: 'Select model (Everyday — Nemotron Nano)',
+      name: 'Select model (Everyday — Nemotron Lightning)',
     });
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
 
@@ -236,11 +236,11 @@ describe('ChatComposer', () => {
     await user.click(
       screen.getByRole('button', { name: 'Select model (Deep reasoning — Nemotron Super)' }),
     );
-    await user.click(screen.getByRole('option', { name: 'Everyday — Nemotron Nano' }));
+    await user.click(screen.getByRole('option', { name: 'Everyday — Nemotron Lightning' }));
     expect(screen.getByRole('button', { name: 'Cycle effort level (Low)' })).toBeInTheDocument();
 
     await user.click(
-      screen.getByRole('button', { name: 'Select model (Everyday — Nemotron Nano)' }),
+      screen.getByRole('button', { name: 'Select model (Everyday — Nemotron Lightning)' }),
     );
     await user.click(screen.getByRole('option', { name: 'Deep reasoning — Nemotron Super' }));
     expect(screen.getByRole('button', { name: 'Cycle effort level (Medium)' })).toBeInTheDocument();

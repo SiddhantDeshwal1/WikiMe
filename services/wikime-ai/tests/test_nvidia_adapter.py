@@ -480,13 +480,16 @@ async def test_readiness_probe_skips_cleanly_without_api_key(monkeypatch: pytest
 
     assert report["configured"] is False
     assert report["skipped"] is True
-    assert len(report["roles"]) == 7
+    assert len(report["roles"]) == 10
     assert {r["role"] for r in report["roles"]} == {
         "STRUCTURE_MODEL",
         "CONFLICT_MODEL",
         "QUERY_MODEL",
         "VERIFY_MODEL",
         "ANSWER_MODEL",
+        "INTENT_CLASSIFIER_MODEL",
+        "EVERYDAY_MODEL",
+        "REASONING_MODEL",
         "EMBEDDING_MODEL",
         "RERANK_MODEL",
     }

@@ -11,7 +11,7 @@ from app.config import settings
 ModelProfile = Literal["everyday", "reasoning"]
 EffortLevel = Literal["low", "medium", "high"]
 
-EVERYDAY_MODEL_NAME = "nvidia/nemotron-3-nano-30b-a3b"
+EVERYDAY_MODEL_NAME = "nvidia/nemotron-3.5-lightning-30b-a3b"
 REASONING_MODEL_NAME = "nvidia/nemotron-3.5-super-vl-120b-a12b"
 
 _EFFORT_SPECS: dict[tuple[ModelProfile, EffortLevel], dict[str, Any]] = {

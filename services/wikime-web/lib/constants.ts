@@ -119,7 +119,7 @@ export const INGEST_LIMITS = {
 export const MODEL_PROFILES = {
   everyday: {
     id: 'everyday',
-    label: 'Everyday — Nemotron Nano',
+    label: 'Everyday — Nemotron Lightning',
     defaultEffort: 'low',
   },
   reasoning: {

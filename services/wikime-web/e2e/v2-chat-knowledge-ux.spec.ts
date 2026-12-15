@@ -65,7 +65,7 @@ async function installBaseMocks(
         default_model_profile: 'everyday',
         default_effort: 'low',
         models: [
-          { id: 'everyday', label: 'Everyday — Nemotron Nano', available: true },
+          { id: 'everyday', label: 'Everyday — Nemotron Lightning', available: true },
           { id: 'reasoning', label: 'Deep reasoning — Nemotron Super', available: true },
         ],
       },

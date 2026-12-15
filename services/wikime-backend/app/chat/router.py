@@ -578,7 +578,7 @@ def _build_done_payload(
 
 
 _MODEL_BY_PROFILE: dict[str, str] = {
-    "everyday": "nvidia/nemotron-3-nano-30b-a3b",
+    "everyday": "nvidia/nemotron-3.5-lightning-30b-a3b",
     "reasoning": "nvidia/nemotron-3.5-super-vl-120b-a12b",
 }
 
@@ -849,7 +849,7 @@ async def get_chat_capabilities(
         model_profiles={
             "everyday": ModelProfileCapabilityDTO(
                 id="everyday",
-                label="Everyday — Nemotron Nano",
+                label="Everyday — Nemotron Lightning",
                 default_effort="low",
                 supported_efforts=["low", "medium", "high"],
                 enabled=True,

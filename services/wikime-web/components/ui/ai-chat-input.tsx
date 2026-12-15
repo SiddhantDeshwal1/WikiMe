@@ -31,7 +31,7 @@ import type {
 } from '@/lib/dtos';
 import { cn } from '@/lib/utils';
 
-export type ModelName = 'Everyday — Nemotron Nano' | 'Deep reasoning — Nemotron Super';
+export type ModelName = 'Everyday — Nemotron Lightning' | 'Deep reasoning — Nemotron Super';
 
 export type EffortLevel = 'Low' | 'Medium' | 'High';
 

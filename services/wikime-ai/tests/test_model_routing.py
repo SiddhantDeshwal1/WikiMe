@@ -100,9 +100,9 @@ def test_normalize_effort_and_resolve_matrix() -> None:
 @pytest.mark.parametrize(
     ("profile", "effort", "expected_model", "expected_max_tokens", "expected_thinking", "expected_reasoning_effort"),
     [
-        ("everyday", "low", "nvidia/nemotron-3-nano-30b-a3b", 2048, False, None),
-        ("everyday", "medium", "nvidia/nemotron-3-nano-30b-a3b", 4096, True, None),
-        ("everyday", "high", "nvidia/nemotron-3-nano-30b-a3b", 8192, True, None),
+        ("everyday", "low", "nvidia/nemotron-3.5-lightning-30b-a3b", 2048, False, None),
+        ("everyday", "medium", "nvidia/nemotron-3.5-lightning-30b-a3b", 4096, True, None),
+        ("everyday", "high", "nvidia/nemotron-3.5-lightning-30b-a3b", 8192, True, None),
         ("reasoning", "low", "nvidia/nemotron-3.5-super-vl-120b-a12b", 2048, None, "none"),
         ("reasoning", "medium", "nvidia/nemotron-3.5-super-vl-120b-a12b", 4096, None, "low"),
         ("reasoning", "high", "nvidia/nemotron-3.5-super-vl-120b-a12b", 8192, None, "high"),

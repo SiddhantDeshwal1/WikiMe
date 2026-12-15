@@ -254,6 +254,20 @@
 
 ---
 
+## V1_050 — Refresh NVIDIA Model Portfolio and Production Routing
+
+- **Author/Assignee:** @siddhantdeshwal1
+- **Task:** V1_050 - Refresh NVIDIA Model Portfolio and Production Routing
+- **Started:** 2026-12-15 19:02:24
+- **Finished:** 2026-12-15 19:08:59
+
+### Sprint Checklist (`V1_050`)
+
+- [x] Verify hosted model support and select four role-specific models.
+- [x] Update code, deployment settings, and user-facing model metadata.
+- [x] Extend readiness checks and run tests against the selected models.
+- [x] Complete git-commit workflow and push to origin/main.
+
 ## Remaining Operational Steps (Deferred — Do Later)
 
 - [ ] **Ops 1 — Resend Dashboard Closure & Neon Baseline Inspection (`V1_046`):**

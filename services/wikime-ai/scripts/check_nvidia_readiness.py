@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Readiness probe across all 7 NVIDIA NIM model roles without exposing secrets."""
+"""Readiness probe across all active NVIDIA NIM model roles without exposing secrets."""
 
 from __future__ import annotations
 
@@ -81,7 +81,7 @@ class RoleReadinessProbeResult(ProviderReadinessProbeResult):
 
 
 def resolve_configured_roles(s: Settings) -> list[tuple[str, str]]:
-    """Resolve all 7 configured model roles without falling back to unapproved defaults."""
+    """Resolve configured model roles without falling back to unapproved defaults."""
     query_model = str(getattr(s, "QUERY_MODEL", "") or "").strip() or s.ANSWER_MODEL
     verify_model = str(getattr(s, "VERIFY_MODEL", "") or "").strip() or s.ANSWER_MODEL
     return [
@@ -90,6 +90,9 @@ def resolve_configured_roles(s: Settings) -> list[tuple[str, str]]:
         ("QUERY_MODEL", query_model),
         ("VERIFY_MODEL", verify_model),
         ("ANSWER_MODEL", s.ANSWER_MODEL),
+        ("INTENT_CLASSIFIER_MODEL", s.INTENT_CLASSIFIER_MODEL),
+        ("EVERYDAY_MODEL", s.EVERYDAY_MODEL),
+        ("REASONING_MODEL", s.REASONING_MODEL),
         ("EMBEDDING_MODEL", s.EMBEDDING_MODEL),
         ("RERANK_MODEL", s.RERANK_MODEL),
     ]
@@ -532,6 +535,27 @@ async def _run_probes_against_provider(
                 tokenizer=tokenizer,
                 safe_input_budget=s.MAX_EVIDENCE_TOKENS,
             ),
+            _probe_structured_role(
+                provider,
+                role="INTENT_CLASSIFIER_MODEL",
+                model=roles_map["INTENT_CLASSIFIER_MODEL"],
+                tokenizer=tokenizer,
+                safe_input_budget=s.MAX_EVIDENCE_TOKENS,
+            ),
+            _probe_answer_stream_role(
+                provider,
+                role="EVERYDAY_MODEL",
+                model=roles_map["EVERYDAY_MODEL"],
+                tokenizer=tokenizer,
+                safe_input_budget=s.MAX_EVIDENCE_TOKENS,
+            ),
+            _probe_answer_stream_role(
+                provider,
+                role="REASONING_MODEL",
+                model=roles_map["REASONING_MODEL"],
+                tokenizer=tokenizer,
+                safe_input_budget=s.MAX_EVIDENCE_TOKENS,
+            ),
             _probe_embedding_role(
                 provider,
                 role="EMBEDDING_MODEL",
@@ -578,7 +602,7 @@ async def run_readiness_probe(
     provider: Any | None = None,
     tokenizer: PinnedLosslessTokenizer | None = None,
 ) -> dict[str, Any]:
-    """Probe all 7 configured NVIDIA model roles and return structured readiness metrics."""
+    """Probe all configured NVIDIA model roles and return structured readiness metrics."""
     s = cfg or Settings()
     tok = tokenizer or PinnedLosslessTokenizer()
     tokenizer_report = _evaluate_tokenizer(tok)

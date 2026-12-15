@@ -313,6 +313,9 @@ def test_resolve_configured_roles_supports_optional_query_and_verify_models() ->
         "QUERY_MODEL",
         "VERIFY_MODEL",
         "ANSWER_MODEL",
+        "INTENT_CLASSIFIER_MODEL",
+        "EVERYDAY_MODEL",
+        "REASONING_MODEL",
         "EMBEDDING_MODEL",
         "RERANK_MODEL",
     }
@@ -330,7 +333,7 @@ def test_resolve_configured_roles_supports_optional_query_and_verify_models() ->
 
 
 @pytest.mark.asyncio
-async def test_readiness_probe_all_7_roles_english_and_hinglish_success() -> None:
+async def test_readiness_probe_all_10_roles_english_and_hinglish_success() -> None:
     class _V2Settings(Settings):
         QUERY_MODEL: str = "nvidia/query-model-v2"
         VERIFY_MODEL: str = "nvidia/verify-model-v2"
@@ -354,6 +357,9 @@ async def test_readiness_probe_all_7_roles_english_and_hinglish_success() -> Non
         "QUERY_MODEL",
         "VERIFY_MODEL",
         "ANSWER_MODEL",
+        "INTENT_CLASSIFIER_MODEL",
+        "EVERYDAY_MODEL",
+        "REASONING_MODEL",
         "EMBEDDING_MODEL",
         "RERANK_MODEL",
     }

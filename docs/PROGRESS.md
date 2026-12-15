@@ -14,6 +14,12 @@ The former multimodal blueprint, high-level specifications, and PHASE/STEP check
 
 # Roadmap & Tasks
 
+- [x] **V1_050: Refresh NVIDIA Model Portfolio and Production Routing**
+  - [x] Verify four hosted models for WikiMe classification/chat, reasoning, embedding, and reranking.
+  - [x] Replace the retired Nano classifier and Everyday model; align backend metadata and deployment configuration.
+  - [x] Extend NVIDIA readiness coverage and focused tests for all active model roles.
+  - [x] Run verification, commit coordinated changes, and push to origin/main.
+
 - [x] **V1_049: Intent-Aware Chat, Unified Upload UX & Functional Model Routing**
   - [x] Complete code-grounded plan `plan_v1_049_intent_chat_upload_model_routing.md` and print it in the terminal (authorized alongside existing sprint tasks).
   - [x] Widen and shorten the post-signup privacy modal with responsive layout.

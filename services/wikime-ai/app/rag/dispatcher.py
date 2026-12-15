@@ -457,7 +457,7 @@ class ChatDispatcher:
         self._cfg = cfg or get_settings()
         self._token_counter: TokenCounter = token_counter or OfflineTiktokenOrFallback()
         self._classifier_model = (
-            getattr(self._cfg, "INTENT_CLASSIFIER_MODEL", "") or "nvidia/nemotron-3-nano-30b-a3b"
+            getattr(self._cfg, "INTENT_CLASSIFIER_MODEL", "") or "nvidia/nemotron-3.5-lightning-30b-a3b"
         ).strip()
         self._classifier_timeout_seconds = max(
             0.5,

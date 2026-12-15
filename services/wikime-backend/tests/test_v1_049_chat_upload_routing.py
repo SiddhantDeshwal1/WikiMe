@@ -64,7 +64,7 @@ async def test_chat_capabilities_endpoint(
     assert body["model_profiles"] == {
         "everyday": {
             "id": "everyday",
-            "label": "Everyday — Nemotron Nano",
+            "label": "Everyday — Nemotron Lightning",
             "default_effort": "low",
             "supported_efforts": ["low", "medium", "high"],
             "enabled": True,
@@ -208,7 +208,7 @@ async def test_chat_effort_normalization_validation_and_forwarding(
     done1 = _parse_sse(r1.text)[-1][1]
     assert done1["model_profile"] == "everyday"
     assert done1["effort"] == "low"
-    assert done1["effective_model"] == "nvidia/nemotron-3-nano-30b-a3b"
+    assert done1["effective_model"] == "nvidia/nemotron-3.5-lightning-30b-a3b"
 
     # 2. Omitted effort + think_mode=True -> high
     r2 = await client.post(
