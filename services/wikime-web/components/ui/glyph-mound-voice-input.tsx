@@ -2,6 +2,12 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Mic, X } from 'lucide-react';
+import {
+  formatMicrophoneError,
+  pickSupportedAudioMimeType,
+  stopMediaRecorderToBlob,
+} from '@/lib/audio/recorder';
+import { blobTo16kMonoWav, MAX_VOICE_RECORDING_SECONDS } from '@/lib/audio/wavEncoder';
 import { cn } from '@/lib/utils';
 
 export type GlyphMoundVariant = 'glyph' | 'dots';
@@ -43,6 +49,8 @@ export interface GlyphMoundVoiceInputProps {
   phrase?: string;
   onTranscript?: (transcript: string) => void;
   onLiveTranscript?: (text: string) => void;
+  onAudioCapture?: (audioBlob: Blob) => Promise<string>;
+  onError?: (message: string) => void;
   onCancel?: () => void;
   liveMode?: boolean;
   embedded?: boolean;
@@ -303,6 +311,8 @@ export function GlyphMoundVoiceInput({
   phrase = DEFAULT_PHRASE,
   onTranscript,
   onLiveTranscript,
+  onAudioCapture,
+  onError,
   onCancel,
   liveMode,
   embedded = false,
@@ -315,6 +325,7 @@ export function GlyphMoundVoiceInput({
   const [words, setWords] = useState<string[]>([]);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const cardRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -338,16 +349,23 @@ export function GlyphMoundVoiceInput({
   const listenStartMsRef = useRef(0);
   const liveTranscriptRef = useRef('');
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
   const micStreamRef = useRef<MediaStream | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const audioDataRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
   const thinkTimeoutRef = useRef<number | null>(null);
+  const maxDurationTimerRef = useRef<number | null>(null);
 
   const onTranscriptRef = useRef(onTranscript);
   const onLiveTranscriptRef = useRef(onLiveTranscript);
+  const onAudioCaptureRef = useRef(onAudioCapture);
+  const onErrorRef = useRef(onError);
   onTranscriptRef.current = onTranscript;
   onLiveTranscriptRef.current = onLiveTranscript;
+  onAudioCaptureRef.current = onAudioCapture;
+  onErrorRef.current = onError;
 
   const syncPhase = useCallback((next: VoicePhase) => {
     phaseRef.current = next;
@@ -359,6 +377,27 @@ export function GlyphMoundVoiceInput({
       window.clearTimeout(thinkTimeoutRef.current);
       thinkTimeoutRef.current = null;
     }
+
+    if (maxDurationTimerRef.current !== null) {
+      window.clearTimeout(maxDurationTimerRef.current);
+      maxDurationTimerRef.current = null;
+    }
+
+    const recorder = mediaRecorderRef.current;
+    if (recorder) {
+      recorder.ondataavailable = null;
+      recorder.onstop = null;
+      recorder.onerror = null;
+      if (recorder.state !== 'inactive') {
+        try {
+          recorder.stop();
+        } catch {
+          // Ignore already-stopped MediaRecorder errors
+        }
+      }
+      mediaRecorderRef.current = null;
+    }
+    audioChunksRef.current = [];
 
     const recognition = recognitionRef.current;
     if (recognition) {
@@ -392,6 +431,16 @@ export function GlyphMoundVoiceInput({
 
     liveLevelRef.current = 0;
   }, []);
+
+  const reportLiveError = useCallback(
+    (message: string) => {
+      cleanupLiveAudioAndSpeech();
+      setErrorMessage(message);
+      syncPhase('idle');
+      onErrorRef.current?.(message);
+    },
+    [cleanupLiveAudioAndSpeech, syncPhase],
+  );
 
   const spawnParticlesForWord = useCallback(
     (wordIdx: number, nowSec: number) => {
@@ -485,141 +534,262 @@ export function GlyphMoundVoiceInput({
   );
 
   const finishLiveSession = useCallback(
-    (sessionId: number) => {
-      if (sessionId !== activeSessionRef.current) return;
-      cleanupLiveAudioAndSpeech();
+    async (sessionId: number) => {
+      if (sessionId !== activeSessionRef.current || phaseRef.current !== 'listening') return;
+
+      if (maxDurationTimerRef.current !== null) {
+        window.clearTimeout(maxDurationTimerRef.current);
+        maxDurationTimerRef.current = null;
+      }
+
       syncPhase('thinking');
 
-      const captured = liveTranscriptRef.current.trim();
-      thinkTimeoutRef.current = window.setTimeout(() => {
+      const recognition = recognitionRef.current;
+      if (recognition) {
+        recognition.onresult = null;
+        recognition.onerror = null;
+        recognition.onend = null;
+        try {
+          recognition.stop();
+        } catch {
+          // Ignore already-stopped recognition errors
+        }
+        recognitionRef.current = null;
+      }
+
+      const recorder = mediaRecorderRef.current;
+      const recordedChunks = audioChunksRef.current;
+      mediaRecorderRef.current = null;
+
+      let rawBlob: Blob | null = null;
+      if (recorder) {
+        rawBlob = await stopMediaRecorderToBlob(recorder, recordedChunks);
         if (sessionId !== activeSessionRef.current) return;
-        thinkTimeoutRef.current = null;
-        syncPhase('done');
-        onTranscriptRef.current?.(captured);
-      }, LIVE_THINK_DURATION_MS);
+      }
+
+      cleanupLiveAudioAndSpeech();
+
+      const liveTranscript = liveTranscriptRef.current.trim();
+
+      if (rawBlob && rawBlob.size > 0) {
+        const wavBlob = await blobTo16kMonoWav(rawBlob);
+        if (sessionId !== activeSessionRef.current) return;
+
+        if (onAudioCaptureRef.current) {
+          try {
+            const transcribed = (await onAudioCaptureRef.current(wavBlob)).trim();
+            if (sessionId !== activeSessionRef.current) return;
+
+            if (transcribed) {
+              syncPhase('done');
+              onTranscriptRef.current?.(transcribed);
+              return;
+            }
+            if (liveTranscript) {
+              syncPhase('done');
+              onTranscriptRef.current?.(liveTranscript);
+              return;
+            }
+            reportLiveError('No speech was detected. Please try again.');
+            return;
+          } catch (err) {
+            if (sessionId !== activeSessionRef.current) return;
+            if (liveTranscript) {
+              syncPhase('done');
+              onTranscriptRef.current?.(liveTranscript);
+              return;
+            }
+            const msg =
+              err instanceof Error && err.message.trim()
+                ? err.message
+                : 'Voice transcription failed. Please try again.';
+            reportLiveError(msg);
+            return;
+          }
+        }
+      }
+
+      if (liveTranscript) {
+        thinkTimeoutRef.current = window.setTimeout(() => {
+          if (sessionId !== activeSessionRef.current) return;
+          thinkTimeoutRef.current = null;
+          syncPhase('done');
+          onTranscriptRef.current?.(liveTranscript);
+        }, LIVE_THINK_DURATION_MS);
+        return;
+      }
+
+      reportLiveError('No audio was recorded. Please try again.');
     },
-    [cleanupLiveAudioAndSpeech, syncPhase],
+    [cleanupLiveAudioAndSpeech, reportLiveError, syncPhase],
   );
+
+  const finishLiveSessionRef = useRef(finishLiveSession);
+  finishLiveSessionRef.current = finishLiveSession;
 
   const startLiveSession = useCallback(() => {
     const sessionId = activeSessionRef.current + 1;
     activeSessionRef.current = sessionId;
     cleanupLiveAudioAndSpeech();
 
-    const SpeechCtor = getSpeechRecognitionCtor();
-    if (!SpeechCtor) {
-      startSimulation(phrase);
-      return;
-    }
-
     isSimFallbackRef.current = false;
     timelineRef.current = null;
     liveTranscriptRef.current = '';
+    audioChunksRef.current = [];
     wordsRef.current = [];
     wordAppearTimesRef.current = [];
     particlesRef.current = [];
+    setErrorMessage(null);
     setWords([]);
     setElapsedSeconds(0);
     lastTimerSecondRef.current = 0;
-    listenStartMsRef.current = performance.now();
-    syncPhase('listening');
 
-    const recognition = new SpeechCtor();
-    recognition.continuous = true;
-    recognition.interimResults = true;
-    recognition.lang = 'en-US';
-    recognitionRef.current = recognition;
+    const SpeechCtor = getSpeechRecognitionCtor();
+    const hasGetUserMedia =
+      typeof navigator !== 'undefined' &&
+      typeof navigator.mediaDevices?.getUserMedia === 'function';
 
-    recognition.onresult = (event) => {
-      if (sessionId !== activeSessionRef.current || isSimFallbackRef.current) return;
-
-      const finals: string[] = [];
-      const interims: string[] = [];
-      for (let i = 0; i < event.results.length; i += 1) {
-        const res = event.results[i];
-        const alt = res[0];
-        if (!alt) continue;
-        const piece = alt.transcript.trim();
-        if (!piece) continue;
-        if (res.isFinal) {
-          finals.push(piece);
-        } else {
-          interims.push(piece);
-        }
-      }
-
-      const combined = [...finals, ...interims].join(' ').trim();
-      liveTranscriptRef.current = combined;
-      onLiveTranscriptRef.current?.(combined);
-
-      const nextWords = combined ? combined.split(/\s+/) : [];
-      const prevLen = wordsRef.current.length;
-      const nowSec = performance.now() / 1000;
-
-      if (nextWords.length > prevLen) {
-        for (let idx = prevLen; idx < nextWords.length; idx += 1) {
-          wordAppearTimesRef.current[idx] = nowSec;
-        }
-        speechImpulseRef.current = Math.min(1, speechImpulseRef.current + 0.55);
-      }
-
-      wordsRef.current = nextWords;
-      setWords(nextWords);
-
-      if (nextWords.length > prevLen) {
-        window.requestAnimationFrame(() => {
-          if (sessionId !== activeSessionRef.current) return;
-          for (let idx = prevLen; idx < nextWords.length; idx += 1) {
-            spawnParticlesForWord(idx, performance.now() / 1000);
-          }
-        });
-      }
-    };
-
-    recognition.onerror = (event) => {
-      if (sessionId !== activeSessionRef.current || isSimFallbackRef.current) return;
-      const fatalErrors = new Set([
-        'not-allowed',
-        'service-not-allowed',
-        'audio-capture',
-        'not-found',
-      ]);
-      if (fatalErrors.has(event.error) && !liveTranscriptRef.current.trim()) {
-        startSimulation(phrase);
-      }
-    };
-
-    recognition.onend = () => {
-      if (sessionId !== activeSessionRef.current || isSimFallbackRef.current) return;
-      if (phaseRef.current === 'listening') {
-        finishLiveSession(sessionId);
-      }
-    };
-
-    try {
-      recognition.start();
-    } catch {
-      startSimulation(phrase);
+    if (!hasGetUserMedia && !SpeechCtor) {
+      reportLiveError('Microphone capture is not supported in this browser.');
       return;
     }
 
-    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getUserMedia) {
-      void navigator.mediaDevices
-        .getUserMedia({ audio: true })
-        .then((stream) => {
-          if (
-            sessionId !== activeSessionRef.current ||
-            isSimFallbackRef.current ||
-            phaseRef.current !== 'listening'
-          ) {
-            stream.getTracks().forEach((track) => track.stop());
-            return;
+    listenStartMsRef.current = performance.now();
+    syncPhase('listening');
+
+    maxDurationTimerRef.current = window.setTimeout(() => {
+      if (sessionId !== activeSessionRef.current) return;
+      if (phaseRef.current === 'listening') {
+        void finishLiveSessionRef.current(sessionId);
+      }
+    }, MAX_VOICE_RECORDING_SECONDS * 1000);
+
+    // Optional live interim preview via Web Speech API; never aborts recording or fakes text on failure.
+    if (SpeechCtor) {
+      const recognition = new SpeechCtor();
+      recognition.continuous = true;
+      recognition.interimResults = true;
+      recognition.lang = 'en-US';
+      recognitionRef.current = recognition;
+
+      recognition.onresult = (event) => {
+        if (sessionId !== activeSessionRef.current || isSimFallbackRef.current) return;
+
+        const finals: string[] = [];
+        const interims: string[] = [];
+        for (let i = 0; i < event.results.length; i += 1) {
+          const res = event.results[i];
+          const alt = res[0];
+          if (!alt) continue;
+          const piece = alt.transcript.trim();
+          if (!piece) continue;
+          if (res.isFinal) {
+            finals.push(piece);
+          } else {
+            interims.push(piece);
           }
-          micStreamRef.current = stream;
+        }
 
-          const AudioCtxCtor = getAudioContextCtor();
-          if (!AudioCtxCtor) return;
+        const combined = [...finals, ...interims].join(' ').trim();
+        liveTranscriptRef.current = combined;
+        onLiveTranscriptRef.current?.(combined);
 
+        const nextWords = combined ? combined.split(/\s+/) : [];
+        const prevLen = wordsRef.current.length;
+        const nowSec = performance.now() / 1000;
+
+        if (nextWords.length > prevLen) {
+          for (let idx = prevLen; idx < nextWords.length; idx += 1) {
+            wordAppearTimesRef.current[idx] = nowSec;
+          }
+          speechImpulseRef.current = Math.min(1, speechImpulseRef.current + 0.55);
+        }
+
+        wordsRef.current = nextWords;
+        setWords(nextWords);
+
+        if (nextWords.length > prevLen) {
+          window.requestAnimationFrame(() => {
+            if (sessionId !== activeSessionRef.current) return;
+            for (let idx = prevLen; idx < nextWords.length; idx += 1) {
+              spawnParticlesForWord(idx, performance.now() / 1000);
+            }
+          });
+        }
+      };
+
+      recognition.onerror = () => {
+        // Ignore SpeechRecognition errors (e.g. network/unavailable on Firefox or Linux Chromium).
+      };
+
+      recognition.onend = () => {
+        if (sessionId !== activeSessionRef.current || isSimFallbackRef.current) return;
+        if (phaseRef.current === 'listening' && !mediaRecorderRef.current && !hasGetUserMedia) {
+          void finishLiveSessionRef.current(sessionId);
+        }
+      };
+
+      try {
+        recognition.start();
+      } catch {
+        recognitionRef.current = null;
+      }
+    }
+
+    if (!hasGetUserMedia) {
+      return;
+    }
+
+    void navigator.mediaDevices
+      .getUserMedia({ audio: true })
+      .then((stream) => {
+        if (
+          sessionId !== activeSessionRef.current ||
+          isSimFallbackRef.current ||
+          phaseRef.current !== 'listening'
+        ) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        micStreamRef.current = stream;
+
+        if (typeof MediaRecorder === 'undefined') {
+          reportLiveError('Audio recording is not supported in this browser.');
+          return;
+        }
+
+        try {
+          const mimeType = pickSupportedAudioMimeType();
+          const recorder = mimeType
+            ? new MediaRecorder(stream, { mimeType })
+            : new MediaRecorder(stream);
+          mediaRecorderRef.current = recorder;
+
+          recorder.ondataavailable = (event: BlobEvent) => {
+            if (sessionId !== activeSessionRef.current) return;
+            if (event.data && event.data.size > 0) {
+              audioChunksRef.current.push(event.data);
+            }
+          };
+
+          recorder.onerror = () => {
+            if (sessionId !== activeSessionRef.current) return;
+            if (phaseRef.current === 'listening') {
+              reportLiveError('Audio recording failed. Please try again.');
+            }
+          };
+
+          recorder.start(250);
+        } catch (err) {
+          if (sessionId !== activeSessionRef.current) return;
+          reportLiveError(formatMicrophoneError(err));
+          return;
+        }
+
+        const AudioCtxCtor = getAudioContextCtor();
+        if (!AudioCtxCtor) return;
+
+        try {
           const audioCtx = new AudioCtxCtor();
           audioCtxRef.current = audioCtx;
           if (audioCtx.state === 'suspended') {
@@ -634,27 +804,22 @@ export function GlyphMoundVoiceInput({
 
           analyserRef.current = analyser;
           audioDataRef.current = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
-        })
-        .catch(() => {
-          if (sessionId !== activeSessionRef.current || isSimFallbackRef.current) return;
-          // If mic permission was denied and no live transcript arrived, keep SpeechRecognition or fall back cleanly on error.
-        });
-    }
-  }, [
-    cleanupLiveAudioAndSpeech,
-    finishLiveSession,
-    phrase,
-    spawnParticlesForWord,
-    startSimulation,
-    syncPhase,
-  ]);
+        } catch {
+          // AnalyserNode visualization is optional; MediaRecorder continues cleanly.
+        }
+      })
+      .catch((err) => {
+        if (sessionId !== activeSessionRef.current || isSimFallbackRef.current) return;
+        reportLiveError(formatMicrophoneError(err));
+      });
+  }, [cleanupLiveAudioAndSpeech, reportLiveError, spawnParticlesForWord, syncPhase]);
 
   const handleActionClick = useCallback(() => {
     if (phaseRef.current === 'thinking') return;
 
     if (phaseRef.current === 'listening') {
       if (isLiveMode && !isSimFallbackRef.current) {
-        finishLiveSession(activeSessionRef.current);
+        void finishLiveSession(activeSessionRef.current);
       } else if (timelineRef.current) {
         const elapsed = Math.max(0, (performance.now() - simStartMsRef.current) / 1000);
         timelineRef.current = stopEarly(timelineRef.current, elapsed);
@@ -678,6 +843,7 @@ export function GlyphMoundVoiceInput({
     particlesRef.current = [];
     wordsRef.current = [];
     wordAppearTimesRef.current = [];
+    setErrorMessage(null);
     setWords([]);
     setElapsedSeconds(0);
     syncPhase('idle');
@@ -825,6 +991,9 @@ export function GlyphMoundVoiceInput({
         if (sec !== lastTimerSecondRef.current) {
           lastTimerSecondRef.current = sec;
           setElapsedSeconds(sec);
+        }
+        if (sec >= MAX_VOICE_RECORDING_SECONDS) {
+          void finishLiveSessionRef.current(activeSessionRef.current);
         }
       }
 
@@ -1050,7 +1219,32 @@ export function GlyphMoundVoiceInput({
           style={{ textShadow: '0 1px 10px rgba(11, 11, 11, 0.92)' }}
           aria-live="polite"
         >
-          {words.length === 0 ? (
+          {errorMessage ? (
+            <div
+              role="alert"
+              className="flex flex-col gap-2 text-[13px] leading-[1.4] text-[#fca5a5]"
+            >
+              <p className="m-0">{errorMessage}</p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={startLiveSession}
+                  className="cursor-pointer rounded-full border border-white/15 bg-white/[0.08] px-3 py-1 text-[11px] font-medium text-[#ededed] transition-colors hover:bg-white/[0.16] focus-visible:ring-2 focus-visible:ring-[#7ca6f8] focus-visible:outline-none"
+                >
+                  Try again
+                </button>
+                {onCancel && (
+                  <button
+                    type="button"
+                    onClick={handleCancelClick}
+                    className="cursor-pointer rounded-full border border-white/10 bg-transparent px-3 py-1 text-[11px] font-medium text-[#b5b5be] transition-colors hover:bg-white/[0.08] hover:text-[#ededed] focus-visible:ring-2 focus-visible:ring-[#7ca6f8] focus-visible:outline-none"
+                  >
+                    Dismiss
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : words.length === 0 ? (
             <span className="text-[#78787f]">
               {phase === 'listening'
                 ? 'Listening…'

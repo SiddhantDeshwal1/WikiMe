@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { PromptInput, type PromptSubmitData } from '@/components/ui/ai-chat-input';
 import { GlyphMoundVoiceInput } from '@/components/ui/glyph-mound-voice-input';
 import { useIngest } from '@/hooks/useIngest';
+import { transcribeAudio } from '@/lib/apiClient';
 import { parseComposerCommand } from '@/lib/commands';
 import { useUIStore } from '@/stores/uiStore';
 import { cn } from '@/lib/utils';
@@ -88,6 +89,15 @@ export function ChatComposer({
     setIsVoiceActive(false);
   }, []);
 
+  const handleAudioCapture = useCallback(
+    (blob: Blob) => transcribeAudio(blob).then((response) => response.text),
+    [],
+  );
+
+  const handleVoiceError = useCallback((message: string) => {
+    toast.error(message);
+  }, []);
+
   return (
     <div className={cn('flex w-full justify-center', className)}>
       <PromptInput
@@ -109,6 +119,8 @@ export function ChatComposer({
             className="border-0"
             onCancel={() => setIsVoiceActive(false)}
             onTranscript={handleVoiceTranscript}
+            onAudioCapture={handleAudioCapture}
+            onError={handleVoiceError}
           />
         }
       />

@@ -1,5 +1,6 @@
 export const API_ENDPOINTS = {
   CHAT: '/api/v1/chat',
+  AUDIO_TRANSCRIBE: '/api/v1/audio/transcribe',
   CONVERSATIONS: '/api/v1/conversations',
   CONVERSATION_DETAIL: (conversationId: string) =>
     `/api/v1/conversations/${encodeURIComponent(conversationId)}`,

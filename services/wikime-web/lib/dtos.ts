@@ -642,3 +642,10 @@ export interface AuthCapabilitiesDTO {
     github: AuthCapabilityStatusDTO;
   };
 }
+
+export interface AudioTranscriptionResponseDTO {
+  text: string;
+  language?: string | null;
+  model?: string;
+  duration_seconds?: number | null;
+}

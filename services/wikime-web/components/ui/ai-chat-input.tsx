@@ -12,6 +12,13 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { transcribeAudio } from '@/lib/apiClient';
+import {
+  formatMicrophoneError,
+  pickSupportedAudioMimeType,
+  stopMediaRecorderToBlob,
+} from '@/lib/audio/recorder';
+import { blobTo16kMonoWav, MAX_VOICE_RECORDING_SECONDS } from '@/lib/audio/wavEncoder';
 import { cn } from '@/lib/utils';
 
 export type ModelName = 'GPT 5.5' | 'Opus 4.8' | 'Gemini 3.5 Flash' | 'Composer 2.5' | 'GLM 5.2';
@@ -67,52 +74,6 @@ export interface DocumentAttachmentTileProps {
   className?: string;
 }
 
-interface SpeechRecognitionAlternativeLike {
-  readonly transcript: string;
-  readonly confidence: number;
-}
-
-interface SpeechRecognitionResultLike {
-  readonly isFinal: boolean;
-  readonly length: number;
-  item(index: number): SpeechRecognitionAlternativeLike;
-  [index: number]: SpeechRecognitionAlternativeLike;
-}
-
-interface SpeechRecognitionResultListLike {
-  readonly length: number;
-  item(index: number): SpeechRecognitionResultLike;
-  [index: number]: SpeechRecognitionResultLike;
-}
-
-interface SpeechRecognitionEventLike extends Event {
-  readonly resultIndex: number;
-  readonly results: SpeechRecognitionResultListLike;
-}
-
-interface SpeechRecognitionErrorEventLike extends Event {
-  readonly error: string;
-}
-
-interface SpeechRecognitionInstance {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
-  onerror: ((event: SpeechRecognitionErrorEventLike) => void) | null;
-  onend: (() => void) | null;
-  start: () => void;
-  stop: () => void;
-  abort: () => void;
-}
-
-type SpeechRecognitionConstructor = new () => SpeechRecognitionInstance;
-
-interface WindowWithSpeechRecognition extends Window {
-  SpeechRecognition?: SpeechRecognitionConstructor;
-  webkitSpeechRecognition?: SpeechRecognitionConstructor;
-}
-
 interface FrameRect {
   left: number;
   top: number;
@@ -156,12 +117,6 @@ const MODEL_ICON_META: Record<ModelName, { src: string; monochrome: boolean }> =
     monochrome: false,
   },
 };
-
-function getSpeechRecognitionConstructor(): SpeechRecognitionConstructor | null {
-  if (typeof window === 'undefined') return null;
-  const win = window as WindowWithSpeechRecognition;
-  return win.SpeechRecognition ?? win.webkitSpeechRecognition ?? null;
-}
 
 function getPrefersReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -1018,6 +973,8 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
     opacity: 0,
   });
   const [isRecording, setIsRecording] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
   const [galleryActiveId, setGalleryActiveId] = useState<string | null>(null);
   const [textareaHeight, setTextareaHeight] = useState<number>(56);
   const [isSmoothResize, setIsSmoothResize] = useState(false);
@@ -1034,7 +991,11 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
   const attachmentsRef = useRef<PromptAttachment[]>([]);
   const closingAttachmentsRef = useRef<PromptAttachment[]>([]);
   const thumbRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
-  const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recordingTimerRef = useRef<number | null>(null);
+  const voiceSessionRef = useRef(0);
   const trayExitTimerRef = useRef<number | null>(null);
   const smoothResizeTimerRef = useRef<number | null>(null);
   const isSubmittingRef = useRef(false);
@@ -1090,8 +1051,37 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
     }
   }, []);
 
+  const cleanupFallbackRecorder = useCallback(() => {
+    if (recordingTimerRef.current !== null) {
+      window.clearTimeout(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    const recorder = mediaRecorderRef.current;
+    if (recorder) {
+      recorder.ondataavailable = null;
+      recorder.onstop = null;
+      recorder.onerror = null;
+      if (recorder.state !== 'inactive') {
+        try {
+          recorder.stop();
+        } catch {
+          // Ignore already-stopped MediaRecorder errors
+        }
+      }
+      mediaRecorderRef.current = null;
+    }
+    audioChunksRef.current = [];
+    const stream = micStreamRef.current;
+    if (stream) {
+      stream.getTracks().forEach((track) => track.stop());
+      micStreamRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
+    const activeVoiceSession = voiceSessionRef;
     return () => {
+      activeVoiceSession.current += 1;
       if (trayExitTimerRef.current !== null) {
         window.clearTimeout(trayExitTimerRef.current);
         trayExitTimerRef.current = null;
@@ -1106,10 +1096,9 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
       for (const item of closingAttachmentsRef.current) {
         URL.revokeObjectURL(item.previewUrl);
       }
-      recognitionRef.current?.abort();
-      recognitionRef.current = null;
+      cleanupFallbackRecorder();
     };
-  }, []);
+  }, [cleanupFallbackRecorder]);
 
   const showVoiceOverlay = Boolean(isVoiceActive && voiceOverlay);
   const hasText = currentValue.trim().length > 0;
@@ -1411,58 +1400,129 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
     onSubmit,
   ]);
 
-  const toggleFallbackVoiceRecording = useCallback(() => {
-    if (isRecording) {
-      recognitionRef.current?.stop();
-      recognitionRef.current = null;
-      setIsRecording(false);
-      return;
-    }
-
-    const SpeechCtor = getSpeechRecognitionConstructor();
-    if (!SpeechCtor) {
-      return;
-    }
-
-    const recognition = new SpeechCtor();
-    recognition.continuous = false;
-    recognition.interimResults = false;
-    recognition.lang = 'en-US';
-
-    recognition.onresult = (event) => {
-      let transcript = '';
-      for (let i = event.resultIndex; i < event.results.length; i += 1) {
-        const result = event.results[i];
-        if (result && result[0]) {
-          transcript += result[0].transcript;
-        }
+  const stopFallbackVoiceRecording = useCallback(
+    async (sessionId: number) => {
+      if (sessionId !== voiceSessionRef.current) return;
+      if (recordingTimerRef.current !== null) {
+        window.clearTimeout(recordingTimerRef.current);
+        recordingTimerRef.current = null;
       }
-      const trimmed = transcript.trim();
-      if (trimmed) {
+
+      const recorder = mediaRecorderRef.current;
+      const chunks = audioChunksRef.current;
+      mediaRecorderRef.current = null;
+      setIsRecording(false);
+
+      let rawBlob: Blob | null = null;
+      if (recorder) {
+        rawBlob = await stopMediaRecorderToBlob(recorder, chunks);
+      }
+      cleanupFallbackRecorder();
+      if (sessionId !== voiceSessionRef.current) return;
+
+      if (!rawBlob || rawBlob.size === 0) {
+        setVoiceError('No audio was recorded. Please try again.');
+        return;
+      }
+
+      setIsTranscribing(true);
+      try {
+        const wavBlob = await blobTo16kMonoWav(rawBlob);
+        if (sessionId !== voiceSessionRef.current) return;
+        const result = await transcribeAudio(wavBlob);
+        if (sessionId !== voiceSessionRef.current) return;
+        const trimmed = result.text.trim();
+        if (!trimmed) {
+          setVoiceError('No speech was detected. Please try again.');
+          return;
+        }
         const existing = currentValueRef.current.trim();
         setValue(existing ? `${existing} ${trimmed}` : trimmed);
+      } catch (err) {
+        if (sessionId !== voiceSessionRef.current) return;
+        const msg =
+          err instanceof Error && err.message.trim()
+            ? err.message
+            : 'Voice transcription failed. Please try again.';
+        setVoiceError(msg);
+      } finally {
+        if (sessionId === voiceSessionRef.current) {
+          setIsTranscribing(false);
+        }
       }
-    };
+    },
+    [cleanupFallbackRecorder, setValue],
+  );
 
-    recognition.onerror = () => {
-      setIsRecording(false);
-      recognitionRef.current = null;
-    };
+  const toggleFallbackVoiceRecording = useCallback(() => {
+    if (isTranscribing) return;
+    setVoiceError(null);
 
-    recognition.onend = () => {
-      setIsRecording(false);
-      recognitionRef.current = null;
-    };
-
-    recognitionRef.current = recognition;
-    setIsRecording(true);
-    try {
-      recognition.start();
-    } catch {
-      setIsRecording(false);
-      recognitionRef.current = null;
+    if (isRecording) {
+      void stopFallbackVoiceRecording(voiceSessionRef.current);
+      return;
     }
-  }, [isRecording, setValue]);
+
+    const hasMic =
+      typeof navigator !== 'undefined' &&
+      typeof navigator.mediaDevices?.getUserMedia === 'function' &&
+      typeof MediaRecorder !== 'undefined';
+
+    if (!hasMic) {
+      setVoiceError('Microphone capture is not supported in this browser.');
+      return;
+    }
+
+    const sessionId = voiceSessionRef.current + 1;
+    voiceSessionRef.current = sessionId;
+    cleanupFallbackRecorder();
+    audioChunksRef.current = [];
+    setIsRecording(true);
+
+    recordingTimerRef.current = window.setTimeout(() => {
+      if (sessionId === voiceSessionRef.current) {
+        void stopFallbackVoiceRecording(sessionId);
+      }
+    }, MAX_VOICE_RECORDING_SECONDS * 1000);
+
+    void navigator.mediaDevices
+      .getUserMedia({ audio: true })
+      .then((stream) => {
+        if (sessionId !== voiceSessionRef.current) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        micStreamRef.current = stream;
+
+        const mimeType = pickSupportedAudioMimeType();
+        const recorder = mimeType
+          ? new MediaRecorder(stream, { mimeType })
+          : new MediaRecorder(stream);
+        mediaRecorderRef.current = recorder;
+
+        recorder.ondataavailable = (event: BlobEvent) => {
+          if (sessionId !== voiceSessionRef.current) return;
+          if (event.data && event.data.size > 0) {
+            audioChunksRef.current.push(event.data);
+          }
+        };
+
+        recorder.onerror = () => {
+          if (sessionId !== voiceSessionRef.current) return;
+          cleanupFallbackRecorder();
+          setIsRecording(false);
+          setVoiceError('Audio recording failed. Please try again.');
+        };
+
+        recorder.start(250);
+      })
+      .catch((err) => {
+        if (sessionId !== voiceSessionRef.current) return;
+        cleanupFallbackRecorder();
+        setIsRecording(false);
+        setVoiceError(formatMicrophoneError(err));
+      });
+  }, [cleanupFallbackRecorder, isRecording, isTranscribing, stopFallbackVoiceRecording]);
 
   const actionMode: 'send' | 'stop-streaming' | 'stop-recording' | 'voice' = useMemo(() => {
     if (hasUnsentContent) return 'send';
@@ -1778,7 +1838,10 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
               <textarea
                 ref={textareaRef}
                 value={currentValue}
-                onChange={(event) => setValue(event.target.value)}
+                onChange={(event) => {
+                  if (voiceError) setVoiceError(null);
+                  setValue(event.target.value);
+                }}
                 onKeyDown={handleTextareaKeyDown}
                 onPaste={handleTextareaPaste}
                 onScroll={updateScrollFades}
@@ -1954,9 +2017,9 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
             {/* Morphing Send / Voice / Stop action button (pinned bottom-right in both compact & expanded states) */}
             <button
               type="button"
-              disabled={disabled && actionMode !== 'stop-streaming'}
+              disabled={(disabled && actionMode !== 'stop-streaming') || isTranscribing}
               onClick={handleActionClick}
-              aria-label={actionAriaLabel}
+              aria-label={isTranscribing ? 'Transcribing voice input' : actionAriaLabel}
               style={{
                 transitionTimingFunction: prefersReducedMotion ? undefined : SPRING_EASE,
               }}
@@ -2011,6 +2074,23 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
           </>
         )}
       </div>
+
+      {voiceError && !showVoiceOverlay ? (
+        <div
+          role="alert"
+          className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-[#e5484d]/35 bg-[#e5484d]/10 px-3 py-1.5 text-xs text-[#fca5a5]"
+        >
+          <span>{voiceError}</span>
+          <button
+            type="button"
+            onClick={() => setVoiceError(null)}
+            aria-label="Dismiss voice error"
+            className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#fca5a5]/80 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/40"
+          >
+            <X className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
 
       {galleryActiveId && imageAttachments.some((item) => item.id === galleryActiveId) ? (
         <AttachmentGalleryModal
