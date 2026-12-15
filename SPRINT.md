@@ -198,4 +198,22 @@
 - [x] Phase 1: Pool/worker/`/healthz` audit, `min_size=0` pools, DB-free `/healthz` vs DB `/readyz`, and conditional knowledge worker
 - [x] Phase 2: Post-commit Redis wake signals, local timers, and 03:00 UTC recovery scan (no idle polling)
 - [x] Phase 3: Migration `0010`, signed `POST /api/v1/webhooks/resend`, stop `GET /emails` polling, 24h stale `needs_reconciliation`
-- [x] Phase 4: Reconcile Redis/Vault deployment configs, full verification suites, docs, and local commit *(awaiting push/deploy + post-deploy 24–48h Neon observation, Resend dashboard check on 2 old emails & `oci-secret-add` activation)*
+- [x] Phase 4: Reconcile Redis/Vault deployment configs, full verification suites, docs, and local commit *(awaiting push/deploy + post-deploy operational items below)*
+
+---
+
+## Remaining Operational Steps (Deferred — Do Later)
+
+- [ ] **Ops 1 — Resend Dashboard Closure & Neon Baseline Inspection (`V1_046`):**
+  - Check live Neon endpoint CU size, auto-suspend timeout, and `pg_stat_activity` on Neon Console (live Neon MCP was unauthorized from dev host).
+  - Inspect the 2 pre-existing stuck emails in the Resend dashboard; mark `delivered` only with delivery evidence, otherwise move them to `needs_reconciliation` with an audit entry.
+- [ ] **Ops 2 — Qdrant Cloud Vault Check & Resend Webhook Activation (`V1_045` + `V1_046`):**
+  - After push & image deploy, verify Vault readiness on `alpha-home-01` via `bash scripts/authentication/check-host-secrets.sh` (confirming `alpha-home-01-wikime-qdrant-01`).
+  - Once verified `POST /api/v1/webhooks/resend` is deployed, add `alpha-home-01-wikime-resend-webhook-secret` from laptop only (`oci-secret-add alpha-vault-01 alpha-home-01 wikime-resend-webhook-secret`), map `RESEND_WEBHOOK_SECRET` to `backend` in `infra/config/oci-secrets.json`, set `wikime_resend_webhook_enabled: "true"`, deploy, and activate the Resend webhook subscription (`email.delivered`, `email.delivery_delayed`, `email.bounced`, `email.complained`, `email.failed`).
+  - Observe Neon for 24–48h post-deploy (confirming 0 idle WikiMe sessions 90s after work, compute suspension, flat CU-hours, and end of 401 polling loop) while verifying `wikime-redis` is active and signup/outbox flow works.
+- [ ] **Ops 3 — Enable Live Chat & Upload in Production (v1 path):**
+  - Add `alpha-home-01-wikime-nvidia-api-key` and `alpha-home-01-wikime-ai-internal-token` to `alpha-vault-01` via laptop `oci-secret-add`, and map `NVIDIA_API_KEY` + `AI_INTERNAL_TOKEN` in `infra/config/oci-secrets.json` (active-only rule).
+  - Reconcile model names in `infra/ansible/group_vars/all/main.yml` with `services/wikime-ai/app/config.py` (`nvidia/nemotron-3.5-super-vl-120b-a12b`, `nvidia/nemotron-3.5-embed-1b` 2,048-dim for `wikime_memories_v1_2048`, `nvidia/nemotron-3.5-rerank-1b`).
+  - Flip `wikime_ai_enabled: "true"` and `wikime_knowledge_rag_enabled: "true"`, re-run Ansible / `deploy.sh` (starting `wikime-knowledge-worker` on `wikime-net`), and verify live signup + file/note upload + RAG chat streaming.
+- [ ] **Ops 4 — `V1_044` Knowledge Accuracy v2 Release Gate (`P12.S2.GATE`):**
+  - Address `unanswerable_abstention_rate` blocker (`3/9 < 0.95`) on dev fixtures, run a documented re-evaluation strategy (Protocol item 9 after A1/A2) + opt-in live NVIDIA NIM staging benchmark before ever enabling `KNOWLEDGE_ACCURACY_V2_ENABLED=true`.
