@@ -26,6 +26,9 @@ logger = logging.getLogger(__name__)
 UsageSource = Literal["provider", "estimated", "mixed"]
 SingleCallUsageSource = Literal["provider", "estimated"]
 TokenUsageStage = Literal[
+    "classifier",
+    "conversational",
+    "general",
     "planner",
     "contextualizer",
     "assessor",
@@ -37,6 +40,9 @@ TokenUsageStage = Literal[
 ]
 
 TOKEN_USAGE_STAGES: tuple[str, ...] = (
+    "classifier",
+    "conversational",
+    "general",
     "planner",
     "contextualizer",
     "assessor",

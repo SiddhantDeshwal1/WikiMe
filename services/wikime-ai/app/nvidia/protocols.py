@@ -44,7 +44,8 @@ class ChatModel(Protocol):
         model: str | None = None,
         temperature: float = 0.2,
         max_tokens: int | None = None,
-        enable_thinking: bool = False,
+        enable_thinking: bool | None = False,
+        reasoning_effort: str | None = None,
     ) -> AsyncIterator[str]:
         ...
 

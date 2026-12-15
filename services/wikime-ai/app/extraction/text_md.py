@@ -16,6 +16,7 @@ from app.extraction.protocols import (
 
 _ATX_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 _SETEXT_UNDERLINE_RE = re.compile(r"^(=+|-+)\s*$")
+_FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
 
 def is_valid_text_bytes(data: bytes) -> bool:
@@ -41,37 +42,72 @@ def parse_structured_paragraphs(
     start_paragraph_index: int = 0,
     start_char_offset: int = 0,
 ) -> tuple[list[ExtractedBlock], str | None, int, str]:
-    """Split normalized text into heading-aware blocks with exact char offsets."""
+    """Split normalized text into heading-aware blocks with exact char and line offsets."""
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
     lines = normalized.split("\n")
 
-    raw_items: list[tuple[str, bool, str | None]] = []
+    raw_items: list[tuple[str, bool, str | None, int, int]] = []
     current_para_lines: list[str] = []
+    current_para_start_line: int | None = None
     current_heading = initial_heading
 
-    def _flush_paragraph() -> None:
-        nonlocal current_para_lines
+    def _flush_paragraph(end_line_idx: int) -> None:
+        nonlocal current_para_lines, current_para_start_line
         joined = "\n".join(line.rstrip() for line in current_para_lines).strip()
+        start_line = current_para_start_line
         current_para_lines = []
-        if joined:
-            raw_items.append((joined, False, current_heading))
+        current_para_start_line = None
+        if joined and start_line is not None:
+            raw_items.append((joined, False, current_heading, start_line, end_line_idx))
 
     idx = 0
     while idx < len(lines):
         line = lines[idx]
         stripped = line.strip()
+        line_no = idx + 1
+
+        fence_match = _FENCE_OPEN_RE.match(line)
+        if fence_match:
+            fence_seq = fence_match.group(1)
+            fence_char = fence_seq[0]
+            info_str = fence_match.group(2)
+            # CommonMark: backtick info strings cannot contain backticks
+            if fence_char != "`" or "`" not in info_str:
+                _flush_paragraph(idx)
+                fence_len = len(fence_seq)
+                fence_start_line = line_no
+                fence_lines = [line]
+                idx += 1
+                close_re = re.compile(rf"^ {{0,3}}{re.escape(fence_char)}{{{fence_len},}}\s*$")
+                while idx < len(lines):
+                    fence_lines.append(lines[idx])
+                    if close_re.match(lines[idx]):
+                        idx += 1
+                        break
+                    idx += 1
+                fence_end_line = idx
+                raw_items.append(
+                    (
+                        "\n".join(fence_lines),
+                        False,
+                        current_heading,
+                        fence_start_line,
+                        fence_end_line,
+                    )
+                )
+                continue
 
         if not stripped:
-            _flush_paragraph()
+            _flush_paragraph(idx)
             idx += 1
             continue
 
         atx_match = _ATX_HEADING_RE.match(stripped)
         if atx_match:
-            _flush_paragraph()
+            _flush_paragraph(idx)
             heading_text = atx_match.group(2).strip()
             current_heading = heading_text
-            raw_items.append((stripped, True, current_heading))
+            raw_items.append((stripped, True, current_heading, line_no, line_no))
             idx += 1
             continue
 
@@ -82,23 +118,25 @@ def parse_structured_paragraphs(
             and _SETEXT_UNDERLINE_RE.match(lines[idx + 1].strip())
             and not stripped.startswith(("-", "*", ">", "`"))
         ):
-            _flush_paragraph()
+            _flush_paragraph(idx)
             current_heading = stripped
-            raw_items.append((stripped, True, current_heading))
+            raw_items.append((stripped, True, current_heading, line_no, line_no + 1))
             idx += 2
             continue
 
+        if current_para_start_line is None:
+            current_para_start_line = line_no
         current_para_lines.append(line)
         idx += 1
 
-    _flush_paragraph()
+    _flush_paragraph(len(lines))
 
     blocks: list[ExtractedBlock] = []
     assembled_parts: list[str] = []
     cursor = start_char_offset
     para_idx = start_paragraph_index
 
-    for item_text, is_heading, section_heading in raw_items:
+    for item_text, is_heading, section_heading, line_start, line_end in raw_items:
         if assembled_parts:
             cursor += 2  # "\n\n" separator
         char_start = cursor
@@ -112,6 +150,8 @@ def parse_structured_paragraphs(
                 paragraph_index=para_idx,
                 char_start=char_start,
                 char_end=char_end,
+                line_start=line_start,
+                line_end=line_end,
                 is_heading=is_heading,
             )
         )

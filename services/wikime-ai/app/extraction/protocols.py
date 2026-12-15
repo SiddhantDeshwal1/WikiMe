@@ -22,6 +22,7 @@ MIME_PDF = "application/pdf"
 MIME_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 MIME_MARKDOWN = "text/markdown"
 MIME_PLAIN = "text/plain"
+MIME_CODE = "text/x-code"
 
 
 class ExtractionError(Exception):
@@ -51,6 +52,8 @@ class ExtractedBlock(BaseModel):
     paragraph_index: int = Field(..., ge=0)
     char_start: int = Field(..., ge=0)
     char_end: int = Field(..., ge=0)
+    line_start: int | None = Field(default=None, ge=1)
+    line_end: int | None = Field(default=None, ge=1)
     is_heading: bool = False
 
 

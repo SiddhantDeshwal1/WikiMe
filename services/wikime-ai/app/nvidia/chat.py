@@ -198,6 +198,7 @@ class _UsageTrackingChatStream:
         self._think_filter = _StreamingThinkFilter()
         self._gen: AsyncGenerator[str, None] | None = None
         self.usage: dict[str, int] | None = None
+        self.finish_reason: str | None = None
 
     def __aiter__(self) -> AsyncIterator[str]:
         if self._gen is None:
@@ -239,6 +240,9 @@ class _UsageTrackingChatStream:
                 first = choices[0]
                 if not isinstance(first, dict):
                     continue
+                raw_finish_reason = first.get("finish_reason")
+                if isinstance(raw_finish_reason, str) and raw_finish_reason.strip():
+                    self.finish_reason = raw_finish_reason.strip().lower()
                 delta = first.get("delta")
                 if not isinstance(delta, dict):
                     continue
@@ -590,7 +594,8 @@ class NvidiaChatAdapter:
         model: str | None = None,
         temperature: float = 0.2,
         max_tokens: int | None = None,
-        enable_thinking: bool = False,
+        enable_thinking: bool | None = False,
+        reasoning_effort: str | None = None,
         include_usage: bool = True,
         usage_callback: Callable[[dict[str, int]], None] | None = None,
     ) -> AsyncIterator[str]:
@@ -601,8 +606,11 @@ class NvidiaChatAdapter:
             "messages": copy.deepcopy(list(messages)),
             "temperature": temperature,
             "stream": True,
-            "chat_template_kwargs": {"enable_thinking": enable_thinking},
         }
+        if reasoning_effort is not None:
+            payload["reasoning_effort"] = reasoning_effort
+        elif enable_thinking is not None:
+            payload["chat_template_kwargs"] = {"enable_thinking": enable_thinking}
         if max_tokens is not None:
             payload["max_tokens"] = max_tokens
 

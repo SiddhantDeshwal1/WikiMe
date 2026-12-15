@@ -31,6 +31,7 @@ from app.nvidia.schemas import (
     NvidiaUpstreamError,
 )
 from app.rag import (
+    ChatDispatcher,
     EvidenceSufficiencyAssessor,
     HybridRetriever,
     PgV2PreReleaseRecheckStore,
@@ -44,6 +45,8 @@ from app.rag import (
     V2RagPipeline,
     V2Reranker,
     load_calibrated_rerank_threshold,
+    normalize_effort,
+    normalize_model_profile,
 )
 
 logger = logging.getLogger(__name__)
@@ -344,6 +347,8 @@ def _create_lifespan(cfg_override: Settings | None = None):
             fastapi_app.state.memory_repo = components["memory_repo"]
         if getattr(fastapi_app.state, "rag_pipeline", None) is None:
             fastapi_app.state.rag_pipeline = components["rag_pipeline"]
+        if getattr(fastapi_app.state, "v2_pipeline", None) is None:
+            fastapi_app.state.v2_pipeline = components["v2_pipeline"]
         if getattr(fastapi_app.state, "conflict_evaluator", None) is None:
             fastapi_app.state.conflict_evaluator = components["conflict_evaluator"]
 
@@ -510,6 +515,12 @@ def create_app(
     async def rag_stream(request: Request, body: RagStreamRequest) -> StreamingResponse:
         active_cfg: Settings = getattr(request.app.state, "settings", None) or get_settings()
         pipeline: RagPipeline | None = getattr(request.app.state, "rag_pipeline", None)
+        v2_pipeline: V2RagPipeline | None = getattr(request.app.state, "v2_pipeline", None) or (
+            getattr(pipeline, "_v2_pipeline", None) if pipeline is not None else None
+        )
+        chat_model = getattr(request.app.state, "model_provider", None) or (
+            getattr(pipeline, "_chat_model", None) if pipeline is not None else None
+        )
 
         if not active_cfg.AI_ENABLED:
             async def _disabled_stream() -> AsyncIterator[str]:
@@ -534,7 +545,7 @@ def create_app(
                 },
             )
 
-        if pipeline is None:
+        if pipeline is None and chat_model is None:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="RAG pipeline dependencies (PostgreSQL/Qdrant) are not initialized.",
@@ -542,17 +553,37 @@ def create_app(
 
         history_dicts = [t.model_dump() for t in body.history]
         resolved_request_id = body.request_id or request.headers.get("x-request-id")
+        normalized_effort = normalize_effort(body.effort, body.think_mode)
+        resolved_model_profile = normalize_model_profile(body.model_profile)
+        if active_cfg.KNOWLEDGE_ACCURACY_V2_ENABLED:
+            v2_enabled_for_req = active_cfg.is_accuracy_v2_enabled_for_workspace(
+                body.workspace_id
+            )
+        else:
+            v2_enabled_for_req = (
+                bool(getattr(pipeline, "_v2_enabled", False))
+                if pipeline is not None
+                else False
+            )
+
+        dispatcher = ChatDispatcher(
+            chat_model=chat_model,
+            rag_pipeline=pipeline,
+            v2_pipeline=v2_pipeline,
+            cfg=active_cfg,
+        )
 
         async def _event_generator() -> AsyncIterator[str]:
-            stream_iter = pipeline.stream(
+            stream_iter = dispatcher.stream(
                 workspace_id=body.workspace_id,
                 user_id=body.user_id,
                 query=body.query,
                 history=history_dicts,
                 think_mode=body.think_mode,
-                model_profile=body.model_profile,
-                effort=body.effort,
+                model_profile=resolved_model_profile,
+                effort=normalized_effort,
                 request_id=resolved_request_id,
+                v2_enabled=v2_enabled_for_req,
             )
             try:
                 async for event in stream_iter:

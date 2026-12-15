@@ -11,6 +11,11 @@ from typing import Protocol
 from pydantic import BaseModel, Field
 
 from app.chunking.tokenizer import LosslessCodePointSplitter, PinnedLosslessTokenizer
+from app.extraction.code_text import (
+    CODE_STRUCTURED_MIMES,
+    build_code_blocks,
+    split_lines_keepends,
+)
 from app.extraction.protocols import ExtractedBlock, ExtractionResult
 from app.extraction.text_md import parse_structured_paragraphs
 
@@ -76,6 +81,8 @@ class TextChunk(BaseModel):
     paragraph_end: int = Field(..., ge=0)
     char_start: int = Field(..., ge=0)
     char_end: int = Field(..., ge=0)
+    line_start: int | None = Field(default=None, ge=1)
+    line_end: int | None = Field(default=None, ge=1)
     source_filename: str = ""
 
 
@@ -88,6 +95,8 @@ class _AtomicUnit:
     paragraph_index: int
     char_start: int
     char_end: int
+    line_start: int | None = None
+    line_end: int | None = None
     is_heading: bool = False
 
 
@@ -139,6 +148,8 @@ class TokenAwareChunker:
                     paragraph_index=block.paragraph_index,
                     char_start=block.char_start,
                     char_end=block.char_end,
+                    line_start=block.line_start,
+                    line_end=block.line_end,
                     is_heading=block.is_heading,
                 )
             ]
@@ -158,6 +169,8 @@ class TokenAwareChunker:
                         paragraph_index=block.paragraph_index,
                         char_start=block.char_start + rel_start,
                         char_end=block.char_start + rel_end,
+                        line_start=block.line_start,
+                        line_end=block.line_end,
                         is_heading=block.is_heading,
                     )
                 )
@@ -183,10 +196,89 @@ class TokenAwareChunker:
                             paragraph_index=block.paragraph_index,
                             char_start=block.char_start + rel_start + p_rel,
                             char_end=block.char_start + rel_start + p_end,
+                            line_start=block.line_start,
+                            line_end=block.line_end,
                             is_heading=False,
                         )
                     )
 
+        return units
+
+    def _split_code_block_into_units(self, block: ExtractedBlock) -> list[_AtomicUnit]:
+        """Split a code/structured-text block along line boundaries without stripping."""
+        text = block.text
+        if not text:
+            return []
+
+        tok_count = self._tokenizer.count_tokens(text)
+        if tok_count <= self._target_tokens:
+            return [
+                _AtomicUnit(
+                    text=text,
+                    token_count=tok_count,
+                    page_number=block.page_number,
+                    section_heading=block.section_heading,
+                    paragraph_index=block.paragraph_index,
+                    char_start=block.char_start,
+                    char_end=block.char_end,
+                    line_start=block.line_start,
+                    line_end=block.line_end,
+                    is_heading=False,
+                )
+            ]
+
+        units: list[_AtomicUnit] = []
+        lines = split_lines_keepends(text)
+        base_line = block.line_start if block.line_start is not None else 1
+        rel_cursor = 0
+        for line_offset, line in enumerate(lines):
+            line_no = base_line + line_offset
+            line_start_char = block.char_start + rel_cursor
+            line_end_char = line_start_char + len(line)
+            rel_cursor += len(line)
+
+            l_tokens = self._tokenizer.count_tokens(line)
+            if l_tokens <= self._target_tokens:
+                units.append(
+                    _AtomicUnit(
+                        text=line,
+                        token_count=l_tokens,
+                        page_number=block.page_number,
+                        section_heading=block.section_heading,
+                        paragraph_index=block.paragraph_index,
+                        char_start=line_start_char,
+                        char_end=line_end_char,
+                        line_start=line_no,
+                        line_end=line_no,
+                        is_heading=False,
+                    )
+                )
+            else:
+                sub_parts = self._tokenizer.split_text_by_tokens(line, self._target_tokens)
+                if "".join(sub_parts) != line:
+                    sub_parts = LosslessCodePointSplitter().split_text_lossless(
+                        line, self._target_tokens
+                    )
+                sub_cursor = 0
+                for part in sub_parts:
+                    p_start = line_start_char + sub_cursor
+                    p_end = p_start + len(part)
+                    sub_cursor += len(part)
+                    exact_part = line[p_start - line_start_char : p_end - line_start_char]
+                    units.append(
+                        _AtomicUnit(
+                            text=exact_part,
+                            token_count=self._tokenizer.count_tokens(exact_part),
+                            page_number=block.page_number,
+                            section_heading=block.section_heading,
+                            paragraph_index=block.paragraph_index,
+                            char_start=p_start,
+                            char_end=p_end,
+                            line_start=line_no,
+                            line_end=line_no,
+                            is_heading=False,
+                        )
+                    )
         return units
 
     def chunk_blocks(
@@ -247,6 +339,14 @@ class TokenAwareChunker:
                     paragraph_end=max(u.paragraph_index for u in current_units),
                     char_start=current_units[0].char_start,
                     char_end=current_units[-1].char_end,
+                    line_start=min(
+                        (u.line_start for u in current_units if u.line_start is not None),
+                        default=None,
+                    ),
+                    line_end=max(
+                        (u.line_end for u in current_units if u.line_end is not None),
+                        default=None,
+                    ),
                     source_filename=source_filename,
                 )
             )
@@ -299,6 +399,95 @@ class TokenAwareChunker:
 
         return chunks
 
+    def chunk_code_blocks(
+        self,
+        blocks: Sequence[ExtractedBlock],
+        *,
+        source_filename: str = "",
+    ) -> list[TextChunk]:
+        """Chunk code/structured-text blocks preserving exact whitespace and line ranges."""
+        if not blocks:
+            return []
+
+        units: list[_AtomicUnit] = []
+        for block in blocks:
+            units.extend(self._split_code_block_into_units(block))
+
+        if not units:
+            return []
+
+        chunks: list[TextChunk] = []
+        current_units: list[_AtomicUnit] = []
+
+        def _join_code_units(unit_list: Sequence[_AtomicUnit]) -> str:
+            if not unit_list:
+                return ""
+            parts: list[str] = [unit_list[0].text]
+            for prev_u, cur_u in itertools.pairwise(unit_list):
+                if prev_u.char_end == cur_u.char_start:
+                    parts.append(cur_u.text)
+                else:
+                    parts.append("\n")
+                    parts.append(cur_u.text)
+            return "".join(parts)
+
+        def _flush_code_chunk() -> None:
+            if not current_units:
+                return
+            joined = _join_code_units(current_units)
+            token_count = self._tokenizer.count_tokens(joined)
+            line_starts = [u.line_start for u in current_units if u.line_start is not None]
+            line_ends = [u.line_end for u in current_units if u.line_end is not None]
+            chunks.append(
+                TextChunk(
+                    chunk_index=len(chunks),
+                    text=joined,
+                    token_count=token_count,
+                    page_number=None,
+                    section_heading=None,
+                    paragraph_start=min(u.paragraph_index for u in current_units),
+                    paragraph_end=max(u.paragraph_index for u in current_units),
+                    char_start=current_units[0].char_start,
+                    char_end=current_units[-1].char_end,
+                    line_start=min(line_starts) if line_starts else None,
+                    line_end=max(line_ends) if line_ends else None,
+                    source_filename=source_filename,
+                )
+            )
+
+        def _build_code_overlap_tail(previous_units: list[_AtomicUnit]) -> list[_AtomicUnit]:
+            if self._overlap_tokens <= 0 or not previous_units:
+                return []
+            tail: list[_AtomicUnit] = []
+            for unit in reversed(previous_units):
+                candidate = [unit, *tail]
+                if self._tokenizer.count_tokens(_join_code_units(candidate)) > self._overlap_tokens:
+                    break
+                tail = candidate
+            return tail
+
+        for unit in units:
+            if current_units:
+                projected_tokens = self._tokenizer.count_tokens(
+                    _join_code_units([*current_units, unit])
+                )
+                if projected_tokens > self._target_tokens:
+                    previous = list(current_units)
+                    _flush_code_chunk()
+                    overlap_units = _build_code_overlap_tail(previous)
+                    if overlap_units and (
+                        self._tokenizer.count_tokens(_join_code_units([*overlap_units, unit]))
+                        > self._target_tokens
+                    ):
+                        overlap_units = []
+                    current_units = overlap_units
+            current_units.append(unit)
+
+        if current_units:
+            _flush_code_chunk()
+
+        return chunks
+
     def chunk_extraction(
         self,
         extraction: ExtractionResult,
@@ -307,6 +496,20 @@ class TokenAwareChunker:
     ) -> list[TextChunk]:
         """Chunk an ExtractionResult preserving its structural blocks and provenance."""
         resolved_name = source_filename or str(extraction.metadata.get("filename", ""))
+        is_code = bool(
+            extraction.metadata.get("is_code")
+            or extraction.metadata.get("preserve_whitespace")
+            or extraction.detected_mime in CODE_STRUCTURED_MIMES
+        )
+        if is_code:
+            if extraction.blocks:
+                return self.chunk_code_blocks(extraction.blocks, source_filename=resolved_name)
+            if not extraction.text.strip():
+                return []
+            return self.chunk_code_blocks(
+                build_code_blocks(extraction.text),
+                source_filename=resolved_name,
+            )
         if extraction.blocks:
             return self.chunk_blocks(extraction.blocks, source_filename=resolved_name)
         if not extraction.text.strip():

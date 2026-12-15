@@ -170,7 +170,8 @@ class NvidiaModelProvider:
         model: str | None = None,
         temperature: float = 0.2,
         max_tokens: int | None = None,
-        enable_thinking: bool = False,
+        enable_thinking: bool | None = False,
+        reasoning_effort: str | None = None,
         include_usage: bool = True,
         usage_callback: Callable[[dict[str, int]], None] | None = None,
     ) -> AsyncIterator[str]:
@@ -180,6 +181,7 @@ class NvidiaModelProvider:
             temperature=temperature,
             max_tokens=max_tokens,
             enable_thinking=enable_thinking,
+            reasoning_effort=reasoning_effort,
             include_usage=include_usage,
             usage_callback=usage_callback,
         )

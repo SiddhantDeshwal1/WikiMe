@@ -86,6 +86,8 @@ class RetrievedPassage:
     upload_source_id: str | None = None
     source_url: str | None = None
     is_adjacent: bool = False
+    line_start: int | None = None
+    line_end: int | None = None
 
     @property
     def snippet(self) -> str:
@@ -104,6 +106,8 @@ class RetrievedPassage:
             "title": self.title,
             "filename": self.filename,
             "page_number": self.page_number,
+            "line_start": self.line_start,
+            "line_end": self.line_end,
             "snippet": self.snippet,
             "rerank_score": round(self.rerank_score, 4),
             "source_url": self.source_url,
@@ -170,6 +174,8 @@ def _passage_from_pg_row(
             row.get("canonical_url"),
         ),
         is_adjacent=is_adjacent,
+        line_start=row.get("line_start"),
+        line_end=row.get("line_end"),
     )
 
 

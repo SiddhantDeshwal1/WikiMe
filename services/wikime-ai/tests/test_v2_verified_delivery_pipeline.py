@@ -1307,6 +1307,11 @@ async def test_fastapi_rag_stream_delegates_to_v2_pipeline_and_verifies_repair_f
         outcome=AnswerOutcome.COMPLETE,
     )
     _configure_happy_handlers(provider, query=query)
+    provider.handlers["IntentClassificationOutput"] = {
+        "intent": "memory_question",
+        "clarification_question": None,
+        "proposed_save_text": None,
+    }
     provider.handlers["AnswerDraft"] = [bad_draft, repaired_draft]
     provider.handlers["AnswerVerification"] = [
         AnswerVerification(
@@ -1380,6 +1385,7 @@ async def test_fastapi_rag_stream_delegates_to_v2_pipeline_and_verifies_repair_f
         )
         assert resp.status_code == 200
         parsed = _parse_sse_events(resp.text)
+        assert parsed[0][0] == "intent"
         assert [name for name, _ in parsed if name == "status"] == [
             "status",
             "status",

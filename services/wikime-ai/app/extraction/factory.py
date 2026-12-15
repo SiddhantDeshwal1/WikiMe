@@ -5,12 +5,20 @@ from __future__ import annotations
 import io
 import zipfile
 from collections.abc import Callable
+from pathlib import Path
 
+from app.extraction.code_text import (
+    CODE_STRUCTURED_MIMES,
+    SUPPORTED_CODE_EXTENSIONS,
+    SUPPORTED_EXTENSIONLESS_FILENAMES,
+    CodeStructuredTextExtractor,
+)
 from app.extraction.docx import DocxExtractor, validate_docx_zip_archive
 from app.extraction.pdf import PdfExtractor
 from app.extraction.protocols import (
     EXTRACTION_INVALID_ENCODING,
     EXTRACTION_UNSUPPORTED_TYPE,
+    MIME_CODE,
     MIME_DOCX,
     MIME_MARKDOWN,
     MIME_PDF,
@@ -24,6 +32,17 @@ _PDF_MAGIC = b"%PDF-"
 _ZIP_LOCAL_MAGIC = b"PK\x03\x04"
 _ZIP_EMPTY_MAGIC = b"PK\x05\x06"
 _ZIP_SPANNED_MAGIC = b"PK\x07\x08"
+_BINARY_MAGICS = (
+    b"\x89PNG\r\n\x1a\n",
+    b"\xff\xd8\xff",
+    b"GIF8",
+    b"\x7fELF",
+    b"MZ",
+    b"\x1f\x8b",
+    b"BZh",
+    b"7z\xbc\xaf\x27\x1c",
+    b"Rar!",
+)
 
 
 class ExtractorFactory:
@@ -35,6 +54,9 @@ class ExtractorFactory:
         self.register(MIME_DOCX, DocxExtractor)
         self.register(MIME_MARKDOWN, TextMarkdownExtractor)
         self.register(MIME_PLAIN, TextMarkdownExtractor)
+        self.register(MIME_CODE, CodeStructuredTextExtractor)
+        for code_mime in CODE_STRUCTURED_MIMES:
+            self.register(code_mime, CodeStructuredTextExtractor)
 
     def register(self, mime: str, factory: Callable[[], DocumentExtractor]) -> None:
         """Register an extractor factory for a canonical MIME type."""
@@ -80,24 +102,42 @@ class ExtractorFactory:
             validate_docx_zip_archive(raw)
             return MIME_DOCX
 
-        # 3. Reject known binary signatures disguised as .txt / .md
-        if raw.startswith((b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF8", b"\x7fELF", b"MZ")):
+        # 3. Reject known binary signatures disguised as text/code
+        if raw.startswith(_BINARY_MAGICS):
             raise ExtractionError(
                 EXTRACTION_UNSUPPORTED_TYPE,
                 "Binary file format is not supported.",
             )
 
-        # 4. Strict UTF-8 text/Markdown verification
+        # 4. Strict UTF-8 text/Markdown/code verification
         if not is_valid_text_bytes(raw):
             raise ExtractionError(
                 EXTRACTION_INVALID_ENCODING,
                 "File content is neither a supported binary format (PDF/DOCX) nor valid UTF-8 text.",
             )
 
-        lower_name = filename.lower().strip()
+        basename = Path((filename or "").replace("\\", "/").strip()).name
         normalized_declared = (declared_mime or "").lower().split(";")[0].strip()
-        if lower_name.endswith((".md", ".markdown")) or normalized_declared == MIME_MARKDOWN:
+
+        if basename:
+            if basename in SUPPORTED_EXTENSIONLESS_FILENAMES:
+                return MIME_CODE
+            ext = Path(basename).suffix.lower()
+            if ext in {".md", ".markdown"}:
+                return MIME_MARKDOWN
+            if ext == ".txt":
+                return MIME_PLAIN
+            if ext in SUPPORTED_CODE_EXTENSIONS:
+                return MIME_CODE
+            raise ExtractionError(
+                EXTRACTION_UNSUPPORTED_TYPE,
+                f"Unsupported file format for '{basename}'.",
+            )
+
+        if normalized_declared == MIME_MARKDOWN:
             return MIME_MARKDOWN
+        if normalized_declared in CODE_STRUCTURED_MIMES:
+            return normalized_declared
         return MIME_PLAIN
 
     def create(self, detected_mime: str) -> DocumentExtractor:

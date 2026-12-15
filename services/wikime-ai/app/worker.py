@@ -35,11 +35,12 @@ from wikime_db.repositories import (
     MemoryRepository,
 )
 
-from app.chunking.chunker import TokenAwareChunker
+from app.chunking.chunker import TextChunk, TokenAwareChunker
 from app.chunking.summarizer import MapReduceSummarizer
 from app.config import Settings, get_settings
 from app.conflicts.evaluator import ConflictEvaluator
 from app.conflicts.rules import compute_normalized_content_hash
+from app.extraction.code_text import build_code_blocks
 from app.extraction.protocols import ExtractionError, ExtractionResult, ExtractionRunner
 from app.extraction.runner import (
     SubprocessExtractionRunner,
@@ -67,6 +68,8 @@ EMBED_BATCH_SIZE = 16
 KNOWLEDGE_WAKE_CHANNEL = "wikime:wake:knowledge"
 DEFAULT_REDIS_BACKOFF_BASE_SECONDS = 1.0
 DEFAULT_REDIS_BACKOFF_MAX_SECONDS = 30.0
+EXTRACTION_VERSION = "v1_049_1"
+CHUNKING_VERSION = "v1_049_1"
 
 
 def _ensure_utc(dt: datetime) -> datetime:
@@ -273,6 +276,8 @@ def _chunks_to_db_dicts(
                 "paragraph_end": c.paragraph_end,
                 "char_start": c.char_start,
                 "char_end": c.char_end,
+                "line_start": getattr(c, "line_start", None),
+                "line_end": getattr(c, "line_end", None),
                 "token_count": c.token_count,
                 "chunk_text": c.text,
             }
@@ -579,6 +584,7 @@ class KnowledgeWorkerRunner:
                 )
             )
 
+        t_extract_start = time.perf_counter()
         sources = draft.get("sources") or []
         for src in sources:
             if src.get("source_kind") != "file":
@@ -642,6 +648,17 @@ class KnowledgeWorkerRunner:
                     retryable=False,
                 ) from exc
 
+            preserve_ws = bool(
+                result.metadata.get("preserve_whitespace") or result.metadata.get("is_code")
+            )
+            exact_sha256 = compute_exact_source_sha256(result.text)
+            cached_text_chunks = self._chunker.chunk_extraction(
+                result,
+                source_filename=filename,
+            )
+            cached_chunks_payload = [
+                chunk.model_dump(mode="json") for chunk in cached_text_chunks
+            ]
             await self._ingest_repo.update_upload_source_extraction(
                 source_id=src_id,
                 extraction_status="EXTRACTED",
@@ -650,13 +667,18 @@ class KnowledgeWorkerRunner:
                 metadata={
                     **result.metadata,
                     "extracted_text": result.text,
-                    "exact_source_sha256": compute_exact_source_sha256(result.text),
+                    "exact_source_sha256": exact_sha256,
+                    "cached_chunks": cached_chunks_payload,
+                    "extraction_version": EXTRACTION_VERSION,
+                    "chunking_version": CHUNKING_VERSION,
                 },
             )
             extraction_results.append(result)
             if result.text.strip():
-                text_parts.append(result.text.strip())
+                text_parts.append(result.text if preserve_ws else result.text.strip())
             all_blocks.extend(result.blocks)
+
+        extraction_ms = round(max(0.0, (time.perf_counter() - t_extract_start) * 1000.0), 3)
 
         try:
             enforce_submission_char_limit(
@@ -679,8 +701,13 @@ class KnowledgeWorkerRunner:
                 retryable=False,
             ) from exc
 
-        combined_text = "\n\n".join(p for p in text_parts if p).strip()
-        if not combined_text:
+        any_preserve_ws = any(
+            bool(r.metadata.get("preserve_whitespace") or r.metadata.get("is_code"))
+            for r in extraction_results
+        )
+        combined_raw = "\n\n".join(p for p in text_parts if p)
+        combined_text = combined_raw if any_preserve_ws else combined_raw.strip()
+        if not combined_text.strip():
             await self._ingest_repo.mark_failed(
                 ingest_id=ingest_id,
                 failure_stage="EXTRACTING",
@@ -711,12 +738,15 @@ class KnowledgeWorkerRunner:
         )
 
         try:
+            t_sum_start = time.perf_counter()
             structured = await self._summarizer.summarize_blocks(
                 all_blocks,
                 full_text=combined_text,
                 filename=first_filename,
             )
+            summarization_ms = round(max(0.0, (time.perf_counter() - t_sum_start) * 1000.0), 3)
             content_hash = compute_normalized_content_hash(combined_text)
+            t_conf_start = time.perf_counter()
             conflict_eval = await self._conflict_evaluator.evaluate_candidate(
                 workspace_id=workspace_id,
                 user_id=user_id,
@@ -726,6 +756,7 @@ class KnowledgeWorkerRunner:
                 normalized_content_hash=content_hash,
                 exclude_item_ids=[draft["item_id"]] if draft.get("item_id") else (),
             )
+            conflict_eval_ms = round(max(0.0, (time.perf_counter() - t_conf_start) * 1000.0), 3)
         except Exception as exc:
             retryable = bool(getattr(exc, "retryable", True))
             code = getattr(exc, "code", exc.__class__.__name__.upper())
@@ -771,6 +802,14 @@ class KnowledgeWorkerRunner:
             warnings=conflict_eval.warnings,
             now=self._now_fn(),
         )
+        logger.info(
+            "worker.process_upload.stages ingest_id=%s extraction_ms=%.3f summarization_ms=%.3f conflict_eval_ms=%.3f source_count=%d",
+            ingest_id,
+            extraction_ms,
+            summarization_ms,
+            conflict_eval_ms,
+            len(sources),
+        )
         return "AWAITING_REVIEW"
 
     async def _reconstruct_draft_content(
@@ -784,6 +823,7 @@ class KnowledgeWorkerRunner:
         chunks: list[Any] = []
         primary_source_id: uuid.UUID | None = None
         source_kind = "pasted_text"
+        any_preserve_ws = False
 
         raw_text = (draft.get("raw_text_input") or "").strip()
         if raw_text:
@@ -798,11 +838,45 @@ class KnowledgeWorkerRunner:
                 primary_source_id = src["id"]
             filename = src.get("original_filename") or ""
             meta = src.get("extraction_metadata") or {}
-            extracted_text = (meta.get("extracted_text") or "").strip()
+            preserve_ws = bool(meta.get("preserve_whitespace") or meta.get("is_code"))
+            raw_extracted_text = meta.get("extracted_text")
+            extracted_text = (
+                raw_extracted_text
+                if (isinstance(raw_extracted_text, str) and preserve_ws)
+                else (raw_extracted_text or "").strip()
+            )
 
-            if extracted_text:
+            if extracted_text and extracted_text.strip():
+                if preserve_ws:
+                    any_preserve_ws = True
                 text_parts.append(extracted_text)
-                file_chunks = self._chunker.chunk_text(extracted_text, source_filename=filename)
+                file_chunks: list[TextChunk] | None = None
+                cached_raw = meta.get("cached_chunks")
+                stored_sha = meta.get("exact_source_sha256")
+                stored_ext_ver = meta.get("extraction_version")
+                stored_chk_ver = meta.get("chunking_version")
+                if (
+                    isinstance(raw_extracted_text, str)
+                    and isinstance(cached_raw, list)
+                    and stored_ext_ver == EXTRACTION_VERSION
+                    and stored_chk_ver == CHUNKING_VERSION
+                    and stored_sha == compute_exact_source_sha256(raw_extracted_text)
+                ):
+                    try:
+                        file_chunks = [TextChunk.model_validate(item) for item in cached_raw]
+                    except Exception:
+                        file_chunks = None
+                if file_chunks is None:
+                    if preserve_ws:
+                        file_chunks = self._chunker.chunk_code_blocks(
+                            build_code_blocks(extracted_text),
+                            source_filename=filename,
+                        )
+                    else:
+                        file_chunks = self._chunker.chunk_text(
+                            extracted_text,
+                            source_filename=filename,
+                        )
             else:
                 storage_key = src.get("storage_key") or ""
                 file_path = _safe_resolve_upload_path(upload_root, storage_key)
@@ -815,7 +889,15 @@ class KnowledgeWorkerRunner:
                     max_chars=self._cfg.MAX_EXTRACTED_CHARS,
                     max_pdf_pages=self._cfg.MAX_PDF_PAGES,
                 )
-                text_parts.append(extracted.text.strip())
+                ext_preserve_ws = bool(
+                    extracted.metadata.get("preserve_whitespace")
+                    or extracted.metadata.get("is_code")
+                )
+                if ext_preserve_ws:
+                    any_preserve_ws = True
+                text_parts.append(
+                    extracted.text if ext_preserve_ws else extracted.text.strip()
+                )
                 file_chunks = self._chunker.chunk_extraction(extracted, source_filename=filename)
 
             # Re-index sequentially across multi-file submissions
@@ -823,8 +905,9 @@ class KnowledgeWorkerRunner:
             for offset, chunk in enumerate(file_chunks):
                 chunks.append(chunk.model_copy(update={"chunk_index": base_idx + offset}))
 
-        combined_text = "\n\n".join(p for p in text_parts if p).strip()
-        if not combined_text:
+        combined_raw = "\n\n".join(p for p in text_parts if p)
+        combined_text = combined_raw if any_preserve_ws else combined_raw.strip()
+        if not combined_text.strip():
             summary_fallback = (draft.get("proposed_summary") or "").strip()
             combined_text = summary_fallback
             if combined_text:
@@ -900,6 +983,7 @@ class KnowledgeWorkerRunner:
         await self._update_stage(job_id=job["id"], stage_ref=stage_ref, stage="EMBEDDING")
         summary_text = f"{title}\n\n{summary}".strip() if summary else title
         texts_to_embed = [summary_text, *(c.text for c in chunks)]
+        t_embed_start = time.perf_counter()
         try:
             embeddings = await self._embed_batched(texts_to_embed)
         except NvidiaProviderError as exc:
@@ -909,6 +993,7 @@ class KnowledgeWorkerRunner:
                 message=exc.message,
                 retryable=bool(exc.retryable),
             ) from exc
+        embedding_ms = round(max(0.0, (time.perf_counter() - t_embed_start) * 1000.0), 3)
 
         summary_vector = embeddings[0]
         chunk_vectors = embeddings[1:]
@@ -938,6 +1023,7 @@ class KnowledgeWorkerRunner:
         published_item_id: Any = None
         published_version_id: Any = None
         previous_version_id: Any = None
+        t_vec_pub_start = time.perf_counter()
 
         async with self._transaction() as conn:
             if conn is not None:
@@ -1059,6 +1145,15 @@ class KnowledgeWorkerRunner:
                 now=now,
                 conn=conn,
             )
+
+        vector_publish_ms = round(max(0.0, (time.perf_counter() - t_vec_pub_start) * 1000.0), 3)
+        logger.info(
+            "worker.publish_memory.stages ingest_id=%s embedding_ms=%.3f vector_publish_ms=%.3f chunk_count=%d",
+            ingest_id,
+            embedding_ms,
+            vector_publish_ms,
+            len(chunks),
+        )
 
         # Post-commit cleanup of superseded Qdrant vectors; schedule REBUILD_VECTORS on partial failure
         cleanup_failures: list[str] = []

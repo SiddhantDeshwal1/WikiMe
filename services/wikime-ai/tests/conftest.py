@@ -297,6 +297,14 @@ class FakeModelProvider:
             )
         if response_model.__name__ == "CondensedQueryOutput":
             return response_model.model_validate({"standalone_query": "condensed query"})
+        if response_model.__name__ == "IntentClassificationOutput":
+            return response_model.model_validate(
+                {
+                    "intent": "memory_question",
+                    "clarification_question": None,
+                    "proposed_save_text": None,
+                }
+            )
         raise ValueError(f"No handler configured for {response_model.__name__}")
 
     async def rerank_passages(
@@ -335,7 +343,8 @@ class FakeModelProvider:
         model: str | None = None,
         temperature: float = 0.2,
         max_tokens: int | None = None,
-        enable_thinking: bool = False,
+        enable_thinking: bool | None = False,
+        reasoning_effort: str | None = None,
     ) -> AsyncIterator[str]:
         self.stream_calls.append(
             {
@@ -344,6 +353,7 @@ class FakeModelProvider:
                 "temperature": temperature,
                 "max_tokens": max_tokens,
                 "enable_thinking": enable_thinking,
+                "reasoning_effort": reasoning_effort,
             }
         )
         if self.stream_fn is not None:
@@ -948,6 +958,8 @@ class InMemoryKnowledgeStore:
                 "paragraph_end": ch.get("paragraph_end"),
                 "char_start": ch.get("char_start"),
                 "char_end": ch.get("char_end"),
+                "line_start": ch.get("line_start"),
+                "line_end": ch.get("line_end"),
                 "token_count": int(ch.get("token_count", 0)),
                 "chunk_text": ch["chunk_text"],
                 "qdrant_point_id": ch.get("qdrant_point_id"),

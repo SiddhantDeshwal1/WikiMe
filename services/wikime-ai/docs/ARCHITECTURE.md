@@ -118,6 +118,24 @@ Authenticated via `X-Internal-Service-Token: <AI_INTERNAL_TOKEN>`:
 
 - `GET /healthz`: DB-free and external-network-free process liveness check (`status: "healthy"`, `service: "wikime-ai"`).
 - `GET /readyz`: Bounded PostgreSQL (`SELECT 1`) and Qdrant readiness probe used only during deployment rollouts.
+
+---
+
+## 6. V1_049 Intent-First Dispatch, Model Routing & Code Extraction
+
+1. **Intent-First Chat Dispatcher (`app/rag/dispatcher.py`)**:
+   - Evaluates requests before invoking either v1 `RagPipeline` or v2 `V2RagPipeline`.
+   - Exact normalized greetings/thanks/emoji greetings match deterministically (`intent="greeting"`, `response_mode="conversational"`, `show_progress=False`) and reply with zero provider, embedding, retrieval, or rerank calls.
+   - Other utterances run a bounded `INTENT_CLASSIFIER_MODEL` (`nvidia/nemotron-3-nano-30b-a3b`, `max_tokens=256`, `enable_thinking=False`, up to 10 turns / 4,000 context tokens) structured classification into `greeting | conversation | general_question | memory_question | save_memory | clarification`. Errors never fall back silently to retrieval.
+   - Emits `event: intent` (`{intent, response_mode, show_progress}`) before any `status` event; `save_memory` emits `event: save_proposal` (`{request_id, text}`) for explicit user review before ingestion.
+2. **Profile & Effort Routing (`app/rag/model_routing.py`, `app/nvidia/chat.py`)**:
+   - `everyday` (`nvidia/nemotron-3-nano-30b-a3b`): `low` (`enable_thinking=False`, `2048` max tokens), `medium` (`enable_thinking=True`, `4096`), `high` (`enable_thinking=True`, `8192`).
+   - `reasoning` (`nvidia/nemotron-3.5-super-vl-120b-a12b`): `low` (`reasoning_effort="none"`, `2048`), `medium` (`reasoning_effort="low"`, `4096`), `high` (`reasoning_effort="high"`, `8192`).
+   - Classifier, extraction, embedding, reranking, and v2 verification remain pinned to their dedicated role models.
+3. **Code/Structured-Text Extraction & Chunk Caching (`app/extraction/code_text.py`, `app/worker.py`)**:
+   - `CodeStructuredTextExtractor` supports 42 source code/config/structured-text extensions plus `Dockerfile` and `Makefile`, preserving whitespace/tabs/Unicode and emitting exact `char_start`/`char_end`/`line_start`/`line_end` provenance.
+   - Markdown fenced code blocks preserve internal whitespace and do not trigger prose heading heuristics.
+   - `KnowledgeWorkerRunner` caches pre-computed chunks keyed by `exact_source_sha256`, `extraction_version`, and `chunking_version` inside `upload_sources.extraction_metadata` so `PUBLISH_MEMORY` reuses validated chunk artifacts and logs redacted stage durations.
 - `POST /internal/v1/rag/stream`: Hybrid RAG pipeline streaming SSE events (`status`, `clarification` when `KNOWLEDGE_ACCURACY_V2_ENABLED=True` and `QueryPlanner` detects material ambiguity followed by `done` `finish_reason="clarification"`, `token`, `citation`, `no_answer`, `error`, `done`). When `KNOWLEDGE_ACCURACY_V2_ENABLED=False` (default), `RagPipeline` uses the baseline `QueryCondenser` path.
 - `POST /internal/v1/ingest/recheck`: Re-embeds an edited/confirming summary (`2048`-dim), checks Qdrant against memories indexed since `analyzed_at`, and runs `CONFLICT_MODEL` if `>= 0.90`.
 - `POST /internal/v1/conflicts/merge-draft`: Synthesizes merged `title`, `summary`, `topics`, `entities`, `claims`, and `merged_text` for user review before publishing.

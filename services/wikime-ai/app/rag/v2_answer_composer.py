@@ -620,8 +620,16 @@ class V2AnswerComposer:
         evidence_pack: _EvidencePackLike | None = None,
         preferred_language: str | None = None,
         reference_clarification_label: str | None = None,
+        model: str | None = None,
+        max_tokens: int | None = None,
     ) -> ComposedDraftResult:
         """Compose a strictly grounded server-side `AnswerDraft` without streaming or persistence."""
+        active_model = (
+            model.strip() if isinstance(model, str) and model.strip() else self._answer_model
+        )
+        active_max_tokens = (
+            max(128, int(max_tokens)) if max_tokens is not None else self._max_tokens
+        )
         raw_query = (query or "").strip()
         if not raw_query:
             raise ValueError("Query must not be empty or whitespace-only.")
@@ -665,9 +673,9 @@ class V2AnswerComposer:
                     self._chat_model.generate_structured(
                         messages=current_messages,
                         response_model=AnswerDraft,
-                        model=self._answer_model,
+                        model=active_model,
                         temperature=0.0,
-                        max_tokens=self._max_tokens,
+                        max_tokens=active_max_tokens,
                         json_schema_name="answer_draft",
                     ),
                     timeout=self._timeout_seconds,
@@ -887,7 +895,7 @@ class V2AnswerComposer:
                 fast_path_used=False,
                 cited_evidence_ids=cited_evidence_ids,
                 prompt_version=ANSWER_COMPOSER_PROMPT_VERSION,
-                model=self._answer_model,
+                model=active_model,
                 repair_attempts=repair_attempts,
                 llm_calls=llm_calls,
             )

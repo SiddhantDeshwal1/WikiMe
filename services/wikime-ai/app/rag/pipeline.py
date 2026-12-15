@@ -21,6 +21,12 @@ from app.rag.clarification import (
     should_suppress_repeat_clarification,
 )
 from app.rag.condenser import QueryCondenser
+from app.rag.model_routing import (
+    invoke_stream_chat_with_routing,
+    normalize_effort,
+    normalize_model_profile,
+    resolve_answer_model_params,
+)
 from app.rag.prompts import (
     GROUNDED_ANSWER_SYSTEM_PROMPT,
     NO_ANSWER_MESSAGE,
@@ -230,9 +236,12 @@ class RagPipeline:
         model_profile: str = "everyday",
         effort: str | None = None,
         request_id: str | None = None,
+        v2_enabled: bool | None = None,
+        emit_understanding_status: bool = True,
     ) -> AsyncIterator[RagEvent]:
         """Yield status, clarification, token, citation, no_answer, error, and done events."""
-        if self._v2_enabled and self._v2_pipeline is not None:
+        effective_v2 = self._v2_enabled if v2_enabled is None else bool(v2_enabled)
+        if effective_v2 and self._v2_pipeline is not None:
             async for event in self._v2_pipeline.stream(
                 workspace_id=workspace_id,
                 user_id=user_id,
@@ -242,9 +251,18 @@ class RagPipeline:
                 model_profile=model_profile,
                 effort=effort,
                 request_id=request_id,
+                emit_understanding_status=emit_understanding_status,
             ):
                 yield event
             return
+
+        resolved_profile = normalize_model_profile(model_profile)
+        resolved_effort = normalize_effort(effort, think_mode)
+        effective_model, chat_kwargs = resolve_answer_model_params(
+            resolved_profile,
+            resolved_effort,
+            think_mode,
+        )
 
         raw_query = (query or "").strip()
         if not raw_query:
@@ -260,10 +278,10 @@ class RagPipeline:
 
         yield RagEvent(
             "status",
-            {"stage": "retrieving", "message": "Retrieving saved knowledge..."},
+            {"stage": "retrieving", "message": "Checking your saved knowledge"},
         )
 
-        use_v2 = self._v2_enabled and self._query_planner is not None
+        use_v2 = effective_v2 and self._query_planner is not None
         if use_v2:
             assert self._query_planner is not None
             try:
@@ -354,7 +372,7 @@ class RagPipeline:
 
         yield RagEvent(
             "status",
-            {"stage": "generating", "message": "Generating grounded answer..."},
+            {"stage": "generating", "message": "Preparing your answer"},
         )
 
         evidence_block = format_evidence_passages(retrieval.passages)
@@ -366,11 +384,12 @@ class RagPipeline:
         )
 
         token_parts: list[str] = []
-        stream_iter = self._chat_model.stream_chat(
+        stream_iter = invoke_stream_chat_with_routing(
+            self._chat_model,
             messages=messages,
-            model=self._answer_model,
+            model=effective_model,
             temperature=0.2,
-            enable_thinking=bool(think_mode),
+            chat_kwargs=chat_kwargs,
         )
         try:
             async for delta in stream_iter:
@@ -394,6 +413,10 @@ class RagPipeline:
                     await aclose()
 
         raw_answer = "".join(token_parts)
+        stream_finish_reason = getattr(stream_iter, "finish_reason", None)
+        terminal_finish_reason = (
+            "length" if stream_finish_reason == "length" else "stop"
+        )
         usage_payload = _resolve_stream_usage(
             upstream_usage=getattr(stream_iter, "usage", None),
             token_counter=self._token_counter,
@@ -411,6 +434,9 @@ class RagPipeline:
                     "condensed_query": condensed_query,
                     "retrieved_count": len(retrieval.passages),
                     "citation_count": 0,
+                    "model_profile": resolved_profile,
+                    "effort": resolved_effort,
+                    "effective_model": effective_model,
                     "usage": usage_payload,
                 },
             )
@@ -423,10 +449,13 @@ class RagPipeline:
         yield RagEvent(
             "done",
             {
-                "finish_reason": "stop",
+                "finish_reason": terminal_finish_reason,
                 "condensed_query": condensed_query,
                 "retrieved_count": len(retrieval.passages),
                 "citation_count": len(citations),
+                "model_profile": resolved_profile,
+                "effort": resolved_effort,
+                "effective_model": effective_model,
                 "usage": usage_payload,
             },
         )

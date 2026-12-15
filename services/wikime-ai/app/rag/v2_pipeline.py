@@ -47,6 +47,11 @@ from app.rag.clarification import (
     extract_prior_clarification_context,
     should_suppress_repeat_clarification,
 )
+from app.rag.model_routing import (
+    normalize_effort,
+    normalize_model_profile,
+    resolve_answer_model_params,
+)
 from app.rag.prompts import NO_ANSWER_MESSAGE
 from app.rag.query_planner import (
     QueryPlanner,
@@ -975,10 +980,16 @@ class V2RagPipeline:
         model_profile: str = "everyday",
         effort: str | None = None,
         request_id: str | None = None,
+        emit_understanding_status: bool = True,
     ) -> AsyncIterator[RagEvent]:
         """Execute full verified v2 RAG pipeline before streaming approved answer tokens."""
-        # Kept explicit in the request contract; model routing is resolved by the dispatcher.
-        del model_profile, effort
+        resolved_profile = normalize_model_profile(model_profile)
+        resolved_effort = normalize_effort(effort, think_mode)
+        effective_answer_model, answer_chat_kwargs = resolve_answer_model_params(
+            resolved_profile,
+            resolved_effort,
+            think_mode,
+        )
         t_request_start = time.perf_counter()
         breakdown = TokenUsageBreakdown(
             user_id=str(user_id),
@@ -986,6 +997,7 @@ class V2RagPipeline:
         )
         stage_durations_ms: dict[str, float] = {}
         model_versions = self._model_versions_snapshot()
+        model_versions["composer"] = effective_answer_model
         prompt_versions: dict[str, str] = {}
         candidate_counts: dict[str, int] = {}
         coverage: dict[str, Any] = {}
@@ -1035,10 +1047,11 @@ class V2RagPipeline:
             return
 
         # 1. Stage: Understanding (QueryPlanner + repeat-safe clarification)
-        yield _make_event(
-            "status",
-            {"stage": "understanding", "message": "Understanding your question..."},
-        )
+        if emit_understanding_status:
+            yield _make_event(
+                "status",
+                {"stage": "understanding", "message": "Understanding your question..."},
+            )
         planner_model = model_versions.get("planner")
         planner_snap = _snapshot_model_usage(self._query_planner, planner_model)
         t_stage = time.perf_counter()
@@ -1367,6 +1380,8 @@ class V2RagPipeline:
                     sufficiency_result=sufficiency,
                     evidence_pack=active_pack,
                     reference_clarification_label=reference_clarification,
+                    model=effective_answer_model,
+                    max_tokens=answer_chat_kwargs["max_tokens"],
                 )
         except asyncio.CancelledError:
             raise
@@ -1515,6 +1530,8 @@ class V2RagPipeline:
                     sufficiency_result=repair_sufficiency,
                     evidence_pack=evidence_pack,
                     reference_clarification_label=reference_clarification,
+                    model=effective_answer_model,
+                    max_tokens=answer_chat_kwargs["max_tokens"],
                 )
             except AnswerComposerProviderError as exc:
                 stage_durations_ms["repair"] = round(
@@ -1770,6 +1787,9 @@ class V2RagPipeline:
                 "condensed_query": active_query,
                 "retrieved_count": len(surviving_passages),
                 "citation_count": len(citations),
+                "model_profile": resolved_profile,
+                "effort": resolved_effort,
+                "effective_model": effective_answer_model,
                 "retrieval_metadata": {
                     "pipeline_version": "v2",
                     "snapshot_checked_at": snapshot_checked_at,
@@ -1783,6 +1803,9 @@ class V2RagPipeline:
                     "threshold_source": self._reranker.threshold_source,
                     "expected_knowledge_revision": expected_knowledge_revision,
                     "think_mode": bool(think_mode),
+                    "model_profile": resolved_profile,
+                    "effort": resolved_effort,
+                    "effective_model": effective_answer_model,
                     "v2_diagnostics": sanitized_diag,
                 },
                 "usage": usage_payload,

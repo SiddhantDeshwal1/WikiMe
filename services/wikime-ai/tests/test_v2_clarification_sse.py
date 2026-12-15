@@ -196,7 +196,7 @@ async def test_v2_ambiguous_query_emits_clarification_and_done_without_retrieval
     assert [e.event for e in events] == ["status", "clarification", "done"]
     assert events[0].data == {
         "stage": "retrieving",
-        "message": "Retrieving saved knowledge...",
+        "message": "Checking your saved knowledge",
     }
     assert events[1].data == {
         "request_id": "req-clarify-1",
@@ -460,15 +460,27 @@ async def test_fastapi_rag_stream_v2_clarification_and_continuation_with_history
             )
             assert clarify_resp.status_code == 200
             clarify_events = _parse_sse_events(clarify_resp.text)
-            assert [name for name, _ in clarify_events] == ["status", "clarification", "done"]
-            assert clarify_events[1][1] == {
+            assert [name for name, _ in clarify_events] == [
+                "intent",
+                "status",
+                "status",
+                "clarification",
+                "usage",
+                "done",
+            ]
+            assert clarify_events[0][1] == {
+                "intent": "memory_question",
+                "response_mode": "grounded",
+                "show_progress": True,
+            }
+            assert clarify_events[3][1] == {
                 "request_id": "hdr-req-72",
                 "question": "Do you mean Project Atlas or Project Orion?",
                 "options": ["Project Atlas", "Project Orion"],
             }
-            assert clarify_events[2][1]["finish_reason"] == "clarification"
-            assert clarify_events[2][1]["request_id"] == "hdr-req-72"
-            assert clarify_events[2][1]["retrieval_metadata"]["interaction_kind"] == "clarification"
+            assert clarify_events[-1][1]["finish_reason"] == "clarification"
+            assert clarify_events[-1][1]["request_id"] == "hdr-req-72"
+            assert clarify_events[-1][1]["retrieval_metadata"]["interaction_kind"] == "clarification"
 
             # Turn 2: backend sends HistoryTurn with retrieval_metadata + interaction_kind
             provider.structured_handlers["_PlannerLlmOutput"] = _PlannerLlmOutput(
@@ -513,10 +525,13 @@ async def test_fastapi_rag_stream_v2_clarification_and_continuation_with_history
             assert followup_resp.status_code == 200
             followup_events = _parse_sse_events(followup_resp.text)
             assert [name for name, _ in followup_events] == [
+                "intent",
+                "status",
                 "status",
                 "status",
                 "token",
                 "citation",
+                "usage",
                 "done",
             ]
             assert followup_events[-1][1]["finish_reason"] == "stop"
