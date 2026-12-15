@@ -475,6 +475,7 @@ def build_target_envs(
         "ANSWER_MODEL",
         "EMBEDDING_MODEL",
         "RERANK_MODEL",
+        "RERANK_RELEVANCE_THRESHOLD",
         "ASR_MODEL",
     }
     worker_env = {k: v for k, v in non_secret_base.items() if k not in worker_excluded}
