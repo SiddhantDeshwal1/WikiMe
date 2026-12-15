@@ -32,6 +32,8 @@ SAMPLE_ARGON2ID_HASH_B = (
 
 ALL_MANAGED_TABLES = (
     "schema_migrations",
+    "knowledge_vector_sync_jobs",
+    "knowledge_item_tags",
     "knowledge_chunk_identifiers",
     "knowledge_chunks",
     "knowledge_index_builds",
@@ -53,6 +55,7 @@ ALL_MANAGED_TABLES = (
     "upload_sources",
     "ingest_drafts",
     "item_versions",
+    "email_webhook_inbox",
     "email_outbox",
     "auth_exchange_codes",
     "oauth_states",
@@ -131,6 +134,9 @@ async def test_run_migrations_applies_initial_schema_and_records_version(
         "0005_user_preferences_and_token_usage.sql",
         "0006_token_usage_windows.sql",
         "0007_v2_source_evidence_and_builds.sql",
+        "0008_v2_tag_sync_and_access.sql",
+        "0009_v2_embedding_generations.sql",
+        "0010_neon_sleep_webhook_inbox_and_email_reconcile.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -143,6 +149,9 @@ async def test_run_migrations_applies_initial_schema_and_records_version(
             "0005_user_preferences_and_token_usage.sql",
             "0006_token_usage_windows.sql",
             "0007_v2_source_evidence_and_builds.sql",
+            "0008_v2_tag_sync_and_access.sql",
+            "0009_v2_embedding_generations.sql",
+            "0010_neon_sleep_webhook_inbox_and_email_reconcile.sql",
         ):
             migration_sql = (DEFAULT_MIGRATIONS_DIR / filename).read_text(
                 encoding="utf-8"
@@ -180,6 +189,7 @@ async def test_run_migrations_applies_initial_schema_and_records_version(
             "oauth_states",
             "auth_exchange_codes",
             "email_outbox",
+            "email_webhook_inbox",
             "item_versions",
             "ingest_drafts",
             "upload_sources",
@@ -201,6 +211,8 @@ async def test_run_migrations_applies_initial_schema_and_records_version(
             "knowledge_index_builds",
             "knowledge_chunks",
             "knowledge_chunk_identifiers",
+            "knowledge_item_tags",
+            "knowledge_vector_sync_jobs",
         }.issubset(table_names)
     finally:
         await conn.close()
@@ -223,6 +235,9 @@ async def test_run_migrations_is_idempotent(clean_pg_url: str) -> None:
         "0005_user_preferences_and_token_usage.sql",
         "0006_token_usage_windows.sql",
         "0007_v2_source_evidence_and_builds.sql",
+        "0008_v2_tag_sync_and_access.sql",
+        "0009_v2_embedding_generations.sql",
+        "0010_neon_sleep_webhook_inbox_and_email_reconcile.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -585,6 +600,9 @@ async def test_migration_0002_preserves_pre_existing_users_and_sessions_and_back
         "0005_user_preferences_and_token_usage.sql",
         "0006_token_usage_windows.sql",
         "0007_v2_source_evidence_and_builds.sql",
+        "0008_v2_tag_sync_and_access.sql",
+        "0009_v2_embedding_generations.sql",
+        "0010_neon_sleep_webhook_inbox_and_email_reconcile.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -1093,6 +1111,7 @@ async def test_canonical_schema_sql_executes_idempotently(clean_pg_url: str) -> 
             "oauth_states",
             "auth_exchange_codes",
             "email_outbox",
+            "email_webhook_inbox",
             "item_versions",
             "ingest_drafts",
             "upload_sources",
@@ -1114,6 +1133,8 @@ async def test_canonical_schema_sql_executes_idempotently(clean_pg_url: str) -> 
             "knowledge_index_builds",
             "knowledge_chunks",
             "knowledge_chunk_identifiers",
+            "knowledge_item_tags",
+            "knowledge_vector_sync_jobs",
         }.issubset(table_names)
 
         user_columns = {
@@ -1163,6 +1184,43 @@ async def test_canonical_schema_sql_executes_idempotently(clean_pg_url: str) -> 
         assert worker_due_index is not None
         assert "next_attempt_at" in worker_due_index
         assert "lease_expires_at" in worker_due_index
+
+        build_columns = {
+            row["column_name"]
+            for row in await conn.fetch(
+                """
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'knowledge_index_builds';
+                """
+            )
+        }
+        assert {"embedding_fingerprint", "generation_label"}.issubset(build_columns)
+
+        v2_addon_indexes = {
+            row["indexname"]
+            for row in await conn.fetch(
+                """
+                SELECT indexname
+                FROM pg_indexes
+                WHERE schemaname = 'public'
+                  AND indexname IN (
+                      'uq_items_tenant_id',
+                      'idx_kit_tags_gin',
+                      'idx_kit_workspace_user',
+                      'idx_kvsj_claimable',
+                      'idx_kib_embedding_fingerprint'
+                  );
+                """
+            )
+        }
+        assert v2_addon_indexes == {
+            "uq_items_tenant_id",
+            "idx_kit_tags_gin",
+            "idx_kit_workspace_user",
+            "idx_kvsj_claimable",
+            "idx_kib_embedding_fingerprint",
+        }
     finally:
         await conn.close()
 
@@ -1285,6 +1343,9 @@ async def test_migration_0003_preserves_existing_outbox_and_owner_rows_and_backf
         "0005_user_preferences_and_token_usage.sql",
         "0006_token_usage_windows.sql",
         "0007_v2_source_evidence_and_builds.sql",
+        "0008_v2_tag_sync_and_access.sql",
+        "0009_v2_embedding_generations.sql",
+        "0010_neon_sleep_webhook_inbox_and_email_reconcile.sql",
     ]
 
     reapplied = await run_migrations(
@@ -1641,6 +1702,9 @@ async def test_migration_0004_preserves_pre_existing_users_items_and_audit_logs(
         "0005_user_preferences_and_token_usage.sql",
         "0006_token_usage_windows.sql",
         "0007_v2_source_evidence_and_builds.sql",
+        "0008_v2_tag_sync_and_access.sql",
+        "0009_v2_embedding_generations.sql",
+        "0010_neon_sleep_webhook_inbox_and_email_reconcile.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -1745,6 +1809,9 @@ async def test_migration_0005_user_preferences_and_token_usage_constraints(
         "0005_user_preferences_and_token_usage.sql",
         "0006_token_usage_windows.sql",
         "0007_v2_source_evidence_and_builds.sql",
+        "0008_v2_tag_sync_and_access.sql",
+        "0009_v2_embedding_generations.sql",
+        "0010_neon_sleep_webhook_inbox_and_email_reconcile.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -1983,7 +2050,12 @@ async def test_migration_0007_v2_source_evidence_and_builds(
         max_retries=2,
         retry_delay_seconds=0.1,
     )
-    assert applied_0007 == ["0007_v2_source_evidence_and_builds.sql"]
+    assert applied_0007 == [
+        "0007_v2_source_evidence_and_builds.sql",
+        "0008_v2_tag_sync_and_access.sql",
+        "0009_v2_embedding_generations.sql",
+        "0010_neon_sleep_webhook_inbox_and_email_reconcile.sql",
+    ]
 
     reapplied_0007 = await run_migrations(
         clean_pg_url,
@@ -2537,5 +2609,620 @@ async def test_migration_0007_v2_source_evidence_and_builds(
                 rev_a1,
                 build_1,
             )
+    finally:
+        await conn.close()
+
+
+@pytest.mark.asyncio
+async def test_migration_0008_v2_tag_sync_and_access(
+    clean_pg_url: str, tmp_path: Path
+) -> None:
+    """Migration 0008 adds tenant item tag and vector sync job tables with strict constraints and indexes."""
+    pre_0008_dir = tmp_path / "migrations_0001_0007"
+    pre_0008_dir.mkdir()
+    for filename in (
+        "0001_initial_auth_schema.sql",
+        "0002_signup_oauth_and_outbox.sql",
+        "0003_outbox_worker_lease_and_delivery.sql",
+        "0004_knowledge_ingestion_and_recall.sql",
+        "0005_user_preferences_and_token_usage.sql",
+        "0006_token_usage_windows.sql",
+        "0007_v2_source_evidence_and_builds.sql",
+    ):
+        (pre_0008_dir / filename).write_text(
+            (DEFAULT_MIGRATIONS_DIR / filename).read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+
+    await run_migrations(
+        clean_pg_url,
+        migrations_dir=pre_0008_dir,
+        max_retries=2,
+        retry_delay_seconds=0.1,
+    )
+
+    conn = await asyncpg.connect(clean_pg_url)
+    try:
+        org_id = await conn.fetchval(
+            "INSERT INTO organizations (name) VALUES ('Org0008') RETURNING id;"
+        )
+        ws_a = await conn.fetchval(
+            "INSERT INTO workspaces (org_id, name) VALUES ($1, 'WS A') RETURNING id;",
+            org_id,
+        )
+        ws_b = await conn.fetchval(
+            "INSERT INTO workspaces (org_id, name) VALUES ($1, 'WS B') RETURNING id;",
+            org_id,
+        )
+        user_a = await conn.fetchval(
+            "INSERT INTO users (email, display_name, email_verified_at) VALUES ('a0008@wikime.dev', 'A', CURRENT_TIMESTAMP) RETURNING id;"
+        )
+        item_a = await conn.fetchval(
+            """
+            INSERT INTO items (workspace_id, user_id, title, lifecycle_status)
+            VALUES ($1, $2, 'Tagged Item', 'INDEXED')
+            RETURNING id;
+            """,
+            ws_a,
+            user_a,
+        )
+        prior_checksums = {
+            row["version"]: row["checksum"]
+            for row in await conn.fetch("SELECT version, checksum FROM schema_migrations;")
+        }
+    finally:
+        await conn.close()
+
+    only_0008_dir = tmp_path / "migrations_0001_0008"
+    only_0008_dir.mkdir()
+    for p in pre_0008_dir.iterdir():
+        (only_0008_dir / p.name).write_text(p.read_text(encoding="utf-8"), encoding="utf-8")
+    migration_0008_sql = (
+        DEFAULT_MIGRATIONS_DIR / "0008_v2_tag_sync_and_access.sql"
+    ).read_text(encoding="utf-8")
+    (only_0008_dir / "0008_v2_tag_sync_and_access.sql").write_text(
+        migration_0008_sql, encoding="utf-8"
+    )
+
+    applied = await run_migrations(
+        clean_pg_url,
+        migrations_dir=only_0008_dir,
+        max_retries=2,
+        retry_delay_seconds=0.1,
+    )
+    assert applied == ["0008_v2_tag_sync_and_access.sql"]
+    assert (
+        await run_migrations(
+            clean_pg_url,
+            migrations_dir=only_0008_dir,
+            max_retries=2,
+            retry_delay_seconds=0.1,
+        )
+        == []
+    )
+
+    conn = await asyncpg.connect(clean_pg_url)
+    try:
+        # Raw DDL replay is idempotent
+        await conn.execute(migration_0008_sql)
+
+        for version, expected_checksum in prior_checksums.items():
+            assert (
+                await conn.fetchval(
+                    "SELECT checksum FROM schema_migrations WHERE version = $1;",
+                    version,
+                )
+                == expected_checksum
+            )
+
+        # Indexes exist with expected properties
+        indexes = {
+            row["indexname"]: row["indexdef"]
+            for row in await conn.fetch(
+                """
+                SELECT indexname, indexdef
+                FROM pg_indexes
+                WHERE schemaname = 'public'
+                  AND indexname IN (
+                      'uq_items_tenant_id',
+                      'idx_kit_tags_gin',
+                      'idx_kit_workspace_user',
+                      'idx_kvsj_claimable'
+                  );
+                """
+            )
+        }
+        assert set(indexes) == {
+            "uq_items_tenant_id",
+            "idx_kit_tags_gin",
+            "idx_kit_workspace_user",
+            "idx_kvsj_claimable",
+        }
+        assert "gin (tags)" in indexes["idx_kit_tags_gin"].lower()
+        assert "PENDING" in indexes["idx_kvsj_claimable"]
+        assert "RUNNING" in indexes["idx_kvsj_claimable"]
+
+        # Valid tag + job inserts succeed with expected defaults
+        await conn.execute(
+            """
+            INSERT INTO knowledge_item_tags (item_id, workspace_id, user_id, tags)
+            VALUES ($1, $2, $3, ARRAY['finance', 'q4']);
+            """,
+            item_a,
+            ws_a,
+            user_a,
+        )
+        tag_row = await conn.fetchrow(
+            "SELECT tags, tag_revision FROM knowledge_item_tags WHERE item_id = $1;",
+            item_a,
+        )
+        assert list(tag_row["tags"]) == ["finance", "q4"]
+        assert tag_row["tag_revision"] == 1
+
+        await conn.execute(
+            """
+            INSERT INTO knowledge_vector_sync_jobs (item_id, workspace_id, user_id, target_revision)
+            VALUES ($1, $2, $3, 1);
+            """,
+            item_a,
+            ws_a,
+            user_a,
+        )
+        job_row = await conn.fetchrow(
+            "SELECT state, applied_revision, attempts FROM knowledge_vector_sync_jobs WHERE item_id = $1;",
+            item_a,
+        )
+        assert job_row["state"] == "PENDING"
+        assert job_row["applied_revision"] == 0
+        assert job_row["attempts"] == 0
+
+        # Cross-tenant FK rejected on both tables
+        item_b = await conn.fetchval(
+            """
+            INSERT INTO items (workspace_id, user_id, title, lifecycle_status)
+            VALUES ($1, $2, 'Tenant B Item', 'INDEXED')
+            RETURNING id;
+            """,
+            ws_b,
+            user_a,
+        )
+        with pytest.raises(asyncpg.ForeignKeyViolationError):
+            await conn.execute(
+                """
+                INSERT INTO knowledge_item_tags (item_id, workspace_id, user_id, tags)
+                VALUES ($1, $2, $3, ARRAY['bad']);
+                """,
+                item_b,
+                ws_a,
+                user_a,
+            )
+        with pytest.raises(asyncpg.ForeignKeyViolationError):
+            await conn.execute(
+                """
+                INSERT INTO knowledge_vector_sync_jobs (item_id, workspace_id, user_id, target_revision)
+                VALUES ($1, $2, $3, 2);
+                """,
+                item_b,
+                ws_a,
+                user_a,
+            )
+
+        # Check constraints enforced
+        with pytest.raises(asyncpg.CheckViolationError):
+            await conn.execute(
+                "UPDATE knowledge_item_tags SET tag_revision = 0 WHERE item_id = $1;",
+                item_a,
+            )
+        with pytest.raises(asyncpg.CheckViolationError):
+            await conn.execute(
+                "UPDATE knowledge_vector_sync_jobs SET state = 'BOGUS' WHERE item_id = $1;",
+                item_a,
+            )
+        with pytest.raises(asyncpg.CheckViolationError):
+            await conn.execute(
+                "UPDATE knowledge_vector_sync_jobs SET target_revision = 0 WHERE item_id = $1;",
+                item_a,
+            )
+        with pytest.raises(asyncpg.CheckViolationError):
+            await conn.execute(
+                "UPDATE knowledge_vector_sync_jobs SET attempts = -1 WHERE item_id = $1;",
+                item_a,
+            )
+    finally:
+        await conn.close()
+
+
+@pytest.mark.asyncio
+async def test_migration_0009_v2_embedding_generations(
+    clean_pg_url: str, tmp_path: Path
+) -> None:
+    """Migration 0009 adds nullable embedding generation columns and active partial index idempotently."""
+    pre_0009_dir = tmp_path / "migrations_0001_0008"
+    pre_0009_dir.mkdir()
+    for filename in (
+        "0001_initial_auth_schema.sql",
+        "0002_signup_oauth_and_outbox.sql",
+        "0003_outbox_worker_lease_and_delivery.sql",
+        "0004_knowledge_ingestion_and_recall.sql",
+        "0005_user_preferences_and_token_usage.sql",
+        "0006_token_usage_windows.sql",
+        "0007_v2_source_evidence_and_builds.sql",
+        "0008_v2_tag_sync_and_access.sql",
+    ):
+        (pre_0009_dir / filename).write_text(
+            (DEFAULT_MIGRATIONS_DIR / filename).read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+
+    await run_migrations(
+        clean_pg_url,
+        migrations_dir=pre_0009_dir,
+        max_retries=2,
+        retry_delay_seconds=0.1,
+    )
+
+    conn = await asyncpg.connect(clean_pg_url)
+    try:
+        org_id = await conn.fetchval(
+            "INSERT INTO organizations (name) VALUES ('Org0009') RETURNING id;"
+        )
+        ws_id = await conn.fetchval(
+            "INSERT INTO workspaces (org_id, name) VALUES ($1, 'WS 0009') RETURNING id;",
+            org_id,
+        )
+        user_id = await conn.fetchval(
+            "INSERT INTO users (email, display_name, email_verified_at) VALUES ('u0009@wikime.dev', 'U9', CURRENT_TIMESTAMP) RETURNING id;"
+        )
+        item_id = await conn.fetchval(
+            """
+            INSERT INTO items (workspace_id, user_id, title, lifecycle_status)
+            VALUES ($1, $2, 'Legacy Build Item', 'INDEXED')
+            RETURNING id;
+            """,
+            ws_id,
+            user_id,
+        )
+        item_version_id = await conn.fetchval(
+            """
+            INSERT INTO item_versions (item_id, workspace_id, user_id, version_number, title)
+            VALUES ($1, $2, $3, 1, 'Legacy Build Item')
+            RETURNING id;
+            """,
+            item_id,
+            ws_id,
+            user_id,
+        )
+        legacy_build_id = await conn.fetchval(
+            """
+            INSERT INTO knowledge_index_builds (
+                item_id, item_version_id, workspace_id, user_id,
+                manifest_fingerprint, state, activated_at
+            )
+            VALUES ($1, $2, $3, $4, 'legacy-fp', 'ACTIVE', CURRENT_TIMESTAMP)
+            RETURNING id;
+            """,
+            item_id,
+            item_version_id,
+            ws_id,
+            user_id,
+        )
+        prior_checksums = {
+            row["version"]: row["checksum"]
+            for row in await conn.fetch("SELECT version, checksum FROM schema_migrations;")
+        }
+    finally:
+        await conn.close()
+
+    applied = await run_migrations(
+        clean_pg_url,
+        migrations_dir=DEFAULT_MIGRATIONS_DIR,
+        max_retries=2,
+        retry_delay_seconds=0.1,
+    )
+    assert applied == [
+        "0009_v2_embedding_generations.sql",
+        "0010_neon_sleep_webhook_inbox_and_email_reconcile.sql",
+    ]
+    assert (
+        await run_migrations(
+            clean_pg_url,
+            migrations_dir=DEFAULT_MIGRATIONS_DIR,
+            max_retries=2,
+            retry_delay_seconds=0.1,
+        )
+        == []
+    )
+
+    migration_0009_sql = (
+        DEFAULT_MIGRATIONS_DIR / "0009_v2_embedding_generations.sql"
+    ).read_text(encoding="utf-8")
+
+    conn = await asyncpg.connect(clean_pg_url)
+    try:
+        # Raw DDL replay is idempotent
+        await conn.execute(migration_0009_sql)
+
+        for version, expected_checksum in prior_checksums.items():
+            assert (
+                await conn.fetchval(
+                    "SELECT checksum FROM schema_migrations WHERE version = $1;",
+                    version,
+                )
+                == expected_checksum
+            )
+
+        # Columns exist and are nullable; pre-existing build row retains NULL
+        col_rows = await conn.fetch(
+            """
+            SELECT column_name, data_type, is_nullable
+            FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = 'knowledge_index_builds'
+              AND column_name IN ('embedding_fingerprint', 'generation_label');
+            """
+        )
+        cols = {r["column_name"]: r for r in col_rows}
+        assert set(cols) == {"embedding_fingerprint", "generation_label"}
+        assert cols["embedding_fingerprint"]["data_type"] == "text"
+        assert cols["embedding_fingerprint"]["is_nullable"] == "YES"
+        assert cols["generation_label"]["data_type"] == "text"
+        assert cols["generation_label"]["is_nullable"] == "YES"
+
+        legacy_row = await conn.fetchrow(
+            """
+            SELECT embedding_fingerprint, generation_label
+            FROM knowledge_index_builds
+            WHERE id = $1;
+            """,
+            legacy_build_id,
+        )
+        assert legacy_row["embedding_fingerprint"] is None
+        assert legacy_row["generation_label"] is None
+
+        # Partial index exists with WHERE state = 'ACTIVE'
+        idx_def = await conn.fetchval(
+            """
+            SELECT indexdef
+            FROM pg_indexes
+            WHERE schemaname = 'public'
+              AND tablename = 'knowledge_index_builds'
+              AND indexname = 'idx_kib_embedding_fingerprint';
+            """
+        )
+        assert idx_def is not None
+        assert "embedding_fingerprint" in idx_def
+        assert "ACTIVE" in idx_def
+
+        # New build with explicit fingerprint + label succeeds
+        new_build_id = await conn.fetchval(
+            """
+            INSERT INTO knowledge_index_builds (
+                item_id, item_version_id, workspace_id, user_id,
+                manifest_fingerprint, state, embedding_fingerprint, generation_label
+            )
+            VALUES ($1, $2, $3, $4, 'new-fp', 'PENDING', 'sha256-abc', 'embed-v2@2048:sha256-abc')
+            RETURNING id;
+            """,
+            item_id,
+            item_version_id,
+            ws_id,
+            user_id,
+        )
+        new_row = await conn.fetchrow(
+            "SELECT embedding_fingerprint, generation_label FROM knowledge_index_builds WHERE id = $1;",
+            new_build_id,
+        )
+        assert new_row["embedding_fingerprint"] == "sha256-abc"
+        assert new_row["generation_label"] == "embed-v2@2048:sha256-abc"
+    finally:
+        await conn.close()
+
+
+@pytest.mark.asyncio
+async def test_migration_0010_webhook_inbox_and_email_reconcile(
+    clean_pg_url: str, tmp_path: Path
+) -> None:
+    """Migration 0010 creates email_webhook_inbox and email_outbox reconciliation columns/indexes idempotently."""
+    pre_0010_dir = tmp_path / "migrations_0001_0009"
+    pre_0010_dir.mkdir()
+    for filename in (
+        "0001_initial_auth_schema.sql",
+        "0002_signup_oauth_and_outbox.sql",
+        "0003_outbox_worker_lease_and_delivery.sql",
+        "0004_knowledge_ingestion_and_recall.sql",
+        "0005_user_preferences_and_token_usage.sql",
+        "0006_token_usage_windows.sql",
+        "0007_v2_source_evidence_and_builds.sql",
+        "0008_v2_tag_sync_and_access.sql",
+        "0009_v2_embedding_generations.sql",
+    ):
+        (pre_0010_dir / filename).write_text(
+            (DEFAULT_MIGRATIONS_DIR / filename).read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+
+    await run_migrations(
+        clean_pg_url,
+        migrations_dir=pre_0010_dir,
+        max_retries=2,
+        retry_delay_seconds=0.1,
+    )
+
+    conn = await asyncpg.connect(clean_pg_url)
+    try:
+        user_id = await conn.fetchval(
+            """
+            INSERT INTO users (email, display_name, email_verified_at)
+            VALUES ('u0010@wikime.dev', 'U10', CURRENT_TIMESTAMP)
+            RETURNING id;
+            """
+        )
+        outbox_id = await conn.fetchval(
+            """
+            INSERT INTO email_outbox (
+                user_id, event_key, template_type, recipient_email, recipient_name,
+                delivery_status, resend_message_id, accepted_at, provider_delivery_status
+            )
+            VALUES (
+                $1, 'welcome:u0010', 'welcome', 'u0010@wikime.dev', 'U10',
+                'accepted', 're_msg_001', CURRENT_TIMESTAMP, 'accepted'
+            )
+            RETURNING id;
+            """,
+            user_id,
+        )
+        prior_checksums = {
+            row["version"]: row["checksum"]
+            for row in await conn.fetch("SELECT version, checksum FROM schema_migrations;")
+        }
+    finally:
+        await conn.close()
+
+    applied = await run_migrations(
+        clean_pg_url,
+        migrations_dir=DEFAULT_MIGRATIONS_DIR,
+        max_retries=2,
+        retry_delay_seconds=0.1,
+    )
+    assert applied == ["0010_neon_sleep_webhook_inbox_and_email_reconcile.sql"]
+    assert (
+        await run_migrations(
+            clean_pg_url,
+            migrations_dir=DEFAULT_MIGRATIONS_DIR,
+            max_retries=2,
+            retry_delay_seconds=0.1,
+        )
+        == []
+    )
+
+    migration_0010_sql = (
+        DEFAULT_MIGRATIONS_DIR / "0010_neon_sleep_webhook_inbox_and_email_reconcile.sql"
+    ).read_text(encoding="utf-8")
+
+    conn = await asyncpg.connect(clean_pg_url)
+    try:
+        # Raw DDL replay is idempotent
+        await conn.execute(migration_0010_sql)
+
+        for version, expected_checksum in prior_checksums.items():
+            assert (
+                await conn.fetchval(
+                    "SELECT checksum FROM schema_migrations WHERE version = $1;",
+                    version,
+                )
+                == expected_checksum
+            )
+
+        # Verify email_webhook_inbox columns
+        inbox_cols = {
+            row["column_name"]: row
+            for row in await conn.fetch(
+                """
+                SELECT column_name, data_type, is_nullable
+                FROM information_schema.columns
+                WHERE table_schema = 'public'
+                  AND table_name = 'email_webhook_inbox';
+                """
+            )
+        }
+        assert {
+            "id",
+            "provider",
+            "event_id",
+            "provider_event_at",
+            "email_id",
+            "event_type",
+            "raw_payload",
+            "applied_at",
+            "outbox_id",
+            "created_at",
+        }.issubset(inbox_cols)
+
+        # Verify email_outbox reconciliation columns and defaults on existing row
+        outbox_row = await conn.fetchrow(
+            """
+            SELECT last_provider_event_at, last_event_id, reconciliation_audit
+            FROM email_outbox
+            WHERE id = $1;
+            """,
+            outbox_id,
+        )
+        assert outbox_row is not None
+        assert outbox_row["last_provider_event_at"] is None
+        assert outbox_row["last_event_id"] is None
+        assert outbox_row["reconciliation_audit"] == "[]"
+
+        # Verify 0003 CHECK constraints remain intact (including needs_reconciliation)
+        constraint_names = {
+            row["conname"]
+            for row in await conn.fetch(
+                """
+                SELECT conname
+                FROM pg_constraint
+                WHERE conrelid = 'email_outbox'::regclass
+                  AND contype = 'c';
+                """
+            )
+        }
+        assert "chk_email_outbox_delivery_status" in constraint_names
+        assert "chk_email_outbox_provider_delivery_status" in constraint_names
+
+        # Verify indexes exist with expected partial predicates
+        indexes = {
+            row["indexname"]: row["indexdef"]
+            for row in await conn.fetch(
+                """
+                SELECT indexname, indexdef
+                FROM pg_indexes
+                WHERE schemaname = 'public'
+                  AND indexname IN (
+                      'idx_email_webhook_inbox_email_order',
+                      'idx_email_webhook_inbox_unapplied',
+                      'idx_email_outbox_resend_message_id',
+                      'idx_email_outbox_accepted_reconcile'
+                  );
+                """
+            )
+        }
+        assert set(indexes) == {
+            "idx_email_webhook_inbox_email_order",
+            "idx_email_webhook_inbox_unapplied",
+            "idx_email_outbox_resend_message_id",
+            "idx_email_outbox_accepted_reconcile",
+        }
+        assert "applied_at IS NULL" in indexes["idx_email_webhook_inbox_unapplied"]
+        assert "resend_message_id IS NOT NULL" in indexes["idx_email_outbox_resend_message_id"]
+        assert "delivered_at IS NULL" in indexes["idx_email_outbox_accepted_reconcile"]
+
+        # Verify unique (provider, event_id) constraint and ON DELETE SET NULL
+        await conn.execute(
+            """
+            INSERT INTO email_webhook_inbox (
+                event_id, provider_event_at, email_id, event_type, raw_payload, outbox_id
+            )
+            VALUES (
+                'svix_evt_1', CURRENT_TIMESTAMP, 're_msg_001', 'email.delivered',
+                '{"type":"email.delivered"}'::jsonb, $1
+            );
+            """,
+            outbox_id,
+        )
+        with pytest.raises(asyncpg.UniqueViolationError):
+            await conn.execute(
+                """
+                INSERT INTO email_webhook_inbox (
+                    provider, event_id, provider_event_at, email_id, event_type
+                )
+                VALUES (
+                    'resend', 'svix_evt_1', CURRENT_TIMESTAMP, 're_msg_001', 'email.delivered'
+                );
+                """
+            )
+
+        await conn.execute("DELETE FROM email_outbox WHERE id = $1;", outbox_id)
+        linked_outbox_id = await conn.fetchval(
+            "SELECT outbox_id FROM email_webhook_inbox WHERE event_id = 'svix_evt_1';"
+        )
+        assert linked_outbox_id is None
     finally:
         await conn.close()

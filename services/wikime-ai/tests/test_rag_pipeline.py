@@ -542,6 +542,8 @@ async def test_fastapi_rag_stream_healthz_semantic_search_and_disconnect_cancel(
         assert hz.status_code == 200
         assert hz.json()["service"] == "wikime-ai"
         assert hz.json()["status"] == "healthy"
+        assert "postgres" not in hz.json()
+        assert "qdrant" not in hz.json()
 
         sem = await client.post(
             "/internal/v1/search/semantic",

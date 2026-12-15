@@ -40,6 +40,7 @@ from wikime_db.contracts import (
     compute_source_sha256,
     resolve_evidence_span,
 )
+from wikime_db.embedding_fingerprint import EmbeddingFingerprint
 from wikime_db.hashing import (
     compute_approx_fingerprint,
     compute_exact_source_sha256,
@@ -89,6 +90,7 @@ __all__ = [
     "DraftClaim",
     "EvidenceAssessment",
     "EvidenceOutcome",
+    "EmbeddingFingerprint",
     "EvidenceRef",
     "ModelEvidenceRef",
     "ProcessingManifest",

@@ -279,6 +279,16 @@ class DeleteMemoryResponse(BaseModel):
     status: str = "DELETED"
 
 
+class UpdateMemoryTagsRequest(BaseModel):
+    tags: list[str] = Field(default_factory=list)
+
+
+class MemoryTagsResponse(BaseModel):
+    item_id: uuid.UUID
+    tags: list[str] = Field(default_factory=list)
+    tag_revision: int
+
+
 class SourceAffectedMemoryDTO(BaseModel):
     item_id: uuid.UUID
     title: str

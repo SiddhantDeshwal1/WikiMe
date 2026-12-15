@@ -168,4 +168,34 @@
 - [x] Phase 9: Evidence assembly and sufficiency (Stage 9.1 source-preserving evidence pack; Stage 9.2 sufficiency assessment, 1-round corrective retrieval & exhaustive scan)
 - [x] Phase 10: Drafting, verification, and approved delivery (Stage 10.1 server-side composer; Stage 10.2 full-prose verification & 1-shot repair; Stage 10.3 pre-release PG check, progressive SSE & persistence)
 - [x] Phase 11: Frontend integration, observability, and reliability (Stage 11.1 chat/evidence/clarification UX; Stage 11.2 token accounting, redacted observability & worker bounds)
-- [ ] Phase 12: Legacy compatibility, backfill, and final acceptance (Stage 12.1 implemented & PG18-verified; Stage 12.2 frozen once-only held-out run executed & release-readiness report published — `gate_passed: false` blocker on `unanswerable_abstention_rate=3/9` + `A1`/`A2`; `P12.S3.T2` push to `origin/main` awaiting explicit user approval)
+- [ ] Phase 12: Legacy compatibility, backfill, and final acceptance (Stage 12.1 implemented & PG18-verified; Stage 12.2 frozen once-only held-out run executed & release-readiness report published before A1/A2 — `gate_passed: false` blocker on `unanswerable_abstention_rate=3/9` + documented re-evaluation required after A1/A2; `P12.S3.T2` push to `origin/main` awaiting explicit user approval)
+- [x] Add-on A1: Access and tag synchronization (plan: `plan_v1_044_addons_a1_a2.md`)
+- [x] Add-on A2: Embedding compatibility and rebuild (plan: `plan_v1_044_addons_a1_a2.md`)
+- [x] Add-on A3: Explicit retrieval and answer evaluation (done in Phase 12)
+
+---
+
+- **Author/Assignee:** @siddhantdeshwal1
+- **Task:** V1_045 - Qdrant Cloud Vector Store & OCI Vault Mapping (`alpha-home-01-wikime-qdrant-01`)
+- **Started:** 2026-12-15 10:21:00
+- **Completed:** 2026-12-15 10:49:00
+
+## Sprint Checklist (`V1_045`)
+
+- [x] Phase 1: Register `QDRANT_API_KEY` (`alpha-home-01-wikime-qdrant-01`) in `oci-secrets.json` & support `QDRANT_PROVIDER=cloud` in validators/fetchers
+- [x] Phase 2: Update Ansible (`main.yml`, `prod.env.j2`, `bootstrap.yml`) and `deploy.sh` for cloud mode
+- [x] Phase 3: Verify `QdrantVectorStore` / `wikime-backend` / `wikime-db-migrate` cloud compatibility & automated tests
+- [x] Phase 4: Reconcile docs and run full verification gates
+
+---
+
+- **Author/Assignee:** @siddhantdeshwal1
+- **Task:** V1_046 - Let Neon Sleep Between Real Work (`plan_v1_046_neon_sleep.md`)
+- **Started:** 2026-12-15 10:26:00
+
+## Sprint Checklist (`V1_046`)
+
+- [x] Phase 1: Pool/worker/`/healthz` audit, `min_size=0` pools, DB-free `/healthz` vs DB `/readyz`, and conditional knowledge worker
+- [x] Phase 2: Post-commit Redis wake signals, local timers, and 03:00 UTC recovery scan (no idle polling)
+- [x] Phase 3: Migration `0010`, signed `POST /api/v1/webhooks/resend`, stop `GET /emails` polling, 24h stale `needs_reconciliation`
+- [x] Phase 4: Reconcile Redis/Vault deployment configs, full verification suites, docs, and local commit *(awaiting push/deploy + post-deploy 24–48h Neon observation, Resend dashboard check on 2 old emails & `oci-secret-add` activation)*

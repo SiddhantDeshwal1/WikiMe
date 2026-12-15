@@ -4,11 +4,13 @@
 
 The [canonical design](../../docs/architecture/text-knowledge-design.md) adds logical source revisions, evidence-linked assertions, source spans, correction/conflict lineage, and validated index generations through forward-only migrations (`0007_v2_source_evidence_and_builds.sql` added in `V1_044` Phase 2 alongside `0001`–`0006` baseline tables). PostgreSQL stays canonical and Qdrant stays derived. New vector builds activate only after validation, with rollback to the prior active build. The baseline schema summary below remains intact while `KNOWLEDGE_ACCURACY_V2_ENABLED=false`.
 
-`wikime-db` provides WikiMe's datastore schemas, forward-only migrations (`0001`–`0004`), Qdrant collection initialization (`wikime_memories_v1_2048`), and the installable shared Python data-access package (`wikime_db`) across **PostgreSQL 16** and **Qdrant**.
+`wikime-db` provides WikiMe's datastore schemas, forward-only migrations (`0001`–`0004`), Qdrant collection initialization (`wikime_memories_v1_2048`), and the installable shared Python data-access package (`wikime_db`) across **PostgreSQL** (`16` local / `18` Neon) and **Qdrant** (local dev or **Qdrant Cloud** `ap-northeast-2`).
 
 > **Architectural Role:** `wikime-db` serves a dual role:
-> 1. **One-Shot Init / Migration Runner (`wikime-db-migrate` / `main.py`):** Probes PostgreSQL (and Qdrant when enabled), applies forward-only migrations (`0001`–`0004`) under advisory lock `849201736`, ensures the 2,048-dim Cosine Qdrant collection `wikime_memories_v1_2048` and payload indexes exist, runs idempotent owner seeding, and exits `0`.
-> 2. **Installable Shared Python Package (`wikime_db`):** Installed via `pyproject.toml` into `wikime-backend`, `wikime-knowledge-worker`, and `wikime-ai` for `asyncpg` pools, Repository Pattern DAOs, `QdrantStore` (2,048-dim schema guard + UUIDv5 deterministic point IDs), and per-workspace advisory-lock serialization. *(Redis semantic caching / queues are deferred for later evaluation.)*
+> 1. **One-Shot Init / Migration Runner (`wikime-db-migrate` / `main.py`):** Probes PostgreSQL (and Qdrant when enabled), applies forward-only migrations (`0001`–`0004`) under advisory lock `849201736`, ensures the 2,048-dim Cosine HNSW Qdrant collection `wikime_memories_v1_2048` and payload indexes exist, runs idempotent owner seeding, and exits `0`.
+> 2. **Installable Shared Python Package (`wikime_db`):** Installed via `pyproject.toml` into `wikime-backend`, `wikime-knowledge-worker`, and `wikime-ai` for `asyncpg` pools, Repository Pattern DAOs, `QdrantVectorStore` (2,048-dim schema guard + UUIDv5 deterministic point IDs, TLS `https://` Qdrant Cloud support), and per-workspace advisory-lock serialization. *(Redis semantic caching / queues are deferred for later evaluation; Redis read-through cache in `wikime-backend` is disposable.)*
+
+> **Production Qdrant Cloud & Feature-Flag Status (`V1_045`):** Production targets **Qdrant Cloud** (`ap-northeast-2`, `https://80f72bc9-d7d3-4801-a148-8d0f9b1136fa.ap-northeast-2-0.aws.cloud.qdrant.io`, collection `wikime_memories_v1_2048`, `EMBEDDING_DIMENSION=2048`, `QDRANT_PROVIDER=cloud`, `QDRANT_ENABLED=true`, `QDRANT_API_KEY` mapped via OCI Vault `alpha-home-01-wikime-qdrant-01` to `migrate`, `backend`, `ai`, `knowledge_worker`; no local `wikime-qdrant` container). `AI_ENABLED=false`, `KNOWLEDGE_RAG_ENABLED=false`, and `KNOWLEDGE_ACCURACY_V2_ENABLED=false` remain off. All Qdrant vectors remain strictly **derived and deterministically rebuildable** from canonical PostgreSQL (`REBUILD_VECTORS`), and holding any non-rebuildable production state remains gated on DataOps snapshot/restore verification.
 
 For complete architectural boundaries, schemas, and roadmap details, see [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SCHEMAS_AND_DDL.md](docs/SCHEMAS_AND_DDL.md), and [docs/ROADMAP.md](docs/ROADMAP.md).
 
@@ -51,10 +53,10 @@ For complete architectural boundaries, schemas, and roadmap details, see [docs/A
 | Variable | Default Value | Description |
 | :--- | :--- | :--- |
 | `POSTGRES_URL` | `postgresql://wikime_dev:wikime_dev_secret@postgres:5432/wikime` | PostgreSQL connection string. |
-| `QDRANT_URL` | `http://qdrant:6333` | Qdrant HTTP API base URL. |
-| `QDRANT_API_KEY` | *(secret / empty in local dev)* | Qdrant API key (`alpha-home-01-wikime-qdrant-api-key` in production). |
-| `QDRANT_COLLECTION` | `wikime_memories_v1_2048` | 2,048-dim Cosine vector collection name. |
-| `EMBEDDING_DIMENSIONS` | `2048` | Required embedding vector dimension (`nvidia/nemotron-3.5-embed-1b`). |
+| `QDRANT_URL` | `http://qdrant:6333` | Qdrant HTTP/HTTPS REST base URL (production Qdrant Cloud `ap-northeast-2`: `https://80f72bc9-d7d3-4801-a148-8d0f9b1136fa.ap-northeast-2-0.aws.cloud.qdrant.io`). |
+| `QDRANT_API_KEY` | *(secret / empty in local dev)* | Qdrant API key (`alpha-home-01-wikime-qdrant-01` in OCI Vault `alpha-vault-01` when `QDRANT_ENABLED=true`). |
+| `QDRANT_COLLECTION_NAME` | `wikime_memories_v1_2048` | 2,048-dim Cosine HNSW vector collection name. |
+| `EMBEDDING_DIMENSION` | `2048` | Required embedding vector dimension (`nvidia/nemotron-3.5-embed-1b`). |
 | `MAX_RETRIES` | `60` | Maximum number of probe retries during initialization. |
 | `RETRY_DELAY_SECONDS` | `2.0` | Delay between retry attempts during boot. |
 

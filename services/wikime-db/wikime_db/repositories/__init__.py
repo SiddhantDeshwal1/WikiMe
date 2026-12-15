@@ -39,11 +39,16 @@ from wikime_db.repositories.ingest import (
 )
 from wikime_db.repositories.jobs import JobRepository, compute_backoff_seconds
 from wikime_db.repositories.memories import MemoryRepository
+from wikime_db.repositories.tag_sync import (
+    DEFAULT_MAX_SYNC_ATTEMPTS,
+    KnowledgeTagSyncRepository,
+)
 from wikime_db.repositories.usage import TokenUsageRepository
 
 __all__ = [
     "ACTIVE_DRAFT_STATUSES",
     "BUILD_STATE_TRANSITIONS",
+    "DEFAULT_MAX_SYNC_ATTEMPTS",
     "DEFAULT_SIMILARITY_LABEL",
     "GENESIS_HASH",
     "SIMILARITY_DISCLAIMER",
@@ -64,6 +69,7 @@ __all__ = [
     "JobRepository",
     "KnowledgeEvidenceRepository",
     "KnowledgeRevisionConflictError",
+    "KnowledgeTagSyncRepository",
     "MemoryRepository",
     "RevisionConflictError",
     "TokenUsageRepository",

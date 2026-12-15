@@ -9,7 +9,6 @@ from datetime import UTC, datetime, timedelta
 
 import asyncpg
 import pytest
-
 from app.auth.email import (
     _claim_outbox_rows,
     get_outbox_metrics,
@@ -17,6 +16,7 @@ from app.auth.email import (
     reconcile_accepted_outbox_emails,
 )
 from app.auth.worker import OutboxWorkerRunner, run_worker_iteration
+
 from tests.conftest import FakeEmailService, build_test_auth_settings
 
 
@@ -478,12 +478,12 @@ async def test_outbox_metrics_and_worker_runner_loop(
 
     async with db_pool.acquire() as conn:
         metrics_after = await get_outbox_metrics(conn)
-        # p1 moved pending -> accepted; re_a1 moved accepted -> delivered
+        # p1 moved pending -> accepted; re_a1 stays accepted (worker does NOT poll GET /emails)
         assert metrics_after == {
             "pending": 0,
             "sending": 1,
-            "accepted": 1,
-            "delivered": 2,
+            "accepted": 2,
+            "delivered": 1,
             "failed": 1,
             "needs_reconciliation": 1,
             "dead_letter": 1,

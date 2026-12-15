@@ -21,12 +21,15 @@ from wikime_db.repositories import (
     InvalidDraftTransitionError,
     JobRepository,
     KnowledgeEvidenceRepository,
+    KnowledgeTagSyncRepository,
     MemoryRepository,
     RevisionConflictError,
     compute_request_hash,
 )
 from wikime_db.repositories._base import decode_jsonb, encode_jsonb
+from wikime_db.tags import InvalidTagError
 
+from app import wake
 from app.ai_client import AiClientProtocol, AiServiceError
 from app.auth.deps import ApiError, AuthContext
 from app.config import Settings, get_settings
@@ -51,6 +54,7 @@ from app.knowledge.schemas import (
     MemoryCorrectionResponse,
     MemoryDetailDTO,
     MemorySummaryDTO,
+    MemoryTagsResponse,
     PatchIngestRequest,
     SearchResultDTO,
     SourceAffectedMemoryDTO,
@@ -69,14 +73,23 @@ logger = logging.getLogger(__name__)
 _QDRANT_SINGLETON: QdrantVectorStore | None = None
 
 
+async def _notify_knowledge_worker(cfg: Settings) -> None:
+    """Publish a best-effort post-commit wake signal for knowledge_jobs workers."""
+    await wake.publish_wake_signal(
+        cfg.REDIS_URL,
+        wake.WAKE_CHANNEL_KNOWLEDGE,
+        enabled=cfg.REDIS_ENABLED and cfg.REDIS_WAKE_ENABLED,
+    )
+
+
 def get_qdrant_store() -> VectorIndex:
     """FastAPI dependency returning the QdrantVectorStore singleton."""
     global _QDRANT_SINGLETON
     if _QDRANT_SINGLETON is None:
         cfg = get_settings()
         _QDRANT_SINGLETON = QdrantVectorStore(
-            url=cfg.QDRANT_URL,
-            api_key=cfg.QDRANT_API_KEY or None,
+            url=cfg.QDRANT_URL.strip() or "http://qdrant:6333",
+            api_key=cfg.QDRANT_API_KEY.strip() or None,
             collection_name=cfg.QDRANT_COLLECTION_NAME,
             dimension=cfg.EMBEDDING_DIMENSION,
         )
@@ -940,6 +953,8 @@ class IngestService:
         )
 
         now = self._now()
+        replay_result: tuple[int, dict[str, Any]] | None = None
+        response_obj: dict[str, Any] | None = None
         try:
             async with conn.transaction():
                 if idempotency_key:
@@ -954,18 +969,18 @@ class IngestService:
                     )
                     if idem.status == "replay" and idem.record is not None:
                         delete_staged_files(self._cfg.UPLOAD_STORAGE_ROOT, staged_keys)
-                        return (
+                        replay_result = (
                             int(idem.record["response_status"] or 202),
                             dict(idem.record["response_body"] or {}),
                         )
-                    if idem.status == "conflict":
+                    elif idem.status == "conflict":
                         delete_staged_files(self._cfg.UPLOAD_STORAGE_ROOT, staged_keys)
                         raise ApiError(
                             status_code=status.HTTP_409_CONFLICT,
                             code="IDEMPOTENCY_KEY_CONFLICT",
                             detail="Idempotency-Key already used with a different payload.",
                         )
-                    if idem.status == "in_progress":
+                    elif idem.status == "in_progress":
                         delete_staged_files(self._cfg.UPLOAD_STORAGE_ROOT, staged_keys)
                         raise ApiError(
                             status_code=status.HTTP_409_CONFLICT,
@@ -973,70 +988,75 @@ class IngestService:
                             detail="A matching ingest request is already in progress.",
                         )
 
-                draft = await self._ingest_repo.create_draft(
-                    workspace_id=auth.workspace_id,
-                    user_id=auth.user_id,
-                    raw_text_input=cleaned_text,
-                    sources=sources_payload,
-                    now=now,
-                    conn=conn,
-                )
-                if cleaned_title is not None:
-                    await conn.execute(
-                        "UPDATE ingest_drafts SET proposed_title = $2 WHERE id = $1;",
-                        draft["id"],
-                        cleaned_title,
-                    )
-
-                job = await self._job_repo.enqueue_job(
-                    workspace_id=auth.workspace_id,
-                    user_id=auth.user_id,
-                    job_type="PROCESS_UPLOAD",
-                    ingest_id=draft["id"],
-                    target_revision=1,
-                    payload={
-                        "title": cleaned_title,
-                        "source_count": len(sources_payload),
-                    },
-                    now=now,
-                    conn=conn,
-                )
-                await self._audit_repo.append_event(
-                    action="ingest.created",
-                    workspace_id=auth.workspace_id,
-                    actor_id=auth.user_id,
-                    resource_type="ingest_draft",
-                    resource_id=str(draft["id"]),
-                    payload={
-                        "job_id": str(job["id"]),
-                        "source_count": len(sources_payload),
-                    },
-                    now=now,
-                    conn=conn,
-                )
-
-                response_obj = IngestSubmitResponse(
-                    ingest_id=draft["id"],
-                    job_id=job["id"],
-                    status="QUEUED",
-                    review_revision=1,
-                ).model_dump(mode="json")
-
-                if idempotency_key:
-                    await self._idempotency_repo.store_response(
-                        user_id=auth.user_id,
+                if replay_result is None:
+                    draft = await self._ingest_repo.create_draft(
                         workspace_id=auth.workspace_id,
-                        scope="ingest_submit",
-                        idempotency_key=idempotency_key,
-                        response_status=status.HTTP_202_ACCEPTED,
-                        response_body=response_obj,
+                        user_id=auth.user_id,
+                        raw_text_input=cleaned_text,
+                        sources=sources_payload,
+                        now=now,
+                        conn=conn,
+                    )
+                    if cleaned_title is not None:
+                        await conn.execute(
+                            "UPDATE ingest_drafts SET proposed_title = $2 WHERE id = $1;",
+                            draft["id"],
+                            cleaned_title,
+                        )
+
+                    job = await self._job_repo.enqueue_job(
+                        workspace_id=auth.workspace_id,
+                        user_id=auth.user_id,
+                        job_type="PROCESS_UPLOAD",
+                        ingest_id=draft["id"],
+                        target_revision=1,
+                        payload={
+                            "title": cleaned_title,
+                            "source_count": len(sources_payload),
+                        },
+                        now=now,
+                        conn=conn,
+                    )
+                    await self._audit_repo.append_event(
+                        action="ingest.created",
+                        workspace_id=auth.workspace_id,
+                        actor_id=auth.user_id,
+                        resource_type="ingest_draft",
+                        resource_id=str(draft["id"]),
+                        payload={
+                            "job_id": str(job["id"]),
+                            "source_count": len(sources_payload),
+                        },
+                        now=now,
                         conn=conn,
                     )
 
-                return status.HTTP_202_ACCEPTED, response_obj
+                    response_obj = IngestSubmitResponse(
+                        ingest_id=draft["id"],
+                        job_id=job["id"],
+                        status="QUEUED",
+                        review_revision=1,
+                    ).model_dump(mode="json")
+
+                    if idempotency_key:
+                        await self._idempotency_repo.store_response(
+                            user_id=auth.user_id,
+                            workspace_id=auth.workspace_id,
+                            scope="ingest_submit",
+                            idempotency_key=idempotency_key,
+                            response_status=status.HTTP_202_ACCEPTED,
+                            response_body=response_obj,
+                            conn=conn,
+                        )
         except Exception:
             delete_staged_files(self._cfg.UPLOAD_STORAGE_ROOT, staged_keys)
             raise
+
+        if replay_result is not None:
+            return replay_result
+        await _notify_knowledge_worker(self._cfg)
+        assert response_obj is not None
+        return status.HTTP_202_ACCEPTED, response_obj
 
     async def list_drafts(
         self,
@@ -1210,6 +1230,8 @@ class IngestService:
             str(aid) for aid in dict.fromkeys(body.supersedes_assertion_ids)
         ]
 
+        replay_result: tuple[int, dict[str, Any]] | None = None
+        resp_dict: dict[str, Any] | None = None
         try:
             async with conn.transaction():
                 if idempotency_key:
@@ -1223,155 +1245,155 @@ class IngestService:
                         conn=conn,
                     )
                     if idem.status == "replay" and idem.record is not None:
-                        return (
+                        replay_result = (
                             int(idem.record["response_status"] or 202),
                             dict(idem.record["response_body"] or {}),
                         )
-                    if idem.status == "conflict":
+                    elif idem.status == "conflict":
                         raise ApiError(
                             status_code=status.HTTP_409_CONFLICT,
                             code="IDEMPOTENCY_KEY_CONFLICT",
                             detail="Idempotency-Key already used with a different correction payload.",
                         )
-                    if idem.status == "in_progress":
+                    elif idem.status == "in_progress":
                         raise ApiError(
                             status_code=status.HTTP_409_CONFLICT,
                             code="IDEMPOTENCY_IN_PROGRESS",
                             detail="Correction for this Idempotency-Key is already in progress.",
                         )
 
-                draft, conflicts, extracted_text = await self._load_draft_with_context(
-                    conn,
-                    ingest_id=ingest_id,
-                    auth=auth,
-                )
-                if draft["status"] != "AWAITING_REVIEW":
-                    latest = await self._draft_dto_from_context(
+                if replay_result is None:
+                    draft, conflicts, extracted_text = await self._load_draft_with_context(
+                        conn,
+                        ingest_id=ingest_id,
+                        auth=auth,
+                    )
+                    if draft["status"] != "AWAITING_REVIEW":
+                        latest = await self._draft_dto_from_context(
+                            conn,
+                            auth=auth,
+                            draft=draft,
+                            conflicts=conflicts,
+                            extracted_text=extracted_text,
+                        )
+                        raise ApiError(
+                            status_code=status.HTTP_409_CONFLICT,
+                            code="INVALID_DRAFT_STATUS",
+                            detail=f"Cannot submit correction for draft in status {draft['status']}.",
+                            extra={"latest_draft": latest.model_dump(mode="json")},
+                        )
+                    if int(draft["review_revision"]) != body.review_revision:
+                        latest = await self._draft_dto_from_context(
+                            conn,
+                            auth=auth,
+                            draft=draft,
+                            conflicts=conflicts,
+                            extracted_text=extracted_text,
+                        )
+                        raise ApiError(
+                            status_code=status.HTTP_409_CONFLICT,
+                            code="REVIEW_REVISION_CONFLICT",
+                            detail=(
+                                f"Stale review_revision: expected {body.review_revision}, "
+                                f"current {draft['review_revision']}."
+                            ),
+                            extra={"latest_draft": latest.model_dump(mode="json")},
+                        )
+
+                    await self._verify_draft_supersedes_targets(
                         conn,
                         auth=auth,
                         draft=draft,
-                        conflicts=conflicts,
-                        extracted_text=extracted_text,
-                    )
-                    raise ApiError(
-                        status_code=status.HTTP_409_CONFLICT,
-                        code="INVALID_DRAFT_STATUS",
-                        detail=f"Cannot submit correction for draft in status {draft['status']}.",
-                        extra={"latest_draft": latest.model_dump(mode="json")},
-                    )
-                if int(draft["review_revision"]) != body.review_revision:
-                    latest = await self._draft_dto_from_context(
-                        conn,
-                        auth=auth,
-                        draft=draft,
-                        conflicts=conflicts,
-                        extracted_text=extracted_text,
-                    )
-                    raise ApiError(
-                        status_code=status.HTTP_409_CONFLICT,
-                        code="REVIEW_REVISION_CONFLICT",
-                        detail=(
-                            f"Stale review_revision: expected {body.review_revision}, "
-                            f"current {draft['review_revision']}."
-                        ),
-                        extra={"latest_draft": latest.model_dump(mode="json")},
+                        supersedes_assertion_ids=body.supersedes_assertion_ids,
                     )
 
-                await self._verify_draft_supersedes_targets(
-                    conn,
-                    auth=auth,
-                    draft=draft,
-                    supersedes_assertion_ids=body.supersedes_assertion_ids,
-                )
+                    revision_metadata: dict[str, Any] = {
+                        "request_id": request_id,
+                        "review_revision": body.review_revision,
+                    }
+                    if draft.get("item_id") is not None:
+                        revision_metadata["item_id"] = str(draft["item_id"])
+                    if draft.get("item_version_id") is not None:
+                        revision_metadata["expected_version_id"] = str(draft["item_version_id"])
 
-                revision_metadata: dict[str, Any] = {
-                    "request_id": request_id,
-                    "review_revision": body.review_revision,
-                }
-                if draft.get("item_id") is not None:
-                    revision_metadata["item_id"] = str(draft["item_id"])
-                if draft.get("item_version_id") is not None:
-                    revision_metadata["expected_version_id"] = str(draft["item_version_id"])
-
-                new_rev = await self._evidence_repo.create_user_correction_revision(
-                    workspace_id=auth.workspace_id,
-                    user_id=auth.user_id,
-                    ingest_id=ingest_id,
-                    correction_text=body.text,
-                    predecessor_revision_id=draft.get("source_revision_id"),
-                    supersedes_assertion_ids=body.supersedes_assertion_ids,
-                    metadata=revision_metadata,
-                    now=now,
-                    conn=conn,
-                )
-                updated = await self._ingest_repo.apply_draft_correction(
-                    ingest_id=ingest_id,
-                    workspace_id=auth.workspace_id,
-                    user_id=auth.user_id,
-                    expected_revision=body.review_revision,
-                    new_source_revision_id=new_rev["id"],
-                    now=now,
-                    conn=conn,
-                )
-                job_payload: dict[str, Any] = {
-                    "correction_source_revision_id": str(new_rev["id"]),
-                    "supersedes_assertion_ids": normalized_supersedes,
-                    "is_correction": True,
-                }
-                if updated.get("item_id") is not None:
-                    job_payload["item_id"] = str(updated["item_id"])
-                if updated.get("item_version_id") is not None:
-                    job_payload["expected_version_id"] = str(updated["item_version_id"])
-
-                job = await self._job_repo.enqueue_job(
-                    workspace_id=auth.workspace_id,
-                    user_id=auth.user_id,
-                    job_type="PROCESS_UPLOAD",
-                    ingest_id=ingest_id,
-                    target_revision=int(updated["review_revision"]),
-                    payload=job_payload,
-                    now=now,
-                    conn=conn,
-                )
-                await self._audit_repo.append_event(
-                    action="ingest.correction_submitted",
-                    workspace_id=auth.workspace_id,
-                    actor_id=auth.user_id,
-                    resource_type="ingest_draft",
-                    resource_id=str(ingest_id),
-                    payload={
-                        "job_id": str(job["id"]),
-                        "source_revision_id": str(new_rev["id"]),
-                        "predecessor_revision_id": (
-                            str(draft["source_revision_id"])
-                            if draft.get("source_revision_id") is not None
-                            else None
-                        ),
-                        "review_revision": int(updated["review_revision"]),
-                        "supersedes_assertion_ids": normalized_supersedes,
-                    },
-                    now=now,
-                    conn=conn,
-                )
-                resp_dict = IngestCorrectionResponse(
-                    ingest_id=ingest_id,
-                    job_id=job["id"],
-                    source_revision_id=new_rev["id"],
-                    status=str(updated["status"]),
-                    review_revision=int(updated["review_revision"]),
-                    analysis_status="STALE",
-                ).model_dump(mode="json")
-                if idempotency_key:
-                    await self._idempotency_repo.store_response(
-                        user_id=auth.user_id,
+                    new_rev = await self._evidence_repo.create_user_correction_revision(
                         workspace_id=auth.workspace_id,
-                        scope=idem_scope,
-                        idempotency_key=idempotency_key,
-                        response_status=status.HTTP_202_ACCEPTED,
-                        response_body=resp_dict,
+                        user_id=auth.user_id,
+                        ingest_id=ingest_id,
+                        correction_text=body.text,
+                        predecessor_revision_id=draft.get("source_revision_id"),
+                        supersedes_assertion_ids=body.supersedes_assertion_ids,
+                        metadata=revision_metadata,
+                        now=now,
                         conn=conn,
                     )
-                return status.HTTP_202_ACCEPTED, resp_dict
+                    updated = await self._ingest_repo.apply_draft_correction(
+                        ingest_id=ingest_id,
+                        workspace_id=auth.workspace_id,
+                        user_id=auth.user_id,
+                        expected_revision=body.review_revision,
+                        new_source_revision_id=new_rev["id"],
+                        now=now,
+                        conn=conn,
+                    )
+                    job_payload: dict[str, Any] = {
+                        "correction_source_revision_id": str(new_rev["id"]),
+                        "supersedes_assertion_ids": normalized_supersedes,
+                        "is_correction": True,
+                    }
+                    if updated.get("item_id") is not None:
+                        job_payload["item_id"] = str(updated["item_id"])
+                    if updated.get("item_version_id") is not None:
+                        job_payload["expected_version_id"] = str(updated["item_version_id"])
+
+                    job = await self._job_repo.enqueue_job(
+                        workspace_id=auth.workspace_id,
+                        user_id=auth.user_id,
+                        job_type="PROCESS_UPLOAD",
+                        ingest_id=ingest_id,
+                        target_revision=int(updated["review_revision"]),
+                        payload=job_payload,
+                        now=now,
+                        conn=conn,
+                    )
+                    await self._audit_repo.append_event(
+                        action="ingest.correction_submitted",
+                        workspace_id=auth.workspace_id,
+                        actor_id=auth.user_id,
+                        resource_type="ingest_draft",
+                        resource_id=str(ingest_id),
+                        payload={
+                            "job_id": str(job["id"]),
+                            "source_revision_id": str(new_rev["id"]),
+                            "predecessor_revision_id": (
+                                str(draft["source_revision_id"])
+                                if draft.get("source_revision_id") is not None
+                                else None
+                            ),
+                            "review_revision": int(updated["review_revision"]),
+                            "supersedes_assertion_ids": normalized_supersedes,
+                        },
+                        now=now,
+                        conn=conn,
+                    )
+                    resp_dict = IngestCorrectionResponse(
+                        ingest_id=ingest_id,
+                        job_id=job["id"],
+                        source_revision_id=new_rev["id"],
+                        status=str(updated["status"]),
+                        review_revision=int(updated["review_revision"]),
+                        analysis_status="STALE",
+                    ).model_dump(mode="json")
+                    if idempotency_key:
+                        await self._idempotency_repo.store_response(
+                            user_id=auth.user_id,
+                            workspace_id=auth.workspace_id,
+                            scope=idem_scope,
+                            idempotency_key=idempotency_key,
+                            response_status=status.HTTP_202_ACCEPTED,
+                            response_body=resp_dict,
+                            conn=conn,
+                        )
         except RevisionConflictError as exc:
             latest_dto = await self._build_draft_dto(conn, ingest_id=ingest_id, auth=auth)
             raise ApiError(
@@ -1388,6 +1410,12 @@ class IngestService:
                 detail=str(exc),
                 extra={"latest_draft": latest_dto.model_dump(mode="json")},
             ) from exc
+
+        if replay_result is not None:
+            return replay_result
+        await _notify_knowledge_worker(self._cfg)
+        assert resp_dict is not None
+        return status.HTTP_202_ACCEPTED, resp_dict
 
     async def submit_memory_correction(
         self,
@@ -1406,6 +1434,8 @@ class IngestService:
             str(aid) for aid in dict.fromkeys(body.supersedes_assertion_ids)
         ]
 
+        replay_result: tuple[int, dict[str, Any]] | None = None
+        resp_dict: dict[str, Any] | None = None
         async with conn.transaction():
             if idempotency_key:
                 idem = await self._idempotency_repo.get_or_reserve(
@@ -1418,179 +1448,185 @@ class IngestService:
                     conn=conn,
                 )
                 if idem.status == "replay" and idem.record is not None:
-                    return (
+                    replay_result = (
                         int(idem.record["response_status"] or 202),
                         dict(idem.record["response_body"] or {}),
                     )
-                if idem.status == "conflict":
+                elif idem.status == "conflict":
                     raise ApiError(
                         status_code=status.HTTP_409_CONFLICT,
                         code="IDEMPOTENCY_KEY_CONFLICT",
                         detail="Idempotency-Key already used with a different memory correction payload.",
                     )
-                if idem.status == "in_progress":
+                elif idem.status == "in_progress":
                     raise ApiError(
                         status_code=status.HTTP_409_CONFLICT,
                         code="IDEMPOTENCY_IN_PROGRESS",
                         detail="Memory correction for this Idempotency-Key is already in progress.",
                     )
 
-            memory = await self._memory_repo.get_memory_detail(
-                item_id=item_id,
-                workspace_id=auth.workspace_id,
-                user_id=auth.user_id,
-                conn=conn,
-            )
-            if memory is None or memory.get("lifecycle_status") != "INDEXED":
-                raise ApiError(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    code="MEMORY_NOT_FOUND",
-                    detail="Memory item not found.",
-                )
-
-            current_version_id = memory.get("current_version_id") or (
-                (memory.get("version") or {}).get("id")
-            )
-            if current_version_id != body.expected_version_id:
-                raise ApiError(
-                    status_code=status.HTTP_409_CONFLICT,
-                    code="MEMORY_VERSION_CONFLICT",
-                    detail=(
-                        f"Memory version conflict: expected {body.expected_version_id}, "
-                        f"current {current_version_id}."
-                    ),
-                    extra={
-                        "expected_version_id": str(body.expected_version_id),
-                        "current_version_id": (
-                            str(current_version_id) if current_version_id is not None else None
-                        ),
-                    },
-                )
-
-            if body.supersedes_assertion_ids:
-                try:
-                    await self._evidence_repo.verify_supersedes_targets(
-                        assertion_ids=body.supersedes_assertion_ids,
-                        workspace_id=auth.workspace_id,
-                        user_id=auth.user_id,
-                        allowed_item_id=item_id,
-                        conn=conn,
-                    )
-                except LookupError as exc:
-                    raise ApiError(
-                        status_code=status.HTTP_404_NOT_FOUND,
-                        code="INVALID_SUPERSEDES_TARGET",
-                        detail=str(exc),
-                    ) from exc
-
-            pred_rev_id = await conn.fetchval(
-                """
-                SELECT mvs.source_revision_id
-                FROM memory_version_sources mvs
-                JOIN knowledge_source_revisions ksr
-                  ON ksr.id = mvs.source_revision_id
-                 AND ksr.workspace_id = mvs.workspace_id
-                 AND ksr.user_id = mvs.user_id
-                WHERE mvs.item_version_id = $1
-                  AND mvs.workspace_id = $2
-                  AND mvs.user_id = $3
-                  AND ksr.deleted_at IS NULL
-                ORDER BY (mvs.source_role = 'primary') DESC, mvs.created_at DESC
-                LIMIT 1;
-                """,
-                current_version_id,
-                auth.workspace_id,
-                auth.user_id,
-            )
-
-            rev = await self._evidence_repo.create_user_correction_revision(
-                workspace_id=auth.workspace_id,
-                user_id=auth.user_id,
-                ingest_id=None,
-                correction_text=body.text,
-                predecessor_revision_id=pred_rev_id,
-                supersedes_assertion_ids=body.supersedes_assertion_ids,
-                metadata={
-                    "expected_version_id": str(body.expected_version_id),
-                    "item_id": str(item_id),
-                    "request_id": request_id,
-                },
-                now=now,
-                conn=conn,
-            )
-
-            draft_title = (
-                body.title.strip()
-                if body.title is not None and body.title.strip()
-                else memory.get("title")
-            )
-            draft = await self._ingest_repo.create_correction_draft(
-                workspace_id=auth.workspace_id,
-                user_id=auth.user_id,
-                item_id=item_id,
-                item_version_id=body.expected_version_id,
-                source_revision_id=rev["id"],
-                raw_text_input=body.text,
-                title=draft_title,
-                now=now,
-                conn=conn,
-            )
-
-            job = await self._job_repo.enqueue_job(
-                workspace_id=auth.workspace_id,
-                user_id=auth.user_id,
-                job_type="PROCESS_UPLOAD",
-                ingest_id=draft["id"],
-                target_revision=int(draft["review_revision"]),
-                payload={
-                    "expected_version_id": str(body.expected_version_id),
-                    "item_id": str(item_id),
-                    "correction_source_revision_id": str(rev["id"]),
-                    "supersedes_assertion_ids": normalized_supersedes,
-                    "is_correction": True,
-                },
-                now=now,
-                conn=conn,
-            )
-            await self._audit_repo.append_event(
-                action="memory.correction_opened",
-                workspace_id=auth.workspace_id,
-                actor_id=auth.user_id,
-                resource_type="memory_item",
-                resource_id=str(item_id),
-                payload={
-                    "ingest_id": str(draft["id"]),
-                    "job_id": str(job["id"]),
-                    "expected_version_id": str(body.expected_version_id),
-                    "source_revision_id": str(rev["id"]),
-                    "supersedes_assertion_ids": normalized_supersedes,
-                },
-                now=now,
-                conn=conn,
-            )
-
-            resp_dict = MemoryCorrectionResponse(
-                ingest_id=draft["id"],
-                job_id=job["id"],
-                item_id=item_id,
-                expected_version_id=body.expected_version_id,
-                source_revision_id=rev["id"],
-                status=str(draft["status"]),
-                review_revision=int(draft["review_revision"]),
-                analysis_status="STALE",
-            ).model_dump(mode="json")
-
-            if idempotency_key:
-                await self._idempotency_repo.store_response(
-                    user_id=auth.user_id,
+            if replay_result is None:
+                memory = await self._memory_repo.get_memory_detail(
+                    item_id=item_id,
                     workspace_id=auth.workspace_id,
-                    scope=idem_scope,
-                    idempotency_key=idempotency_key,
-                    response_status=status.HTTP_202_ACCEPTED,
-                    response_body=resp_dict,
+                    user_id=auth.user_id,
                     conn=conn,
                 )
-            return status.HTTP_202_ACCEPTED, resp_dict
+                if memory is None or memory.get("lifecycle_status") != "INDEXED":
+                    raise ApiError(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        code="MEMORY_NOT_FOUND",
+                        detail="Memory item not found.",
+                    )
+
+                current_version_id = memory.get("current_version_id") or (
+                    (memory.get("version") or {}).get("id")
+                )
+                if current_version_id != body.expected_version_id:
+                    raise ApiError(
+                        status_code=status.HTTP_409_CONFLICT,
+                        code="MEMORY_VERSION_CONFLICT",
+                        detail=(
+                            f"Memory version conflict: expected {body.expected_version_id}, "
+                            f"current {current_version_id}."
+                        ),
+                        extra={
+                            "expected_version_id": str(body.expected_version_id),
+                            "current_version_id": (
+                                str(current_version_id) if current_version_id is not None else None
+                            ),
+                        },
+                    )
+
+                if body.supersedes_assertion_ids:
+                    try:
+                        await self._evidence_repo.verify_supersedes_targets(
+                            assertion_ids=body.supersedes_assertion_ids,
+                            workspace_id=auth.workspace_id,
+                            user_id=auth.user_id,
+                            allowed_item_id=item_id,
+                            conn=conn,
+                        )
+                    except LookupError as exc:
+                        raise ApiError(
+                            status_code=status.HTTP_404_NOT_FOUND,
+                            code="INVALID_SUPERSEDES_TARGET",
+                            detail=str(exc),
+                        ) from exc
+
+                pred_rev_id = await conn.fetchval(
+                    """
+                    SELECT mvs.source_revision_id
+                    FROM memory_version_sources mvs
+                    JOIN knowledge_source_revisions ksr
+                      ON ksr.id = mvs.source_revision_id
+                     AND ksr.workspace_id = mvs.workspace_id
+                     AND ksr.user_id = mvs.user_id
+                    WHERE mvs.item_version_id = $1
+                      AND mvs.workspace_id = $2
+                      AND mvs.user_id = $3
+                      AND ksr.deleted_at IS NULL
+                    ORDER BY (mvs.source_role = 'primary') DESC, mvs.created_at DESC
+                    LIMIT 1;
+                    """,
+                    current_version_id,
+                    auth.workspace_id,
+                    auth.user_id,
+                )
+
+                rev = await self._evidence_repo.create_user_correction_revision(
+                    workspace_id=auth.workspace_id,
+                    user_id=auth.user_id,
+                    ingest_id=None,
+                    correction_text=body.text,
+                    predecessor_revision_id=pred_rev_id,
+                    supersedes_assertion_ids=body.supersedes_assertion_ids,
+                    metadata={
+                        "expected_version_id": str(body.expected_version_id),
+                        "item_id": str(item_id),
+                        "request_id": request_id,
+                    },
+                    now=now,
+                    conn=conn,
+                )
+
+                draft_title = (
+                    body.title.strip()
+                    if body.title is not None and body.title.strip()
+                    else memory.get("title")
+                )
+                draft = await self._ingest_repo.create_correction_draft(
+                    workspace_id=auth.workspace_id,
+                    user_id=auth.user_id,
+                    item_id=item_id,
+                    item_version_id=body.expected_version_id,
+                    source_revision_id=rev["id"],
+                    raw_text_input=body.text,
+                    title=draft_title,
+                    now=now,
+                    conn=conn,
+                )
+
+                job = await self._job_repo.enqueue_job(
+                    workspace_id=auth.workspace_id,
+                    user_id=auth.user_id,
+                    job_type="PROCESS_UPLOAD",
+                    ingest_id=draft["id"],
+                    target_revision=int(draft["review_revision"]),
+                    payload={
+                        "expected_version_id": str(body.expected_version_id),
+                        "item_id": str(item_id),
+                        "correction_source_revision_id": str(rev["id"]),
+                        "supersedes_assertion_ids": normalized_supersedes,
+                        "is_correction": True,
+                    },
+                    now=now,
+                    conn=conn,
+                )
+                await self._audit_repo.append_event(
+                    action="memory.correction_opened",
+                    workspace_id=auth.workspace_id,
+                    actor_id=auth.user_id,
+                    resource_type="memory_item",
+                    resource_id=str(item_id),
+                    payload={
+                        "ingest_id": str(draft["id"]),
+                        "job_id": str(job["id"]),
+                        "expected_version_id": str(body.expected_version_id),
+                        "source_revision_id": str(rev["id"]),
+                        "supersedes_assertion_ids": normalized_supersedes,
+                    },
+                    now=now,
+                    conn=conn,
+                )
+
+                resp_dict = MemoryCorrectionResponse(
+                    ingest_id=draft["id"],
+                    job_id=job["id"],
+                    item_id=item_id,
+                    expected_version_id=body.expected_version_id,
+                    source_revision_id=rev["id"],
+                    status=str(draft["status"]),
+                    review_revision=int(draft["review_revision"]),
+                    analysis_status="STALE",
+                ).model_dump(mode="json")
+
+                if idempotency_key:
+                    await self._idempotency_repo.store_response(
+                        user_id=auth.user_id,
+                        workspace_id=auth.workspace_id,
+                        scope=idem_scope,
+                        idempotency_key=idempotency_key,
+                        response_status=status.HTTP_202_ACCEPTED,
+                        response_body=resp_dict,
+                        conn=conn,
+                    )
+
+        if replay_result is not None:
+            return replay_result
+        await _notify_knowledge_worker(self._cfg)
+        assert resp_dict is not None
+        return status.HTTP_202_ACCEPTED, resp_dict
 
     async def patch_draft(
         self,
@@ -1888,6 +1924,7 @@ class IngestService:
                 extra={"latest_draft": latest_dto.model_dump(mode="json")},
             ) from exc
 
+        await _notify_knowledge_worker(self._cfg)
         return await self._build_draft_dto(conn, ingest_id=ingest_id, auth=auth)
 
     async def _prepare_merge_payload(
@@ -2996,6 +3033,7 @@ class IngestService:
             resolved_existing_ids.add(str(draft["item_id"]))
 
         # Pre-publish serialized check under workspace/user advisory lock
+        confirm_result: tuple[int, dict[str, Any]] | None = None
         async with conn.transaction():
             await acquire_workspace_lock(conn, auth.workspace_id, auth.user_id)
 
@@ -3210,7 +3248,7 @@ class IngestService:
                         conn=conn,
                     )
                 latest_dto = await self._build_draft_dto(conn, ingest_id=ingest_id, auth=auth)
-                return (
+                confirm_result = (
                     status.HTTP_409_CONFLICT,
                     {
                         "code": "PUBLISH_CONFLICT_DETECTED",
@@ -3219,169 +3257,175 @@ class IngestService:
                     },
                 )
 
-            # Snapshot approved version in INDEXING status
-            source_kind = "file" if any(
-                s.get("source_kind") == "file" for s in (draft.get("sources") or [])
-            ) else "pasted_text"
+            if confirm_result is None:
+                # Snapshot approved version in INDEXING status
+                source_kind = "file" if any(
+                    s.get("source_kind") == "file" for s in (draft.get("sources") or [])
+                ) else "pasted_text"
 
-            item_id = locked_draft["item_id"]
-            if item_id is None:
-                item_id = await conn.fetchval(
+                item_id = locked_draft["item_id"]
+                if item_id is None:
+                    item_id = await conn.fetchval(
+                        """
+                        INSERT INTO items (
+                            user_id, org_id, workspace_id, title, status, summary,
+                            source_kind, lifecycle_status, normalized_content_hash,
+                            created_at, updated_at
+                        )
+                        VALUES (
+                            $1, $2, $3, $4, 'indexing', $5,
+                            $6, 'INDEXING', $7,
+                            $8, $8
+                        )
+                        RETURNING id;
+                        """,
+                        auth.user_id,
+                        auth.org_id,
+                        auth.workspace_id,
+                        effective_title,
+                        effective_summary,
+                        source_kind,
+                        content_hash,
+                        now,
+                    )
+                else:
+                    await conn.execute(
+                        """
+                        UPDATE items
+                        SET lifecycle_status = CASE
+                                WHEN lifecycle_status = 'INDEXED' THEN lifecycle_status
+                                ELSE 'INDEXING'
+                            END,
+                            updated_at = $2
+                        WHERE id = $1;
+                        """,
+                        item_id,
+                        now,
+                    )
+
+                max_ver = await conn.fetchval(
+                    "SELECT COALESCE(MAX(version_number), 0) FROM item_versions WHERE item_id = $1;",
+                    item_id,
+                )
+                next_ver = int(max_ver or 0) + 1
+                approved_version_id = await conn.fetchval(
                     """
-                    INSERT INTO items (
-                        user_id, org_id, workspace_id, title, status, summary,
-                        source_kind, lifecycle_status, normalized_content_hash,
-                        created_at, updated_at
+                    INSERT INTO item_versions (
+                        item_id, workspace_id, user_id, version_number,
+                        title, summary, topics, entities, claims,
+                        extracted_text, normalized_content_hash, model_metadata,
+                        status, created_from_version_id, created_at, approved_at
                     )
                     VALUES (
-                        $1, $2, $3, $4, 'indexing', $5,
-                        $6, 'INDEXING', $7,
-                        $8, $8
+                        $1, $2, $3, $4,
+                        $5, $6, $7::jsonb, $8::jsonb, $9::jsonb,
+                        $10, $11, $12::jsonb,
+                        'INDEXING', $13, $14, $14
                     )
                     RETURNING id;
                     """,
-                    auth.user_id,
-                    auth.org_id,
+                    item_id,
                     auth.workspace_id,
+                    auth.user_id,
+                    next_ver,
                     effective_title,
                     effective_summary,
-                    source_kind,
+                    encode_jsonb(list(draft.get("proposed_topics") or []), default=[]),
+                    encode_jsonb(list(draft.get("proposed_entities") or []), default=[]),
+                    encode_jsonb(list(draft.get("proposed_claims") or []), default=[]),
+                    effective_text,
                     content_hash,
+                    encode_jsonb({"confirmed_revision": body.review_revision}, default={}),
+                    locked_draft["item_version_id"],
                     now,
                 )
-            else:
+
                 await conn.execute(
                     """
-                    UPDATE items
-                    SET lifecycle_status = CASE
-                            WHEN lifecycle_status = 'INDEXED' THEN lifecycle_status
-                            ELSE 'INDEXING'
-                        END,
-                        updated_at = $2
+                    UPDATE upload_sources
+                    SET item_id = $2,
+                        item_version_id = $3
+                    WHERE ingest_id = $1 AND deleted_at IS NULL;
+                    """,
+                    ingest_id,
+                    item_id,
+                    approved_version_id,
+                )
+
+                await conn.execute(
+                    """
+                    UPDATE ingest_drafts
+                    SET status = 'INDEXING',
+                        item_id = $2,
+                        item_version_id = $3,
+                        proposed_title = $4,
+                        proposed_summary = $5,
+                        updated_at = $6
                     WHERE id = $1;
                     """,
+                    ingest_id,
                     item_id,
+                    approved_version_id,
+                    effective_title,
+                    effective_summary,
                     now,
                 )
 
-            max_ver = await conn.fetchval(
-                "SELECT COALESCE(MAX(version_number), 0) FROM item_versions WHERE item_id = $1;",
-                item_id,
-            )
-            next_ver = int(max_ver or 0) + 1
-            approved_version_id = await conn.fetchval(
-                """
-                INSERT INTO item_versions (
-                    item_id, workspace_id, user_id, version_number,
-                    title, summary, topics, entities, claims,
-                    extracted_text, normalized_content_hash, model_metadata,
-                    status, created_from_version_id, created_at, approved_at
-                )
-                VALUES (
-                    $1, $2, $3, $4,
-                    $5, $6, $7::jsonb, $8::jsonb, $9::jsonb,
-                    $10, $11, $12::jsonb,
-                    'INDEXING', $13, $14, $14
-                )
-                RETURNING id;
-                """,
-                item_id,
-                auth.workspace_id,
-                auth.user_id,
-                next_ver,
-                effective_title,
-                effective_summary,
-                encode_jsonb(list(draft.get("proposed_topics") or []), default=[]),
-                encode_jsonb(list(draft.get("proposed_entities") or []), default=[]),
-                encode_jsonb(list(draft.get("proposed_claims") or []), default=[]),
-                effective_text,
-                content_hash,
-                encode_jsonb({"confirmed_revision": body.review_revision}, default={}),
-                locked_draft["item_version_id"],
-                now,
-            )
-
-            await conn.execute(
-                """
-                UPDATE upload_sources
-                SET item_id = $2,
-                    item_version_id = $3
-                WHERE ingest_id = $1 AND deleted_at IS NULL;
-                """,
-                ingest_id,
-                item_id,
-                approved_version_id,
-            )
-
-            await conn.execute(
-                """
-                UPDATE ingest_drafts
-                SET status = 'INDEXING',
-                    item_id = $2,
-                    item_version_id = $3,
-                    proposed_title = $4,
-                    proposed_summary = $5,
-                    updated_at = $6
-                WHERE id = $1;
-                """,
-                ingest_id,
-                item_id,
-                approved_version_id,
-                effective_title,
-                effective_summary,
-                now,
-            )
-
-            replace_targets = await self._conflict_repo.get_resolved_actions_for_ingest(
-                ingest_id=ingest_id,
-                review_revision=body.review_revision,
-                actions=["REPLACE_EXISTING"],
-                conn=conn,
-            )
-            replace_item_ids = [str(r["existing_item_id"]) for r in replace_targets]
-
-            await self._job_repo.enqueue_job(
-                workspace_id=auth.workspace_id,
-                user_id=auth.user_id,
-                job_type="PUBLISH_MEMORY",
-                ingest_id=ingest_id,
-                target_revision=body.review_revision,
-                payload={
-                    "item_id": str(item_id),
-                    "item_version_id": str(approved_version_id),
-                    "replace_item_ids": replace_item_ids,
-                },
-                now=now,
-                conn=conn,
-            )
-            await self._audit_repo.append_event(
-                action="ingest.confirmed",
-                workspace_id=auth.workspace_id,
-                actor_id=auth.user_id,
-                resource_type="ingest_draft",
-                resource_id=str(ingest_id),
-                payload={
-                    "item_id": str(item_id),
-                    "item_version_id": str(approved_version_id),
-                    "replace_item_ids": replace_item_ids,
-                },
-                now=now,
-                conn=conn,
-            )
-
-            latest_dto = await self._build_draft_dto(conn, ingest_id=ingest_id, auth=auth)
-            resp_payload = latest_dto.model_dump(mode="json")
-            if idempotency_key:
-                await self._idempotency_repo.store_response(
-                    user_id=auth.user_id,
-                    workspace_id=auth.workspace_id,
-                    scope=idem_scope,
-                    idempotency_key=idempotency_key,
-                    response_status=status.HTTP_202_ACCEPTED,
-                    response_body=resp_payload,
+                replace_targets = await self._conflict_repo.get_resolved_actions_for_ingest(
+                    ingest_id=ingest_id,
+                    review_revision=body.review_revision,
+                    actions=["REPLACE_EXISTING"],
                     conn=conn,
                 )
-            return status.HTTP_202_ACCEPTED, resp_payload
+                replace_item_ids = [str(r["existing_item_id"]) for r in replace_targets]
+
+                await self._job_repo.enqueue_job(
+                    workspace_id=auth.workspace_id,
+                    user_id=auth.user_id,
+                    job_type="PUBLISH_MEMORY",
+                    ingest_id=ingest_id,
+                    target_revision=body.review_revision,
+                    payload={
+                        "item_id": str(item_id),
+                        "item_version_id": str(approved_version_id),
+                        "replace_item_ids": replace_item_ids,
+                    },
+                    now=now,
+                    conn=conn,
+                )
+                await self._audit_repo.append_event(
+                    action="ingest.confirmed",
+                    workspace_id=auth.workspace_id,
+                    actor_id=auth.user_id,
+                    resource_type="ingest_draft",
+                    resource_id=str(ingest_id),
+                    payload={
+                        "item_id": str(item_id),
+                        "item_version_id": str(approved_version_id),
+                        "replace_item_ids": replace_item_ids,
+                    },
+                    now=now,
+                    conn=conn,
+                )
+
+                latest_dto = await self._build_draft_dto(conn, ingest_id=ingest_id, auth=auth)
+                resp_payload = latest_dto.model_dump(mode="json")
+                if idempotency_key:
+                    await self._idempotency_repo.store_response(
+                        user_id=auth.user_id,
+                        workspace_id=auth.workspace_id,
+                        scope=idem_scope,
+                        idempotency_key=idempotency_key,
+                        response_status=status.HTTP_202_ACCEPTED,
+                        response_body=resp_payload,
+                        conn=conn,
+                    )
+                confirm_result = (status.HTTP_202_ACCEPTED, resp_payload)
+
+        assert confirm_result is not None
+        if confirm_result[0] == status.HTTP_202_ACCEPTED:
+            await _notify_knowledge_worker(self._cfg)
+        return confirm_result
 
     async def list_conflicts(
         self,
@@ -3421,6 +3465,7 @@ class MemorySearchService:
         self._ingest_repo = IngestRepository()
         self._audit_repo = AuditRepository()
         self._evidence_repo = KnowledgeEvidenceRepository()
+        self._tag_sync_repo = KnowledgeTagSyncRepository()
         self._job_repo = JobRepository()
 
     async def list_memories(
@@ -3654,8 +3699,48 @@ class MemorySearchService:
                 now=self._now(),
                 conn=conn,
             )
+            await _notify_knowledge_worker(self._cfg)
         delete_staged_files(self._cfg.UPLOAD_STORAGE_ROOT, storage_keys)
         return {"item_id": str(item_id), "status": "DELETED"}
+
+    async def update_memory_tags(
+        self,
+        conn: asyncpg.Connection,
+        *,
+        auth: AuthContext,
+        item_id: uuid.UUID,
+        tags: Sequence[str],
+    ) -> MemoryTagsResponse:
+        """Replace canonical item tags and bump tag_revision + vector sync job inside conn."""
+        try:
+            result = await self._tag_sync_repo.set_item_tags(
+                workspace_id=auth.workspace_id,
+                user_id=auth.user_id,
+                item_id=item_id,
+                tags=tags,
+                conn=conn,
+            )
+        except InvalidTagError as exc:
+            raise ApiError(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                code="INVALID_TAGS",
+                detail=str(exc),
+            ) from exc
+        except LookupError as exc:
+            raise ApiError(
+                status_code=status.HTTP_404_NOT_FOUND,
+                code="MEMORY_NOT_FOUND",
+                detail="Memory item not found.",
+            ) from exc
+
+        if result.get("changed"):
+            await _notify_knowledge_worker(self._cfg)
+
+        return MemoryTagsResponse(
+            item_id=result["item_id"],
+            tags=list(result["tags"]),
+            tag_revision=int(result["tag_revision"]),
+        )
 
     async def delete_source_revision(
         self,
@@ -3776,6 +3861,8 @@ class MemorySearchService:
                 now=now,
                 conn=conn,
             )
+
+        await _notify_knowledge_worker(self._cfg)
 
         if hasattr(self._qdrant_store, "delete_build_vectors"):
             try:

@@ -182,7 +182,12 @@ async def test_init_db_pool_normalizes_dsn_and_redacts_logs(
         "?sslmode=verify-full&channel_binding=require"
     )
     with caplog.at_level(logging.INFO, logger=app_db.logger.name):
-        pool = await init_db_pool(raw_url, min_size=1, max_size=4)
+        pool = await init_db_pool(
+            raw_url,
+            min_size=1,
+            max_size=4,
+            max_inactive_connection_lifetime=None,
+        )
         assert pool is not None
         await close_db_pool()
 
@@ -230,12 +235,13 @@ async def test_init_db_pool_forwards_scale_to_zero_pool_options(
     assert captured_calls[0]["max_inactive_connection_lifetime"] == 60.0
 
 
-def test_outbox_worker_adaptive_idle_backoff_and_reset() -> None:
-    """OutboxWorkerRunner backs off exponentially when idle and resets on active summary."""
+def test_outbox_worker_dormant_timer_and_daily_recovery_schedule() -> None:
+    """OutboxWorkerRunner computes local timer deadlines vs 03:00 UTC daily recovery."""
+    from datetime import UTC, datetime, timedelta
+
     cfg = Settings(
         _env_file=None,
-        OUTBOX_WORKER_POLL_SECONDS=5.0,
-        OUTBOX_WORKER_IDLE_POLL_SECONDS=35.0,
+        OUTBOX_DAILY_RECOVERY_HOUR_UTC=3,
     )
 
     class _DummyPool:
@@ -248,20 +254,36 @@ def test_outbox_worker_adaptive_idle_backoff_and_reset() -> None:
         cfg=cfg,
         pool=_DummyPool(),  # type: ignore[arg-type]
         email_service=_DummyEmailService(),  # type: ignore[arg-type]
-        claim_owner="test-backoff",
+        claim_owner="test-dormant-schedule",
     )
 
-    idle_summary = {"claimed": 0, "sent": 0, "reconciled": 0, "failed": 0}
-    assert runner._next_poll_delay(idle_summary) == 5.0
-    assert runner._next_poll_delay(idle_summary) == 10.0
-    assert runner._next_poll_delay(idle_summary) == 20.0
-    assert runner._next_poll_delay(idle_summary) == 35.0
-    assert runner._next_poll_delay(idle_summary) == 35.0
+    now = datetime(2026, 12, 15, 2, 0, 0, tzinfo=UTC)
+    next_recovery = runner.next_daily_recovery_at(now)
+    assert next_recovery == datetime(2026, 12, 15, 3, 0, 0, tzinfo=UTC)
 
-    # Active batch resets idle streak back to base poll interval
-    assert runner._next_poll_delay({"claimed": 1, "sent": 1, "reconciled": 0, "failed": 0}) == 5.0
-    assert runner._next_poll_delay(idle_summary) == 5.0
-    assert runner._next_poll_delay(idle_summary) == 10.0
+    # At or after 03:00 UTC, schedules next day's 03:00 UTC
+    assert runner.next_daily_recovery_at(next_recovery) == datetime(
+        2026, 12, 16, 3, 0, 0, tzinfo=UTC
+    )
+
+    # No due rows -> sleeps until 03:00 UTC daily recovery
+    delay, reason = runner.compute_wait_timeout(
+        now=now,
+        next_due_at=None,
+        next_recovery_at=next_recovery,
+    )
+    assert reason == "daily_recovery"
+    assert delay == 3600.0
+
+    # Earlier retry/lease deadline -> sleeps until local timer
+    retry_at = now + timedelta(seconds=90)
+    delay, reason = runner.compute_wait_timeout(
+        now=now,
+        next_due_at=retry_at,
+        next_recovery_at=next_recovery,
+    )
+    assert reason == "local_timer"
+    assert delay == 90.0
 
 
 @pytest.mark.asyncio

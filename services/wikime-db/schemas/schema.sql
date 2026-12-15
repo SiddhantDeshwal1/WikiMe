@@ -1063,3 +1063,109 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_knowledge_jobs_idempotency
 CREATE INDEX IF NOT EXISTS idx_knowledge_jobs_build_id
     ON knowledge_jobs (build_id)
     WHERE build_id IS NOT NULL;
+
+-- ============================================================================
+-- Migration 0008: V2 Tag Synchronization & Access Hardening
+-- ============================================================================
+
+-- 1. Tenant uniqueness on items so child tables can enforce (item_id, workspace_id, user_id) FKs
+CREATE UNIQUE INDEX IF NOT EXISTS uq_items_tenant_id
+    ON items (id, workspace_id, user_id);
+
+-- 2. Canonical editable topic tags per item (descriptive only, never an authorization input)
+CREATE TABLE IF NOT EXISTS knowledge_item_tags (
+    item_id UUID PRIMARY KEY,
+    workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    tags TEXT[] NOT NULL DEFAULT '{}'::text[],
+    tag_revision BIGINT NOT NULL DEFAULT 1 CHECK (tag_revision >= 1),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_kit_item_tenant
+        FOREIGN KEY (item_id, workspace_id, user_id)
+        REFERENCES items(id, workspace_id, user_id)
+        ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_kit_tags_gin
+    ON knowledge_item_tags USING GIN (tags);
+
+CREATE INDEX IF NOT EXISTS idx_kit_workspace_user
+    ON knowledge_item_tags (workspace_id, user_id);
+
+-- 3. Vector payload sync jobs (one row per item; newer edits raise target_revision)
+CREATE TABLE IF NOT EXISTS knowledge_vector_sync_jobs (
+    item_id UUID PRIMARY KEY,
+    workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    target_revision BIGINT NOT NULL CHECK (target_revision >= 1),
+    applied_revision BIGINT NOT NULL DEFAULT 0 CHECK (applied_revision >= 0),
+    state TEXT NOT NULL DEFAULT 'PENDING'
+        CONSTRAINT chk_kvsj_state
+        CHECK (state IN ('PENDING', 'RUNNING', 'DONE', 'FAILED')),
+    attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    last_error TEXT,
+    locked_by TEXT,
+    locked_until TIMESTAMPTZ,
+    next_attempt_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    completed_at TIMESTAMPTZ,
+    CONSTRAINT fk_kvsj_item_tenant
+        FOREIGN KEY (item_id, workspace_id, user_id)
+        REFERENCES items(id, workspace_id, user_id)
+        ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_kvsj_claimable
+    ON knowledge_vector_sync_jobs (state, next_attempt_at)
+    WHERE state IN ('PENDING', 'RUNNING');
+
+-- ============================================================================
+-- Migration 0009: V2 Embedding Generations
+-- ============================================================================
+
+ALTER TABLE knowledge_index_builds
+    ADD COLUMN IF NOT EXISTS embedding_fingerprint TEXT,
+    ADD COLUMN IF NOT EXISTS generation_label TEXT;
+
+CREATE INDEX IF NOT EXISTS idx_kib_embedding_fingerprint
+    ON knowledge_index_builds (workspace_id, user_id, embedding_fingerprint)
+    WHERE state = 'ACTIVE';
+
+-- ============================================================================
+-- Migration 0010: Neon Sleep Webhook Inbox & Email Reconciliation
+-- ============================================================================
+
+CREATE TABLE IF NOT EXISTS email_webhook_inbox (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    provider TEXT NOT NULL DEFAULT 'resend',
+    event_id TEXT NOT NULL,
+    provider_event_at TIMESTAMPTZ NOT NULL,
+    email_id TEXT NOT NULL,
+    event_type TEXT NOT NULL,
+    raw_payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+    applied_at TIMESTAMPTZ,
+    outbox_id UUID REFERENCES email_outbox(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT uq_email_webhook_inbox_provider_event UNIQUE (provider, event_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_email_webhook_inbox_email_order
+    ON email_webhook_inbox (email_id, provider_event_at, created_at);
+
+CREATE INDEX IF NOT EXISTS idx_email_webhook_inbox_unapplied
+    ON email_webhook_inbox (email_id, created_at)
+    WHERE applied_at IS NULL;
+
+ALTER TABLE email_outbox
+    ADD COLUMN IF NOT EXISTS last_provider_event_at TIMESTAMPTZ,
+    ADD COLUMN IF NOT EXISTS last_event_id TEXT,
+    ADD COLUMN IF NOT EXISTS reconciliation_audit JSONB NOT NULL DEFAULT '[]'::jsonb;
+
+CREATE INDEX IF NOT EXISTS idx_email_outbox_resend_message_id
+    ON email_outbox (resend_message_id)
+    WHERE resend_message_id IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_email_outbox_accepted_reconcile
+    ON email_outbox (accepted_at, created_at)
+    WHERE delivery_status IN ('accepted', 'sent') AND delivered_at IS NULL;

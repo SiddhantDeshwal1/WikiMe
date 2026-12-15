@@ -35,12 +35,13 @@ wikime_postgres_sslmode: "verify-full"
 wikime_postgres_migrate_user: "wikime_migrate"
 
 # Qdrant vector store & shared uploads storage
-wikime_qdrant_enabled: "false"
+wikime_qdrant_enabled: "true"
+wikime_qdrant_provider: "cloud"
 wikime_qdrant_container: "wikime-qdrant"
 wikime_qdrant_image: "docker.io/qdrant/qdrant:v1.12.6"
 wikime_qdrant_volume: "wikime_qdrant_data"
 wikime_qdrant_memory_limit: "768m"
-wikime_qdrant_url: "http://{{ wikime_qdrant_container }}:6333"
+wikime_qdrant_url: "https://80f72bc9-d7d3-4801-a148-8d0f9b1136fa.ap-northeast-2-0.aws.cloud.qdrant.io"
 wikime_qdrant_collection_name: "wikime_memories_v1_2048"
 wikime_embedding_dimension: 2048
 wikime_uploads_volume: "wikime_uploads_data"
@@ -70,6 +71,7 @@ wikime_cookie_secure: "true"
 wikime_cors_allowed_origins: "https://wikime.dev"
 wikime_public_web_url: "https://{{ wikime_domain }}"
 wikime_resend_enabled: "true"
+wikime_resend_webhook_enabled: "false"
 wikime_resend_from_email: "WikiMe <no-reply@{{ wikime_domain }}>"
 wikime_resend_welcome_from_email: "WikiMe <welcome-no-reply@{{ wikime_domain }}>"
 wikime_outbox_worker_poll_seconds: 5

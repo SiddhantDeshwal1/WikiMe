@@ -99,6 +99,20 @@
         - not (wikime_oci_vault_enabled | bool)
       no_log: true
 
+    - name: Validate Resend webhook vault secret when Resend webhooks are enabled
+      ansible.builtin.assert:
+        that:
+          - vault_resend_webhook_secret is defined
+          - vault_resend_webhook_secret | trim | length > 0
+          - "'CHANGE_ME_' not in vault_resend_webhook_secret"
+        fail_msg: >-
+          wikime_resend_webhook_enabled is true, but vault_resend_webhook_secret is missing or uses a
+          CHANGE_ME_ placeholder in group_vars/all/vault.yml.
+      when:
+        - wikime_resend_webhook_enabled | bool
+        - not (wikime_oci_vault_enabled | bool)
+      no_log: true
+
     - name: Validate Google OAuth vault secrets when Google OAuth is enabled
       ansible.builtin.assert:
         that:
@@ -183,6 +197,19 @@
           'local' or 'neon'; when 'neon', wikime_postgres_host must be a non-empty
           remote hostname (not 'wikime-postgres') and wikime_postgres_sslmode must be
           one of require, verify-ca, verify-full.
+
+    - name: Validate Qdrant provider configuration
+      ansible.builtin.assert:
+        that:
+          - (wikime_qdrant_provider | default('local')) in ['local', 'cloud']
+          - >-
+            (wikime_qdrant_provider | default('local')) != 'cloud' or (
+              (wikime_qdrant_url | default('') | trim) is match('^https://.+')
+            )
+        fail_msg: >-
+          Invalid Qdrant provider configuration. wikime_qdrant_provider must be
+          'local' or 'cloud'; when 'cloud', wikime_qdrant_url must be a non-empty
+          https:// endpoint.
 
     # -----------------------------------------------------------------------
     # 2. Podman & Rootless Host Prerequisites
@@ -573,13 +600,19 @@
           ansible.builtin.command:
             cmd: "podman volume exists {{ wikime_qdrant_volume }}"
           register: wikime_qdrant_vol_exists
+          when:
+            - wikime_qdrant_enabled | bool
+            - (wikime_qdrant_provider | default('local')) == 'local'
           changed_when: false
           failed_when: false
 
         - name: Create Qdrant Podman volume
           ansible.builtin.command:
             cmd: "podman volume create {{ wikime_qdrant_volume }}"
-          when: wikime_qdrant_vol_exists.rc != 0
+          when:
+            - wikime_qdrant_enabled | bool
+            - (wikime_qdrant_provider | default('local')) == 'local'
+            - wikime_qdrant_vol_exists.rc != 0
           changed_when: true
 
         - name: Check if uploads Podman volume exists
@@ -727,7 +760,9 @@
             owner: "{{ wikime_deploy_user }}"
             group: "{{ wikime_deploy_group }}"
             mode: "0640"
-          when: wikime_qdrant_enabled | bool
+          when:
+            - wikime_qdrant_enabled | bool
+            - (wikime_qdrant_provider | default('local')) == 'local'
 
         - name: Deploy Redis Quadlet unit
           ansible.builtin.template:
@@ -815,7 +850,9 @@
             scope: user
             enabled: true
             state: started
-          when: wikime_qdrant_enabled | bool
+          when:
+            - wikime_qdrant_enabled | bool
+            - (wikime_qdrant_provider | default('local')) == 'local'
 
         - name: Ensure Quadlet Redis service is enabled and running
           ansible.builtin.systemd:

@@ -14,6 +14,7 @@ from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 import asyncpg
 from wikime_db import (
@@ -63,6 +64,175 @@ DEFAULT_LEASE_SECONDS = 120
 DEFAULT_POLL_SECONDS = 2.0
 DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 30.0
 EMBED_BATCH_SIZE = 16
+KNOWLEDGE_WAKE_CHANNEL = "wikime:wake:knowledge"
+DEFAULT_REDIS_BACKOFF_BASE_SECONDS = 1.0
+DEFAULT_REDIS_BACKOFF_MAX_SECONDS = 30.0
+
+
+def _ensure_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
+
+
+def next_daily_recovery_at(now: datetime, *, hour_utc: int = 3) -> datetime:
+    """Return the next UTC daily recovery timestamp strictly after `now`."""
+    utc_now = _ensure_utc(now)
+    candidate = utc_now.replace(hour=hour_utc, minute=0, second=0, microsecond=0)
+    if candidate <= utc_now:
+        candidate += timedelta(days=1)
+    return candidate
+
+
+async def get_next_wakeup_at(
+    pool: asyncpg.Pool | None,
+    *,
+    job_repo: Any | None = None,
+) -> datetime | None:
+    """Inspect knowledge_jobs for earliest retry (`next_attempt_at`) or lease (`lease_expires_at`)."""
+    if job_repo is not None and hasattr(job_repo, "get_next_wakeup_at"):
+        val = await job_repo.get_next_wakeup_at()
+        return _ensure_utc(val) if val is not None else None
+
+    if pool is not None:
+        async with pool.acquire() as conn:
+            val = await conn.fetchval(
+                """
+                SELECT LEAST(
+                    (
+                        SELECT MIN(next_attempt_at)
+                        FROM knowledge_jobs
+                        WHERE status IN ('queued', 'failed')
+                          AND attempt_count < max_attempts
+                          AND (status = 'queued' OR retryable = TRUE)
+                    ),
+                    (
+                        SELECT MIN(lease_expires_at)
+                        FROM knowledge_jobs
+                        WHERE status = 'running'
+                          AND lease_expires_at IS NOT NULL
+                    )
+                );
+                """
+            )
+            return _ensure_utc(val) if val is not None else None
+
+    if job_repo is not None and hasattr(job_repo, "jobs"):
+        candidates: list[datetime] = []
+        for job in job_repo.jobs.values():
+            status_val = job.get("status")
+            if (
+                status_val in {"queued", "failed"}
+                and int(job.get("attempt_count", 0)) < int(job.get("max_attempts", 5))
+                and (status_val == "queued" or bool(job.get("retryable", True)))
+                and job.get("next_attempt_at") is not None
+            ):
+                candidates.append(_ensure_utc(job["next_attempt_at"]))
+            elif status_val == "running" and job.get("lease_expires_at") is not None:
+                candidates.append(_ensure_utc(job["lease_expires_at"]))
+        return min(candidates) if candidates else None
+
+    return None
+
+
+def _encode_resp_command(*parts: str | bytes) -> bytes:
+    chunks = [f"*{len(parts)}\r\n".encode("ascii")]
+    for part in parts:
+        raw = part if isinstance(part, bytes) else str(part).encode("utf-8")
+        chunks.append(f"${len(raw)}\r\n".encode("ascii"))
+        chunks.append(raw + b"\r\n")
+    return b"".join(chunks)
+
+
+async def _read_resp_frame(reader: asyncio.StreamReader) -> Any:
+    line = await reader.readline()
+    if not line:
+        raise ConnectionError("Redis connection closed.")
+    prefix = line[:1]
+    body = line[1:].rstrip(b"\r\n")
+    if prefix == b"+":
+        return body.decode("utf-8", errors="replace")
+    if prefix == b"-":
+        raise ConnectionError(f"Redis protocol error: {body.decode('utf-8', errors='replace')}")
+    if prefix == b":":
+        return int(body)
+    if prefix == b"$":
+        length = int(body)
+        if length == -1:
+            return None
+        data = await reader.readexactly(length)
+        await reader.readexactly(2)
+        return data
+    if prefix == b"*":
+        count = int(body)
+        if count == -1:
+            return None
+        return [await _read_resp_frame(reader) for _ in range(count)]
+    raise ConnectionError(f"Unexpected Redis RESP prefix: {prefix!r}")
+
+
+async def _stdlib_subscribe_and_listen(
+    *,
+    redis_url: str,
+    channel: str,
+    stop_event: asyncio.Event,
+    on_subscribed: Callable[[], None],
+    on_message: Callable[[], None],
+) -> None:
+    """Minimal stdlib RESP2 pub/sub subscriber used when `redis.asyncio` is unavailable."""
+    parsed = urlsplit(redis_url)
+    scheme = parsed.scheme.lower()
+    if scheme not in {"redis", "rediss"}:
+        raise ValueError(f"Unsupported Redis URL scheme: {parsed.scheme!r}")
+
+    host = parsed.hostname or "127.0.0.1"
+    port = parsed.port or 6379
+    use_ssl = scheme == "rediss"
+    username = unquote(parsed.username) if parsed.username is not None else None
+    password = unquote(parsed.password) if parsed.password is not None else None
+    db_path = parsed.path.lstrip("/")
+    db_index = int(db_path) if db_path else 0
+
+    reader, writer = await asyncio.wait_for(
+        asyncio.open_connection(host, port, ssl=use_ssl),
+        timeout=5.0,
+    )
+    try:
+        if password is not None:
+            if username:
+                writer.write(_encode_resp_command("AUTH", username, password))
+            else:
+                writer.write(_encode_resp_command("AUTH", password))
+            await writer.drain()
+            await asyncio.wait_for(_read_resp_frame(reader), timeout=5.0)
+
+        if db_index != 0:
+            writer.write(_encode_resp_command("SELECT", str(db_index)))
+            await writer.drain()
+            await asyncio.wait_for(_read_resp_frame(reader), timeout=5.0)
+
+        writer.write(_encode_resp_command("SUBSCRIBE", channel))
+        await writer.drain()
+        ack = await asyncio.wait_for(_read_resp_frame(reader), timeout=5.0)
+        if not isinstance(ack, list):
+            raise ConnectionError("Invalid Redis SUBSCRIBE acknowledgement.")
+        on_subscribed()
+
+        while not stop_event.is_set():
+            try:
+                frame = await asyncio.wait_for(_read_resp_frame(reader), timeout=1.0)
+            except TimeoutError:
+                continue
+            if (
+                isinstance(frame, list)
+                and len(frame) >= 3
+                and frame[0] in (b"message", "message")
+            ):
+                on_message()
+    finally:
+        writer.close()
+        with contextlib.suppress(Exception):
+            await writer.wait_closed()
 
 
 def default_claim_owner() -> str:
@@ -155,6 +325,10 @@ class KnowledgeWorkerRunner:
         lane_limiter: ProviderLaneLimiter | None = None,
         job_deadline_seconds: float | None = None,
         max_active_worker_tasks: int | None = None,
+        redis_client: Any | None = None,
+        wake_channel: str = KNOWLEDGE_WAKE_CHANNEL,
+        redis_backoff_base_seconds: float = DEFAULT_REDIS_BACKOFF_BASE_SECONDS,
+        redis_backoff_max_seconds: float = DEFAULT_REDIS_BACKOFF_MAX_SECONDS,
     ) -> None:
         self._cfg = cfg
         self._pool = pool
@@ -183,6 +357,19 @@ class KnowledgeWorkerRunner:
         self._heartbeat_interval_seconds = max(0.5, float(heartbeat_interval_seconds))
         self._now_fn = now_fn
         self._stop_event = asyncio.Event()
+        self._wake_event = asyncio.Event()
+        self._redis_client = redis_client
+        self._wake_channel = wake_channel
+        self._redis_backoff_base_seconds = max(0.01, float(redis_backoff_base_seconds))
+        self._redis_backoff_max_seconds = max(
+            self._redis_backoff_base_seconds,
+            float(redis_backoff_max_seconds),
+        )
+        self._redis_reconnect_attempts = 0
+        self._daily_recovery_hour_utc = int(
+            getattr(cfg, "KNOWLEDGE_DAILY_RECOVERY_HOUR_UTC", 3)
+        )
+        self._last_daily_recovery_at: datetime | None = None
         self._metrics = metrics or WorkerReliabilityMetrics()
         self._job_deadline_seconds = max(
             0.001,
@@ -242,9 +429,14 @@ class KnowledgeWorkerRunner:
     def lane_limiter(self) -> ProviderLaneLimiter:
         return self._lane_limiter
 
+    @property
+    def redis_reconnect_attempts(self) -> int:
+        return self._redis_reconnect_attempts
+
     def request_stop(self) -> None:
         """Signal the worker loop to exit cleanly after the current job."""
         self._stop_event.set()
+        self._wake_event.set()
 
     def touch_heartbeat(self) -> None:
         """Update worker heartbeat file timestamp for container health checks."""
@@ -1219,6 +1411,156 @@ class KnowledgeWorkerRunner:
         self._idle_streak += 1
         return delay
 
+    def _next_daily_recovery_at(self, now: datetime) -> datetime:
+        candidate = next_daily_recovery_at(now, hour_utc=self._daily_recovery_hour_utc)
+        if self._last_daily_recovery_at is not None and candidate <= self._last_daily_recovery_at:
+            candidate = self._last_daily_recovery_at + timedelta(days=1)
+        return candidate
+
+    def _is_redis_wake_configured(self) -> bool:
+        if self._redis_client is not None:
+            return True
+        return bool(
+            getattr(self._cfg, "REDIS_WAKE_ENABLED", True)
+            and (getattr(self._cfg, "REDIS_URL", "") or "").strip()
+        )
+
+    async def _subscribe_with_redis_client(self, client: Any) -> None:
+        pubsub = client.pubsub()
+        try:
+            await pubsub.subscribe(self._wake_channel)
+            self._redis_reconnect_attempts = 0
+            while not self._stop_event.is_set():
+                msg = await pubsub.get_message(
+                    ignore_subscribe_messages=True,
+                    timeout=1.0,
+                )
+                if msg is not None and msg.get("type") == "message":
+                    self._wake_event.set()
+        finally:
+            with contextlib.suppress(Exception):
+                await pubsub.unsubscribe(self._wake_channel)
+            with contextlib.suppress(Exception):
+                aclose = getattr(pubsub, "aclose", None) or getattr(pubsub, "close", None)
+                if callable(aclose):
+                    res = aclose()
+                    if asyncio.iscoroutine(res):
+                        await res
+
+    async def _run_redis_wake_once(self) -> None:
+        if self._redis_client is not None:
+            await self._subscribe_with_redis_client(self._redis_client)
+            return
+
+        redis_url = (getattr(self._cfg, "REDIS_URL", "") or "").strip()
+        try:
+            import redis.asyncio as redis_async  # type: ignore[import-not-found]
+        except ImportError:
+            def _on_subscribed() -> None:
+                self._redis_reconnect_attempts = 0
+
+            await _stdlib_subscribe_and_listen(
+                redis_url=redis_url,
+                channel=self._wake_channel,
+                stop_event=self._stop_event,
+                on_subscribed=_on_subscribed,
+                on_message=self._wake_event.set,
+            )
+            return
+
+        client = redis_async.from_url(redis_url, decode_responses=True)
+        try:
+            await self._subscribe_with_redis_client(client)
+        finally:
+            with contextlib.suppress(Exception):
+                await client.aclose()
+
+    async def _redis_wake_loop(self) -> None:
+        """Listen for Redis wake signals with reconnect backoff; never queries PostgreSQL."""
+        consecutive_failures = 0
+        while not self._stop_event.is_set():
+            try:
+                await self._run_redis_wake_once()
+                consecutive_failures = 0
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                if self._stop_event.is_set():
+                    break
+                self._redis_reconnect_attempts += 1
+                delay = min(
+                    self._redis_backoff_max_seconds,
+                    self._redis_backoff_base_seconds * (2 ** min(consecutive_failures, 10)),
+                )
+                consecutive_failures += 1
+                logger.warning(
+                    "Knowledge worker Redis wake listener disconnected (%s); retrying in %.2fs",
+                    exc.__class__.__name__,
+                    delay,
+                )
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self._stop_event.wait(), timeout=delay)
+
+    async def _wait_for_next_wakeup(self) -> str:
+        """Sleep until Redis wake signal, earliest retry/lease timer, 03:00 UTC recovery, or stop."""
+        if self._stop_event.is_set():
+            return "stopped"
+        if self._wake_event.is_set():
+            self._wake_event.clear()
+            return "redis_wake"
+
+        try:
+            next_due_at = await get_next_wakeup_at(self._pool, job_repo=self._job_repo)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Knowledge worker next-wakeup query failed (%s)",
+                exc.__class__.__name__,
+            )
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self._stop_event.wait(), timeout=self._poll_seconds)
+            return "stopped" if self._stop_event.is_set() else "error_backoff"
+
+        now = _ensure_utc(self._now_fn())
+        if next_due_at is not None and next_due_at <= now:
+            return "due_now"
+
+        daily_at = self._next_daily_recovery_at(now)
+        if next_due_at is not None and next_due_at <= daily_at:
+            target_at = next_due_at
+            reason = "retry_or_lease"
+        else:
+            target_at = daily_at
+            reason = "daily_recovery"
+
+        timeout_seconds = max(0.0, (target_at - now).total_seconds())
+        stop_task = asyncio.create_task(self._stop_event.wait())
+        wake_task = asyncio.create_task(self._wake_event.wait())
+        try:
+            done, pending = await asyncio.wait(
+                {stop_task, wake_task},
+                timeout=timeout_seconds,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
+
+            if self._stop_event.is_set():
+                return "stopped"
+            if wake_task in done or self._wake_event.is_set():
+                self._wake_event.clear()
+                return "redis_wake"
+            if reason == "daily_recovery":
+                self._last_daily_recovery_at = daily_at
+            return reason
+        except BaseException:
+            for task in (stop_task, wake_task):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(stop_task, wake_task, return_exceptions=True)
+            raise
+
     async def run_once(self) -> dict[str, Any] | None:
         """Reap exhausted leases, claim at most one job, and execute it."""
         self.touch_heartbeat()
@@ -1239,45 +1581,57 @@ class KnowledgeWorkerRunner:
         return {"job_id": str(job["id"]), "job_type": job["job_type"], "outcome": outcome}
 
     async def run_forever(self, *, max_iterations: int | None = None) -> None:
-        """Poll knowledge_jobs continuously until stop is requested."""
+        """Drain due knowledge_jobs and wait on Redis wake signals, retry/lease timers, or daily recovery."""
         iterations = 0
+        redis_enabled = self._is_redis_wake_configured()
         logger.info(
-            "Starting knowledge worker loop (claim_owner=%s, poll_seconds=%.2f, idle_poll_seconds=%.2f)",
+            "Starting knowledge worker loop (claim_owner=%s, redis_wake=%s, daily_recovery_hour_utc=%d)",
             self._claim_owner,
-            self._poll_seconds,
-            self._idle_poll_seconds,
+            redis_enabled,
+            self._daily_recovery_hour_utc,
         )
         self.touch_heartbeat()
-        while not self._stop_event.is_set():
-            if max_iterations is not None and iterations >= max_iterations:
-                break
-            iterations += 1
-            try:
-                result = await self.run_once()
-            except Exception as exc:  # noqa: BLE001
-                logger.warning(
-                    "Knowledge worker iteration error (%s)",
-                    exc.__class__.__name__,
-                )
-                result = None
+        redis_task: asyncio.Task[None] | None = None
+        if redis_enabled:
+            redis_task = asyncio.create_task(self._redis_wake_loop())
 
-            if self._stop_event.is_set():
-                break
-            if max_iterations is not None and iterations >= max_iterations:
-                break
+        try:
+            while not self._stop_event.is_set():
+                if max_iterations is not None and iterations >= max_iterations:
+                    break
 
-            if result is not None:
-                self._idle_streak = 0
-            else:
-                try:
-                    await asyncio.wait_for(
-                        self._stop_event.wait(),
-                        timeout=self._next_idle_delay(),
-                    )
-                except TimeoutError:
-                    continue
+                # Startup / wake drain loop
+                while not self._stop_event.is_set():
+                    if max_iterations is not None and iterations >= max_iterations:
+                        break
+                    iterations += 1
+                    self._wake_event.clear()
+                    try:
+                        result = await self.run_once()
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning(
+                            "Knowledge worker iteration error (%s)",
+                            exc.__class__.__name__,
+                        )
+                        break
+                    if result is None:
+                        break
+                    self._idle_streak = 0
 
-        logger.info("Knowledge worker loop stopped (claim_owner=%s)", self._claim_owner)
+                if self._stop_event.is_set():
+                    break
+                if max_iterations is not None and iterations >= max_iterations:
+                    break
+
+                wake_reason = await self._wait_for_next_wakeup()
+                if wake_reason == "stopped":
+                    break
+        finally:
+            if redis_task is not None:
+                redis_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await redis_task
+            logger.info("Knowledge worker loop stopped (claim_owner=%s)", self._claim_owner)
 
 
 def _install_signal_handlers(
@@ -1294,6 +1648,11 @@ def _install_signal_handlers(
 async def main_async(cfg: Settings | None = None) -> None:
     """Connect PostgreSQL, Qdrant, and NVIDIA NIM provider and run worker loop."""
     resolved_cfg = cfg or get_settings()
+    if not resolved_cfg.AI_ENABLED:
+        logger.info(
+            "Knowledge worker disabled (AI_ENABLED=false); exiting cleanly without opening PostgreSQL or Qdrant connections."
+        )
+        return
     if not resolved_cfg.POSTGRES_URL:
         raise RuntimeError("POSTGRES_URL must be configured for wikime-knowledge-worker.")
 

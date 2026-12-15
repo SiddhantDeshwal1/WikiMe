@@ -94,9 +94,10 @@ def resolve_asyncpg_ssl(postgres_url: str) -> Any:
 async def create_pool(
     postgres_url: str,
     *,
-    min_size: int = 2,
+    min_size: int = 0,
     max_size: int = 10,
     command_timeout: float = 60.0,
+    max_inactive_connection_lifetime: float | None = 60.0,
     **kwargs: Any,
 ) -> asyncpg.Pool:
     """Create and return an initialized asyncpg connection pool."""
@@ -113,6 +114,10 @@ async def create_pool(
         "command_timeout": command_timeout,
         **kwargs,
     }
+    if max_inactive_connection_lifetime is not None:
+        pool_kwargs["max_inactive_connection_lifetime"] = (
+            max_inactive_connection_lifetime
+        )
     if "ssl" not in pool_kwargs or pool_kwargs["ssl"] is None:
         ssl_arg = resolve_asyncpg_ssl(normalized_url)
         if ssl_arg is not None:

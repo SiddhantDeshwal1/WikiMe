@@ -120,9 +120,9 @@ def resolve_asyncpg_ssl(postgres_url: str) -> Any:
 async def init_db_pool(
     postgres_url: str,
     *,
-    min_size: int = 2,
+    min_size: int = 0,
     max_size: int = 10,
-    max_inactive_connection_lifetime: float | None = None,
+    max_inactive_connection_lifetime: float | None = 60.0,
 ) -> asyncpg.Pool:
     """Initialize and store the shared asyncpg connection pool."""
     global _pool

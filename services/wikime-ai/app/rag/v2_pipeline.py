@@ -68,7 +68,7 @@ from app.rag.v2_answer_verifier import (
 from app.rag.v2_calibration import DEFAULT_DEV_REPORT_PATH
 from app.rag.v2_evidence_pack import V2EvidencePackBuilder
 from app.rag.v2_reranker import RerankerProviderError, V2Reranker, build_rerank_query
-from app.rag.v2_retriever import V2HybridRetriever
+from app.rag.v2_retriever import EmbeddingCompatibilityError, V2HybridRetriever
 from app.rag.v2_sufficiency import (
     EvidenceSufficiencyAssessor,
     FinalSufficiencyOutcome,
@@ -1167,6 +1167,32 @@ class V2RagPipeline:
                 retryable=True,
                 condensed_query=active_query,
                 extra_metadata={"v2_diagnostics": sanitized_diag},
+                usage=breakdown.to_usage_dict(),
+            )
+            yield err_ev
+            yield done_ev
+            return
+        except EmbeddingCompatibilityError as exc:
+            stage_durations_ms["retrieving"] = _elapsed_ms(t_ret)
+            logger.warning(
+                "V2 retrieval blocked by embedding compatibility guard (%s).",
+                exc.code,
+            )
+            sanitized_diag = _emit_diagnostic(
+                error_code="RETRIEVAL_FAILED",
+                level=logging.WARNING,
+            )
+            err_ev, done_ev = self._error_events(
+                code="RETRIEVAL_FAILED",
+                message=str(exc)
+                or "Saved-knowledge index embedding configuration is incompatible.",
+                retryable=False,
+                condensed_query=active_query,
+                extra_error_data={"compatibility_code": exc.code},
+                extra_metadata={
+                    "compatibility_code": exc.code,
+                    "v2_diagnostics": sanitized_diag,
+                },
                 usage=breakdown.to_usage_dict(),
             )
             yield err_ev

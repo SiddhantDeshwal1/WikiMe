@@ -35,9 +35,11 @@ from app.knowledge.schemas import (
     MemoryCorrectionResponse,
     MemoryDetailDTO,
     MemoryListResponse,
+    MemoryTagsResponse,
     PatchIngestRequest,
     SearchResponse,
     SourceDeleteResponse,
+    UpdateMemoryTagsRequest,
 )
 from app.knowledge.service import (
     IngestService,
@@ -432,6 +434,26 @@ async def delete_memory(
 ):
     result = await svc.delete_memory(conn, auth=auth, item_id=item_id)
     return DeleteMemoryResponse.model_validate(result)
+
+
+@router.put(
+    "/memories/{item_id}/tags",
+    response_model=MemoryTagsResponse,
+    summary="Replace canonical tags for a memory item",
+)
+async def update_memory_tags(
+    item_id: uuid.UUID,
+    payload: UpdateMemoryTagsRequest,
+    auth: KnowledgeAuthDep,
+    conn: DbConnDep,
+    svc: MemorySvcDep,
+):
+    return await svc.update_memory_tags(
+        conn,
+        auth=auth,
+        item_id=item_id,
+        tags=payload.tags,
+    )
 
 
 @router.post(

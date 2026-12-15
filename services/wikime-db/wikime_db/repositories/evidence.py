@@ -23,6 +23,7 @@ from wikime_db.repositories._base import (
     encode_jsonb,
     utc_now,
 )
+from wikime_db.tags import normalize_tags
 
 _LEGACY_BACKFILL_UUID_NAMESPACE = uuid.UUID("8f5c7e92-31b4-4d6e-9a21-6c8b0e4f7219")
 
@@ -189,7 +190,35 @@ _V2_ACTIVE_CHUNK_WHERE = """
       AND i.deleted_at IS NULL
       AND i.lifecycle_status = 'INDEXED'
       AND ksr.deleted_at IS NULL
+      AND EXISTS (
+          SELECT 1
+          FROM workspace_members wm
+          WHERE wm.workspace_id = kc.workspace_id
+            AND wm.user_id = kc.user_id
+      )
 """
+
+# Optional canonical tag requirement (AND semantics). Tags live in PostgreSQL; any vector payload is only a hint.
+_V2_REQUIRED_TAGS_SQL = """
+      AND (
+          cardinality(${n}::text[]) = 0
+          OR EXISTS (
+              SELECT 1
+              FROM knowledge_item_tags kit
+              WHERE kit.item_id = kc.item_id
+                AND kit.workspace_id = kc.workspace_id
+                AND kit.user_id = kc.user_id
+                AND kit.tags @> ${n}::text[]
+          )
+      )
+"""
+
+
+def _normalize_required_tags(required_tags: Sequence[str] | None) -> list[str]:
+    """Normalize a caller tag filter with the same rules used for canonical tag storage."""
+    if not required_tags:
+        return []
+    return normalize_tags(required_tags)
 
 
 def _build_relaxed_or_query_text(query_text: str) -> str:
@@ -1719,6 +1748,8 @@ class KnowledgeEvidenceRepository:
         expected_summary_count: int = 0,
         expected_chunk_count: int = 0,
         expected_identifier_count: int = 0,
+        embedding_fingerprint: str | None = None,
+        generation_label: str | None = None,
         now: datetime | None = None,
         conn: asyncpg.Connection | None = None,
     ) -> dict[str, Any]:
@@ -1759,14 +1790,16 @@ class KnowledgeEvidenceRepository:
                     manifest_fingerprint, manifest_json,
                     expected_summary_count, expected_chunk_count,
                     expected_identifier_count, state,
-                    created_at, updated_at
+                    created_at, updated_at,
+                    embedding_fingerprint, generation_label
                 )
                 VALUES (
                     $1, $2, $3, $4,
                     $5, $6::jsonb,
                     $7, $8,
                     $9, 'PENDING',
-                    $10, $10
+                    $10, $10,
+                    $11, $12
                 )
                 RETURNING *;
                 """,
@@ -1783,8 +1816,241 @@ class KnowledgeEvidenceRepository:
                 max(0, int(expected_chunk_count)),
                 max(0, int(expected_identifier_count)),
                 ts,
+                embedding_fingerprint,
+                generation_label,
             )
             assert row is not None
+            return _row_to_build(row)
+
+    async def list_active_build_embedding_fingerprints(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        conn: asyncpg.Connection | None = None,
+    ) -> list[dict[str, Any]]:
+        """Group the ACTIVE builds queryable by (workspace_id, user_id) by embedding fingerprint.
+
+        Only builds currently pointed to by a live, INDEXED item are considered, so a
+        deleted item or an inactive/failed generation cannot influence the guard.
+        A row with ``embedding_fingerprint`` None marks a build with no recorded fingerprint.
+        """
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        async with borrow_conn(self._pool, conn) as db:
+            rows = await db.fetch(
+                """
+                SELECT b.embedding_fingerprint,
+                       COUNT(*)::int AS build_count,
+                       MIN(b.id::text) AS sample_build_id,
+                       MIN(b.manifest_json::text) AS sample_manifest_json
+                FROM items i
+                JOIN knowledge_index_builds b
+                  ON b.id = i.active_knowledge_build_id
+                 AND b.workspace_id = i.workspace_id
+                 AND b.user_id = i.user_id
+                WHERE i.workspace_id = $1
+                  AND i.user_id = $2
+                  AND i.deleted_at IS NULL
+                  AND i.lifecycle_status = 'INDEXED'
+                  AND b.state = 'ACTIVE'
+                GROUP BY b.embedding_fingerprint
+                ORDER BY b.embedding_fingerprint NULLS FIRST;
+                """,
+                ws_id,
+                uid,
+            )
+            out: list[dict[str, Any]] = []
+            for r in rows:
+                manifest = decode_jsonb(r["sample_manifest_json"], default={})
+                embedding = manifest.get("embedding") if isinstance(manifest, Mapping) else None
+                out.append(
+                    {
+                        "embedding_fingerprint": r["embedding_fingerprint"],
+                        "build_count": int(r["build_count"]),
+                        "sample_build_id": r["sample_build_id"],
+                        "manifest_embedding": dict(embedding)
+                        if isinstance(embedding, Mapping)
+                        else None,
+                    }
+                )
+            return out
+
+    async def find_index_build_by_manifest(
+        self,
+        *,
+        item_id: uuid.UUID | str,
+        item_version_id: uuid.UUID | str,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        manifest_fingerprint: str,
+        states: Sequence[str] = ("PENDING", "BUILDING", "VALIDATED", "ACTIVE"),
+        conn: asyncpg.Connection | None = None,
+    ) -> dict[str, Any] | None:
+        """Return the newest tenant-scoped build for a version + manifest fingerprint."""
+        async with borrow_conn(self._pool, conn) as db:
+            row = await db.fetchrow(
+                """
+                SELECT *
+                FROM knowledge_index_builds
+                WHERE item_id = $1
+                  AND item_version_id = $2
+                  AND workspace_id = $3
+                  AND user_id = $4
+                  AND manifest_fingerprint = $5
+                  AND state = ANY($6::text[])
+                ORDER BY created_at DESC
+                LIMIT 1;
+                """,
+                as_uuid(item_id),
+                as_uuid(item_version_id),
+                as_uuid(workspace_id),
+                as_uuid(user_id),
+                manifest_fingerprint,
+                list(states),
+            )
+            return _row_to_build(row) if row is not None else None
+
+    async def get_active_index_build(
+        self,
+        *,
+        item_id: uuid.UUID | str,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        conn: asyncpg.Connection | None = None,
+    ) -> dict[str, Any] | None:
+        """Return the ACTIVE build an item currently points to (tenant-scoped)."""
+        async with borrow_conn(self._pool, conn) as db:
+            row = await db.fetchrow(
+                """
+                SELECT b.*
+                FROM items i
+                JOIN knowledge_index_builds b
+                  ON b.id = i.active_knowledge_build_id
+                 AND b.workspace_id = i.workspace_id
+                 AND b.user_id = i.user_id
+                WHERE i.id = $1
+                  AND i.workspace_id = $2
+                  AND i.user_id = $3
+                  AND i.deleted_at IS NULL
+                  AND b.state = 'ACTIVE';
+                """,
+                as_uuid(item_id),
+                as_uuid(workspace_id),
+                as_uuid(user_id),
+            )
+            return _row_to_build(row) if row is not None else None
+
+    async def list_build_chunks(
+        self,
+        *,
+        build_id: uuid.UUID | str,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        conn: asyncpg.Connection | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return every chunk row of a build ordered by chunk_index (tenant-scoped)."""
+        async with borrow_conn(self._pool, conn) as db:
+            rows = await db.fetch(
+                """
+                SELECT *
+                FROM knowledge_chunks
+                WHERE build_id = $1
+                  AND workspace_id = $2
+                  AND user_id = $3
+                ORDER BY chunk_index ASC, id ASC;
+                """,
+                as_uuid(build_id),
+                as_uuid(workspace_id),
+                as_uuid(user_id),
+            )
+            return [_row_to_chunk(r) for r in rows]
+
+    async def list_chunk_identifiers(
+        self,
+        *,
+        build_id: uuid.UUID | str,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        conn: asyncpg.Connection | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return every identifier row of a build (tenant-scoped)."""
+        async with borrow_conn(self._pool, conn) as db:
+            rows = await db.fetch(
+                """
+                SELECT *
+                FROM knowledge_chunk_identifiers
+                WHERE build_id = $1
+                  AND workspace_id = $2
+                  AND user_id = $3
+                ORDER BY char_start ASC, id ASC;
+                """,
+                as_uuid(build_id),
+                as_uuid(workspace_id),
+                as_uuid(user_id),
+            )
+            return [dict(r) for r in rows]
+
+    async def get_item_version_summary(
+        self,
+        *,
+        item_version_id: uuid.UUID | str,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        conn: asyncpg.Connection | None = None,
+    ) -> str:
+        """Return the stored summary text of an item version (empty string if none)."""
+        async with borrow_conn(self._pool, conn) as db:
+            value = await db.fetchval(
+                """
+                SELECT summary FROM item_versions
+                WHERE id = $1 AND workspace_id = $2 AND user_id = $3;
+                """,
+                as_uuid(item_version_id),
+                as_uuid(workspace_id),
+                as_uuid(user_id),
+            )
+            return str(value or "")
+
+    async def merge_build_manifest_section(
+        self,
+        *,
+        build_id: uuid.UUID | str,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        section: str,
+        patch: Mapping[str, Any],
+        conn: asyncpg.Connection | None = None,
+    ) -> dict[str, Any]:
+        """Shallow-merge ``patch`` into ``manifest_json[section]`` of a PENDING/BUILDING build."""
+        bid = as_uuid(build_id)
+        async with borrow_conn(self._pool, conn) as db:
+            row = await db.fetchrow(
+                """
+                UPDATE knowledge_index_builds
+                SET manifest_json = jsonb_set(
+                        manifest_json,
+                        ARRAY[$4::text],
+                        COALESCE(manifest_json -> $4::text, '{}'::jsonb) || $5::jsonb,
+                        true
+                    ),
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE id = $1
+                  AND workspace_id = $2
+                  AND user_id = $3
+                  AND state IN ('PENDING', 'BUILDING')
+                RETURNING *;
+                """,
+                bid,
+                as_uuid(workspace_id),
+                as_uuid(user_id),
+                section,
+                encode_jsonb(dict(patch), default={}),
+            )
+            if row is None:
+                raise InvalidBuildTransitionError(
+                    f"Build {bid} is not PENDING/BUILDING; manifest section is immutable."
+                )
             return _row_to_build(row)
 
     async def get_index_build(
@@ -3772,6 +4038,7 @@ class KnowledgeEvidenceRepository:
         user_id: uuid.UUID | str,
         query_text: str,
         limit: int = 40,
+        required_tags: Sequence[str] | None = None,
         conn: asyncpg.Connection | None = None,
     ) -> list[dict[str, Any]]:
         """Execute dual simple+english FTS (strict AND + relaxed OR) on active v2 chunks."""
@@ -3802,7 +4069,7 @@ class KnowledgeEvidenceRepository:
                 {rank_sql} AS fts_score
             {_V2_ACTIVE_CHUNK_JOINS}
             CROSS JOIN qt
-            WHERE {_V2_ACTIVE_CHUNK_WHERE}
+            WHERE {_V2_ACTIVE_CHUNK_WHERE}{_V2_REQUIRED_TAGS_SQL.replace("{n}", "6")}
               AND (
                   (qt.strict_simple <> ''::tsquery AND kc.tsv_simple @@ qt.strict_simple)
                   OR (qt.strict_english <> ''::tsquery AND kc.tsv_english @@ qt.strict_english)
@@ -3821,6 +4088,7 @@ class KnowledgeEvidenceRepository:
                 cleaned,
                 relaxed_or,
                 clamped_limit,
+                _normalize_required_tags(required_tags),
             )
             results: list[dict[str, Any]] = []
             for row in rows:
@@ -3836,6 +4104,7 @@ class KnowledgeEvidenceRepository:
         user_id: uuid.UUID | str,
         terms: Sequence[str],
         limit: int = 20,
+        required_tags: Sequence[str] | None = None,
         conn: asyncpg.Connection | None = None,
     ) -> list[dict[str, Any]]:
         """Search exact and case-folded identifiers on active v2 chunks, preferring exact matches."""
@@ -3881,7 +4150,7 @@ class KnowledgeEvidenceRepository:
               ON ksr.id = kc.source_revision_id
              AND ksr.workspace_id = kc.workspace_id
              AND ksr.user_id = kc.user_id
-            WHERE {_V2_ACTIVE_CHUNK_WHERE}
+            WHERE {_V2_ACTIVE_CHUNK_WHERE}{_V2_REQUIRED_TAGS_SQL.replace("{n}", "6")}
               AND (
                   kci.exact_identifier = ANY($3::text[])
                   OR kci.folded_identifier = ANY($4::text[])
@@ -3907,6 +4176,7 @@ class KnowledgeEvidenceRepository:
                 exact_terms,
                 folded_terms,
                 clamped_limit,
+                _normalize_required_tags(required_tags),
             )
             results: list[dict[str, Any]] = []
             for row in rows:
@@ -3928,6 +4198,7 @@ class KnowledgeEvidenceRepository:
         query_text: str = "",
         per_document_limit: int = 8,
         build_ids: Sequence[uuid.UUID | str] = (),
+        required_tags: Sequence[str] | None = None,
         conn: asyncpg.Connection | None = None,
     ) -> list[dict[str, Any]]:
         """Fetch up to per_document_limit child chunks per nominated active document ranked by lexical signal."""
@@ -3977,7 +4248,7 @@ class KnowledgeEvidenceRepository:
                 CROSS JOIN qt
                 WHERE {_V2_ACTIVE_CHUNK_WHERE}
                   AND (cardinality($3::uuid[]) = 0 OR kc.item_version_id = ANY($3::uuid[]))
-                  AND (cardinality($4::uuid[]) = 0 OR kc.build_id = ANY($4::uuid[]))
+                  AND (cardinality($4::uuid[]) = 0 OR kc.build_id = ANY($4::uuid[])){_V2_REQUIRED_TAGS_SQL.replace("{n}", "8")}
             ),
             ranked AS (
                 SELECT
@@ -4004,6 +4275,7 @@ class KnowledgeEvidenceRepository:
                 cleaned,
                 relaxed_or,
                 clamped_per_doc,
+                _normalize_required_tags(required_tags),
             )
             results: list[dict[str, Any]] = []
             for row in rows:
@@ -4022,6 +4294,7 @@ class KnowledgeEvidenceRepository:
         user_id: uuid.UUID | str,
         chunk_ids: Sequence[uuid.UUID | str] = (),
         chunk_keys: Sequence[tuple[uuid.UUID | str, uuid.UUID | str, int]] = (),
+        required_tags: Sequence[str] | None = None,
         conn: asyncpg.Connection | None = None,
     ) -> list[dict[str, Any]]:
         """Authoritatively verify candidate chunks against active builds, current versions, and tenant scope."""
@@ -4054,7 +4327,7 @@ class KnowledgeEvidenceRepository:
               ON iv.id = kc.item_version_id
              AND iv.workspace_id = kc.workspace_id
              AND iv.user_id = kc.user_id
-            WHERE {_V2_ACTIVE_CHUNK_WHERE}
+            WHERE {_V2_ACTIVE_CHUNK_WHERE}{_V2_REQUIRED_TAGS_SQL.replace("{n}", "7")}
               AND (
                   (cardinality($3::uuid[]) > 0 AND kc.id = ANY($3::uuid[]))
                   OR (
@@ -4080,6 +4353,7 @@ class KnowledgeEvidenceRepository:
                 key_build_ids,
                 key_source_rev_ids,
                 key_chunk_indices,
+                _normalize_required_tags(required_tags),
             )
             return [_row_to_chunk(row) for row in rows]
 

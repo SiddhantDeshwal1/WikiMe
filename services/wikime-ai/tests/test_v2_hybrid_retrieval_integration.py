@@ -26,6 +26,7 @@ for _path in (_SERVICE_ROOT, _WIKIME_DB_ROOT, _TESTS_DIR):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
+from app.config import embedding_fingerprint_from_settings, settings
 from app.rag.v2_retriever import (
     ROUTE_DENSE_CHUNK,
     ROUTE_EXACT_IDENTIFIER,
@@ -602,6 +603,7 @@ async def _publish_memory_with_chunks(
         sources=[{"source_revision_id": rev["id"], "source_role": "primary"}],
     )
 
+    fp = embedding_fingerprint_from_settings(settings)
     build = await repo.create_index_build(
         item_id=item_id,
         item_version_id=version_id,
@@ -610,7 +612,10 @@ async def _publish_memory_with_chunks(
         manifest_fingerprint=hashlib.sha256(
             f"{item_id}:{version_id}:{uuid.uuid4()}".encode()
         ).hexdigest(),
+        manifest_json={"embedding": fp.to_manifest_dict()},
         expected_chunk_count=len(chunk_specs),
+        embedding_fingerprint=fp.generation_fingerprint,
+        generation_label=fp.generation_label,
     )
 
     chunks_payload = [
@@ -1431,13 +1436,17 @@ async def test_v2_hybrid_historical_time_scope_vs_current_excludes_deleted_sourc
         decision_at=t2,
         now=t2,
     )
+    fp_v2 = embedding_fingerprint_from_settings(settings)
     build_v2 = await repo.create_index_build(
         item_id=pub_v1["item_id"],
         item_version_id=v2_id,
         workspace_id=ws_id,
         user_id=uid,
         manifest_fingerprint=hashlib.sha256(b"gateway-v2").hexdigest(),
+        manifest_json={"embedding": fp_v2.to_manifest_dict()},
         expected_chunk_count=1,
+        embedding_fingerprint=fp_v2.generation_fingerprint,
+        generation_label=fp_v2.generation_label,
     )
     v2_chunks = await repo.insert_build_chunks(
         build_id=build_v2["id"],

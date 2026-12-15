@@ -87,6 +87,7 @@ set -euo pipefail
 STATE_DIR="${MOCK_STATE_DIR:?}"
 DIGEST_MAP="${STATE_DIR}/digests.map"
 CONTAINERS_FILE="${STATE_DIR}/containers_running"
+DOWN_CONTAINERS_FILE="${STATE_DIR}/containers_down"
 PODMAN_LOG="${STATE_DIR}/podman_calls.log"
 
 printf '%s\n' "$*" >> "$PODMAN_LOG"
@@ -166,6 +167,9 @@ case "$cmd" in
         running="false"
         if [[ -f "$CONTAINERS_FILE" ]]; then
           running="$(tr -d '[:space:]' < "$CONTAINERS_FILE")"
+        fi
+        if [[ "$running" == "true" ]] && [[ -f "$DOWN_CONTAINERS_FILE" ]] && grep -Fxq "$target" "$DOWN_CONTAINERS_FILE"; then
+          running="false"
         fi
         if [[ "$format_str" == *"State.Status"* ]]; then
           if [[ "$running" == "true" ]]; then
@@ -310,12 +314,21 @@ mkdir -p "$(dirname "$CURRENT_ENV")"
 prov_line="$(grep -E '^POSTGRES_PROVIDER=' "${ENV_FILE}" | tail -n 1 || true)"
 prov_val="${prov_line#*=}"
 prov_val="${prov_val:-local}"
+ai_line="$(grep -E '^AI_ENABLED=' "${ENV_FILE}" | tail -n 1 || true)"
+rag_line="$(grep -E '^KNOWLEDGE_RAG_ENABLED=' "${ENV_FILE}" | tail -n 1 || true)"
+ai_val="${AI_ENABLED:-${ai_line#*=}}"
+rag_val="${KNOWLEDGE_RAG_ENABLED:-${rag_line#*=}}"
+kw_enabled="false"
+if [[ "${ai_val,,}" == "true" || "${rag_val,,}" == "true" ]]; then
+  kw_enabled="true"
+fi
 {
   printf 'WEB_IMAGE=%s\n' "$web_img"
   printf 'BACKEND_IMAGE=%s\n' "$backend_img"
   printf 'MIGRATE_IMAGE=%s\n' "$migrate_img"
   printf 'AI_IMAGE=%s\n' "$ai_img"
   printf 'POSTGRES_PROVIDER=%s\n' "$prov_val"
+  printf 'KNOWLEDGE_WORKER_ENABLED=%s\n' "$kw_enabled"
   printf 'OCI_VAULT_ENABLED=%s\n' "${MOCK_VAULT_ENABLED:-false}"
   printf 'DEPLOYED_AT=2026-12-01T00:00:00Z\n'
 } > "$CURRENT_ENV"
@@ -464,6 +477,29 @@ main() {
   "$PULL_DEPLOY_SCRIPT"
   assert_eq "Scenario 6 steady-state neon skips deploy" "4" "$(deploy_call_count "$deploy_calls_log")"
   pass "Scenario 6 (POSTGRES_PROVIDER change in prod.env triggers deploy then stabilizes)"
+
+  # Scenario 7: AI_ENABLED=false / KNOWLEDGE_RAG_ENABLED=false does NOT require wikime-knowledge-worker running
+  printf 'AI_ENABLED=false\nKNOWLEDGE_RAG_ENABLED=false\n' >> "$env_file"
+  printf 'wikime-knowledge-worker\n' > "${state_dir}/containers_down"
+  "$PULL_DEPLOY_SCRIPT"
+  assert_eq "Scenario 7 steady-state disabled AI skips deploy even when knowledge-worker is stopped" "4" "$(deploy_call_count "$deploy_calls_log")"
+  "$PULL_DEPLOY_SCRIPT"
+  assert_eq "Scenario 7 repeated poll does not loop when knowledge-worker is stopped" "4" "$(deploy_call_count "$deploy_calls_log")"
+  pass "Scenario 7 (AI_ENABLED=false / KNOWLEDGE_RAG_ENABLED=false skips wikime-knowledge-worker check without re-deploy loops)"
+
+  # Scenario 8: Enabling AI_ENABLED=true triggers deploy and requires wikime-knowledge-worker running
+  sed -i 's/^AI_ENABLED=false$/AI_ENABLED=true/' "$env_file"
+  rm -f "${state_dir}/containers_down"
+  "$PULL_DEPLOY_SCRIPT"
+  assert_eq "Scenario 8 enabling AI_ENABLED=true triggers deploy" "5" "$(deploy_call_count "$deploy_calls_log")"
+  assert_eq "Scenario 8 current.env records KNOWLEDGE_WORKER_ENABLED=true" "true" "$(read_kv "$current_env_file" "KNOWLEDGE_WORKER_ENABLED")"
+  "$PULL_DEPLOY_SCRIPT"
+  assert_eq "Scenario 8 steady-state enabled AI skips deploy when knowledge-worker is running" "5" "$(deploy_call_count "$deploy_calls_log")"
+  printf 'wikime-knowledge-worker\n' > "${state_dir}/containers_down"
+  "$PULL_DEPLOY_SCRIPT"
+  assert_eq "Scenario 8 stopped knowledge-worker with AI_ENABLED=true triggers deploy" "6" "$(deploy_call_count "$deploy_calls_log")"
+  rm -f "${state_dir}/containers_down"
+  pass "Scenario 8 (AI_ENABLED=true requires wikime-knowledge-worker running and triggers deploy when stopped)"
 }
 
 main "$@"

@@ -93,6 +93,22 @@ container_is_running() {
   [[ "$running" == "true" ]]
 }
 
+is_knowledge_worker_enabled() {
+  local ai_enabled="${AI_ENABLED:-}"
+  local rag_enabled="${KNOWLEDGE_RAG_ENABLED:-}"
+  if [[ -z "$ai_enabled" ]] && [[ -f "$ENV_FILE" ]]; then
+    ai_enabled="$(read_env_key "$ENV_FILE" "AI_ENABLED")"
+  fi
+  if [[ -z "$rag_enabled" ]] && [[ -f "$ENV_FILE" ]]; then
+    rag_enabled="$(read_env_key "$ENV_FILE" "KNOWLEDGE_RAG_ENABLED")"
+  fi
+  ai_enabled="${ai_enabled:-false}"
+  rag_enabled="${rag_enabled:-false}"
+  ai_enabled="${ai_enabled,,}"
+  rag_enabled="${rag_enabled,,}"
+  [[ "$ai_enabled" == "true" || "$rag_enabled" == "true" ]]
+}
+
 main() {
   local lock_dir
   local web_repo backend_repo migrate_repo ai_repo
@@ -101,6 +117,7 @@ main() {
   local cur_web_image cur_backend_image cur_migrate_image cur_ai_image
   local vault_enabled="" versions_dir="" versions_file="" source_revision="" revision=""
   local postgres_provider="" cur_postgres_provider=""
+  local kw_enabled="false" cur_kw_enabled=""
 
   # ---------------------------------------------------------------------------
   # Step 1: Acquire non-blocking exclusive flock on pull.lock
@@ -225,19 +242,25 @@ main() {
   cur_postgres_provider="$(read_env_key "$CURRENT_ENV_FILE" "POSTGRES_PROVIDER")"
   cur_postgres_provider="${cur_postgres_provider:-local}"
   cur_postgres_provider="${cur_postgres_provider,,}"
+  if is_knowledge_worker_enabled; then
+    kw_enabled="true"
+  fi
+  cur_kw_enabled="$(read_env_key "$CURRENT_ENV_FILE" "KNOWLEDGE_WORKER_ENABLED")"
+  cur_kw_enabled="${cur_kw_enabled,,}"
 
   if [[ "$new_web_image" == "$cur_web_image" ]] \
     && [[ "$new_backend_image" == "$cur_backend_image" ]] \
     && [[ "$new_migrate_image" == "$cur_migrate_image" ]] \
     && [[ "$new_ai_image" == "$cur_ai_image" ]] \
     && [[ "$cur_postgres_provider" == "$postgres_provider" ]] \
+    && { [[ -z "$cur_kw_enabled" ]] || [[ "$cur_kw_enabled" == "$kw_enabled" ]]; } \
     && [[ "$(read_env_key "$CURRENT_ENV_FILE" "OCI_VAULT_ENABLED")" == "$vault_enabled" ]] \
     && { [[ -z "$versions_file" ]] || { [[ -f "$CURRENT_SECRETS_FILE" ]] && cmp -s "$versions_file" "$CURRENT_SECRETS_FILE"; }; }; then
     if container_is_running "$WEB_CONTAINER" \
       && container_is_running "$BACKEND_CONTAINER" \
       && container_is_running "$WORKER_CONTAINER" \
       && container_is_running "$AI_CONTAINER" \
-      && container_is_running "$KNOWLEDGE_WORKER_CONTAINER"; then
+      && { [[ "$kw_enabled" != "true" ]] || container_is_running "$KNOWLEDGE_WORKER_CONTAINER"; }; then
       log "No image digest changes detected; skipping deploy."
       exit 0
     fi

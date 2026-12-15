@@ -1343,6 +1343,157 @@ class FetchOciSecretsTests(unittest.TestCase):
             "postgresql://wikime:p%40ss%2Fw%3Aord%2B123@wikime-postgres:5433/wikime?sslmode=require",
         )
 
+    def test_qdrant_cloud_provider_isolates_targets_and_rejects_qdrant_target(self) -> None:
+        self.assertEqual(fetcher.get_qdrant_provider({}), "local")
+        self.assertEqual(fetcher.get_qdrant_provider({"QDRANT_PROVIDER": "CLOUD"}), "cloud")
+        with self.assertRaises(ValueError):
+            fetcher.get_qdrant_provider({"QDRANT_PROVIDER": "selfhosted"})
+
+        qdrant_cloud_url = "https://80f72bc9-d7d3-4801-a148-8d0f9b1136fa.ap-northeast-2-0.aws.cloud.qdrant.io"
+        cloud_env = self._write_neon_base_env(
+            [
+                "QDRANT_ENABLED=true",
+                "QDRANT_PROVIDER=cloud",
+                f"QDRANT_URL={qdrant_cloud_url}",
+                "QDRANT_COLLECTION_NAME=wikime_memories_v1_2048",
+                "EMBEDDING_DIMENSION=2048",
+                "GOOGLE_OAUTH_ENABLED=true",
+                "GOOGLE_CLIENT_ID=1234567890-test.apps.googleusercontent.com",
+                "GOOGLE_REDIRECT_URI=https://wikime.dev/api/v1/auth/oauth/google/callback",
+            ]
+        )
+
+        synthetic_qdrant_key = "qdrant-cloud-secret-value-001"
+        secrets = self._neon_vault_secrets()
+        secrets.update(
+            {
+                "alpha-home-01-wikime-google-client-secret": _b64("GOCSPX-cloud-test-secret"),
+                "alpha-home-01-wikime-qdrant-01": _b64(synthetic_qdrant_key),
+            }
+        )
+        fake_oci, calls = _make_fake_oci(secrets)
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+
+        with mock.patch.dict(sys.modules, {"oci": fake_oci}), redirect_stdout(stdout_buf), redirect_stderr(stderr_buf):
+            rc = fetcher.main(
+                [
+                    "--base-env", str(cloud_env),
+                    "--map", str(MAP_PATH),
+                    "--vault-env", str(self.vault_env),
+                    "--write-dir", str(self.out_dir),
+                ]
+            )
+
+        self.assertEqual(rc, 0, stderr_buf.getvalue())
+        self.assertIn(
+            ("alpha-home-01-wikime-qdrant-01", "ocid1.vault.oc1.ap-mumbai-1.testvault"),
+            calls["gets"],
+        )
+        self.assertNotIn(synthetic_qdrant_key, stdout_buf.getvalue() + stderr_buf.getvalue())
+
+        # Local container target env files must NOT be emitted in neon + cloud mode
+        self.assertFalse((self.out_dir / "postgres.env").exists())
+        self.assertFalse((self.out_dir / "qdrant.env").exists())
+
+        for target_name in ("migrate.env", "backend.env", "ai.env", "knowledge_worker.env"):
+            env_map = fetcher.parse_env_file(self.out_dir / target_name)
+            self.assertEqual(env_map.get("QDRANT_API_KEY"), synthetic_qdrant_key, target_name)
+            self.assertEqual(env_map.get("QDRANT_PROVIDER"), "cloud", target_name)
+            self.assertEqual(env_map.get("QDRANT_URL"), qdrant_cloud_url, target_name)
+
+        for excluded_name in ("worker.env", "web.env"):
+            env_path = self.out_dir / excluded_name
+            env_map = fetcher.parse_env_file(env_path)
+            self.assertNotIn("QDRANT_API_KEY", env_map, excluded_name)
+            self.assertNotIn("QDRANT_PROVIDER", env_map, excluded_name)
+            self.assertNotIn("QDRANT_URL", env_map, excluded_name)
+            self.assertNotIn(synthetic_qdrant_key, env_path.read_text(encoding="utf-8"), excluded_name)
+
+        # --target qdrant is rejected cleanly in cloud mode without calling OCI
+        q_out = self.root / "cloud-qdrant-target-out"
+        fake_oci_q, calls_q = _make_fake_oci(secrets)
+        err_q = io.StringIO()
+        with mock.patch.dict(sys.modules, {"oci": fake_oci_q}), redirect_stderr(err_q):
+            rc_q = fetcher.main(
+                [
+                    "--base-env", str(cloud_env),
+                    "--map", str(MAP_PATH),
+                    "--vault-env", str(self.vault_env),
+                    "--target", "qdrant",
+                    "--write-dir", str(q_out),
+                ]
+            )
+        self.assertEqual(rc_q, 1)
+        self.assertIn("QDRANT_PROVIDER=cloud", err_q.getvalue())
+        self.assertEqual(calls_q["gets"], [])
+        self.assertFalse(q_out.exists())
+
+        # Invalid QDRANT_PROVIDER fails closed
+        bad_q_env = self.root / "bad-qdrant-provider.env"
+        bad_q_env.write_text("QDRANT_PROVIDER=managed\n", encoding="utf-8")
+        err_bad = io.StringIO()
+        with mock.patch.dict(sys.modules, {"oci": fake_oci_q}), redirect_stderr(err_bad):
+            rc_bad = fetcher.main(
+                [
+                    "--base-env", str(bad_q_env),
+                    "--map", str(MAP_PATH),
+                    "--vault-env", str(self.vault_env),
+                    "--check-only",
+                ]
+            )
+        self.assertEqual(rc_bad, 1)
+        self.assertIn("QDRANT_PROVIDER", err_bad.getvalue())
+
+    def test_redis_and_resend_webhook_env_scoping(self) -> None:
+        base_env = self._write_neon_base_env(
+            [
+                "REDIS_ENABLED=true",
+                "REDIS_URL=redis://wikime-redis:6379/0",
+                "RESEND_WEBHOOK_ENABLED=false",
+            ]
+        )
+        neon_map = self._write_neon_map(cutover=True, include_ai=True)
+        secrets = self._neon_vault_secrets()
+        secrets.update(
+            {
+                "alpha-home-01-wikime-nvidia-api-key": _b64("nvapi-test-key-01"),
+                "alpha-home-01-wikime-ai-internal-token": _b64("ai-internal-tok-01"),
+                "alpha-home-01-wikime-qdrant-api-key": _b64("qdrant-key-01"),
+            }
+        )
+        fake_oci, _ = _make_fake_oci(secrets)
+
+        with mock.patch.dict(sys.modules, {"oci": fake_oci}), redirect_stdout(io.StringIO()):
+            rc = fetcher.main(
+                [
+                    "--base-env", str(base_env),
+                    "--map", str(neon_map),
+                    "--vault-env", str(self.vault_env),
+                    "--write-dir", str(self.out_dir),
+                ]
+            )
+        self.assertEqual(rc, 0)
+
+        backend_env = fetcher.parse_env_file(self.out_dir / "backend.env")
+        worker_env = fetcher.parse_env_file(self.out_dir / "worker.env")
+        kw_env = fetcher.parse_env_file(self.out_dir / "knowledge_worker.env")
+        ai_env = fetcher.parse_env_file(self.out_dir / "ai.env")
+        migrate_env = fetcher.parse_env_file(self.out_dir / "migrate.env")
+        web_env = fetcher.parse_env_file(self.out_dir / "web.env")
+
+        for target_env in (backend_env, worker_env, kw_env, ai_env):
+            self.assertEqual(target_env.get("REDIS_ENABLED"), "true")
+            self.assertEqual(target_env.get("REDIS_URL"), "redis://wikime-redis:6379/0")
+
+        for non_redis_env in (migrate_env, web_env):
+            self.assertNotIn("REDIS_ENABLED", non_redis_env)
+            self.assertNotIn("REDIS_URL", non_redis_env)
+
+        self.assertEqual(backend_env.get("RESEND_WEBHOOK_ENABLED"), "false")
+        for non_webhook_env in (worker_env, kw_env, ai_env, migrate_env, web_env):
+            self.assertNotIn("RESEND_WEBHOOK_ENABLED", non_webhook_env)
+
 
 if __name__ == "__main__":
     unittest.main()

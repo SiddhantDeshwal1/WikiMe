@@ -606,11 +606,15 @@ async def run_ensure_qdrant(
     if max_retries < 1:
         raise ValueError("max_retries must be at least 1.")
 
-    target = qdrant_url.split("@")[-1]
+    resolved_url = (qdrant_url or "").strip() or DEFAULT_QDRANT_URL
+    resolved_api_key = (
+        qdrant_api_key.strip() or None if qdrant_api_key is not None else None
+    )
+    target = resolved_url.split("@")[-1]
     for attempt in range(1, max_retries + 1):
         store = QdrantVectorStore(
-            url=qdrant_url,
-            api_key=qdrant_api_key,
+            url=resolved_url,
+            api_key=resolved_api_key,
             collection_name=collection_name,
             dimension=dimension,
         )

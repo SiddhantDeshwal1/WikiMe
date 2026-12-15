@@ -666,11 +666,12 @@ class ProcessingManifest(BaseModel):
     source_revision_id: IdentifierStr
     source_sha256: Sha256Hex
     config_checksum: NonEmptyStr
+    embedding_generation: Sha256Hex | None = None
     manifest_fingerprint: Sha256Hex = Field(default="", validate_default=False)
 
     def fingerprint_payload(self) -> dict[str, Any]:
         """Return the canonical dictionary of all artifact-affecting manifest fields."""
-        return {
+        payload = {
             "schema_version": self.schema_version,
             "parser_version": self.parser_version,
             "tokenizer_version": self.tokenizer_version,
@@ -682,6 +683,10 @@ class ProcessingManifest(BaseModel):
             "source_sha256": self.source_sha256,
             "config_checksum": self.config_checksum,
         }
+        if self.embedding_generation is not None:
+            # Only present when set so pre-A2 manifest fingerprints stay stable.
+            payload["embedding_generation"] = self.embedding_generation
+        return payload
 
     def compute_fingerprint(self) -> str:
         """Compute deterministic SHA-256 fingerprint across all artifact-affecting fields."""

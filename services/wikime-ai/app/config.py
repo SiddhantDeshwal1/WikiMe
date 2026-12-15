@@ -1,10 +1,15 @@
+from __future__ import annotations
+
 import uuid
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+if TYPE_CHECKING:
+    from wikime_db.embedding_fingerprint import EmbeddingFingerprint
 
 
 @dataclass(frozen=True)
@@ -33,6 +38,8 @@ class Settings(BaseSettings):
 
     PORT: int = 8080
     REDIS_URL: str = "redis://redis:6379/0"
+    REDIS_WAKE_ENABLED: bool = True
+    KNOWLEDGE_DAILY_RECOVERY_HOUR_UTC: int = Field(default=3, ge=0, le=23)
     LITELLM_MODEL: str = "gpt-4o-mini"
 
     # Independent configurable NVIDIA NIM model roles
@@ -113,7 +120,7 @@ class Settings(BaseSettings):
         return value
 
     @model_validator(mode="after")
-    def _validate_accuracy_v2_budgets(self) -> "Settings":
+    def _validate_accuracy_v2_budgets(self) -> Settings:
         fields_set = self.model_fields_set
         if "MAX_SOURCE_CHARS" in fields_set and "MAX_EXTRACTED_CHARS" not in fields_set:
             self.MAX_EXTRACTED_CHARS = self.MAX_SOURCE_CHARS
@@ -209,3 +216,34 @@ def get_settings() -> Settings:
 
 
 settings = get_settings()
+
+
+def embedding_fingerprint_from_settings(
+    cfg: Settings | None = None,
+    *,
+    provider: str = "nvidia-nim",
+    model: str | None = None,
+    model_version: str | None = None,
+    dimension: int | None = None,
+    passage_input_type: str = "passage",
+    query_input_type: str = "query",
+    normalization: str = "l2",
+) -> EmbeddingFingerprint:
+    """Build an EmbeddingFingerprint from Settings with optional field overrides."""
+    from wikime_db.embedding_fingerprint import EmbeddingFingerprint
+
+    resolved_cfg = cfg if cfg is not None else settings
+    resolved_model = (model or resolved_cfg.EMBEDDING_MODEL).strip()
+    resolved_version = (model_version or resolved_model).strip()
+    resolved_dim = int(
+        dimension if dimension is not None else resolved_cfg.EMBEDDING_DIMENSION
+    )
+    return EmbeddingFingerprint(
+        provider=provider,
+        model=resolved_model,
+        model_version=resolved_version,
+        dimension=resolved_dim,
+        passage_input_type=passage_input_type,
+        query_input_type=query_input_type,
+        normalization=normalization,
+    )

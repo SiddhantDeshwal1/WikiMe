@@ -13,6 +13,7 @@ import re
 import sys
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 STRICT_CHARS_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 ALPHA_GLOBAL_RE = re.compile(r"^alpha-global-[a-z0-9]+(?:-[a-z0-9]+)*$")
@@ -24,6 +25,7 @@ VALID_TARGETS = frozenset(
     {"migrate", "backend", "worker", "postgres", "web", "ai", "knowledge_worker", "qdrant"}
 )
 VALID_POSTGRES_PROVIDERS = frozenset({"local", "neon"})
+VALID_QDRANT_PROVIDERS = frozenset({"local", "cloud"})
 VALID_NEON_SSLMODES = frozenset({"require", "verify-ca", "verify-full"})
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -164,13 +166,28 @@ def _validate_required_rule(
                 f"Secret '{env_key}' has invalid POSTGRES_PROVIDER value "
                 f"'{expected.strip()}' in rule '{rule}'."
             ]
+        if flag_key == "QDRANT_PROVIDER" and expected_norm not in VALID_QDRANT_PROVIDERS:
+            return [
+                (
+                    f"Secret '{env_key}' has invalid QDRANT_PROVIDER value "
+                    f"'{expected.strip()}' in rule '{rule}'."
+                )
+            ]
 
         ansible_var = f"wikime_{flag_key.lower()}"
         if ansible_var not in main_vars:
-            errors.append(
-                f"Secret '{env_key}' requires '{flag_key}={expected.strip()}', "
-                f"but '{ansible_var}' is not defined in {main_yml_path}."
-            )
+            if flag_key == "QDRANT_PROVIDER":
+                actual_norm = "local"
+                if actual_norm != expected_norm:
+                    errors.append(
+                        f"Secret '{env_key}' is inactive: '{ansible_var}' defaults to "
+                        f"'local' when omitted in {main_yml_path} (expected '{expected.strip()}')."
+                    )
+            else:
+                errors.append(
+                    f"Secret '{env_key}' requires '{flag_key}={expected.strip()}', "
+                    f"but '{ansible_var}' is not defined in {main_yml_path}."
+                )
         else:
             actual_norm = main_vars[ansible_var].strip().lower()
             if actual_norm != expected_norm:
@@ -214,6 +231,25 @@ def validate_mapping(map_path: Path | str, main_yml_path: Path | str) -> None:
             "(expected 'local' or 'neon')."
         )
         active_provider = "local"
+
+    raw_qdrant_provider = main_vars.get("wikime_qdrant_provider", "local")
+    active_qdrant_provider = raw_qdrant_provider.strip().lower() or "local"
+    if active_qdrant_provider not in VALID_QDRANT_PROVIDERS:
+        errors.append(
+            f"Invalid 'wikime_qdrant_provider' value '{raw_qdrant_provider}' in {main_file} "
+            "(expected 'local' or 'cloud')."
+        )
+        active_qdrant_provider = "local"
+
+    qdrant_enabled = main_vars.get("wikime_qdrant_enabled", "false").strip().lower() == "true"
+    qdrant_url = main_vars.get("wikime_qdrant_url", "").strip()
+    if active_qdrant_provider == "cloud":
+        parsed_qdrant = urlparse(qdrant_url)
+        if not qdrant_url.startswith("https://") or not parsed_qdrant.netloc:
+            errors.append(
+                f"Invalid 'wikime_qdrant_url' '{qdrant_url}' in {main_file}: "
+                "must start with 'https://' and include a host when wikime_qdrant_provider is 'cloud'."
+            )
 
     if mapping.get("schema_version") != 1:
         errors.append("Top-level 'schema_version' must be integer 1.")
@@ -265,15 +301,36 @@ def validate_mapping(map_path: Path | str, main_yml_path: Path | str) -> None:
             errors.append(
                 f"Secret '{env_key}' must define non-empty 'targets' from {sorted(VALID_TARGETS)}."
             )
-        elif active_provider == "neon" and "postgres" in targets:
-            errors.append(
-                f"Secret '{env_key}' must not target 'postgres' when "
-                "wikime_postgres_provider is 'neon'."
-            )
+        else:
+            if active_provider == "neon" and "postgres" in targets:
+                errors.append(
+                    f"Secret '{env_key}' must not target 'postgres' when "
+                    "wikime_postgres_provider is 'neon'."
+                )
+            if active_qdrant_provider == "cloud" and "qdrant" in targets:
+                errors.append(
+                    f"Secret '{env_key}' must not target 'qdrant' when "
+                    "wikime_qdrant_provider is 'cloud'."
+                )
 
         errors.extend(
             _validate_required_rule(env_key, spec.get("required"), main_vars, main_file)
         )
+
+    if active_qdrant_provider == "cloud" and qdrant_enabled:
+        qdrant_spec = secrets.get("QDRANT_API_KEY")
+        if not isinstance(qdrant_spec, dict):
+            errors.append(
+                f"Active secret 'QDRANT_API_KEY' is required in {map_file} "
+                "when wikime_qdrant_enabled is 'true' and wikime_qdrant_provider is 'cloud'."
+            )
+        else:
+            q_req = str(qdrant_spec.get("required") or "").strip().lower()
+            if q_req == "optional":
+                errors.append(
+                    "Secret 'QDRANT_API_KEY' must be active (not 'optional') "
+                    "when wikime_qdrant_enabled is 'true' and wikime_qdrant_provider is 'cloud'."
+                )
 
     for derived_key, spec in derived.items():
         if not isinstance(derived_key, str) or not ENV_KEY_RE.fullmatch(derived_key):

@@ -220,7 +220,18 @@ class BuildAwareVectorIndex(VectorIndex, Protocol):
         exclude_item_ids: Sequence[uuid.UUID | str] | None = None,
         build_id: uuid.UUID | str | None = None,
         source_revision_ids: Sequence[uuid.UUID | str] | None = None,
+        tags: Sequence[str] | None = None,
     ) -> list[VectorSearchHit]: ...
+
+    async def set_item_payload(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        item_id: uuid.UUID | str,
+        build_id: uuid.UUID | str,
+        payload: Mapping[str, Any],
+    ) -> None: ...
 
     async def set_build_points_status(
         self,
@@ -287,13 +298,11 @@ class QdrantVectorStore:
         client: Any | None = None,
         upsert_batch_size: int = 100,
     ) -> None:
-        resolved_url = (
-            url
-            if url is not None
-            else os.getenv("QDRANT_URL", "http://qdrant:6333")
-        )
+        raw_url = url if url is not None else os.getenv("QDRANT_URL", "")
+        resolved_url = str(raw_url).strip() or "http://qdrant:6333"
+        raw_api_key = api_key if api_key is not None else os.getenv("QDRANT_API_KEY")
         resolved_api_key = (
-            api_key if api_key is not None else os.getenv("QDRANT_API_KEY") or None
+            str(raw_api_key).strip() or None if raw_api_key is not None else None
         )
         resolved_collection = (
             collection_name
@@ -487,6 +496,7 @@ class QdrantVectorStore:
         exclude_item_version_id: uuid.UUID | str | None = None,
         build_id: uuid.UUID | str | None = None,
         source_revision_ids: Sequence[uuid.UUID | str] | None = None,
+        tags: Sequence[str] | None = None,
     ) -> qmodels.Filter:
         """Build strict Qdrant filter enforcing workspace_id, user_id, and status."""
         ws_id = _require_non_empty_id(workspace_id, "workspace_id")
@@ -566,6 +576,15 @@ class QdrantVectorStore:
                     )
                 )
 
+        # Tag payload is a retrieval hint only; PostgreSQL re-verifies canonical tags.
+        for tag in dict.fromkeys(str(t) for t in (tags or ()) if str(t).strip()):
+            must.append(
+                qmodels.FieldCondition(
+                    key="tags",
+                    match=qmodels.MatchValue(value=tag),
+                )
+            )
+
         must_not: list[qmodels.FieldCondition] = []
         if exclude_item_ids:
             excluded = [str(eid) for eid in exclude_item_ids if str(eid).strip()]
@@ -607,6 +626,7 @@ class QdrantVectorStore:
         exclude_item_ids: Sequence[uuid.UUID | str] | None = None,
         build_id: uuid.UUID | str | None = None,
         source_revision_ids: Sequence[uuid.UUID | str] | None = None,
+        tags: Sequence[str] | None = None,
     ) -> list[VectorSearchHit]:
         """Search Qdrant with mandatory 2,048-dim guard and hard tenant/status filters."""
         validated_query = self.validate_vector_dimension(query_vector)
@@ -618,6 +638,7 @@ class QdrantVectorStore:
             exclude_item_ids=exclude_item_ids,
             build_id=build_id,
             source_revision_ids=source_revision_ids,
+            tags=tags,
         )
 
         response = await _maybe_await(
@@ -811,6 +832,36 @@ class QdrantVectorStore:
             )
         )
         return len(stale_ids)
+
+    async def set_item_payload(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        item_id: uuid.UUID | str,
+        build_id: uuid.UUID | str,
+        payload: Mapping[str, Any],
+    ) -> None:
+        """Patch payload keys on one item's points in one build, hard-scoped by tenant."""
+        item_filter = self.build_tenant_filter(
+            workspace_id=workspace_id,
+            user_id=user_id,
+            status="",
+            item_id=item_id,
+            build_id=build_id,
+        )
+        # Status is intentionally not constrained: tags must follow every point of the build.
+        item_filter.must = [
+            c for c in item_filter.must if getattr(c, "key", None) != "status"
+        ]
+        await _maybe_await(
+            self._client.set_payload(
+                collection_name=self._collection_name,
+                payload=dict(payload),
+                points=qmodels.FilterSelector(filter=item_filter),
+                wait=True,
+            )
+        )
 
     async def set_build_points_status(
         self,

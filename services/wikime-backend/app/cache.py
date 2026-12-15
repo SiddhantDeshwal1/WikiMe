@@ -18,6 +18,11 @@ from fastapi import Depends, Request, Response, status
 from redis.exceptions import RedisError
 
 from app.config import Settings, get_settings
+from app.wake import (
+    WAKE_CHANNEL_KNOWLEDGE,
+    WAKE_CHANNEL_OUTBOX,
+    publish_wake_signal,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -381,3 +386,15 @@ def get_cache() -> CacheService:
 
 
 CacheDep = Annotated[CacheService, Depends(get_cache)]
+
+__all__ = [
+    "WAKE_CHANNEL_KNOWLEDGE",
+    "WAKE_CHANNEL_OUTBOX",
+    "CacheDep",
+    "CacheService",
+    "build_cached_json_response",
+    "close_cache",
+    "get_cache",
+    "init_cache",
+    "publish_wake_signal",
+]

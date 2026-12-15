@@ -148,18 +148,18 @@ hc_probe_web_health() {
   hc_wait_for_http "GET" "${base_url%/}/api/healthz" "200" "$timeout_s" 2 "" "status" "ok"
 }
 
-# Probe FastAPI backend /healthz and require {"database": "ok"}
+# Probe FastAPI backend /readyz and require {"database": "ok"}
 hc_probe_backend_health() {
   local base_url="$1"
   local timeout_s="${2:-60}"
-  hc_wait_for_http "GET" "${base_url%/}/healthz" "200" "$timeout_s" 2 "" "database" "ok"
+  hc_wait_for_http "GET" "${base_url%/}/readyz" "200" "$timeout_s" 2 "" "database" "ok"
 }
 
-# Probe FastAPI AI service /healthz and require {"service": "wikime-ai"}
+# Probe FastAPI AI service /readyz and require {"service": "wikime-ai"} (HTTP 200 only when DB readiness passes)
 hc_probe_ai_health() {
   local base_url="$1"
   local timeout_s="${2:-60}"
-  hc_wait_for_http "GET" "${base_url%/}/healthz" "200" "$timeout_s" 2 "" "service" "wikime-ai"
+  hc_wait_for_http "GET" "${base_url%/}/readyz" "200" "$timeout_s" 2 "" "service" "wikime-ai"
 }
 
 # Synthetic login probe using a dedicated non-existent email so OWNER_EMAIL is never locked out.

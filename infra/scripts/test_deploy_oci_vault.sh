@@ -147,10 +147,10 @@ elif [[ "${MOCK_FAIL_CANDIDATE_AUTH:-false}" == "true" && "$url" == *":18100/api
 elif [[ "$url" == *"/api/healthz"* ]]; then
   printf '{"status":"ok"}' > "$out_file"
   printf '200'
-elif [[ "$url" == *":18080/healthz"* || "$url" == *":8080/healthz"* ]]; then
-  printf '{"status":"healthy","service":"wikime-ai"}' > "$out_file"
+elif [[ "$url" == *":18080/readyz"* || "$url" == *":8080/readyz"* ]]; then
+  printf '{"status":"ready","service":"wikime-ai","postgres":"ok"}' > "$out_file"
   printf '200'
-elif [[ "$url" == *"/healthz"* ]]; then
+elif [[ "$url" == *"/readyz"* ]]; then
   printf '{"status":"ok","database":"ok"}' > "$out_file"
   printf '200'
 elif [[ "$url" == *"/api/v1/auth/capabilities"* ]]; then
@@ -230,6 +230,8 @@ WEB_HOST_PORT=13001
 BACKEND_HOST_PORT=18100
 AI_HOST_PORT=18080
 PUBLIC_WEB_URL=https://wikime.dev
+AI_ENABLED=true
+KNOWLEDGE_RAG_ENABLED=false
 EOF
   chmod 600 "${deploy_root}/env/prod.env"
   cp "${deploy_root}/env/prod.env" "${deploy_root}/env/legacy.env"
@@ -292,6 +294,20 @@ EOF
   fi
   if ! grep -q "^REDIS_URL=redis://wikime-redis:6379/0$" "${state_dir}/seen_wikime-backend.env"; then
     fail "Scenario 2: wikime-backend did not receive injected REDIS_URL"
+  fi
+  if ! grep -q "^REDIS_ENABLED=true$" "${state_dir}/seen_wikime-backend.env"; then
+    fail "Scenario 2: wikime-backend did not receive injected REDIS_ENABLED"
+  fi
+  if ! grep -q "^REDIS_URL=redis://wikime-redis:6379/0$" "${state_dir}/seen_wikime-outbox-worker.env" \
+    || ! grep -q "^REDIS_ENABLED=true$" "${state_dir}/seen_wikime-outbox-worker.env"; then
+    fail "Scenario 2: wikime-outbox-worker did not receive reconciled REDIS_URL/REDIS_ENABLED"
+  fi
+  if ! grep -q "^REDIS_URL=redis://wikime-redis:6379/0$" "${state_dir}/seen_wikime-knowledge-worker.env" \
+    || ! grep -q "^REDIS_ENABLED=true$" "${state_dir}/seen_wikime-knowledge-worker.env"; then
+    fail "Scenario 2: wikime-knowledge-worker did not receive reconciled REDIS_URL/REDIS_ENABLED"
+  fi
+  if ! grep -q "^KNOWLEDGE_WORKER_ENABLED=true$" "${deploy_root}/releases/current.env"; then
+    fail "Scenario 2: current.env did not record KNOWLEDGE_WORKER_ENABLED=true"
   fi
   if grep -qE "JWT_SECRET|NVIDIA_API_KEY|AI_INTERNAL_TOKEN|QDRANT_API_KEY|REDIS_URL" "${state_dir}/seen_wikime-web.env"; then
     fail "Scenario 2: wikime-web received unexpected secrets or REDIS_URL"
@@ -361,6 +377,12 @@ EOF
   fi
   if ! grep -q "^REDIS_URL=redis://wikime-redis:6379/0$" "${state_dir}/seen_wikime-backend.env"; then
     fail "Scenario 4: REDIS_URL was not injected in prod.env fallback mode"
+  fi
+  if ! grep -q "^REDIS_URL=redis://wikime-redis:6379/0$" "${state_dir}/seen_wikime-outbox-worker.env"; then
+    fail "Scenario 4: REDIS_URL was not injected into wikime-outbox-worker in prod.env fallback mode"
+  fi
+  if ! grep -q "^REDIS_URL=redis://wikime-redis:6379/0$" "${state_dir}/seen_wikime-knowledge-worker.env"; then
+    fail "Scenario 4: REDIS_URL was not injected into wikime-knowledge-worker in prod.env fallback mode"
   fi
   if grep -q "^REDIS_URL=" "${deploy_root}/env/prod.env"; then
     fail "Scenario 4: REDIS_URL mutated persistent prod.env on disk"
@@ -548,6 +570,86 @@ EOF
     fail "Scenario 10: temporary runtime files leaked when REDIS_ENABLED=false"
   fi
   pass "Scenario 10 (REDIS_ENABLED=false skips wikime-redis startup/healthcheck and omits REDIS_URL)"
+
+  # Scenario 11: QDRANT_PROVIDER=cloud skips wikime-qdrant wait while still running ensure-qdrant
+  rm -f "${state_dir}/podman_calls.log" "${state_dir}"/seen_*.env
+  if QDRANT_PROVIDER="invalid" "$DEPLOY_SCRIPT" "$web_img" "$backend_img" "$migrate_img" "$ai_img" >/dev/null 2>&1; then
+    fail "Scenario 11: expected deploy.sh to fail for invalid QDRANT_PROVIDER"
+  fi
+  if grep -qE '^(pull|rm|run|exec|container exists)' "${state_dir}/podman_calls.log"; then
+    fail "Scenario 11: podman must NOT execute for invalid QDRANT_PROVIDER"
+  fi
+
+  rm -f "${state_dir}/podman_calls.log" "${state_dir}"/seen_*.env
+  printf 'QDRANT_ENABLED=true\nQDRANT_PROVIDER=cloud\nQDRANT_URL=https://80f72bc9-d7d3-4801-a148-8d0f9b1136fa.ap-northeast-2-0.aws.cloud.qdrant.io\n' >> "${deploy_root}/env/prod.env"
+  export MOCK_POSTGRES_URL="postgresql://neondb_owner:neonpass@ep-test.neon.tech/wikime?sslmode=require"
+  local qdrant_cloud_out
+  qdrant_cloud_out="$("$DEPLOY_SCRIPT" "$web_img" "$backend_img" "$migrate_img" "$ai_img" 2>&1)"
+  unset MOCK_POSTGRES_URL
+  if ! printf '%s' "$qdrant_cloud_out" | grep -q "skipping local Qdrant container wait (QDRANT_PROVIDER=cloud)"; then
+    fail "Scenario 11: expected skip log for local Qdrant container wait under QDRANT_PROVIDER=cloud"
+  fi
+  if grep -q "wikime-qdrant" "${state_dir}/podman_calls.log"; then
+    fail "Scenario 11: local wikime-qdrant container should not be inspected or started when QDRANT_PROVIDER=cloud"
+  fi
+  if ! grep -q "QDRANT_API_KEY" "${state_dir}/seen_migrate_ensure-qdrant.env"; then
+    fail "Scenario 11: ensure-qdrant did not receive QDRANT_API_KEY under QDRANT_PROVIDER=cloud"
+  fi
+  if ! grep -q "^QDRANT_PROVIDER=cloud$" "${deploy_root}/releases/current.env"; then
+    fail "Scenario 11: current.env did not record QDRANT_PROVIDER=cloud"
+  fi
+  pass "Scenario 11 (QDRANT_PROVIDER=cloud skips local wikime-qdrant wait while running ensure-qdrant)"
+
+  # Scenario 12: AI_ENABLED=false & KNOWLEDGE_RAG_ENABLED=false skips wikime-knowledge-worker while reconciling Redis for outbox worker
+  rm -f "${state_dir}/podman_calls.log" "${state_dir}"/seen_*.env
+  sed -i 's/^AI_ENABLED=true$/AI_ENABLED=false/' "${deploy_root}/env/prod.env"
+  export MOCK_POSTGRES_URL="postgresql://neondb_owner:neonpass@ep-test.neon.tech/wikime?sslmode=require"
+  local ai_off_out
+  ai_off_out="$("$DEPLOY_SCRIPT" "$web_img" "$backend_img" "$migrate_img" "$ai_img" 2>&1)"
+  unset MOCK_POSTGRES_URL
+  if ! printf '%s' "$ai_off_out" | grep -q "Skipping knowledge worker container 'wikime-knowledge-worker'"; then
+    fail "Scenario 12: expected skip log for wikime-knowledge-worker when AI/RAG disabled"
+  fi
+  if grep -q -- "--name wikime-knowledge-worker" "${state_dir}/podman_calls.log"; then
+    fail "Scenario 12: wikime-knowledge-worker must NOT be started when AI_ENABLED=false and KNOWLEDGE_RAG_ENABLED=false"
+  fi
+  if [[ -f "${state_dir}/seen_wikime-knowledge-worker.env" ]]; then
+    fail "Scenario 12: wikime-knowledge-worker should not have been run"
+  fi
+  if ! grep -q "^REDIS_URL=redis://wikime-redis:6379/0$" "${state_dir}/seen_wikime-outbox-worker.env"; then
+    fail "Scenario 12: wikime-outbox-worker did not receive REDIS_URL when AI/RAG disabled"
+  fi
+  if ! grep -q "^KNOWLEDGE_WORKER_ENABLED=false$" "${deploy_root}/releases/current.env"; then
+    fail "Scenario 12: current.env did not record KNOWLEDGE_WORKER_ENABLED=false"
+  fi
+
+  # Scenario 12b: KNOWLEDGE_RAG_ENABLED=true with AI_ENABLED=false DOES start & probe wikime-knowledge-worker
+  rm -f "${state_dir}/podman_calls.log" "${state_dir}"/seen_*.env
+  export MOCK_POSTGRES_URL="postgresql://neondb_owner:neonpass@ep-test.neon.tech/wikime?sslmode=require"
+  KNOWLEDGE_RAG_ENABLED=true "$DEPLOY_SCRIPT" "$web_img" "$backend_img" "$migrate_img" "$ai_img" >/dev/null 2>&1
+  unset MOCK_POSTGRES_URL
+  if ! grep -q -- "--name wikime-knowledge-worker" "${state_dir}/podman_calls.log"; then
+    fail "Scenario 12b: wikime-knowledge-worker should start when KNOWLEDGE_RAG_ENABLED=true"
+  fi
+  if ! grep -q "^REDIS_URL=redis://wikime-redis:6379/0$" "${state_dir}/seen_wikime-knowledge-worker.env"; then
+    fail "Scenario 12b: wikime-knowledge-worker did not receive REDIS_URL when KNOWLEDGE_RAG_ENABLED=true"
+  fi
+  if ! grep -q "^KNOWLEDGE_WORKER_ENABLED=true$" "${deploy_root}/releases/current.env"; then
+    fail "Scenario 12b: current.env did not record KNOWLEDGE_WORKER_ENABLED=true"
+  fi
+
+  # Scenario 12c: Live rollback with AI_ENABLED=false skips wikime-knowledge-worker on rollback
+  rm -f "${state_dir}/podman_calls.log" "${state_dir}"/seen_*.env
+  export MOCK_POSTGRES_URL="postgresql://neondb_owner:neonpass@ep-test.neon.tech/wikime?sslmode=require"
+  export MOCK_FAIL_LIVE_PUBLIC=true
+  if "$DEPLOY_SCRIPT" "$web_img" "$backend_img" "$migrate_img" "$ai_img" >/dev/null 2>&1; then
+    fail "Scenario 12c: expected live failure to trigger rollback"
+  fi
+  unset MOCK_POSTGRES_URL MOCK_FAIL_LIVE_PUBLIC
+  if grep -q -- "--name wikime-knowledge-worker" "${state_dir}/podman_calls.log"; then
+    fail "Scenario 12c: rollback must NOT start wikime-knowledge-worker when AI/RAG disabled"
+  fi
+  pass "Scenario 12 (AI_ENABLED=false/KNOWLEDGE_RAG_ENABLED=false skips wikime-knowledge-worker on deploy and rollback while reconciling Redis)"
 }
 
 main "$@"

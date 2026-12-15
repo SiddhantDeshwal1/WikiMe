@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from app.ai_client import close_ai_client, init_ai_client
 from app.auth.deps import ApiError
 from app.auth.router import router as auth_router
+from app.auth.webhooks import router as webhook_router
 from app.cache import close_cache, init_cache
 from app.chat.router import router as chat_router
 from app.config import settings, validate_runtime_settings
@@ -20,7 +21,12 @@ from app.knowledge.service import close_qdrant_store
 async def lifespan(app: FastAPI):
     """Validate critical runtime settings and manage DB, AI, Cache, and Qdrant pools."""
     validate_runtime_settings(settings)
-    await init_db_pool(settings.POSTGRES_URL)
+    await init_db_pool(
+        settings.POSTGRES_URL,
+        min_size=0,
+        max_size=10,
+        max_inactive_connection_lifetime=60.0,
+    )
     init_ai_client(settings)
     init_cache(settings)
     try:
@@ -43,7 +49,7 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=[
         "Authorization",
         "Content-Type",
@@ -69,6 +75,7 @@ async def handle_api_error(_request: Request, exc: ApiError) -> JSONResponse:
 
 
 app.include_router(auth_router)
+app.include_router(webhook_router)
 app.include_router(knowledge_router)
 app.include_router(chat_router)
 
@@ -85,6 +92,16 @@ async def root():
 
 @app.get("/healthz", summary="Health Check")
 async def healthz():
+    """DB-free liveness probe confirming the backend process is responsive."""
+    return {
+        "status": "ok",
+        "timestamp": datetime.now(UTC).isoformat(),
+        "service": "wikime-backend",
+    }
+
+
+@app.get("/readyz", summary="Readiness Check")
+async def readyz():
     """Readiness probe verifying PostgreSQL connectivity."""
     db_ok = await check_db_health()
     payload = {

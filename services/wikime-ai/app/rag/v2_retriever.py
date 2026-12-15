@@ -25,9 +25,11 @@ from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
 
 from wikime_db.contracts import QueryPlan
+from wikime_db.embedding_fingerprint import EmbeddingFingerprint
+from wikime_db.tags import normalize_tags
 from wikime_db.vector_store import VectorIndex, VectorSearchHit
 
-from app.config import settings
+from app.config import embedding_fingerprint_from_settings, settings
 from app.nvidia.protocols import EmbeddingModel
 from app.rag.query_planner import extract_deterministic_exact_terms
 
@@ -86,6 +88,21 @@ _STOPWORDS = frozenset(
         "with",
     }
 )
+
+
+class EmbeddingCompatibilityError(RuntimeError):
+    """Raised fail-closed when active build embedding fingerprints are missing or incompatible."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str = "EMBEDDING_INCOMPATIBLE",
+        details: Mapping[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.code: str = code
+        self.details: dict[str, Any] = dict(details or {})
 
 
 @runtime_checkable
@@ -393,17 +410,26 @@ def _matches_subquestion(
     return False
 
 
-def _detect_search_kwargs(vector_index: VectorIndex) -> tuple[bool, bool]:
-    """Inspect whether vector_index.search accepts build_id and source_revision_ids."""
+def _accepts_kwarg(fn: Any, kwarg_name: str) -> bool:
+    """Return True when callable accepts ``kwarg_name`` explicitly or via **kwargs."""
     try:
-        sig = inspect.signature(vector_index.search)
+        sig = inspect.signature(fn)
     except (TypeError, ValueError):
-        return False, False
+        return False
     params = sig.parameters
-    has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
-    if has_var_kw:
-        return True, True
-    return ("build_id" in params, "source_revision_ids" in params)
+    if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return True
+    return kwarg_name in params
+
+
+def _detect_search_kwargs(vector_index: VectorIndex) -> tuple[bool, bool, bool]:
+    """Inspect whether vector_index.search accepts build_id, source_revision_ids, and tags."""
+    search_fn = getattr(vector_index, "search", None)
+    return (
+        _accepts_kwarg(search_fn, "build_id"),
+        _accepts_kwarg(search_fn, "source_revision_ids"),
+        _accepts_kwarg(search_fn, "tags"),
+    )
 
 
 def _row_matches_tenant(
@@ -447,11 +473,35 @@ class V2HybridRetriever:
         min_verified_target: int = 5,
         dense_overfetch_factor: int = 1,
         overfetch_on_stale: bool = True,
+        expected_embedding_fingerprint: EmbeddingFingerprint | None = None,
     ) -> None:
         self._embedding_model = embedding_model
         self._vector_index = vector_index
         self._evidence_store = evidence_store
         self._embedding_model_name = embedding_model_name
+        if expected_embedding_fingerprint is not None:
+            self._expected_embedding_fingerprint = expected_embedding_fingerprint
+        else:
+            vec_dim = getattr(vector_index, "dimension", None)
+            resolved_dim = (
+                int(vec_dim)
+                if isinstance(vec_dim, int)
+                and not isinstance(vec_dim, bool)
+                and vec_dim > 0
+                else settings.EMBEDDING_DIMENSION
+            )
+            resolved_model = (
+                embedding_model_name.strip()
+                if isinstance(embedding_model_name, str)
+                and embedding_model_name.strip()
+                else settings.EMBEDDING_MODEL
+            )
+            self._expected_embedding_fingerprint = embedding_fingerprint_from_settings(
+                settings,
+                model=resolved_model,
+                model_version=resolved_model,
+                dimension=resolved_dim,
+            )
 
         self._max_dense_cap = int(settings.DENSE_CANDIDATES_PER_VARIANT)
         self._max_retrieval_variants = max(
@@ -481,9 +531,116 @@ class V2HybridRetriever:
         self._min_verified_target = max(1, int(min_verified_target))
         self._dense_overfetch_factor = max(1, int(dense_overfetch_factor))
         self._overfetch_on_stale = bool(overfetch_on_stale)
-        self._supports_build_id, self._supports_source_rev_ids = _detect_search_kwargs(
-            vector_index
+        self._supports_build_id, self._supports_source_rev_ids, self._supports_tags = (
+            _detect_search_kwargs(vector_index)
         )
+        self._store_tag_support = {
+            name: _accepts_kwarg(getattr(evidence_store, name, None), "required_tags")
+            for name in (
+                "search_active_chunks_fts",
+                "search_exact_identifiers",
+                "search_child_chunks_for_versions",
+                "verify_v2_chunks",
+            )
+        }
+
+    @property
+    def expected_embedding_fingerprint(self) -> EmbeddingFingerprint:
+        return self._expected_embedding_fingerprint
+
+    async def _assert_embedding_compatibility(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+    ) -> None:
+        """Fail closed before any dense search if active builds lack or mismatch fingerprint."""
+        list_fn = getattr(
+            self._evidence_store, "list_active_build_embedding_fingerprints", None
+        )
+        if not callable(list_fn):
+            return
+
+        raw_groups = list_fn(workspace_id=workspace_id, user_id=user_id)
+        if inspect.isawaitable(raw_groups):
+            raw_groups = await raw_groups
+        groups = list(raw_groups or [])
+        if not groups:
+            return
+
+        expected = self._expected_embedding_fingerprint
+        expected_gen = expected.generation_fingerprint
+        mismatches: list[dict[str, Any]] = []
+        missing_count = 0
+
+        for group in groups:
+            group_map = dict(group)
+            actual_fp = _clean_id(group_map.get("embedding_fingerprint"))
+            if actual_fp is None:
+                missing_count += int(group_map.get("build_count") or 1)
+                mismatches.append(
+                    {
+                        "embedding_fingerprint": None,
+                        "build_count": int(group_map.get("build_count") or 1),
+                        "sample_build_id": group_map.get("sample_build_id"),
+                        "reason": "missing_fingerprint",
+                    }
+                )
+                continue
+
+            if actual_fp != expected_gen:
+                diff_fields: list[str] = []
+                manifest_embedding = group_map.get("manifest_embedding")
+                if isinstance(manifest_embedding, Mapping):
+                    try:
+                        actual_obj = EmbeddingFingerprint.from_manifest_dict(
+                            manifest_embedding
+                        )
+                        diff_fields = expected.differences(actual_obj)
+                    except Exception:  # noqa: BLE001
+                        diff_fields = []
+                mismatches.append(
+                    {
+                        "embedding_fingerprint": actual_fp,
+                        "build_count": int(group_map.get("build_count") or 1),
+                        "sample_build_id": group_map.get("sample_build_id"),
+                        "differing_fields": diff_fields,
+                        "reason": "fingerprint_mismatch",
+                    }
+                )
+
+        if mismatches:
+            if missing_count > 0 and len(mismatches) == 1:
+                reason_msg = (
+                    "Active index build(s) are missing an embedding fingerprint "
+                    f"(expected {expected.generation_label})."
+                )
+            else:
+                diff_summary = sorted(
+                    {
+                        field
+                        for item in mismatches
+                        for field in item.get("differing_fields", ())
+                    }
+                )
+                field_note = (
+                    f" (differing fields: {', '.join(diff_summary)})"
+                    if diff_summary
+                    else ""
+                )
+                reason_msg = (
+                    "Active index build embedding fingerprint does not match query "
+                    f"configuration {expected.generation_label}{field_note}."
+                )
+            raise EmbeddingCompatibilityError(
+                reason_msg,
+                code="EMBEDDING_INCOMPATIBLE",
+                details={
+                    "expected_fingerprint": expected_gen,
+                    "expected": expected.to_manifest_dict(),
+                    "mismatches": mismatches,
+                },
+            )
 
     async def _search_summary_children_dense(
         self,
@@ -492,6 +649,7 @@ class V2HybridRetriever:
         workspace_id: uuid.UUID | str,
         user_id: uuid.UUID | str,
         doc: _NominatedSummaryDoc,
+        required_tags: Sequence[str] = (),
     ) -> list[VectorSearchHit]:
         kwargs: dict[str, Any] = {
             "query_vector": query_vector,
@@ -505,6 +663,8 @@ class V2HybridRetriever:
             kwargs["build_id"] = doc.build_id
         if self._supports_source_rev_ids and doc.source_revision_id is not None:
             kwargs["source_revision_ids"] = [doc.source_revision_id]
+        if self._supports_tags and required_tags:
+            kwargs["tags"] = list(required_tags)
 
         hits = await self._vector_index.search(**kwargs)
         filtered: list[VectorSearchHit] = []
@@ -537,6 +697,7 @@ class V2HybridRetriever:
         enable_lexical: bool,
         enable_identifier: bool,
         enable_summary_routing: bool,
+        required_tags: Sequence[str] = (),
     ) -> _VariantRouteOutput:
         output = _VariantRouteOutput(variant=variant)
 
@@ -549,6 +710,9 @@ class V2HybridRetriever:
         async def _empty_list() -> list[Any]:
             return []
 
+        tag_hint_kwargs = (
+            {"tags": list(required_tags)} if (self._supports_tags and required_tags) else {}
+        )
         dense_coro = (
             self._vector_index.search(
                 query_vector=variant_vector,
@@ -557,9 +721,15 @@ class V2HybridRetriever:
                 limit=dense_limit,
                 vector_roles=["chunk"],
                 status="INDEXED",
+                **tag_hint_kwargs,
             )
             if (enable_dense and variant_vector is not None)
             else _empty_list()
+        )
+        fts_tag_kwargs = (
+            {"required_tags": list(required_tags)}
+            if (required_tags and self._store_tag_support.get("search_active_chunks_fts"))
+            else {}
         )
         fts_coro = (
             self._evidence_store.search_active_chunks_fts(
@@ -567,9 +737,15 @@ class V2HybridRetriever:
                 user_id=user_id,
                 query_text=variant,
                 limit=self._lexical_limit,
+                **fts_tag_kwargs,
             )
             if enable_lexical
             else _empty_list()
+        )
+        ident_tag_kwargs = (
+            {"required_tags": list(required_tags)}
+            if (required_tags and self._store_tag_support.get("search_exact_identifiers"))
+            else {}
         )
         ident_coro = (
             self._evidence_store.search_exact_identifiers(
@@ -577,6 +753,7 @@ class V2HybridRetriever:
                 user_id=user_id,
                 terms=variant_terms,
                 limit=self._identifier_limit,
+                **ident_tag_kwargs,
             )
             if (enable_identifier and variant_terms)
             else _empty_list()
@@ -589,6 +766,7 @@ class V2HybridRetriever:
                 limit=self._summary_limit,
                 vector_roles=["summary"],
                 status="INDEXED",
+                **tag_hint_kwargs,
             )
             if (enable_summary_routing and variant_vector is not None)
             else _empty_list()
@@ -650,9 +828,18 @@ class V2HybridRetriever:
                         workspace_id=workspace_id,
                         user_id=user_id,
                         doc=doc,
+                        required_tags=required_tags,
                     )
                     for doc in nominated
                 ]
+                child_lex_tag_kwargs = (
+                    {"required_tags": list(required_tags)}
+                    if (
+                        required_tags
+                        and self._store_tag_support.get("search_child_chunks_for_versions")
+                    )
+                    else {}
+                )
                 child_lexical_coro = self._evidence_store.search_child_chunks_for_versions(
                     workspace_id=workspace_id,
                     user_id=user_id,
@@ -660,6 +847,7 @@ class V2HybridRetriever:
                     build_ids=nominated_build_ids,
                     query_text=variant,
                     per_document_limit=self._child_limit_per_summary,
+                    **child_lex_tag_kwargs,
                 )
                 gathered = await asyncio.gather(*child_dense_coros, child_lexical_coro)
                 output.summary_child_dense_lists = [list(x) for x in gathered[:-1]]
@@ -870,6 +1058,7 @@ class V2HybridRetriever:
         stubs: Mapping[tuple[str, ...], _FusedStub],
         workspace_id: uuid.UUID | str,
         user_id: uuid.UUID | str,
+        required_tags: Sequence[str] = (),
     ) -> tuple[list[tuple[_FusedStub, dict[str, Any]]], list[_FusedStub]]:
         if not stubs:
             return [], []
@@ -896,12 +1085,18 @@ class V2HybridRetriever:
                     seen_keys.add(key)
                     chunk_keys.append(key)
 
+        verify_tag_kwargs = (
+            {"required_tags": list(required_tags)}
+            if (required_tags and self._store_tag_support.get("verify_v2_chunks"))
+            else {}
+        )
         verified_rows = (
             await self._evidence_store.verify_v2_chunks(
                 workspace_id=workspace_id,
                 user_id=user_id,
                 chunk_ids=chunk_ids,
                 chunk_keys=chunk_keys,
+                **verify_tag_kwargs,
             )
             if (chunk_ids or chunk_keys)
             else []
@@ -1200,8 +1395,10 @@ class V2HybridRetriever:
         min_verified_target: int | None = None,
         max_overfetch: int | None = None,
         max_candidates: int | None = None,
+        required_tags: Sequence[str] | None = None,
     ) -> V2RetrievalResult:
         """Execute bounded v2 hybrid retrieval with RRF fusion and PG verification."""
+        normalized_tags = normalize_tags(required_tags) if required_tags else []
         raw_variants: list[str] = []
         if plan is not None:
             raw_variants.extend(plan.retrieval_variants)
@@ -1261,13 +1458,17 @@ class V2HybridRetriever:
             else self._max_dense_cap
         )
 
-        # Single bounded embedding batch for all active retrieval variants.
+        # Fail closed before any dense embedding/search or lexical fallback.
         variant_vectors: list[Sequence[float] | None] = [None] * len(variants)
         if enable_dense or enable_summary_routing:
+            await self._assert_embedding_compatibility(
+                workspace_id=workspace_id,
+                user_id=user_id,
+            )
             embedded = await self._embedding_model.embed_texts(
                 variants,
                 model=self._embedding_model_name,
-                input_type="query",
+                input_type=self._expected_embedding_fingerprint.query_input_type,
             )
             for idx in range(min(len(variants), len(embedded))):
                 if embedded[idx]:
@@ -1287,6 +1488,7 @@ class V2HybridRetriever:
                     enable_lexical=enable_lexical,
                     enable_identifier=enable_identifier,
                     enable_summary_routing=enable_summary_routing,
+                    required_tags=normalized_tags,
                 )
                 for idx, variant in enumerate(variants)
             ]
@@ -1297,6 +1499,7 @@ class V2HybridRetriever:
             stubs=stubs,
             workspace_id=workspace_id,
             user_id=user_id,
+            required_tags=normalized_tags,
         )
 
         # Track unique stale rejections and check bounded overfetch trigger.
@@ -1353,6 +1556,11 @@ class V2HybridRetriever:
                 overfetch_attempted = True
                 before_verified_count = len(verified_pairs)
 
+                overfetch_tag_kwargs = (
+                    {"tags": normalized_tags}
+                    if (self._supports_tags and normalized_tags)
+                    else {}
+                )
                 overfetch_hits_per_variant = await asyncio.gather(
                     *[
                         self._vector_index.search(
@@ -1363,6 +1571,7 @@ class V2HybridRetriever:
                             vector_roles=["chunk"],
                             status="INDEXED",
                             exclude_item_ids=exclude_ids,
+                            **overfetch_tag_kwargs,
                         )
                         if vec is not None
                         else asyncio.sleep(0, result=[])
@@ -1421,6 +1630,7 @@ class V2HybridRetriever:
                     stubs=stubs,
                     workspace_id=workspace_id,
                     user_id=user_id,
+                    required_tags=normalized_tags,
                 )
                 for stub in rejected_after:
                     rejected_identities.add(stub.identity)
@@ -1508,6 +1718,7 @@ __all__ = [
     "ROUTE_FTS",
     "ROUTE_SUMMARY_CHILD_DENSE",
     "ROUTE_SUMMARY_CHILD_LEXICAL",
+    "EmbeddingCompatibilityError",
     "HistoricalAssertionCandidate",
     "V2EvidenceRetrievalStore",
     "V2HybridRetriever",

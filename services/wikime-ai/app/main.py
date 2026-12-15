@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hmac
+import inspect
 import logging
 import os
 import uuid
@@ -14,12 +15,12 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from wikime_db import QdrantVectorStore, close_pool, create_pool
 from wikime_db.repositories import KnowledgeEvidenceRepository, MemoryRepository
 
-from app.config import Settings, get_settings
+from app.config import Settings, embedding_fingerprint_from_settings, get_settings
 from app.conflicts import ConflictEvaluator, MergeDraftResult
 from app.nvidia import NvidiaModelProvider
 from app.nvidia.schemas import NvidiaProviderError
@@ -164,6 +165,7 @@ def _build_runtime_components(
             vector_index=vector_store,
             evidence_store=evidence_repo,
             embedding_model_name=cfg.EMBEDDING_MODEL,
+            expected_embedding_fingerprint=embedding_fingerprint_from_settings(cfg),
             max_retrieval_variants=cfg.MAX_RETRIEVAL_VARIANTS,
             max_subquestions=cfg.MAX_SUBQUESTIONS,
             dense_limit=cfg.DENSE_CANDIDATES_PER_VARIANT,
@@ -269,7 +271,12 @@ def _create_lifespan(cfg_override: Settings | None = None):
         pg_pool = getattr(fastapi_app.state, "pg_pool", None)
         if pg_pool is None and cfg.POSTGRES_URL:
             try:
-                pg_pool = await create_pool(cfg.POSTGRES_URL)
+                pg_pool = await create_pool(
+                    cfg.POSTGRES_URL,
+                    min_size=0,
+                    max_size=10,
+                    max_inactive_connection_lifetime=60.0,
+                )
                 owns_pool = True
             except Exception as exc:  # noqa: BLE001
                 logger.warning("PostgreSQL pool init failed (%s)", exc.__class__.__name__)
@@ -398,29 +405,21 @@ def create_app(
 
     @fastapi_app.get("/healthz", tags=["Health"])
     async def healthcheck(request: Request) -> dict[str, Any]:
-        """Process liveness probe plus non-blocking AI/Qdrant/PG status."""
+        """Strictly DB-free and external-network-free process liveness probe."""
+        active_cfg: Settings = getattr(request.app.state, "settings", None) or get_settings()
+        return {
+            "status": "healthy",
+            "service": "wikime-ai",
+            "ai_enabled": active_cfg.AI_ENABLED,
+            "timestamp": datetime.now(UTC).isoformat(),
+        }
+
+    @fastapi_app.get("/readyz", tags=["Health"])
+    async def readiness_check(request: Request) -> JSONResponse:
+        """Bounded dependency readiness probe checking PostgreSQL (and Qdrant when enabled)."""
         active_cfg: Settings = getattr(request.app.state, "settings", None) or get_settings()
 
-        qdrant_status = "disabled"
-        if active_cfg.QDRANT_ENABLED:
-            vs = getattr(request.app.state, "vector_store", None)
-            if vs is None:
-                qdrant_status = "uninitialized"
-            else:
-                client = getattr(vs, "_client", None)
-                if client is not None and hasattr(client, "collection_exists"):
-                    try:
-                        exists = await asyncio.wait_for(
-                            client.collection_exists(vs.collection_name),
-                            timeout=1.5,
-                        )
-                        qdrant_status = "ok" if exists else "collection_missing"
-                    except Exception:  # noqa: BLE001
-                        qdrant_status = "unavailable"
-                else:
-                    qdrant_status = "ok"
-
-        pg_status = "unconfigured"
+        pg_status = "unavailable"
         pool = getattr(request.app.state, "pg_pool", None)
         if pool is not None:
             try:
@@ -431,14 +430,44 @@ def create_app(
             except Exception:  # noqa: BLE001
                 pg_status = "unavailable"
 
-        return {
-            "status": "healthy",
-            "service": "wikime-ai",
-            "ai_enabled": active_cfg.AI_ENABLED,
-            "qdrant": qdrant_status,
-            "postgres": pg_status,
-            "timestamp": datetime.now(UTC).isoformat(),
-        }
+        qdrant_status = "disabled"
+        if active_cfg.QDRANT_ENABLED:
+            vs = getattr(request.app.state, "vector_store", None)
+            if vs is None:
+                qdrant_status = "uninitialized"
+            else:
+                client = getattr(vs, "_client", None)
+                if client is not None and hasattr(client, "collection_exists"):
+                    try:
+                        maybe_coro = client.collection_exists(vs.collection_name)
+                        exists = (
+                            await asyncio.wait_for(maybe_coro, timeout=1.5)
+                            if inspect.isawaitable(maybe_coro)
+                            else bool(maybe_coro)
+                        )
+                        qdrant_status = "ok" if exists else "collection_missing"
+                    except Exception:  # noqa: BLE001
+                        qdrant_status = "unavailable"
+                else:
+                    qdrant_status = "ok"
+
+        pg_ready = pg_status == "ok"
+        qdrant_ready = (not active_cfg.QDRANT_ENABLED) or (qdrant_status == "ok")
+        is_ready = pg_ready and qdrant_ready
+
+        return JSONResponse(
+            status_code=(
+                status.HTTP_200_OK if is_ready else status.HTTP_503_SERVICE_UNAVAILABLE
+            ),
+            content={
+                "status": "ready" if is_ready else "not_ready",
+                "service": "wikime-ai",
+                "ai_enabled": active_cfg.AI_ENABLED,
+                "postgres": pg_status,
+                "qdrant": qdrant_status,
+                "timestamp": datetime.now(UTC).isoformat(),
+            },
+        )
 
     @fastapi_app.post(
         "/internal/v1/rag/stream",

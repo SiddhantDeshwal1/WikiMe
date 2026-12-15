@@ -65,9 +65,10 @@ flowchart TD
 ## 2. Core Components Deep Dive
 
 ### 2.1 API Gateway (`APIGateway`)
-- **Transport**: Exposes HTTP/1.1 and HTTP/2 endpoints with asynchronous ASGI handlers via FastAPI.
+- **Transport**: Exposes HTTP/1.1 and HTTP/2 endpoints with asynchronous ASGI handlers via FastAPI (`min_size=0`, `max_size=10`, `max_inactive_connection_lifetime=60.0`s PostgreSQL pooling, DB-free `GET /healthz`, DB-backed `GET /readyz`, `PUT /api/v1/memories/{item_id}/tags`, and pre-DB Svix-verified `POST /api/v1/webhooks/resend` writing to `email_webhook_inbox`).
+- **Event-Driven Workers**: Post-commit disposable Redis wake signals (`wikime:wake:outbox`, `wikime:wake:knowledge`) wake `wikime-outbox-worker` and enabled `wikime-knowledge-worker` on durable commits; `wikime-outbox-worker` stops `GET /emails` status polling and reconciles accepted emails > 24h without a terminal event to `needs_reconciliation` during startup/`03:00 UTC` recovery scans.
 - **Middleware Pipeline**:
-  1. **CORS Middleware**: Validates origins, allowed methods (`GET`, `POST`, `PATCH`, `DELETE`, `OPTIONS`), and credentials.
+  1. **CORS Middleware**: Validates origins, allowed methods (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`), and credentials.
   2. **Security Headers**: Injects `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Strict-Transport-Security`, and `Content-Disposition: attachment` on authenticated source file downloads.
   3. **Authentication & RBAC Guard**: Verifies `HS256` Bearer Access JWTs, extracts claims (`user_id`, `org_id`, `workspace_id`, `role`), enforces workspace membership, and locks auth sessions via `wikime_refresh` cookies backed by PostgreSQL `refresh_sessions`.
   4. **SSE Stream Transport**: Proxies `POST /api/v1/chat` (`text/event-stream`) from `wikime-ai` `/internal/v1/rag/stream`, propagating client disconnect cancellation cleanly and persisting completed grounded messages & citations to PostgreSQL `conversations` / `conversation_messages`.

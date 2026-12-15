@@ -1,9 +1,10 @@
 import html
+import json
 import logging
 import os
 import socket
 from collections.abc import Mapping, Sequence
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any, Protocol, cast, runtime_checkable
 from uuid import UUID
 
@@ -456,6 +457,359 @@ def _map_provider_status(event: str) -> str:
     return "accepted"
 
 
+def _record_get(row: Mapping[str, Any], key: str, default: Any = None) -> Any:
+    try:
+        return row[key]
+    except (KeyError, IndexError):
+        return default
+
+
+def _normalize_provider_event(event_type: str) -> str:
+    cleaned = event_type.strip().lower()
+    if cleaned.startswith("email."):
+        return cleaned[len("email.") :]
+    return cleaned
+
+
+async def apply_webhook_event_to_outbox(
+    conn: asyncpg.Connection,
+    *,
+    outbox_row: Mapping[str, Any],
+    inbox_id: UUID,
+    event_id: str,
+    event_type: str,
+    provider_event_at: datetime,
+) -> str:
+    """Apply one verified webhook inbox event to a locked email_outbox row in provider-time order."""
+    outbox_id = outbox_row["id"]
+    norm_event = _normalize_provider_event(event_type)
+    current_status = str(outbox_row["delivery_status"])
+    current_provider_status = str(outbox_row["provider_delivery_status"])
+    last_ts = _record_get(outbox_row, "last_provider_event_at")
+    now_iso = datetime.now(UTC).isoformat()
+
+    def _audit_entry(action: str, **extra: Any) -> str:
+        payload = {
+            "at": now_iso,
+            "event_id": event_id,
+            "event_type": event_type,
+            "provider_event_at": provider_event_at.isoformat(),
+            "action": action,
+            **extra,
+        }
+        return json.dumps([payload])
+
+    if last_ts is not None and provider_event_at < last_ts:
+        await conn.execute(
+            """
+            UPDATE email_outbox
+            SET reconciliation_audit = reconciliation_audit || $2::jsonb,
+                updated_at = NOW()
+            WHERE id = $1
+            """,
+            outbox_id,
+            _audit_entry("stale_skipped", reason="older_than_last_provider_event_at"),
+        )
+        await conn.execute(
+            """
+            UPDATE email_webhook_inbox
+            SET applied_at = NOW(), outbox_id = $2
+            WHERE id = $1
+            """,
+            inbox_id,
+            outbox_id,
+        )
+        return "stale_skipped"
+
+    if norm_event in _TERMINAL_FAILURE_PROVIDER_EVENTS:
+        mapped = _map_provider_status(norm_event)
+        await conn.execute(
+            """
+            UPDATE email_outbox
+            SET delivery_status = 'needs_reconciliation',
+                provider_delivery_status = $2,
+                last_event_type = $3,
+                last_event_id = $4,
+                last_provider_event_at = $5,
+                delivered_at = NULL,
+                claim_owner = NULL,
+                claimed_at = NULL,
+                lease_expires_at = NULL,
+                last_error = $6,
+                reconciliation_audit = reconciliation_audit || $7::jsonb,
+                updated_at = NOW()
+            WHERE id = $1
+            """,
+            outbox_id,
+            mapped,
+            norm_event,
+            event_id,
+            provider_event_at,
+            f"Provider reported delivery event: {norm_event}",
+            _audit_entry("applied_terminal_failure", previous_status=current_status),
+        )
+        await conn.execute(
+            """
+            UPDATE email_webhook_inbox
+            SET applied_at = NOW(), outbox_id = $2
+            WHERE id = $1
+            """,
+            inbox_id,
+            outbox_id,
+        )
+        return "needs_reconciliation"
+
+    if norm_event in _DELIVERED_PROVIDER_EVENTS:
+        if (
+            current_status == "needs_reconciliation"
+            and current_provider_status in ("bounced", "complained", "failed")
+            and last_ts is not None
+            and provider_event_at <= last_ts
+        ):
+            await conn.execute(
+                """
+                UPDATE email_outbox
+                SET reconciliation_audit = reconciliation_audit || $2::jsonb,
+                    updated_at = NOW()
+                WHERE id = $1
+                """,
+                outbox_id,
+                _audit_entry(
+                    "stale_skipped",
+                    reason="cannot_override_terminal_failure_at_equal_or_older_time",
+                ),
+            )
+            await conn.execute(
+                """
+                UPDATE email_webhook_inbox
+                SET applied_at = NOW(), outbox_id = $2
+                WHERE id = $1
+                """,
+                inbox_id,
+                outbox_id,
+            )
+            return "stale_skipped"
+
+        await conn.execute(
+            """
+            UPDATE email_outbox
+            SET delivery_status = 'delivered',
+                provider_delivery_status = 'delivered',
+                last_event_type = $2,
+                last_event_id = $3,
+                last_provider_event_at = $4,
+                accepted_at = COALESCE(accepted_at, sent_at, $4),
+                sent_at = COALESCE(sent_at, $4),
+                delivered_at = COALESCE(delivered_at, $4),
+                claim_owner = NULL,
+                claimed_at = NULL,
+                lease_expires_at = NULL,
+                last_error = NULL,
+                reconciliation_audit = reconciliation_audit || $5::jsonb,
+                updated_at = NOW()
+            WHERE id = $1
+            """,
+            outbox_id,
+            norm_event,
+            event_id,
+            provider_event_at,
+            _audit_entry("applied_delivered", previous_status=current_status),
+        )
+        await conn.execute(
+            """
+            UPDATE email_webhook_inbox
+            SET applied_at = NOW(), outbox_id = $2
+            WHERE id = $1
+            """,
+            inbox_id,
+            outbox_id,
+        )
+        return "delivered"
+
+    if norm_event == "delivery_delayed":
+        if current_status in ("delivered", "needs_reconciliation", "dead_letter"):
+            await conn.execute(
+                """
+                UPDATE email_outbox
+                SET reconciliation_audit = reconciliation_audit || $2::jsonb,
+                    updated_at = NOW()
+                WHERE id = $1
+                """,
+                outbox_id,
+                _audit_entry("ignored_non_terminal_after_terminal", current_status=current_status),
+            )
+            await conn.execute(
+                """
+                UPDATE email_webhook_inbox
+                SET applied_at = NOW(), outbox_id = $2
+                WHERE id = $1
+                """,
+                inbox_id,
+                outbox_id,
+            )
+            return current_status
+
+        await conn.execute(
+            """
+            UPDATE email_outbox
+            SET delivery_status = 'accepted',
+                provider_delivery_status = 'delivery_delayed',
+                last_event_type = 'delivery_delayed',
+                last_event_id = $2,
+                last_provider_event_at = $3,
+                accepted_at = COALESCE(accepted_at, sent_at, $3),
+                sent_at = COALESCE(sent_at, $3),
+                claim_owner = NULL,
+                claimed_at = NULL,
+                lease_expires_at = NULL,
+                last_error = NULL,
+                reconciliation_audit = reconciliation_audit || $4::jsonb,
+                updated_at = NOW()
+            WHERE id = $1
+            """,
+            outbox_id,
+            event_id,
+            provider_event_at,
+            _audit_entry("applied_delivery_delayed", previous_status=current_status),
+        )
+        await conn.execute(
+            """
+            UPDATE email_webhook_inbox
+            SET applied_at = NOW(), outbox_id = $2
+            WHERE id = $1
+            """,
+            inbox_id,
+            outbox_id,
+        )
+        return "delivery_delayed"
+
+    if norm_event in ("sent", "accepted", "queued"):
+        if (
+            current_status in ("delivered", "needs_reconciliation", "dead_letter")
+            or current_provider_status == "delivery_delayed"
+        ):
+            await conn.execute(
+                """
+                UPDATE email_outbox
+                SET reconciliation_audit = reconciliation_audit || $2::jsonb,
+                    updated_at = NOW()
+                WHERE id = $1
+                """,
+                outbox_id,
+                _audit_entry("ignored_earlier_stage", current_status=current_status),
+            )
+            await conn.execute(
+                """
+                UPDATE email_webhook_inbox
+                SET applied_at = NOW(), outbox_id = $2
+                WHERE id = $1
+                """,
+                inbox_id,
+                outbox_id,
+            )
+            return current_status
+
+        await conn.execute(
+            """
+            UPDATE email_outbox
+            SET delivery_status = 'accepted',
+                provider_delivery_status = 'accepted',
+                last_event_type = $2,
+                last_event_id = $3,
+                last_provider_event_at = $4,
+                accepted_at = COALESCE(accepted_at, sent_at, $4),
+                sent_at = COALESCE(sent_at, $4),
+                claim_owner = NULL,
+                claimed_at = NULL,
+                lease_expires_at = NULL,
+                last_error = NULL,
+                reconciliation_audit = reconciliation_audit || $5::jsonb,
+                updated_at = NOW()
+            WHERE id = $1
+            """,
+            outbox_id,
+            norm_event,
+            event_id,
+            provider_event_at,
+            _audit_entry("applied_accepted", previous_status=current_status),
+        )
+        await conn.execute(
+            """
+            UPDATE email_webhook_inbox
+            SET applied_at = NOW(), outbox_id = $2
+            WHERE id = $1
+            """,
+            inbox_id,
+            outbox_id,
+        )
+        return "accepted"
+
+    await conn.execute(
+        """
+        UPDATE email_outbox
+        SET reconciliation_audit = reconciliation_audit || $2::jsonb,
+            updated_at = NOW()
+        WHERE id = $1
+        """,
+        outbox_id,
+        _audit_entry("ignored_unknown_event_type"),
+    )
+    await conn.execute(
+        """
+        UPDATE email_webhook_inbox
+        SET applied_at = NOW(), outbox_id = $2
+        WHERE id = $1
+        """,
+        inbox_id,
+        outbox_id,
+    )
+    return "ignored"
+
+
+async def apply_pending_webhook_events_for_outbox(
+    conn: asyncpg.Connection,
+    *,
+    outbox_id: UUID,
+    email_id: str,
+) -> str:
+    """Drain any unapplied email_webhook_inbox rows that arrived before resend_message_id was saved."""
+    pending_events = await conn.fetch(
+        """
+        SELECT id, event_id, provider_event_at, event_type
+        FROM email_webhook_inbox
+        WHERE email_id = $1
+          AND applied_at IS NULL
+        ORDER BY provider_event_at ASC, created_at ASC
+        FOR UPDATE
+        """,
+        email_id,
+    )
+    current_row = await conn.fetchrow(
+        "SELECT * FROM email_outbox WHERE id = $1 FOR UPDATE;",
+        outbox_id,
+    )
+    if current_row is None:
+        return "accepted"
+
+    for evt in pending_events:
+        await apply_webhook_event_to_outbox(
+            conn,
+            outbox_row=current_row,
+            inbox_id=evt["id"],
+            event_id=str(evt["event_id"]),
+            event_type=str(evt["event_type"]),
+            provider_event_at=evt["provider_event_at"],
+        )
+        refreshed = await conn.fetchrow(
+            "SELECT * FROM email_outbox WHERE id = $1 FOR UPDATE;",
+            outbox_id,
+        )
+        if refreshed is not None:
+            current_row = refreshed
+
+    return str(current_row["delivery_status"])
+
+
 async def _get_delivery_status_safe(
     email_service: EmailService,
     message_id: str,
@@ -733,25 +1087,34 @@ async def _deliver_claimed_row(
             dashboard_url=dashboard_url,
             idempotency_key=row["event_key"],
         )
-        await conn.execute(
-            """
-            UPDATE email_outbox
-            SET delivery_status = 'accepted',
-                provider_delivery_status = 'accepted',
-                resend_message_id = $2,
-                accepted_at = NOW(),
-                sent_at = COALESCE(sent_at, NOW()),
-                claim_owner = NULL,
-                claimed_at = NULL,
-                lease_expires_at = NULL,
-                last_error = NULL,
-                updated_at = NOW()
-            WHERE id = $1
-            """,
-            outbox_id,
-            message_id,
-        )
-        return "accepted"
+        async with conn.transaction():
+            await conn.execute(
+                "SELECT pg_advisory_xact_lock(hashtext($1))",
+                f"resend_email:{message_id}",
+            )
+            await conn.execute(
+                """
+                UPDATE email_outbox
+                SET delivery_status = 'accepted',
+                    provider_delivery_status = 'accepted',
+                    resend_message_id = $2,
+                    accepted_at = NOW(),
+                    sent_at = COALESCE(sent_at, NOW()),
+                    claim_owner = NULL,
+                    claimed_at = NULL,
+                    lease_expires_at = NULL,
+                    last_error = NULL,
+                    updated_at = NOW()
+                WHERE id = $1
+                """,
+                outbox_id,
+                message_id,
+            )
+            return await apply_pending_webhook_events_for_outbox(
+                conn,
+                outbox_id=outbox_id,
+                email_id=message_id,
+            )
     except (
         EmailDeliveryError,
         asyncpg.PostgresError,
@@ -939,6 +1302,98 @@ async def reconcile_accepted_outbox_emails(
     return summary
 
 
+async def reconcile_stale_accepted_emails(
+    conn: asyncpg.Connection,
+    *,
+    max_age_hours: int = 24,
+) -> int:
+    """Escalate accepted/sent rows older than max_age_hours without delivery confirmation.
+
+    Moves stale rows to ``needs_reconciliation`` with an audit entry without guessing
+    delivery or calling Resend ``GET /emails`` or resending.
+    """
+    age_interval = timedelta(hours=max_age_hours)
+    audit_json = json.dumps(
+        [
+            {
+                "at": datetime.now(UTC).isoformat(),
+                "reason": "stale_accepted_timeout",
+                "max_age_hours": max_age_hours,
+                "action": "moved_to_needs_reconciliation",
+            }
+        ]
+    )
+    rows = await conn.fetch(
+        """
+        UPDATE email_outbox
+        SET delivery_status = 'needs_reconciliation',
+            provider_delivery_status = CASE
+                WHEN provider_delivery_status IN ('queued', 'accepted', 'delivery_delayed')
+                    THEN 'ambiguous'
+                ELSE provider_delivery_status
+            END,
+            last_error = COALESCE(
+                last_error,
+                'No terminal delivery webhook received within reconciliation window.'
+            ),
+            reconciliation_audit = reconciliation_audit || $2::jsonb,
+            updated_at = NOW()
+        WHERE delivery_status IN ('accepted', 'sent')
+          AND delivered_at IS NULL
+          AND COALESCE(accepted_at, sent_at, created_at) <= NOW() - $1::interval
+        RETURNING id
+        """,
+        age_interval,
+        audit_json,
+    )
+    count = len(rows)
+    if count > 0:
+        logger.warning(
+            "outbox_stale_accepted_reconciled %s",
+            json.dumps(
+                {
+                    "event": "outbox_stale_accepted_reconciled",
+                    "count": count,
+                    "max_age_hours": max_age_hours,
+                },
+                sort_keys=True,
+            ),
+        )
+    return count
+
+
+async def get_next_outbox_wakeup_at(
+    conn: asyncpg.Connection,
+    *,
+    max_attempts: int = 5,
+) -> datetime | None:
+    """Return the earliest retry or lease-expiry timestamp for pending/failed/sending rows."""
+    row = await conn.fetchrow(
+        """
+        SELECT MIN(wakeup_at) AS next_wakeup_at
+        FROM (
+            SELECT next_attempt_at AS wakeup_at
+            FROM email_outbox
+            WHERE delivery_status IN ('pending', 'failed')
+              AND attempt_count < $1
+            UNION ALL
+            SELECT COALESCE(lease_expires_at, NOW()) AS wakeup_at
+            FROM email_outbox
+            WHERE delivery_status = 'sending'
+        ) AS due_candidates
+        """,
+        max_attempts,
+    )
+    if row is None:
+        return None
+    val = row["next_wakeup_at"]
+    if val is None:
+        return None
+    if isinstance(val, datetime) and val.tzinfo is None:
+        return val.replace(tzinfo=UTC)
+    return val
+
+
 async def process_outbox_batch(
     conn: asyncpg.Connection,
     email_service: EmailService,
@@ -946,7 +1401,7 @@ async def process_outbox_batch(
     *,
     claim_owner: str | None = None,
     batch_size: int | None = None,
-    reconcile: bool = True,
+    reconcile: bool = False,
 ) -> dict[str, int]:
     """Claim and process a batch of due/stale email_outbox rows and optionally reconcile."""
     owner = claim_owner or _default_claim_owner()

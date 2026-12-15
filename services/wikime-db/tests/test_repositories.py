@@ -50,6 +50,8 @@ from wikime_db.repositories import (
 
 ALL_MANAGED_TABLES = (
     "schema_migrations",
+    "knowledge_vector_sync_jobs",
+    "knowledge_item_tags",
     "ai_token_usage_events",
     "daily_ai_token_usage",
     "api_idempotency_keys",
@@ -61,6 +63,7 @@ ALL_MANAGED_TABLES = (
     "upload_sources",
     "ingest_drafts",
     "item_versions",
+    "email_webhook_inbox",
     "email_outbox",
     "auth_exchange_codes",
     "oauth_states",

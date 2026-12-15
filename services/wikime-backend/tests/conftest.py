@@ -105,6 +105,7 @@ async def _truncate_auth_tables(conn: asyncpg.Connection) -> None:
             item_versions,
             items,
             audit_logs,
+            email_webhook_inbox,
             email_outbox,
             auth_exchange_codes,
             oauth_states,

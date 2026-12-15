@@ -21,6 +21,7 @@ from urllib.parse import quote_plus
 
 VALID_ENV_KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 VALID_POSTGRES_PROVIDERS = frozenset({"local", "neon"})
+VALID_QDRANT_PROVIDERS = frozenset({"local", "cloud"})
 VALID_NEON_SSLMODES = frozenset({"require", "verify-ca", "verify-full"})
 INSECURE_MARKERS = (
     "changeme",
@@ -68,6 +69,19 @@ def get_postgres_provider(base_env: dict[str, str]) -> str:
     return normalized
 
 
+def get_qdrant_provider(base_env: dict[str, str]) -> str:
+    """Return normalized QDRANT_PROVIDER ('local' or 'cloud'), defaulting to 'local'."""
+    raw = base_env.get("QDRANT_PROVIDER")
+    if raw is None or not raw.strip():
+        return "local"
+    normalized = raw.strip().lower()
+    if normalized not in VALID_QDRANT_PROVIDERS:
+        raise ValueError(
+            f"Invalid QDRANT_PROVIDER '{raw}': must be 'local' or 'cloud'."
+        )
+    return normalized
+
+
 def evaluate_required(rule: str, base_env: dict[str, str]) -> bool:
     """Evaluate a secret mapping requiredness rule against base configuration."""
     normalized = (rule or "optional").strip()
@@ -86,6 +100,10 @@ def evaluate_required(rule: str, base_env: dict[str, str]) -> bool:
             if expected_norm not in VALID_POSTGRES_PROVIDERS:
                 raise ValueError(f"Invalid POSTGRES_PROVIDER in rule: {rule}")
             actual = get_postgres_provider(base_env)
+        elif key_name == "QDRANT_PROVIDER":
+            if expected_norm not in VALID_QDRANT_PROVIDERS:
+                raise ValueError(f"Invalid QDRANT_PROVIDER in rule: {rule}")
+            actual = get_qdrant_provider(base_env)
         else:
             actual = base_env.get(key_name, "").strip().lower()
         return actual == expected_norm
@@ -387,6 +405,7 @@ def build_target_envs(
 ) -> dict[str, dict[str, str]]:
     """Construct least-privilege environment dictionaries per container target."""
     provider = get_postgres_provider(base_env)
+    qdrant_provider = get_qdrant_provider(base_env)
     secret_keys = set(mapping.get("secret_keys") or [])
     secret_specs = mapping.get("secrets") or {}
     secret_keys.update(secret_specs.keys())
@@ -417,6 +436,7 @@ def build_target_envs(
         "QDRANT_COLLECTION_NAME",
         "EMBEDDING_DIMENSION",
         "QDRANT_ENABLED",
+        "QDRANT_PROVIDER",
     }
     migrate_env = {k: v for k, v in non_secret_base.items() if k in migrate_allowed}
 
@@ -436,6 +456,7 @@ def build_target_envs(
         "GITHUB_REDIRECT_URI",
         "AI_ENABLED",
         "QDRANT_ENABLED",
+        "QDRANT_PROVIDER",
         "KNOWLEDGE_RAG_ENABLED",
         "AI_HOST_PORT",
         "AI_SERVICE_URL",
@@ -443,6 +464,7 @@ def build_target_envs(
         "QDRANT_COLLECTION_NAME",
         "EMBEDDING_DIMENSION",
         "UPLOADS_DIR",
+        "RESEND_WEBHOOK_ENABLED",
         "NVIDIA_BASE_URL",
         "STRUCTURE_MODEL",
         "CONFLICT_MODEL",
@@ -461,6 +483,7 @@ def build_target_envs(
         "GITHUB_CLIENT_ID",
         "GITHUB_REDIRECT_URI",
         "RESEND_ENABLED",
+        "RESEND_WEBHOOK_ENABLED",
         "RESEND_FROM_EMAIL",
         "RESEND_WELCOME_FROM_EMAIL",
         "OUTBOX_WORKER_POLL_SECONDS",
@@ -480,10 +503,11 @@ def build_target_envs(
         "web": web_env,
         "ai": dict(ai_base),
         "knowledge_worker": dict(ai_base),
-        "qdrant": qdrant_env,
     }
     if provider == "local":
         target_envs["postgres"] = postgres_env
+    if qdrant_provider == "local":
+        target_envs["qdrant"] = qdrant_env
 
     for env_key, val in fetched_secrets.items():
         for target in secret_specs.get(env_key, {}).get("targets", []):
@@ -546,6 +570,7 @@ def main(argv: list[str] | None = None) -> int:
     base_env = parse_env_file(args.base_env)
     try:
         postgres_provider = get_postgres_provider(base_env)
+        qdrant_provider = get_qdrant_provider(base_env)
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
@@ -553,6 +578,12 @@ def main(argv: list[str] | None = None) -> int:
     if postgres_provider == "neon" and args.target == "postgres":
         print(
             "ERROR: --target postgres is not supported when POSTGRES_PROVIDER=neon.",
+            file=sys.stderr,
+        )
+        return 1
+    if qdrant_provider == "cloud" and args.target == "qdrant":
+        print(
+            "ERROR: --target qdrant is not supported when QDRANT_PROVIDER=cloud.",
             file=sys.stderr,
         )
         return 1

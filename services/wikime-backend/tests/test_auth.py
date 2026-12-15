@@ -9,11 +9,10 @@ from typing import Any
 import asyncpg
 import jwt
 import pytest
-from httpx import AsyncClient
-
 from app.config import Settings, get_settings, validate_runtime_settings
 from app.main import app
 from app.security import decode_access_token, hash_refresh_token
+from httpx import AsyncClient
 
 
 def _extract_set_cookie(response: Any, cookie_name: str = "wikime_refresh") -> Any:
@@ -63,14 +62,23 @@ def test_validate_runtime_settings_rejects_weak_production_secrets() -> None:
 
 
 @pytest.mark.asyncio
-async def test_healthz_returns_ok_with_database_connected(client: AsyncClient) -> None:
-    """GET /healthz returns 200 and reports database ok when PostgreSQL pool is healthy."""
-    resp = await client.get("/healthz")
-    assert resp.status_code == 200
-    body = resp.json()
-    assert body["status"] == "ok"
-    assert body["database"] == "ok"
-    assert body["service"] == "wikime-backend"
+async def test_healthz_returns_ok_without_database_and_readyz_checks_db(
+    client: AsyncClient,
+) -> None:
+    """GET /healthz is DB-free liveness; GET /readyz reports database ok when pool is healthy."""
+    health_resp = await client.get("/healthz")
+    assert health_resp.status_code == 200
+    health_body = health_resp.json()
+    assert health_body["status"] == "ok"
+    assert health_body["service"] == "wikime-backend"
+    assert "database" not in health_body
+
+    ready_resp = await client.get("/readyz")
+    assert ready_resp.status_code == 200
+    ready_body = ready_resp.json()
+    assert ready_body["status"] == "ok"
+    assert ready_body["database"] == "ok"
+    assert ready_body["service"] == "wikime-backend"
 
 
 @pytest.mark.asyncio

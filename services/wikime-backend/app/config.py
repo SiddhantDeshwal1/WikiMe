@@ -63,9 +63,14 @@ class Settings(BaseSettings):
     RESEND_API_KEY: str = ""
     RESEND_FROM_EMAIL: str = "WikiMe <no-reply@wikime.dev>"
     RESEND_WELCOME_FROM_EMAIL: str = "WikiMe <welcome-no-reply@wikime.dev>"
+    RESEND_WEBHOOK_ENABLED: bool = False
+    RESEND_WEBHOOK_SECRET: str = ""
+    RESEND_WEBHOOK_TOLERANCE_SECONDS: int = Field(default=300, ge=30)
 
     OUTBOX_WORKER_POLL_SECONDS: float = Field(default=5.0, ge=0.5)
     OUTBOX_WORKER_IDLE_POLL_SECONDS: float = Field(default=360.0, ge=0.5)
+    OUTBOX_DAILY_RECOVERY_HOUR_UTC: int = Field(default=3, ge=0, le=23)
+    OUTBOX_RECONCILIATION_AGE_HOURS: int = Field(default=24, ge=1)
     OUTBOX_WORKER_BATCH_SIZE: int = Field(default=20, ge=1, le=200)
     OUTBOX_WORKER_LEASE_SECONDS: int = Field(default=60, ge=15)
     OUTBOX_MAX_ATTEMPTS: int = Field(default=5, ge=1, le=20)
@@ -134,6 +139,7 @@ class Settings(BaseSettings):
 
     REDIS_URL: str = ""
     REDIS_ENABLED: bool = True
+    REDIS_WAKE_ENABLED: bool = True
     REDIS_SOCKET_TIMEOUT_SECONDS: float = Field(default=0.25, gt=0.0)
     CACHE_AUTH_CONTEXT_TTL_SECONDS: int = Field(default=60, ge=1)
     CACHE_IDENTITIES_TTL_SECONDS: int = Field(default=300, ge=1)

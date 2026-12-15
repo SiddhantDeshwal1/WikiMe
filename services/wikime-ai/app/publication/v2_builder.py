@@ -34,6 +34,7 @@ from wikime_db.contracts import (
     ProcessingManifest,
     StrictContractModel,
 )
+from wikime_db.embedding_fingerprint import EmbeddingFingerprint
 from wikime_db.repositories._base import as_uuid, borrow_conn, decode_jsonb
 from wikime_db.vector_store import (
     EMBEDDING_DIMENSION,
@@ -43,6 +44,7 @@ from wikime_db.vector_store import (
 )
 
 from app.chunking.contextualizer import ManifestChunkArtifact
+from app.config import embedding_fingerprint_from_settings
 from app.extraction.deterministic_support import extract_identifiers
 from app.nvidia.protocols import EmbeddingModel
 
@@ -222,6 +224,20 @@ async def _maybe_await(value: Any) -> Any:
     return value
 
 
+def _filter_supported_kwargs(
+    fn: Any,
+    candidate_kwargs: Mapping[str, Any],
+) -> dict[str, Any]:
+    try:
+        sig = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return dict(candidate_kwargs)
+    params = sig.parameters
+    if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return dict(candidate_kwargs)
+    return {k: v for k, v in candidate_kwargs.items() if k in params}
+
+
 def _normalize_build_row(row: Any) -> dict[str, Any]:
     data = dict(row)
     data["manifest_json"] = decode_jsonb(data.get("manifest_json"), default={})
@@ -262,6 +278,7 @@ class V2BuildArtifactBuilder:
         vector_store: Any,
         expected_dimension: int = EMBEDDING_DIMENSION,
         embed_batch_size: int = 32,
+        embedding_fingerprint: EmbeddingFingerprint | None = None,
     ) -> None:
         if evidence_repo is None:
             raise ValueError("evidence_repo must not be None.")
@@ -279,12 +296,27 @@ class V2BuildArtifactBuilder:
             raise ValueError(
                 f"embed_batch_size must be between 1 and {_MAX_EMBED_BATCH_SIZE}."
             )
+        resolved_dim = int(expected_dimension)
+        if embedding_fingerprint is not None:
+            if embedding_fingerprint.dimension != resolved_dim:
+                raise ValueError(
+                    f"embedding_fingerprint.dimension ({embedding_fingerprint.dimension}) "
+                    f"must match expected_dimension ({resolved_dim})."
+                )
+            resolved_fp = embedding_fingerprint
+        else:
+            resolved_fp = embedding_fingerprint_from_settings(dimension=resolved_dim)
 
         self._evidence_repo = evidence_repo
         self._embedding_model = embedding_model
         self._vector_store = vector_store
-        self._expected_dimension = int(expected_dimension)
+        self._expected_dimension = resolved_dim
         self._embed_batch_size = int(embed_batch_size)
+        self._embedding_fingerprint = resolved_fp
+
+    @property
+    def embedding_fingerprint(self) -> EmbeddingFingerprint:
+        return self._embedding_fingerprint
 
     def _validate_vector_batch(
         self,
@@ -734,6 +766,19 @@ class V2BuildArtifactBuilder:
         uid = as_uuid(user_id)
 
         self._validate_manifest_chunks(manifest=manifest, chunks=chunks)
+        if (
+            manifest.embedding_generation is not None
+            and manifest.embedding_generation
+            != self._embedding_fingerprint.generation_fingerprint
+        ):
+            raise BuildValidationError(
+                "Manifest embedding_generation does not match builder embedding_fingerprint.",
+                code="EMBEDDING_FINGERPRINT_MISMATCH",
+                details={
+                    "manifest_embedding_generation": manifest.embedding_generation,
+                    "builder_embedding_fingerprint": self._embedding_fingerprint.generation_fingerprint,
+                },
+            )
 
         existing = await self._find_existing_build(
             item_id=iid,
@@ -756,18 +801,31 @@ class V2BuildArtifactBuilder:
         )
         expected_identifier_count = len(resolved_identifiers)
 
-        created = await self._evidence_repo.create_index_build(
-            item_id=iid,
-            item_version_id=ver_id,
-            workspace_id=ws_id,
-            user_id=uid,
-            manifest_fingerprint=manifest.manifest_fingerprint,
-            manifest_json=manifest.model_dump(mode="json"),
-            expected_summary_count=expected_summary_count,
-            expected_chunk_count=expected_chunk_count,
-            expected_identifier_count=expected_identifier_count,
-            conn=conn,
+        manifest_json = manifest.model_dump(mode="json")
+        manifest_json["embedding_generation"] = (
+            manifest.embedding_generation
+            or self._embedding_fingerprint.generation_fingerprint
         )
+        manifest_json["embedding"] = self._embedding_fingerprint.to_manifest_dict()
+
+        create_kwargs = _filter_supported_kwargs(
+            self._evidence_repo.create_index_build,
+            {
+                "item_id": iid,
+                "item_version_id": ver_id,
+                "workspace_id": ws_id,
+                "user_id": uid,
+                "manifest_fingerprint": manifest.manifest_fingerprint,
+                "manifest_json": manifest_json,
+                "expected_summary_count": expected_summary_count,
+                "expected_chunk_count": expected_chunk_count,
+                "expected_identifier_count": expected_identifier_count,
+                "embedding_fingerprint": self._embedding_fingerprint.generation_fingerprint,
+                "generation_label": self._embedding_fingerprint.generation_label,
+                "conn": conn,
+            },
+        )
+        created = await self._evidence_repo.create_index_build(**create_kwargs)
         return (_normalize_build_row(created), True)
 
     async def embed_build_texts(
@@ -813,7 +871,7 @@ class V2BuildArtifactBuilder:
                 batch = texts[start : start + self._embed_batch_size]
                 raw_batch = await self._embedding_model.embed_texts(
                     batch,
-                    input_type="passage",
+                    input_type=self._embedding_fingerprint.passage_input_type,
                 )
                 validated_batch = self._validate_vector_batch(
                     raw_batch,
@@ -829,7 +887,7 @@ class V2BuildArtifactBuilder:
         if resolved_summary:
             raw_summary = await self._embedding_model.embed_texts(
                 [resolved_summary],
-                input_type="passage",
+                input_type=self._embedding_fingerprint.passage_input_type,
             )
             validated_summary = self._validate_vector_batch(
                 raw_summary,
@@ -1577,6 +1635,7 @@ __all__ = [
     "EmbeddedBuildVectors",
     "V2BuildArtifactBuilder",
     "V2BuildStageResult",
+    "embedding_fingerprint_from_settings",
     "extract_chunk_identifiers",
     "make_v2_point_id",
 ]

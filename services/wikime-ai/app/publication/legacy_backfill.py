@@ -34,6 +34,7 @@ from wikime_db.contracts import (
     StrictContractModel,
     compute_config_checksum,
 )
+from wikime_db.embedding_fingerprint import EmbeddingFingerprint
 from wikime_db.hashing import compute_approx_fingerprint, compute_exact_source_sha256
 from wikime_db.repositories._base import as_uuid
 from wikime_db.repositories.evidence import UnsafeBuildRollbackError
@@ -43,7 +44,11 @@ from app.chunking.contextualizer import ChunkContextualizer, ManifestChunkArtifa
 from app.chunking.tokenizer import PinnedLosslessTokenizer
 from app.chunking.v2_chunker import V2BoundedChunker
 from app.extraction.lossless_parser import parse_lossless_blocks
-from app.publication.v2_builder import V2BuildArtifactBuilder, V2BuildStageResult
+from app.publication.v2_builder import (
+    V2BuildArtifactBuilder,
+    V2BuildStageResult,
+    embedding_fingerprint_from_settings,
+)
 
 WIKIME_LEGACY_BACKFILL_NAMESPACE = uuid.UUID("8f5c7e92-31b4-4d6e-9a21-6c8b0e4f7219")
 
@@ -499,20 +504,49 @@ class LegacyBackfillRunner:
         overlap_tokens: int = 50,
         config_checksum: str | None = None,
         tokenizer: PinnedLosslessTokenizer | None = None,
+        embedding_fingerprint: EmbeddingFingerprint | None = None,
     ) -> None:
         if store is None:
             raise ValueError("store must not be None.")
         if isinstance(embedding_dimension, bool) or int(embedding_dimension) < 1:
             raise ValueError("embedding_dimension must be a positive integer.")
 
+        resolved_dim = int(embedding_dimension)
+        if embedding_fingerprint is not None:
+            if embedding_fingerprint.dimension != resolved_dim:
+                raise ValueError(
+                    f"embedding_fingerprint.dimension ({embedding_fingerprint.dimension}) "
+                    f"must match embedding_dimension ({resolved_dim})."
+                )
+            resolved_fp = embedding_fingerprint
+        else:
+            builder_fp = (
+                getattr(builder, "embedding_fingerprint", None)
+                if builder is not None
+                else None
+            )
+            if (
+                isinstance(builder_fp, EmbeddingFingerprint)
+                and builder_fp.dimension == resolved_dim
+                and embedding_model_version == "nvidia/nemotron-3.5-embed-1b"
+            ):
+                resolved_fp = builder_fp
+            else:
+                resolved_fp = embedding_fingerprint_from_settings(
+                    model=embedding_model_version,
+                    model_version=embedding_model_version,
+                    dimension=resolved_dim,
+                )
+
         self._store = store
         self._builder = builder
-        self._embedding_dimension = int(embedding_dimension)
+        self._embedding_dimension = resolved_dim
         self._schema_version = schema_version
         self._parser_version = parser_version
         self._tokenizer_version = tokenizer_version
         self._chunker_version = chunker_version
-        self._embedding_model_version = embedding_model_version
+        self._embedding_fingerprint = resolved_fp
+        self._embedding_model_version = resolved_fp.model_version
         self._tokenizer = tokenizer or PinnedLosslessTokenizer()
         self._chunker = V2BoundedChunker(
             target_tokens=target_tokens,
@@ -534,6 +568,10 @@ class LegacyBackfillRunner:
             }
         )
 
+    @property
+    def embedding_fingerprint(self) -> EmbeddingFingerprint:
+        return self._embedding_fingerprint
+
     def build_manifest(
         self,
         *,
@@ -552,6 +590,7 @@ class LegacyBackfillRunner:
             source_revision_id=str(source_revision_id),
             source_sha256=source_sha256,
             config_checksum=self._config_checksum,
+            embedding_generation=self._embedding_fingerprint.generation_fingerprint,
         )
 
     async def _build_chunks_for_entry(

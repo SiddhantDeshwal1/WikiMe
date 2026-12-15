@@ -71,6 +71,7 @@ UPLOADS_VOLUME="${UPLOADS_VOLUME:-wikime_uploads_data}"
 UPLOADS_MOUNT_PATH="${UPLOADS_MOUNT_PATH:-/var/lib/wikime/uploads}"
 DOMAIN="${DOMAIN:-}"
 POSTGRES_PROVIDER="${POSTGRES_PROVIDER:-}"
+QDRANT_PROVIDER="${QDRANT_PROVIDER:-}"
 PREV_POSTGRES_PROVIDER=""
 
 MIN_FREE_KB="${MIN_FREE_KB:-2097152}"
@@ -665,7 +666,7 @@ start_active_pair() {
     --health-start-period=10s \
     "$backend_img" python -m app.auth.worker >/dev/null
 
-  if [[ -n "$ai_img" ]]; then
+  if [[ -n "$ai_img" ]] && is_knowledge_worker_enabled "$knowledge_worker_env"; then
     podman_detached run -d \
       --name "$KNOWLEDGE_WORKER_CONTAINER" \
       --restart=unless-stopped \
@@ -678,6 +679,9 @@ start_active_pair() {
       --health-retries=3 \
       --health-start-period=10s \
       "$ai_img" python -m app.worker >/dev/null
+  else
+    podman rm -f "$KNOWLEDGE_WORKER_CONTAINER" >/dev/null 2>&1 || true
+    log "Skipping knowledge worker container '$KNOWLEDGE_WORKER_CONTAINER' (AI_ENABLED and KNOWLEDGE_RAG_ENABLED are disabled)."
   fi
 }
 
@@ -792,7 +796,7 @@ on_exit() {
           && hc_probe_backend_health "http://127.0.0.1:${BACKEND_HOST_PORT}" 60 \
           && hc_probe_web_health "http://127.0.0.1:${WEB_HOST_PORT}" 60 \
           && hc_probe_worker_health "$WORKER_CONTAINER" 30 \
-          && { [[ -z "$PREV_AI_IMAGE" ]] || { hc_probe_ai_health "http://127.0.0.1:${AI_HOST_PORT}" 60 && hc_probe_knowledge_worker_health "$KNOWLEDGE_WORKER_CONTAINER" 30; }; }; then
+          && { [[ -z "$PREV_AI_IMAGE" ]] || { hc_probe_ai_health "http://127.0.0.1:${AI_HOST_PORT}" 60 && { ! is_knowledge_worker_enabled "$rollback_knowledge_worker_env" || hc_probe_knowledge_worker_health "$KNOWLEDGE_WORKER_CONTAINER" 30; }; }; }; then
           log "Automatic rollback succeeded and previous services are healthy."
         else
           err "CRITICAL: Automatic rollback failed or rolled-back containers failed health checks!"
@@ -846,10 +850,28 @@ wait_for_postgres_container() {
 }
 
 wait_for_qdrant_container() {
-  local qdrant_enabled
+  local qdrant_enabled qdrant_provider qdrant_url
   qdrant_enabled="$(read_env_key "$EFFECTIVE_ENV_FILE" "QDRANT_ENABLED")"
   qdrant_enabled="${qdrant_enabled,,}"
   if [[ "$qdrant_enabled" == "false" ]]; then
+    return 0
+  fi
+
+  qdrant_provider="${QDRANT_PROVIDER:-}"
+  if [[ -z "$qdrant_provider" ]]; then
+    qdrant_provider="$(read_env_key "$EFFECTIVE_ENV_FILE" "QDRANT_PROVIDER")"
+  fi
+  if [[ -z "$qdrant_provider" ]] && [[ "$EFFECTIVE_ENV_FILE" != "$ENV_FILE" ]]; then
+    qdrant_provider="$(read_env_key "$ENV_FILE" "QDRANT_PROVIDER")"
+  fi
+  qdrant_provider="${qdrant_provider:-local}"
+  qdrant_provider="${qdrant_provider,,}"
+  if [[ "$qdrant_provider" == "cloud" ]]; then
+    qdrant_url="$(read_env_key "$EFFECTIVE_ENV_FILE" "QDRANT_URL")"
+    if [[ -z "$qdrant_url" ]] && [[ "$EFFECTIVE_ENV_FILE" != "$ENV_FILE" ]]; then
+      qdrant_url="$(read_env_key "$ENV_FILE" "QDRANT_URL")"
+    fi
+    log "Remote Qdrant Cloud is configured (${qdrant_url:-QDRANT_URL unset}); skipping local Qdrant container wait (QDRANT_PROVIDER=cloud)."
     return 0
   fi
 
@@ -886,6 +908,29 @@ wait_for_qdrant_container() {
 
   err "Qdrant container '$QDRANT_CONTAINER' did not become healthy in time (status=$status)."
   return 1
+}
+
+is_knowledge_worker_enabled() {
+  local env_file="${1:-$EFFECTIVE_ENV_FILE}"
+  local ai_enabled="${AI_ENABLED:-}"
+  local rag_enabled="${KNOWLEDGE_RAG_ENABLED:-}"
+  if [[ -z "$ai_enabled" ]] && [[ -f "$env_file" ]]; then
+    ai_enabled="$(read_env_key "$env_file" "AI_ENABLED")"
+  fi
+  if [[ -z "$ai_enabled" ]] && [[ "$env_file" != "$ENV_FILE" ]] && [[ -f "$ENV_FILE" ]]; then
+    ai_enabled="$(read_env_key "$ENV_FILE" "AI_ENABLED")"
+  fi
+  if [[ -z "$rag_enabled" ]] && [[ -f "$env_file" ]]; then
+    rag_enabled="$(read_env_key "$env_file" "KNOWLEDGE_RAG_ENABLED")"
+  fi
+  if [[ -z "$rag_enabled" ]] && [[ "$env_file" != "$ENV_FILE" ]] && [[ -f "$ENV_FILE" ]]; then
+    rag_enabled="$(read_env_key "$ENV_FILE" "KNOWLEDGE_RAG_ENABLED")"
+  fi
+  ai_enabled="${ai_enabled:-false}"
+  rag_enabled="${rag_enabled:-false}"
+  ai_enabled="${ai_enabled,,}"
+  rag_enabled="${rag_enabled,,}"
+  [[ "$ai_enabled" == "true" || "$rag_enabled" == "true" ]]
 }
 
 is_redis_enabled() {
@@ -950,40 +995,78 @@ ensure_redis_container() {
   return 1
 }
 
-ensure_backend_redis_env() {
+upsert_env_key_if_missing() {
+  local file="$1"
+  local key="$2"
+  local val="$3"
+  local existing=""
+  existing="$(read_env_key "$file" "$key")"
+  if [[ -n "$existing" ]]; then
+    return 0
+  fi
+  if grep -qE "^${key}=" "$file"; then
+    local filtered_env
+    filtered_env="$(grep -vE "^${key}=" "$file" || true)"
+    if [[ -n "$filtered_env" ]]; then
+      printf '%s\n%s=%s\n' "$filtered_env" "$key" "$val" > "$file"
+    else
+      printf '%s=%s\n' "$key" "$val" > "$file"
+    fi
+  else
+    printf '%s=%s\n' "$key" "$val" >> "$file"
+  fi
+}
+
+ensure_redis_env() {
   if ! is_redis_enabled; then
     return 0
   fi
 
-  local existing_redis_url=""
-  if [[ -f "$EFFECTIVE_ENV_FILE" ]]; then
-    existing_redis_url="$(read_env_key "$EFFECTIVE_ENV_FILE" "REDIS_URL")"
-  fi
-  if [[ -n "$existing_redis_url" ]]; then
-    return 0
-  fi
-
   local default_redis_url="redis://${REDIS_CONTAINER}:6379/0"
+  local target_redis_url=""
+  if [[ -f "$EFFECTIVE_ENV_FILE" ]]; then
+    target_redis_url="$(read_env_key "$EFFECTIVE_ENV_FILE" "REDIS_URL")"
+  fi
+  if [[ -z "$target_redis_url" ]] && [[ "$EFFECTIVE_ENV_FILE" != "$ENV_FILE" ]] && [[ -f "$ENV_FILE" ]]; then
+    target_redis_url="$(read_env_key "$ENV_FILE" "REDIS_URL")"
+  fi
+  target_redis_url="${target_redis_url:-$default_redis_url}"
+
   if [[ "$BACKEND_ENV_FILE" == "$ENV_FILE" ]]; then
-    local tmp_base
-    if tmp_base="$(select_ephemeral_tmp_base)"; then
-      RUNTIME_ENV_FILE="$(mktemp "${tmp_base}/.wikime-backend-env.XXXXXX")"
-    else
-      RUNTIME_ENV_FILE="$(mktemp "${RELEASES_DIR}/.backend-env.XXXXXX")"
+    local existing_url existing_enabled
+    existing_url="$(read_env_key "$ENV_FILE" "REDIS_URL")"
+    existing_enabled="$(read_env_key "$ENV_FILE" "REDIS_ENABLED")"
+    if [[ -z "$existing_url" ]] || [[ -z "$existing_enabled" ]]; then
+      local tmp_base
+      if tmp_base="$(select_ephemeral_tmp_base)"; then
+        RUNTIME_ENV_FILE="$(mktemp "${tmp_base}/.wikime-redis-env.XXXXXX")"
+      else
+        RUNTIME_ENV_FILE="$(mktemp "${RELEASES_DIR}/.redis-env.XXXXXX")"
+      fi
+      cp "$ENV_FILE" "$RUNTIME_ENV_FILE"
+      chmod 600 "$RUNTIME_ENV_FILE"
+      BACKEND_ENV_FILE="$RUNTIME_ENV_FILE"
+      WORKER_ENV_FILE="$RUNTIME_ENV_FILE"
+      KNOWLEDGE_WORKER_ENV_FILE="$RUNTIME_ENV_FILE"
+      EFFECTIVE_ENV_FILE="$RUNTIME_ENV_FILE"
     fi
-    cp "$ENV_FILE" "$RUNTIME_ENV_FILE"
-    chmod 600 "$RUNTIME_ENV_FILE"
-    BACKEND_ENV_FILE="$RUNTIME_ENV_FILE"
-    EFFECTIVE_ENV_FILE="$RUNTIME_ENV_FILE"
   fi
 
-  if grep -qE '^REDIS_URL=' "$BACKEND_ENV_FILE"; then
-    local filtered_env
-    filtered_env="$(grep -vE '^REDIS_URL=' "$BACKEND_ENV_FILE" || true)"
-    printf '%s\nREDIS_URL=%s\n' "$filtered_env" "$default_redis_url" > "$BACKEND_ENV_FILE"
-  else
-    printf 'REDIS_URL=%s\n' "$default_redis_url" >> "$BACKEND_ENV_FILE"
+  local target_files=("$BACKEND_ENV_FILE" "$WORKER_ENV_FILE")
+  if is_knowledge_worker_enabled "$KNOWLEDGE_WORKER_ENV_FILE"; then
+    target_files+=("$KNOWLEDGE_WORKER_ENV_FILE")
   fi
+
+  local seen_files="" f
+  for f in "${target_files[@]}"; do
+    [[ -f "$f" ]] || continue
+    case " $seen_files " in
+      *" $f "*) continue ;;
+    esac
+    seen_files="${seen_files} $f"
+    upsert_env_key_if_missing "$f" "REDIS_ENABLED" "true"
+    upsert_env_key_if_missing "$f" "REDIS_URL" "$target_redis_url"
+  done
 }
 
 write_release_env() {
@@ -1077,6 +1160,19 @@ main() {
     exit 1
   fi
 
+  if [[ -z "${QDRANT_PROVIDER:-}" ]]; then
+    QDRANT_PROVIDER="$(read_env_key "$EFFECTIVE_ENV_FILE" "QDRANT_PROVIDER")"
+  fi
+  if [[ -z "${QDRANT_PROVIDER:-}" ]] && [[ "$EFFECTIVE_ENV_FILE" != "$ENV_FILE" ]]; then
+    QDRANT_PROVIDER="$(read_env_key "$ENV_FILE" "QDRANT_PROVIDER")"
+  fi
+  QDRANT_PROVIDER="${QDRANT_PROVIDER:-local}"
+  QDRANT_PROVIDER="${QDRANT_PROVIDER,,}"
+  if [[ "$QDRANT_PROVIDER" != "local" && "$QDRANT_PROVIDER" != "cloud" ]]; then
+    err "Invalid QDRANT_PROVIDER '${QDRANT_PROVIDER}': must be 'local' or 'cloud'."
+    exit 1
+  fi
+
   if [[ -z "${DOMAIN:-}" ]]; then
     DOMAIN="$(read_env_key "$EFFECTIVE_ENV_FILE" "DOMAIN")"
   fi
@@ -1105,7 +1201,7 @@ main() {
   fi
   wait_for_qdrant_container
   ensure_redis_container
-  ensure_backend_redis_env
+  ensure_redis_env
 
   # Previous image digests are captured before changing database credentials.
   PREV_WEB_IMAGE="$(resolve_active_digest "$WEB_CONTAINER" "WEB_IMAGE")"
@@ -1229,7 +1325,11 @@ main() {
   hc_probe_backend_health "http://127.0.0.1:${BACKEND_HOST_PORT}" 60
   hc_probe_web_health "http://127.0.0.1:${WEB_HOST_PORT}" 60
   hc_probe_worker_health "$WORKER_CONTAINER" 30
-  hc_probe_knowledge_worker_health "$KNOWLEDGE_WORKER_CONTAINER" 30
+  if is_knowledge_worker_enabled "$KNOWLEDGE_WORKER_ENV_FILE"; then
+    hc_probe_knowledge_worker_health "$KNOWLEDGE_WORKER_CONTAINER" 30
+  else
+    log "Skipping health check for '$KNOWLEDGE_WORKER_CONTAINER' (AI/RAG disabled)."
+  fi
   hc_probe_public_page "https://${DOMAIN}/" 30
   hc_probe_public_page "https://${DOMAIN}/login" 30
   hc_probe_auth_capabilities "https://${DOMAIN}/api/v1/auth/capabilities" 30
@@ -1247,6 +1347,8 @@ main() {
     "MIGRATE_IMAGE=${MIGRATE_IMAGE}" \
     "AI_IMAGE=${AI_IMAGE}" \
     "POSTGRES_PROVIDER=${POSTGRES_PROVIDER}" \
+    "QDRANT_PROVIDER=${QDRANT_PROVIDER}" \
+    "KNOWLEDGE_WORKER_ENABLED=$(is_knowledge_worker_enabled && printf true || printf false)" \
     "OCI_VAULT_ENABLED=$([[ -n "$OCI_VERSION_FILE" ]] && printf true || printf false)" \
     "DEPLOYED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 

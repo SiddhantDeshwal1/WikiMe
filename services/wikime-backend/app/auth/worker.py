@@ -1,4 +1,4 @@
-"""Standalone asynchronous worker for durable transactional email outbox delivery."""
+"""Standalone asynchronous worker for dormant, wake-driven transactional email outbox delivery."""
 
 from __future__ import annotations
 
@@ -10,17 +10,26 @@ import signal
 import socket
 import time
 import uuid
+from collections.abc import Callable
+from contextlib import suppress
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import asyncpg
+import redis.asyncio as redis_async
+from redis.exceptions import RedisError
 
 from app.auth.email import (
     EmailService,
     ResendEmailService,
+    get_next_outbox_wakeup_at,
     get_outbox_metrics,
     process_outbox_batch,
+    reconcile_stale_accepted_emails,
 )
 from app.config import Settings, get_settings, validate_runtime_settings
 from app.db import close_db_pool, init_db_pool
+from app.wake import WAKE_CHANNEL_OUTBOX
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +46,7 @@ async def run_worker_iteration(
     *,
     claim_owner: str,
 ) -> dict[str, int]:
-    """Execute one claim-and-reconcile batch pass using a pooled connection."""
+    """Execute one claim-and-deliver batch pass without GET /emails polling."""
     async with pool.acquire() as conn:
         return await process_outbox_batch(
             conn,
@@ -45,12 +54,12 @@ async def run_worker_iteration(
             cfg,
             claim_owner=claim_owner,
             batch_size=cfg.OUTBOX_WORKER_BATCH_SIZE,
-            reconcile=True,
+            reconcile=False,
         )
 
 
 class OutboxWorkerRunner:
-    """Polls email_outbox in bounded batches, reconciles deliveries, and logs metrics."""
+    """Wake-driven outbox worker using Redis pub/sub, local retry timers, and 03:00 UTC recovery."""
 
     def __init__(
         self,
@@ -59,27 +68,69 @@ class OutboxWorkerRunner:
         pool: asyncpg.Pool,
         email_service: EmailService,
         claim_owner: str | None = None,
+        now_fn: Callable[[], datetime] | None = None,
+        redis_client: Any = None,
+        redis_reconnect_base_seconds: float = 1.0,
+        redis_reconnect_max_seconds: float = 60.0,
     ) -> None:
         self._cfg = cfg
         self._pool = pool
         self._email_service = email_service
         self._claim_owner = claim_owner or default_claim_owner()
+        self._now_fn: Callable[[], datetime] = now_fn or (lambda: datetime.now(UTC))
+        self._redis_client = redis_client
+        self._redis_reconnect_base_seconds = max(0.01, float(redis_reconnect_base_seconds))
+        self._redis_reconnect_max_seconds = max(
+            self._redis_reconnect_base_seconds,
+            float(redis_reconnect_max_seconds),
+        )
         self._stop_event = asyncio.Event()
+        self._wake_event = asyncio.Event()
         self._last_metrics_logged_at: float | None = None
         self._last_metrics: dict[str, int] | None = None
-        self._idle_poll_seconds = max(
-            self._cfg.OUTBOX_WORKER_POLL_SECONDS,
-            self._cfg.OUTBOX_WORKER_IDLE_POLL_SECONDS,
-        )
-        self._idle_streak = 0
+        self._next_due_at: datetime | None = None
 
     @property
     def claim_owner(self) -> str:
         return self._claim_owner
 
+    def request_wake(self) -> None:
+        """Wake the dormant worker loop immediately for outbox inspection."""
+        self._wake_event.set()
+
     def request_stop(self) -> None:
-        """Signal the worker loop to exit cleanly after the active iteration."""
+        """Signal the worker loop and wake listener to exit cleanly."""
         self._stop_event.set()
+        self._wake_event.set()
+
+    def next_daily_recovery_at(self, now: datetime | None = None) -> datetime:
+        """Return the next UTC daily recovery timestamp (default 03:00 UTC) after ``now``."""
+        current = (now or self._now_fn()).astimezone(UTC)
+        candidate = current.replace(
+            hour=self._cfg.OUTBOX_DAILY_RECOVERY_HOUR_UTC,
+            minute=0,
+            second=0,
+            microsecond=0,
+        )
+        if candidate <= current:
+            candidate += timedelta(days=1)
+        return candidate
+
+    def compute_wait_timeout(
+        self,
+        *,
+        now: datetime,
+        next_due_at: datetime | None,
+        next_recovery_at: datetime,
+    ) -> tuple[float, str]:
+        """Compute sleep seconds until the earliest local retry/lease timer or daily recovery."""
+        current = now.astimezone(UTC)
+        recovery_utc = next_recovery_at.astimezone(UTC)
+        if next_due_at is not None:
+            due_utc = next_due_at.astimezone(UTC)
+            if due_utc <= recovery_utc:
+                return max(0.0, (due_utc - current).total_seconds()), "local_timer"
+        return max(0.0, (recovery_utc - current).total_seconds()), "daily_recovery"
 
     async def maybe_log_metrics(self, *, force: bool = False) -> dict[str, int] | None:
         """Log structured outbox status counts when the metrics interval elapses."""
@@ -110,92 +161,192 @@ class OutboxWorkerRunner:
         )
         return metrics
 
-    async def run_once(self) -> dict[str, int]:
-        """Run one outbox processing iteration and periodic structured metrics log."""
-        summary = await run_worker_iteration(
-            self._pool,
-            self._email_service,
-            self._cfg,
-            claim_owner=self._claim_owner,
-        )
-        if any(summary.values()):
+    async def run_once(self, *, run_stale_reconcile: bool = True) -> dict[str, int]:
+        """Drain due outbox batches, optionally run stale accepted scan, and refresh timer."""
+        aggregate = {
+            "claimed": 0,
+            "accepted": 0,
+            "delivered": 0,
+            "failed": 0,
+            "dead_letter": 0,
+            "needs_reconciliation": 0,
+            "stale_reconciled": 0,
+        }
+
+        while not self._stop_event.is_set():
+            batch_summary = await run_worker_iteration(
+                self._pool,
+                self._email_service,
+                self._cfg,
+                claim_owner=self._claim_owner,
+            )
+            for key in (
+                "claimed",
+                "accepted",
+                "delivered",
+                "failed",
+                "dead_letter",
+                "needs_reconciliation",
+            ):
+                aggregate[key] += int(batch_summary.get(key, 0))
+
+            if int(batch_summary.get("claimed", 0)) < self._cfg.OUTBOX_WORKER_BATCH_SIZE:
+                break
+
+        async with self._pool.acquire() as conn:
+            if run_stale_reconcile:
+                aggregate["stale_reconciled"] = await reconcile_stale_accepted_emails(
+                    conn,
+                    max_age_hours=self._cfg.OUTBOX_RECONCILIATION_AGE_HOURS,
+                )
+            self._next_due_at = await get_next_outbox_wakeup_at(
+                conn,
+                max_attempts=self._cfg.OUTBOX_MAX_ATTEMPTS,
+            )
+
+        if any(aggregate.values()):
             logger.info(
                 "outbox_batch %s",
                 json.dumps(
                     {
                         "event": "outbox_batch",
                         "claim_owner": self._claim_owner,
-                        "summary": summary,
+                        "summary": aggregate,
                     },
                     sort_keys=True,
                 ),
             )
         await self.maybe_log_metrics()
-        return summary
+        return aggregate
 
-    def _next_poll_delay(self, summary: dict[str, int]) -> float:
-        """Return next poll interval using exponential backoff when outbox is idle."""
-        has_active_work = any(summary.values()) or (
-            self._last_metrics is not None
-            and any(
-                self._last_metrics.get(key, 0) > 0
-                for key in (
-                    "pending",
-                    "sending",
-                    "accepted",
-                    "failed",
-                    "needs_reconciliation",
+    def _should_listen_redis(self) -> bool:
+        return bool(
+            self._cfg.REDIS_ENABLED
+            and self._cfg.REDIS_WAKE_ENABLED
+            and (self._redis_client is not None or self._cfg.REDIS_URL.strip())
+        )
+
+    async def _listen_redis_wakes(self) -> None:
+        """Listen on ``wikime:wake:outbox`` with exponential backoff and ZERO DB queries."""
+        backoff = self._redis_reconnect_base_seconds
+        while not self._stop_event.is_set():
+            client = self._redis_client
+            owns_client = False
+            pubsub: Any = None
+            try:
+                if client is None:
+                    client = redis_async.from_url(
+                        self._cfg.REDIS_URL.strip(),
+                        encoding="utf-8",
+                        decode_responses=True,
+                        socket_connect_timeout=5.0,
+                        socket_timeout=None,
+                        health_check_interval=30,
+                    )
+                    owns_client = True
+
+                pubsub = client.pubsub(ignore_subscribe_messages=True)
+                await pubsub.subscribe(WAKE_CHANNEL_OUTBOX)
+                backoff = self._redis_reconnect_base_seconds
+
+                while not self._stop_event.is_set():
+                    message = await pubsub.get_message(
+                        ignore_subscribe_messages=True,
+                        timeout=None,
+                    )
+                    if message is not None:
+                        self.request_wake()
+            except asyncio.CancelledError:
+                raise
+            except (RedisError, OSError, TimeoutError, ValueError, RuntimeError) as exc:
+                if self._stop_event.is_set():
+                    break
+                logger.warning(
+                    "redis_wake_listener_error %s",
+                    json.dumps(
+                        {
+                            "event": "redis_wake_listener_error",
+                            "channel": WAKE_CHANNEL_OUTBOX,
+                            "error_type": exc.__class__.__name__,
+                            "backoff_seconds": round(backoff, 3),
+                        },
+                        sort_keys=True,
+                    ),
                 )
-            )
-        )
-        if has_active_work:
-            self._idle_streak = 0
-            return self._cfg.OUTBOX_WORKER_POLL_SECONDS
-
-        delay = min(
-            self._idle_poll_seconds,
-            self._cfg.OUTBOX_WORKER_POLL_SECONDS * (2 ** min(self._idle_streak, 30)),
-        )
-        self._idle_streak += 1
-        return delay
+                try:
+                    await asyncio.wait_for(self._stop_event.wait(), timeout=backoff)
+                except TimeoutError:
+                    pass
+                backoff = min(self._redis_reconnect_max_seconds, backoff * 2.0)
+            finally:
+                if pubsub is not None:
+                    with suppress(Exception):
+                        await pubsub.aclose()
+                if owns_client and client is not None:
+                    with suppress(Exception):
+                        await client.aclose()
 
     async def run_forever(self, *, max_iterations: int | None = None) -> None:
-        """Poll email_outbox until stopped or max_iterations is reached."""
+        """Run startup scan, then sleep between Redis wakes, local timers, and 03:00 UTC scans."""
         iterations = 0
+        next_recovery_at = self.next_daily_recovery_at(self._now_fn())
+        wake_reason = "startup"
+        listener_task: asyncio.Task[None] | None = None
+        if self._should_listen_redis():
+            listener_task = asyncio.create_task(self._listen_redis_wakes())
+
         logger.info(
-            "Starting outbox worker loop (claim_owner=%s, poll_seconds=%.2f, idle_poll_seconds=%.2f, batch_size=%d)",
+            "Starting dormant outbox worker (claim_owner=%s, recovery_hour_utc=%d, batch_size=%d)",
             self._claim_owner,
-            self._cfg.OUTBOX_WORKER_POLL_SECONDS,
-            self._idle_poll_seconds,
+            self._cfg.OUTBOX_DAILY_RECOVERY_HOUR_UTC,
             self._cfg.OUTBOX_WORKER_BATCH_SIZE,
         )
-        while not self._stop_event.is_set():
-            if max_iterations is not None and iterations >= max_iterations:
-                break
+        try:
+            while not self._stop_event.is_set():
+                if max_iterations is not None and iterations >= max_iterations:
+                    break
 
-            iterations += 1
-            summary: dict[str, int] = {}
-            try:
-                summary = await self.run_once()
-            except Exception as exc:  # noqa: BLE001
-                logger.warning(
-                    "Outbox worker iteration failed (claim_owner=%s, error_type=%s)",
-                    self._claim_owner,
-                    exc.__class__.__name__,
+                iterations += 1
+                self._wake_event.clear()
+                now_before = self._now_fn()
+                due_recovery = wake_reason in ("startup", "daily_recovery") or (
+                    now_before.astimezone(UTC) >= next_recovery_at
                 )
+                if now_before.astimezone(UTC) >= next_recovery_at:
+                    next_recovery_at = self.next_daily_recovery_at(now_before)
 
-            if self._stop_event.is_set():
-                break
-            if max_iterations is not None and iterations >= max_iterations:
-                break
+                try:
+                    await self.run_once(run_stale_reconcile=due_recovery)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(
+                        "Outbox worker iteration failed (claim_owner=%s, error_type=%s)",
+                        self._claim_owner,
+                        exc.__class__.__name__,
+                    )
+                    self._next_due_at = self._now_fn() + timedelta(
+                        seconds=self._cfg.OUTBOX_WORKER_POLL_SECONDS
+                    )
 
-            try:
-                await asyncio.wait_for(
-                    self._stop_event.wait(),
-                    timeout=self._next_poll_delay(summary),
+                if self._stop_event.is_set():
+                    break
+                if max_iterations is not None and iterations >= max_iterations:
+                    break
+
+                delay, timeout_reason = self.compute_wait_timeout(
+                    now=self._now_fn(),
+                    next_due_at=self._next_due_at,
+                    next_recovery_at=next_recovery_at,
                 )
-            except TimeoutError:
-                continue
+                try:
+                    await asyncio.wait_for(self._wake_event.wait(), timeout=delay)
+                    wake_reason = "wake_signal"
+                except TimeoutError:
+                    wake_reason = timeout_reason
+        finally:
+            if listener_task is not None:
+                listener_task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await listener_task
 
         logger.info("Outbox worker loop stopped (claim_owner=%s)", self._claim_owner)
 

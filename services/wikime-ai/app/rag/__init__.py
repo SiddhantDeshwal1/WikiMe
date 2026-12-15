@@ -147,6 +147,7 @@ from app.rag.v2_reranker import (
     select_candidates_for_rerank,
 )
 from app.rag.v2_retriever import (
+    EmbeddingCompatibilityError,
     HistoricalAssertionCandidate,
     V2EvidenceRetrievalStore,
     V2HybridRetriever,
@@ -263,6 +264,7 @@ __all__ = [
     "DeterministicDraftIssue",
     "DevAblationReport",
     "DevCalibrationReport",
+    "EmbeddingCompatibilityError",
     "EvidencePack",
     "EvidenceSufficiencyAssessor",
     "ExhaustiveScanManifest",

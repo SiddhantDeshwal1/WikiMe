@@ -12,6 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from app import wake
 from app.auth import repository
 from app.auth.email import (
     EmailDeliveryError,
@@ -694,6 +695,11 @@ async def signup_verify(
 
     if result.get("outbox_id") is not None:
         await deliver_outbox_entry(conn, result["outbox_id"], email_service, cfg)
+        await wake.publish_wake_signal(
+            cfg.REDIS_URL,
+            wake.WAKE_CHANNEL_OUTBOX,
+            enabled=cfg.REDIS_ENABLED and cfg.REDIS_WAKE_ENABLED,
+        )
 
     return await _issue_session_response(
         conn, result["user_record"], request, response, cfg
@@ -953,6 +959,11 @@ async def _handle_oauth_callback(
 
     if auth_res.get("outbox_id") is not None:
         await deliver_outbox_entry(conn, auth_res["outbox_id"], email_service, cfg)
+        await wake.publish_wake_signal(
+            cfg.REDIS_URL,
+            wake.WAKE_CHANNEL_OUTBOX,
+            enabled=cfg.REDIS_ENABLED and cfg.REDIS_WAKE_ENABLED,
+        )
 
     return _build_web_callback_redirect(
         cfg,
