@@ -17,9 +17,16 @@ from app.nvidia.chat import (
 )
 from app.nvidia.client import NvidiaHttpClient, parse_retry_after
 from app.nvidia.embeddings import NvidiaEmbeddingAdapter
-from app.nvidia.protocols import ChatModel, EmbeddingModel, ModelProvider, RerankModel
+from app.nvidia.protocols import (
+    ChatModel,
+    EmbeddingModel,
+    ModelProvider,
+    RerankModel,
+    TranscribeModel,
+)
 from app.nvidia.rerank import NvidiaRerankAdapter
 from app.nvidia.schemas import (
+    AudioTranscriptionResult,
     ChatMessage,
     ChatUsage,
     NvidiaAuthError,
@@ -33,12 +40,13 @@ from app.nvidia.schemas import (
     StructuredTruncationError,
     sigmoid,
 )
+from app.nvidia.transcribe import NvidiaTranscribeAdapter
 
 TModel = TypeVar("TModel", bound=BaseModel)
 
 
 class NvidiaModelProvider:
-    """Composite ModelProvider delegating to chat, embedding, and rerank adapters."""
+    """Composite ModelProvider delegating to chat, embedding, rerank, and ASR adapters."""
 
     def __init__(
         self,
@@ -47,6 +55,7 @@ class NvidiaModelProvider:
         chat: NvidiaChatAdapter,
         embeddings: NvidiaEmbeddingAdapter,
         rerank: NvidiaRerankAdapter,
+        transcribe: NvidiaTranscribeAdapter | None = None,
         roles: ModelRoleConfig | None = None,
         query_model: str | None = None,
         verify_model: str | None = None,
@@ -55,6 +64,14 @@ class NvidiaModelProvider:
         self.chat = chat
         self.embeddings = embeddings
         self.rerank = rerank
+        self.transcribe = transcribe or NvidiaTranscribeAdapter(
+            client,
+            default_model=(
+                roles.asr_model
+                if roles is not None and roles.asr_model
+                else "nvidia/parakeet-ctc-1.1b-asr"
+            ),
+        )
         self.roles = roles
         self.query_model = (
             query_model
@@ -103,6 +120,12 @@ class NvidiaModelProvider:
                 rerank_url=s.NVIDIA_RERANK_URL,
                 default_model=s.RERANK_MODEL,
                 score_format=s.RERANK_SCORE_FORMAT,
+            ),
+            transcribe=NvidiaTranscribeAdapter(
+                client,
+                asr_url=s.NVIDIA_ASR_URL,
+                default_model=s.ASR_MODEL,
+                default_language=s.ASR_LANGUAGE,
             ),
             roles=roles,
             query_model=roles.query_model,
@@ -189,8 +212,28 @@ class NvidiaModelProvider:
             top_n=top_n,
         )
 
+    async def transcribe_audio(
+        self,
+        audio_bytes: bytes,
+        *,
+        filename: str,
+        content_type: str,
+        language: str | None = None,
+        prompt: str | None = None,
+        model: str | None = None,
+    ) -> AudioTranscriptionResult:
+        return await self.transcribe.transcribe_audio(
+            audio_bytes,
+            filename=filename,
+            content_type=content_type,
+            language=language,
+            prompt=prompt,
+            model=model,
+        )
+
 
 __all__ = [
+    "AudioTranscriptionResult",
     "ChatMessage",
     "ChatModel",
     "ChatUsage",
@@ -205,6 +248,7 @@ __all__ = [
     "NvidiaProviderError",
     "NvidiaRateLimitError",
     "NvidiaRerankAdapter",
+    "NvidiaTranscribeAdapter",
     "NvidiaUpstreamError",
     "ProviderReadinessProbeResult",
     "RerankModel",
@@ -212,6 +256,7 @@ __all__ = [
     "StructuredDocumentExtraction",
     "StructuredOutputError",
     "StructuredTruncationError",
+    "TranscribeModel",
     "parse_bounded_json_response",
     "parse_retry_after",
     "sigmoid",

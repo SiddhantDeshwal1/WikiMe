@@ -14,7 +14,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile, status
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from wikime_db import QdrantVectorStore, close_pool, create_pool
@@ -23,7 +23,13 @@ from wikime_db.repositories import KnowledgeEvidenceRepository, MemoryRepository
 from app.config import Settings, embedding_fingerprint_from_settings, get_settings
 from app.conflicts import ConflictEvaluator, MergeDraftResult
 from app.nvidia import NvidiaModelProvider
-from app.nvidia.schemas import NvidiaProviderError
+from app.nvidia.schemas import (
+    AudioTranscriptionResult,
+    NvidiaAuthError,
+    NvidiaProviderError,
+    NvidiaRateLimitError,
+    NvidiaUpstreamError,
+)
 from app.rag import (
     EvidenceSufficiencyAssessor,
     HybridRetriever,
@@ -125,6 +131,31 @@ class SemanticSearchResponse(BaseModel):
 def _is_production_env() -> bool:
     env = (os.getenv("APP_ENV") or os.getenv("ENVIRONMENT") or "").strip().lower()
     return env in {"prod", "production"}
+
+
+def _detect_audio_content_type(data: bytes) -> str | None:
+    """Validate audio container magic bytes and return canonical MIME type, or None."""
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WAVE":
+        return "audio/wav"
+    if data.startswith(b"\x1a\x45\xdf\xa3"):
+        return "audio/webm"
+    if data.startswith(b"OggS"):
+        return "audio/ogg"
+    if data.startswith(b"ID3"):
+        return "audio/mpeg"
+    if (
+        len(data) >= 2
+        and data[0] == 0xFF
+        and (data[1] & 0xE0) == 0xE0
+        and (data[1] & 0x18) != 0x08
+        and (data[1] & 0x06) != 0x00
+    ):
+        return "audio/mpeg"
+    if len(data) >= 12 and data[4:8] == b"ftyp":
+        return "audio/mp4"
+    if data.startswith(b"fLaC"):
+        return "audio/flac"
+    return None
 
 
 def _build_runtime_components(
@@ -750,6 +781,128 @@ def create_app(
                 )
 
         return SemanticSearchResponse(hits=hits)
+
+    @fastapi_app.post(
+        "/internal/v1/audio/transcribe",
+        response_model=AudioTranscriptionResult,
+        dependencies=[Depends(verify_internal_service_token)],
+        tags=["Internal Audio"],
+    )
+    async def transcribe_audio(
+        request: Request,
+        file: UploadFile = File(...),
+        language: str | None = Form(default=None),
+        prompt: str | None = Form(default=None),
+    ) -> AudioTranscriptionResult:
+        active_cfg: Settings = getattr(request.app.state, "settings", None) or get_settings()
+        if not active_cfg.AI_ENABLED:
+            await file.close()
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="AI service is currently disabled.",
+            )
+
+        provider = getattr(request.app.state, "model_provider", None)
+        if provider is None or not hasattr(provider, "transcribe_audio"):
+            await file.close()
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Speech transcription provider is not initialized.",
+            )
+
+        max_bytes = active_cfg.MAX_AUDIO_UPLOAD_BYTES
+        chunks: list[bytes] = []
+        total_read = 0
+        try:
+            while total_read <= max_bytes:
+                chunk = await file.read(min(64 * 1024, max_bytes + 1 - total_read))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                total_read += len(chunk)
+        finally:
+            await file.close()
+
+        if total_read > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail=f"Audio upload exceeds maximum allowed size of {max_bytes} bytes.",
+            )
+
+        audio_bytes = b"".join(chunks)
+        if not audio_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Uploaded audio file is empty.",
+            )
+
+        detected_mime = _detect_audio_content_type(audio_bytes)
+        if detected_mime is None:
+            raise HTTPException(
+                status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+                detail="Unsupported audio format.",
+            )
+
+        raw_content_type = (file.content_type or "").strip()
+        resolved_content_type = (
+            detected_mime
+            if not raw_content_type or raw_content_type == "application/octet-stream"
+            else raw_content_type
+        )
+        resolved_filename = (file.filename or "").strip() or "audio"
+
+        try:
+            result = await provider.transcribe_audio(
+                audio_bytes,
+                filename=resolved_filename,
+                content_type=resolved_content_type,
+                language=language,
+                prompt=prompt,
+                model=active_cfg.ASR_MODEL,
+            )
+        except NvidiaAuthError as exc:
+            logger.warning(
+                "ASR transcription authentication failure (%s, status=%s)",
+                type(exc).__name__,
+                exc.status_code,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Speech transcription provider is unavailable.",
+            ) from exc
+        except NvidiaRateLimitError as exc:
+            logger.warning("ASR transcription rate limited (status=%s)", exc.status_code)
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Speech transcription rate limit exceeded.",
+            ) from exc
+        except NvidiaUpstreamError as exc:
+            logger.warning(
+                "ASR transcription upstream error (%s, status=%s)",
+                type(exc).__name__,
+                exc.status_code,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Speech transcription upstream request failed.",
+            ) from exc
+        except NvidiaProviderError as exc:
+            logger.warning(
+                "ASR transcription provider error (%s, status=%s)",
+                type(exc).__name__,
+                exc.status_code,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Speech transcription failed.",
+            ) from exc
+
+        return AudioTranscriptionResult(
+            text=result.text,
+            language=result.language,
+            model=result.model,
+            duration_seconds=result.duration_seconds,
+        )
 
     return fastapi_app
 

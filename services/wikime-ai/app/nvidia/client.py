@@ -168,14 +168,16 @@ class NvidiaHttpClient:
             return url_or_path
         return f"{self._base_url}/{url_or_path.lstrip('/')}"
 
-    def _build_headers(self) -> dict[str, str]:
+    def _build_headers(self, *, include_content_type: bool = True) -> dict[str, str]:
         if not self._api_key:
             raise NvidiaAuthError("NVIDIA_API_KEY is not configured.")
-        return {
+        headers = {
             "Authorization": f"Bearer {self._api_key}",
-            "Content-Type": "application/json",
             "Accept": "application/json",
         }
+        if include_content_type:
+            headers["Content-Type"] = "application/json"
+        return headers
 
     def _compute_backoff(self, attempt: int, retry_after_header: str | None = None) -> float:
         parsed_retry_after = parse_retry_after(
@@ -221,23 +223,28 @@ class NvidiaHttpClient:
             retryable=False,
         )
 
-    async def post_json(
+    async def _post_with_retries(
         self,
         url_or_path: str,
-        payload: dict[str, Any],
         *,
+        headers: dict[str, str],
         lane: ProviderLane | None = None,
+        json_payload: dict[str, Any] | None = None,
+        files: dict[str, Any] | None = None,
+        data: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Execute a JSON POST request with lane-isolated concurrency and retry/Retry-After."""
+        """Execute a POST request with lane-isolated concurrency and retry/Retry-After."""
         url = self._resolve_url(url_or_path)
-        headers = self._build_headers()
         client = self._ensure_client()
         resolved_lane = lane if lane is not None else get_active_provider_lane()
 
         for attempt in range(self._max_retries + 1):
             try:
                 async with self._lane_limiter.acquire_provider_slot(resolved_lane):
-                    response = await client.post(url, headers=headers, json=payload)
+                    if json_payload is not None:
+                        response = await client.post(url, headers=headers, json=json_payload)
+                    else:
+                        response = await client.post(url, headers=headers, files=files, data=data)
             except (httpx.TimeoutException, httpx.TransportError) as exc:
                 if attempt < self._max_retries:
                     delay = self._compute_backoff(attempt)
@@ -281,7 +288,7 @@ class NvidiaHttpClient:
                 self._raise_for_status_error(status_code, retry_after_header)
 
             try:
-                data = response.json()
+                parsed = response.json()
             except ValueError as exc:
                 raise NvidiaUpstreamError(
                     "NVIDIA API returned invalid JSON payload.",
@@ -289,15 +296,47 @@ class NvidiaHttpClient:
                     retryable=True,
                 ) from exc
 
-            if not isinstance(data, dict):
+            if not isinstance(parsed, dict):
                 raise NvidiaUpstreamError(
                     "NVIDIA API returned unexpected non-object JSON.",
                     status_code=status_code,
                     retryable=True,
                 )
-            return data
+            return parsed
 
         raise NvidiaUpstreamError("NVIDIA API retry loop exhausted unexpectedly.")
+
+    async def post_json(
+        self,
+        url_or_path: str,
+        payload: dict[str, Any],
+        *,
+        lane: ProviderLane | None = None,
+    ) -> dict[str, Any]:
+        """Execute a JSON POST request with lane-isolated concurrency and retry/Retry-After."""
+        return await self._post_with_retries(
+            url_or_path,
+            headers=self._build_headers(include_content_type=True),
+            lane=lane,
+            json_payload=payload,
+        )
+
+    async def post_multipart(
+        self,
+        url: str,
+        *,
+        files: dict[str, Any],
+        data: dict[str, Any],
+        lane: ProviderLane | None = None,
+    ) -> dict[str, Any]:
+        """Execute a multipart/form-data POST request with lane-isolated concurrency and retry/Retry-After."""
+        return await self._post_with_retries(
+            url,
+            headers=self._build_headers(include_content_type=False),
+            lane=lane,
+            files=files,
+            data=data,
+        )
 
     async def stream_sse_events(
         self,

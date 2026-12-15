@@ -24,6 +24,7 @@ class ModelRoleConfig:
     embedding_dimension: int
     query_model: str = ""
     verify_model: str = ""
+    asr_model: str = ""
 
 
 class Settings(BaseSettings):
@@ -51,6 +52,8 @@ class Settings(BaseSettings):
     EMBEDDING_MODEL: str = "nvidia/nemotron-3.5-embed-1b"
     RERANK_MODEL: str = "nvidia/nemotron-3.5-rerank-1b"
     RERANK_SCORE_FORMAT: Literal["auto", "logit", "probability"] = "logit"
+    ASR_MODEL: str = "nvidia/parakeet-ctc-1.1b-asr"
+    ASR_LANGUAGE: str = ""
     EMBEDDING_DIMENSION: int = Field(default=2048, ge=1)
 
     # NVIDIA NIM endpoints & auth
@@ -58,6 +61,7 @@ class Settings(BaseSettings):
     NVIDIA_RERANK_URL: str = (
         "https://ai.api.nvidia.com/v1/retrieval/nvidia/nemotron-3.5-rerank-1b/reranking"
     )
+    NVIDIA_ASR_URL: str = "https://integrate.api.nvidia.com/v1/audio/transcriptions"
     NVIDIA_API_KEY: str = ""
     AI_INTERNAL_TOKEN: str = ""
     AI_ENABLED: bool = True
@@ -81,6 +85,7 @@ class Settings(BaseSettings):
     RERANK_RELEVANCE_THRESHOLD: float = Field(default=0.35, ge=0.0, le=1.0)
     MAX_EXTRACTED_CHARS: int = Field(default=200_000, ge=1, le=10_000_000)
     MAX_PDF_PAGES: int = Field(default=100, ge=1)
+    MAX_AUDIO_UPLOAD_BYTES: int = Field(default=10 * 1024 * 1024, ge=1024)
 
     # Knowledge Accuracy v2 feature gating & budgets (server-controlled only)
     KNOWLEDGE_ACCURACY_V2_ENABLED: bool = False
@@ -192,6 +197,7 @@ class Settings(BaseSettings):
             embedding_dimension=self.EMBEDDING_DIMENSION,
             query_model=self.resolved_query_model,
             verify_model=self.resolved_verify_model,
+            asr_model=self.ASR_MODEL,
         )
 
 

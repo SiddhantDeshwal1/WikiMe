@@ -167,3 +167,12 @@ class ProviderReadinessProbeResult(BaseModel):
     latency_ms: float = Field(..., ge=0.0)
     detail: str | None = None
     error: str | None = None
+
+
+class AudioTranscriptionResult(BaseModel):
+    """Normalized ASR transcription result returned by NVIDIA NIM."""
+
+    text: str
+    language: str | None = None
+    model: str = ""
+    duration_seconds: float | None = None

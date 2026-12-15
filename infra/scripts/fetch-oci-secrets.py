@@ -469,11 +469,13 @@ def build_target_envs(
         "NVIDIA_BASE_URL",
         "NVIDIA_API_BASE_URL",
         "NVIDIA_RERANK_URL",
+        "NVIDIA_ASR_URL",
         "STRUCTURE_MODEL",
         "CONFLICT_MODEL",
         "ANSWER_MODEL",
         "EMBEDDING_MODEL",
         "RERANK_MODEL",
+        "ASR_MODEL",
     }
     worker_env = {k: v for k, v in non_secret_base.items() if k not in worker_excluded}
 

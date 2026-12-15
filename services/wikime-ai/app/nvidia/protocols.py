@@ -13,7 +13,7 @@ from typing import (
 
 from pydantic import BaseModel
 
-from app.nvidia.schemas import RerankResult
+from app.nvidia.schemas import AudioTranscriptionResult, RerankResult
 
 TModel = TypeVar("TModel", bound=BaseModel)
 
@@ -73,6 +73,22 @@ class RerankModel(Protocol):
         model: str | None = None,
         top_n: int | None = None,
     ) -> list[RerankResult]:
+        ...
+
+
+class TranscribeModel(Protocol):
+    """Narrow interface for audio speech-to-text transcription."""
+
+    async def transcribe_audio(
+        self,
+        audio_bytes: bytes,
+        *,
+        filename: str,
+        content_type: str,
+        language: str | None = None,
+        prompt: str | None = None,
+        model: str | None = None,
+    ) -> AudioTranscriptionResult:
         ...
 
 

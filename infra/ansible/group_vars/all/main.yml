@@ -61,11 +61,13 @@ wikime_knowledge_rag_enabled: "true"
 wikime_ai_service_url: "http://wikime-ai:8080"
 wikime_nvidia_base_url: "https://integrate.api.nvidia.com/v1"
 wikime_nvidia_rerank_url: "https://ai.api.nvidia.com/v1/retrieval/nvidia/nemotron-3.5-rerank-1b/reranking"
+wikime_nvidia_asr_url: "https://integrate.api.nvidia.com/v1/audio/transcriptions"
 wikime_structure_model: "nvidia/nemotron-3.5-super-vl-120b-a12b"
 wikime_conflict_model: "nvidia/nemotron-3.5-super-vl-120b-a12b"
 wikime_answer_model: "nvidia/nemotron-3.5-super-vl-120b-a12b"
 wikime_embedding_model: "nvidia/nemotron-3.5-embed-1b"
 wikime_rerank_model: "nvidia/nemotron-3.5-rerank-1b"
+wikime_asr_model: "nvidia/parakeet-ctc-1.1b-asr"
 
 # Runtime application settings written to /opt/wikime/env/prod.env
 wikime_cookie_secure: "true"
