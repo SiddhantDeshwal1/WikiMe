@@ -149,6 +149,8 @@ describe('V1_042 Personalized Hero, Static PlanetaryHorizonBg, Icons, and QueryP
     });
     act(() => {
       document.dispatchEvent(new Event('visibilitychange'));
+    });
+    act(() => {
       vi.advanceTimersByTime(3000);
     });
     expect(visualLine?.textContent).toBe(pausedSnapshot);

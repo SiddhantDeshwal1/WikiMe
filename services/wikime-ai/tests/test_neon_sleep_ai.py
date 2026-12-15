@@ -835,9 +835,10 @@ async def test_lost_redis_signal_recovered_on_startup_and_0300_utc_window(
         KNOWLEDGE_DAILY_RECOVERY_HOUR_UTC=3,
     )
 
-    # Advancing simulated clock starting 700ms before 03:00:00 UTC
-    sim_start = datetime(2026, 12, 15, 2, 59, 59, 300_000, tzinfo=UTC)
-    mono_start = time.monotonic()
+    # Hold simulated clock 600ms before 03:00:00 UTC until startup drain completes
+    # so slow runners cannot cross 03:00:00 UTC before the idle sleep window starts.
+    sim_start = datetime(2026, 12, 15, 2, 59, 59, 400_000, tzinfo=UTC)
+    mono_anchor: float | None = None
 
     # 1. Startup recovery for job enqueued with lost Redis signal before worker started
     startup_draft = await ingest_repo.create_draft(
@@ -855,7 +856,9 @@ async def test_lost_redis_signal_recovered_on_startup_and_0300_utc_window(
     )
 
     def _sim_now() -> datetime:
-        return sim_start + timedelta(seconds=time.monotonic() - mono_start)
+        if mono_anchor is None:
+            return sim_start
+        return sim_start + timedelta(seconds=time.monotonic() - mono_anchor)
 
     runner = KnowledgeWorkerRunner(
         cfg=cfg,
@@ -873,6 +876,7 @@ async def test_lost_redis_signal_recovered_on_startup_and_0300_utc_window(
             return row is not None and row["status"] == "completed"
 
         await _wait_until_async(_startup_done, timeout=1.5)
+        mono_anchor = time.monotonic()
         # Allow worker to finish idle check and enter sleep waiting for 03:00 UTC
         await asyncio.sleep(0.05)
 

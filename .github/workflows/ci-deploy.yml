@@ -229,6 +229,15 @@ jobs:
           --health-interval=5s
           --health-timeout=5s
           --health-retries=10
+      qdrant:
+        image: qdrant/qdrant:v1.12.6
+        ports:
+          - 6333:6333
+        options: >-
+          --health-cmd="bash -c 'exec 3<>/dev/tcp/127.0.0.1/6333'"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -247,10 +256,18 @@ jobs:
           if [ -f services/wikime-db/pyproject.toml ]; then
             pip install -e services/wikime-db
           fi
+      - name: Warm & verify pinned cl100k_base tokenizer cache
+        env:
+          TIKTOKEN_CACHE_DIR: ${{ runner.temp }}/tiktoken-cache
+        run: |
+          mkdir -p "${TIKTOKEN_CACHE_DIR}"
+          python -c "import hashlib, pathlib, tiktoken; enc = tiktoken.get_encoding('cl100k_base'); assert enc.name == 'cl100k_base'; asset = pathlib.Path('${TIKTOKEN_CACHE_DIR}/9b5ad71b2ce5302211f9c61530b329a4922fc6a4'); assert asset.is_file(), f'Missing tiktoken cache asset: {asset}'; digest = hashlib.sha256(asset.read_bytes()).hexdigest(); assert digest == '223921b76ee99bde995b7ff738513eef100fb51d18c93597a113bcffe865b2a7', f'SHA-256 mismatch: {digest}'"
       - name: Run wikime-ai tests
         env:
           CI: 'true'
           POSTGRES_URL: postgresql://wikime_test:wikime_test_password@127.0.0.1:5432/wikime_test
+          QDRANT_URL: http://127.0.0.1:6333
+          TIKTOKEN_CACHE_DIR: ${{ runner.temp }}/tiktoken-cache
         run: pytest services/wikime-ai/tests
 
   build-images:
