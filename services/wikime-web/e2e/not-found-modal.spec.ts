@@ -70,7 +70,7 @@ test.describe('404 Not Found Page', () => {
 
     for (const unknownPath of [
       '/missing-from-home-v1042',
-      '/chat/unknown-subpath-v1042',
+      '/chat/unknown/subpath-v1042',
       '/login/unknown-subpath-v1042',
     ]) {
       const response = await page.goto(unknownPath);
@@ -155,5 +155,98 @@ test.describe('404 Not Found Page', () => {
     } finally {
       await context.close();
     }
+  });
+});
+
+test.describe('PrivacyConsentModal Wide Compact Layout (V1_049)', () => {
+  test('renders wide 2-column layout on desktop (1280x800) and single-column without horizontal overflow on mobile (375x560)', async ({
+    page,
+  }) => {
+    await page.route('**/api/v1/auth/**', async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith('/refresh') && route.request().method() === 'POST') {
+        await route.fulfill({
+          json: {
+            access_token: 'e2e.privacy.jwt',
+            token_type: 'bearer',
+            expires_in: 900,
+            user: {
+              id: 'usr_privacy',
+              email: 'privacy@wikime.dev',
+              display_name: 'Privacy Tester',
+              share_testing_data: false,
+              privacy_notice_acknowledged: false,
+            },
+            workspace: { id: 'ws_p', org_id: 'org_p', name: 'Personal', role: 'owner' },
+          },
+        });
+        return;
+      }
+      if (url.pathname.endsWith('/preferences') && route.request().method() === 'PATCH') {
+        await route.fulfill({
+          json: {
+            user: {
+              id: 'usr_privacy',
+              email: 'privacy@wikime.dev',
+              display_name: 'Privacy Tester',
+              share_testing_data: false,
+              privacy_notice_acknowledged: true,
+            },
+            workspace: { id: 'ws_p', org_id: 'org_p', name: 'Personal', role: 'owner' },
+          },
+        });
+        return;
+      }
+      await route.fulfill({
+        json: {
+          email_signup: { enabled: true },
+          oauth: { google: { enabled: false }, github: { enabled: false } },
+        },
+      });
+    });
+    await page.route('**/api/v1/chat/capabilities', async (route) => {
+      await route.fulfill({ json: { default_model_profile: 'everyday', default_effort: 'low' } });
+    });
+    await page.route('**/api/v1/conversations**', async (route) => {
+      await route.fulfill({ json: { items: [] } });
+    });
+    await page.route('**/api/v1/ingest**', async (route) => {
+      await route.fulfill({ json: { items: [] } });
+    });
+    await page.route('**/api/v1/conflicts**', async (route) => {
+      await route.fulfill({ json: { conflicts: [] } });
+    });
+    await page.route('**/api/v1/dead-reports**', async (route) => {
+      await route.fulfill({ json: { items: [] } });
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/chat');
+
+    const dialog = page.getByRole('dialog', { name: 'We value your privacy' });
+    await expect(dialog).toBeVisible();
+    const box = await dialog.boundingBox();
+    expect(box).not.toBeNull();
+    if (box) {
+      expect(box.width).toBeGreaterThan(600);
+      expect(box.width).toBeLessThanOrEqual(720);
+      expect(box.height).toBeLessThan(620);
+    }
+
+    const checkbox = page.getByRole('checkbox', { name: /Share data for testing purposes/i });
+    await expect(checkbox).not.toBeChecked();
+    await page.screenshot({ path: 'test-results/privacy-modal-desktop-1280x800.png' });
+
+    await page.setViewportSize({ width: 375, height: 560 });
+    await expect(dialog).toBeVisible();
+    const overflow = await page.evaluate(() => ({
+      scrollWidth: document.documentElement.scrollWidth,
+      innerWidth: window.innerWidth,
+    }));
+    expect(overflow.scrollWidth).toBeLessThanOrEqual(overflow.innerWidth);
+    await page.screenshot({ path: 'test-results/privacy-modal-mobile-375x560.png' });
+
+    await page.getByRole('button', { name: 'Continue' }).click();
+    await expect(dialog).toHaveCount(0);
   });
 });

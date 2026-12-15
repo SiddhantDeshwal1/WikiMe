@@ -253,15 +253,19 @@ export interface AuthCapabilitiesDTO {
 
 ### 3.2 Conversational Chat Streaming (SSE) & Conversations
 
-- **`POST /api/v1/chat`**: `ChatRequestDTO` (including optional `history` for `temporary=true` browser-memory continuation) -> `200 OK` (`text/event-stream`) emitting:
+- **`POST /api/v1/chat`**: `ChatRequestDTO` (including optional `model_profile`, `effort`, and `history` for `temporary=true` browser-memory continuation) -> `200 OK` (`text/event-stream`) emitting:
+  - `event: conversation` (`{ conversation_id, chat_id, request_id }`)
+  - `event: intent` (`{ intent, response_mode, show_progress }`)
   - `event: status`
+  - `event: save_proposal` (`{ request_id, text }`)
   - `event: clarification` (`ClarificationPromptDTO`: `{ request_id, question, options? }`, followed by `done` `finish_reason="clarification"` with zero answer tokens)
   - `event: token`
   - `event: citation`
   - `event: no_answer` (`"Nothing found in your saved knowledge."`)
   - `event: error`
   - `event: done` (unknown additive SSE events are ignored safely)
-- **`GET /api/v1/conversations`**, **`GET /api/v1/conversations/{conversation_id}`**, **`DELETE /api/v1/conversations/{conversation_id}`**.
+- **`GET /api/v1/chat/capabilities`**: Authenticated capability discovery (enabled NVIDIA model profiles, effort defaults, upload limits, and supported extensions/filenames including source code, Markdown, PDF, DOCX, `Dockerfile`, and `Makefile`).
+- **`GET /api/v1/conversations`**, **`GET /api/v1/conversations/{chat_ref}`** (UUID or 32-hex `chat_id`, hydrating `messages` and `ingests`), **`DELETE /api/v1/conversations/{chat_ref}`**.
 
 ### 3.3 Conflicts, Memories, Search & Dead Reports
 

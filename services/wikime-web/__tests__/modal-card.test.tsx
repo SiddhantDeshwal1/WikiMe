@@ -118,6 +118,9 @@ describe('ModalCard', () => {
 
     const dialog = screen.getByRole('dialog', { name: 'Upgrade your workspace' });
     expect(dialog).toBeInTheDocument();
+    expect(dialog).toHaveAttribute('data-modal-size', 'default');
+    expect(dialog).toHaveAttribute('data-modal-compact', 'false');
+    expect(dialog).toHaveClass('max-w-[448px]');
 
     const labelledById = dialog.getAttribute('aria-labelledby');
     expect(labelledById).toBeTruthy();

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
+import type { EffortLevel, ModelProfileId } from '@/lib/dtos';
 
 export type ComposerMode = 'chat' | 'upload';
 
@@ -30,6 +31,17 @@ export interface UIState {
   isThinkModeActive: boolean;
   toggleThinkMode: () => void;
   setThinkMode: (active: boolean) => void;
+
+  modelProfile: ModelProfileId;
+  effort: EffortLevel;
+  effortByProfile: Record<ModelProfileId, EffortLevel>;
+  setModelProfile: (profile: ModelProfileId) => void;
+  setEffort: (effort: EffortLevel) => void;
+  hydrateModelPreferences: (prefs: {
+    modelProfile?: ModelProfileId;
+    effortEveryday?: EffortLevel;
+    effortReasoning?: EffortLevel;
+  }) => void;
 
   isQuickCaptureOpen: boolean;
   setQuickCaptureOpen: (open: boolean) => void;
@@ -67,8 +79,75 @@ export const useUIStore = create<UIState>()(
       setIncognitoMode: (active: boolean) => set({ isIncognitoMode: active }),
 
       isThinkModeActive: false,
-      toggleThinkMode: () => set((state) => ({ isThinkModeActive: !state.isThinkModeActive })),
-      setThinkMode: (active: boolean) => set({ isThinkModeActive: active }),
+      toggleThinkMode: () =>
+        set((state) => {
+          const nextActive = !state.isThinkModeActive;
+          const nextEffort: EffortLevel = nextActive ? 'high' : 'low';
+          return {
+            isThinkModeActive: nextActive,
+            effort: nextEffort,
+            effortByProfile: {
+              ...state.effortByProfile,
+              [state.modelProfile]: nextEffort,
+            },
+          };
+        }),
+      setThinkMode: (active: boolean) =>
+        set((state) => {
+          const nextEffort: EffortLevel = active ? 'high' : 'low';
+          return {
+            isThinkModeActive: active,
+            effort: nextEffort,
+            effortByProfile: {
+              ...state.effortByProfile,
+              [state.modelProfile]: nextEffort,
+            },
+          };
+        }),
+
+      modelProfile: 'everyday',
+      effort: 'low',
+      effortByProfile: {
+        everyday: 'low',
+        reasoning: 'high',
+      },
+      setModelProfile: (profile: ModelProfileId) =>
+        set((state) => {
+          const nextEffort =
+            state.effortByProfile[profile] ?? (profile === 'reasoning' ? 'high' : 'low');
+          return {
+            modelProfile: profile,
+            effort: nextEffort,
+            isThinkModeActive: nextEffort === 'high',
+          };
+        }),
+      setEffort: (nextEffort: EffortLevel) =>
+        set((state) => ({
+          effort: nextEffort,
+          effortByProfile: {
+            ...state.effortByProfile,
+            [state.modelProfile]: nextEffort,
+          },
+          isThinkModeActive: nextEffort === 'high',
+        })),
+      hydrateModelPreferences: (prefs) =>
+        set((state) => {
+          const everydayEffort = prefs.effortEveryday ?? state.effortByProfile.everyday ?? 'low';
+          const reasoningEffort =
+            prefs.effortReasoning ?? state.effortByProfile.reasoning ?? 'high';
+          const nextProfile = prefs.modelProfile ?? state.modelProfile;
+          const nextEffortByProfile: Record<ModelProfileId, EffortLevel> = {
+            everyday: everydayEffort,
+            reasoning: reasoningEffort,
+          };
+          const nextEffort = nextEffortByProfile[nextProfile];
+          return {
+            modelProfile: nextProfile,
+            effortByProfile: nextEffortByProfile,
+            effort: nextEffort,
+            isThinkModeActive: nextEffort === 'high',
+          };
+        }),
 
       isQuickCaptureOpen: false,
       setQuickCaptureOpen: (open: boolean) => set({ isQuickCaptureOpen: open }),

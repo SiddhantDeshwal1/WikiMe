@@ -12,14 +12,28 @@ import { useUIStore } from '@/stores/uiStore';
 const mockSendMessage = vi.fn().mockResolvedValue(undefined);
 const mockStopGeneration = vi.fn();
 
+const mockPush = vi.fn();
+const mockReplace = vi.fn();
+
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: mockReplace, push: mockPush }),
+  usePathname: () => '/chat',
+  useParams: () => ({}),
+}));
+
 vi.mock('@/hooks/useChatStream', () => ({
   useChatStream: () => ({
     isStreaming: false,
+    isPendingIntent: false,
+    showProgress: false,
+    intent: null,
+    responseMode: null,
     streamingStatus: '',
     thinkingStage: null,
     streamError: null,
     sendMessage: mockSendMessage,
     stopGeneration: mockStopGeneration,
+    loadConversation: vi.fn(),
   }),
 }));
 
@@ -28,13 +42,22 @@ vi.mock('@/hooks/useIngest', () => ({
     activeDrafts: [],
     activeDraftId: null,
     setActiveDraftId: vi.fn(),
+    isSubmitting: false,
+    submitIngest: vi.fn(),
   }),
 }));
 
 describe('V1_039 Phase 1 Chat UI', () => {
   beforeEach(() => {
     useChatStore.getState().resetChat();
-    useUIStore.setState({ isIncognitoMode: false, composerMode: 'chat' });
+    useUIStore.setState({
+      isIncognitoMode: false,
+      composerMode: 'chat',
+      modelProfile: 'everyday',
+      effort: 'low',
+      effortByProfile: { everyday: 'low', reasoning: 'high' },
+      isThinkModeActive: false,
+    });
     vi.clearAllMocks();
   });
 
@@ -64,28 +87,21 @@ describe('V1_039 Phase 1 Chat UI', () => {
     expect(actionBtn).toHaveClass('bottom-2', 'right-2');
   });
 
-  it('shows stacked-cards overlay on multi-file drag and adds interactive thumbnails with stack counter on drop', async () => {
-    let urlSeq = 0;
-    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
-      urlSeq += 1;
-      return `blob:drag-img-${urlSeq}`;
-    });
-    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
-
+  it('shows stacked-cards overlay on multi-file drag and attaches DocumentAttachmentTiles with stack counter on drop', async () => {
     render(<PromptInput />);
 
     const promptRoot = document.querySelector('[data-state]') as HTMLElement;
-    const img1 = new File(['a'], 'one.png', { type: 'image/png' });
-    const img2 = new File(['b'], 'two.png', { type: 'image/png' });
-    const img3 = new File(['c'], 'three.png', { type: 'image/png' });
+    const doc1 = new File(['# One'], 'one.md', { type: 'text/markdown' });
+    const doc2 = new File(['print(2)'], 'two.py', { type: 'text/x-python' });
+    const doc3 = new File(['FROM alpine'], 'Dockerfile', { type: '' });
 
     const multiDragTransfer = {
       items: [
-        { kind: 'file', type: 'image/png' },
-        { kind: 'file', type: 'image/png' },
-        { kind: 'file', type: 'image/png' },
+        { kind: 'file', type: 'text/markdown' },
+        { kind: 'file', type: 'text/x-python' },
+        { kind: 'file', type: '' },
       ],
-      files: [img1, img2, img3],
+      files: [doc1, doc2, doc3],
       types: ['Files'],
       dropEffect: 'none',
     };
@@ -103,22 +119,22 @@ describe('V1_039 Phase 1 Chat UI', () => {
     // Single file drag shows single-item indicator, then multi-file drop attaches all 3
     fireEvent.dragOver(promptRoot, {
       dataTransfer: {
-        items: [{ kind: 'file', type: 'image/png' }],
-        files: [img1],
+        items: [{ kind: 'file', type: 'text/markdown' }],
+        files: [doc1],
         types: ['Files'],
         dropEffect: 'none',
       },
     });
     expect(document.querySelector('[data-drag-stacking="true"]')).toHaveTextContent(
-      'Drop image to attach',
+      'Drop file to attach',
     );
 
     fireEvent.drop(promptRoot, { dataTransfer: multiDragTransfer });
 
     expect(document.querySelector('[data-drag-stacking="true"]')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Preview one.png' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Preview two.png' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Preview three.png' })).toBeInTheDocument();
+    expect(screen.getByText('one.md')).toBeInTheDocument();
+    expect(screen.getByText('two.py')).toBeInTheDocument();
+    expect(screen.getByText('Dockerfile')).toBeInTheDocument();
 
     const stackPill = document.querySelector('[data-attachment-stack-count="3"]');
     expect(stackPill).toBeInTheDocument();
@@ -159,7 +175,10 @@ describe('V1_039 Phase 1 Chat UI', () => {
     });
 
     await waitFor(() => {
-      expect(mockSendMessage).toHaveBeenCalledWith('First prompt in workspace');
+      expect(mockSendMessage).toHaveBeenCalledWith('First prompt in workspace', {
+        modelProfile: 'everyday',
+        effort: 'low',
+      });
     });
     expect(pageHorizon).toHaveAttribute('data-planetary-paused', 'true');
   });

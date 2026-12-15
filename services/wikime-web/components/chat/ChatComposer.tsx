@@ -1,17 +1,40 @@
 'use client';
 
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { PromptInput, type PromptSubmitData } from '@/components/ui/ai-chat-input';
+import {
+  PromptInput,
+  type EffortLevel as PromptEffortLabel,
+  type ModelName,
+  type PromptSubmitData,
+  apiValueToEffortLabel,
+  effortLabelToApiValue,
+  modelLabelToProfileId,
+  profileIdToModelLabel,
+} from '@/components/ui/ai-chat-input';
 import { GlyphMoundVoiceInput } from '@/components/ui/glyph-mound-voice-input';
 import { useIngest } from '@/hooks/useIngest';
-import { transcribeAudio } from '@/lib/apiClient';
+import { DEFAULT_CHAT_CAPABILITIES, transcribeAudio, updateUserPreferences } from '@/lib/apiClient';
 import { parseComposerCommand } from '@/lib/commands';
-import { useUIStore } from '@/stores/uiStore';
+import type { ChatCapabilitiesDTO, EffortLevel, ModelProfileId } from '@/lib/dtos';
 import { cn } from '@/lib/utils';
+import { useAuthStore } from '@/stores/authStore';
+import { useChatStore } from '@/stores/chatStore';
+import { useUIStore } from '@/stores/uiStore';
+
+export interface ChatComposerSubmitPayload {
+  text: string;
+  modelProfile: ModelProfileId;
+  effort: EffortLevel;
+  attachments: File[];
+}
 
 export interface ChatComposerProps {
-  onSubmit?: (query: string) => void;
+  onSubmit?: (payload: ChatComposerSubmitPayload) => boolean | void | Promise<boolean | void>;
+  onEnterUploadEntry?: () => void;
+  onAttachmentsChange?: (files: File[]) => void;
+  isUploadEntry?: boolean;
+  capabilities?: ChatCapabilitiesDTO;
   isStreaming?: boolean;
   onStopGeneration?: () => void;
   className?: string;
@@ -20,6 +43,10 @@ export interface ChatComposerProps {
 
 export function ChatComposer({
   onSubmit,
+  onEnterUploadEntry,
+  onAttachmentsChange,
+  isUploadEntry = false,
+  capabilities = DEFAULT_CHAT_CAPABILITIES,
   isStreaming = false,
   onStopGeneration,
   className = '',
@@ -28,7 +55,96 @@ export function ChatComposer({
   const [query, setQuery] = useState('');
   const [isVoiceActive, setIsVoiceActive] = useState(false);
 
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const userId = useAuthStore((s) => s.userId);
+  const preferredModelProfile = useAuthStore((s) => s.preferredModelProfile);
+  const preferredEffortEveryday = useAuthStore((s) => s.preferredEffortEveryday);
+  const preferredEffortReasoning = useAuthStore((s) => s.preferredEffortReasoning);
+
+  const modelProfile = useUIStore((s) => s.modelProfile);
+  const effort = useUIStore((s) => s.effort);
+  const isThinkModeActive = useUIStore((s) => s.isThinkModeActive);
+  const setModelProfile = useUIStore((s) => s.setModelProfile);
+  const setEffort = useUIStore((s) => s.setEffort);
+  const hydrateModelPreferences = useUIStore((s) => s.hydrateModelPreferences);
+
+  const hydratedPrefSignatureRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!isAuthenticated || !userId) {
+      hydratedPrefSignatureRef.current = null;
+      return;
+    }
+    const signature = `${userId}:${preferredModelProfile}:${preferredEffortEveryday}:${preferredEffortReasoning}`;
+    if (hydratedPrefSignatureRef.current === signature) {
+      return;
+    }
+    hydratedPrefSignatureRef.current = signature;
+    hydrateModelPreferences({
+      modelProfile: preferredModelProfile,
+      effortEveryday: preferredEffortEveryday,
+      effortReasoning: preferredEffortReasoning,
+    });
+  }, [
+    hydrateModelPreferences,
+    isAuthenticated,
+    preferredEffortEveryday,
+    preferredEffortReasoning,
+    preferredModelProfile,
+    userId,
+  ]);
+
   const { submitIngest } = useIngest({ autoHydrate: false });
+
+  const effectiveModelProfile: ModelProfileId = useMemo(() => {
+    const matched = capabilities.models.find((m) => m.id === modelProfile);
+    if (matched && !matched.enabled) {
+      const enabledFallback = capabilities.models.find((m) => m.enabled);
+      return enabledFallback?.id ?? modelProfile;
+    }
+    return modelProfile;
+  }, [capabilities.models, modelProfile]);
+
+  const effectiveEffort: EffortLevel = isThinkModeActive ? 'high' : effort;
+  const activeModelCapability = useMemo(
+    () => capabilities.models.find((m) => m.id === effectiveModelProfile),
+    [capabilities.models, effectiveModelProfile],
+  );
+
+  const handleModelChange = useCallback(
+    (nextModelLabel: ModelName) => {
+      const nextProfile = modelLabelToProfileId(nextModelLabel);
+      setModelProfile(nextProfile);
+      if (isAuthenticated) {
+        const nextState = useUIStore.getState();
+        void updateUserPreferences({
+          preferred_model_profile: nextProfile,
+          preferred_effort_everyday: nextState.effortByProfile.everyday,
+          preferred_effort_reasoning: nextState.effortByProfile.reasoning,
+        }).catch(() => {
+          // Non-blocking preference sync
+        });
+      }
+    },
+    [isAuthenticated, setModelProfile],
+  );
+
+  const handleEffortChange = useCallback(
+    (nextEffortLabel: PromptEffortLabel) => {
+      const nextEffort = effortLabelToApiValue(nextEffortLabel);
+      setEffort(nextEffort);
+      if (isAuthenticated) {
+        const nextState = useUIStore.getState();
+        void updateUserPreferences({
+          preferred_model_profile: nextState.modelProfile,
+          preferred_effort_everyday: nextState.effortByProfile.everyday,
+          preferred_effort_reasoning: nextState.effortByProfile.reasoning,
+        }).catch(() => {
+          // Non-blocking preference sync
+        });
+      }
+    },
+    [isAuthenticated, setEffort],
+  );
 
   const handlePromptSubmit = useCallback(
     async (data: PromptSubmitData): Promise<boolean> => {
@@ -39,46 +155,66 @@ export function ChatComposer({
         return false;
       }
 
-      if (parsed.kind === 'upload') {
-        if (data.attachments.length > 0) {
-          toast.info(
-            'Use Quick Capture or /triage for file uploads; attachments were kept in your composer.',
-          );
-          return false;
-        }
+      const isIncognitoMode = useUIStore.getState().isIncognitoMode;
+      const conversationId = useChatStore.getState().conversationId;
 
-        if (!parsed.text) {
-          useUIStore.getState().setQuickCaptureOpen(true);
+      if (parsed.kind === 'upload') {
+        if (!parsed.text && data.attachments.length === 0) {
+          onEnterUploadEntry?.();
           setQuery('');
           return true;
         }
 
         try {
-          await submitIngest({ text: parsed.text });
+          await submitIngest({
+            text: parsed.text || undefined,
+            files: data.attachments.length > 0 ? data.attachments : undefined,
+            conversationId: !isIncognitoMode ? conversationId : undefined,
+            chatOrigin: !isIncognitoMode,
+          });
           setQuery('');
           return true;
         } catch {
-          // Preserve draft text so the user can retry.
+          // Preserve draft text and attachments so the user can retry.
           return false;
         }
       }
 
-      if (data.attachments.length > 0) {
-        toast.info(
-          'Image attachments are not supported in chat requests yet and were kept in your composer.',
-        );
-        return false;
+      if (data.attachments.length > 0 || (isUploadEntry && parsed.text)) {
+        try {
+          await submitIngest({
+            text: parsed.text || undefined,
+            files: data.attachments.length > 0 ? data.attachments : undefined,
+            conversationId: !isIncognitoMode ? conversationId : undefined,
+            chatOrigin: !isIncognitoMode,
+          });
+          setQuery('');
+          return true;
+        } catch {
+          // Preserve draft text and files when submission fails.
+          return false;
+        }
       }
 
       if (!parsed.text) {
         return false;
       }
 
-      onSubmit?.(parsed.text);
+      const result = await Promise.resolve(
+        onSubmit?.({
+          text: parsed.text,
+          modelProfile: data.modelProfile,
+          effort: data.effortValue,
+          attachments: data.attachments,
+        }),
+      );
+      if (result === false) {
+        return false;
+      }
       setQuery('');
       return true;
     },
-    [onSubmit, submitIngest],
+    [isUploadEntry, onEnterUploadEntry, onSubmit, submitIngest],
   );
 
   const handleVoiceTranscript = useCallback((transcript: string) => {
@@ -98,14 +234,26 @@ export function ChatComposer({
     toast.error(message);
   }, []);
 
+  const maxAttachments = capabilities.upload?.max_files ?? 5;
+
   return (
     <div className={cn('flex w-full justify-center', className)}>
       <PromptInput
         value={query}
         onChange={setQuery}
         onSubmit={handlePromptSubmit}
-        placeholder="Ask anything..."
+        placeholder={
+          isUploadEntry ? 'Drop files or type notes to save to your memory...' : 'Ask anything...'
+        }
         autoFocus={autoFocus}
+        maxAttachments={maxAttachments}
+        model={profileIdToModelLabel(effectiveModelProfile)}
+        onModelChange={handleModelChange}
+        availableModels={capabilities.models}
+        effort={apiValueToEffortLabel(effectiveEffort)}
+        onEffortChange={handleEffortChange}
+        supportedEfforts={activeModelCapability?.supported_efforts}
+        onAttachmentsChange={onAttachmentsChange}
         isStreaming={isStreaming}
         onStopGeneration={onStopGeneration}
         isVoiceActive={isVoiceActive}

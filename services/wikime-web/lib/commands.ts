@@ -1,7 +1,7 @@
 import { INGEST_LIMITS } from '@/lib/constants';
 
 export const COMPOSER_COMMAND_HELP =
-  'Available command: /upload [text or URL] — upload notes, URLs, or files (.txt, .md, .markdown, .pdf, .docx).';
+  'Available command: /upload [text or URL] — upload notes, URLs, documents, or supported code/text files.';
 
 export type ParsedComposerCommand =
   | {
@@ -60,14 +60,32 @@ export function parseComposerCommand(input: string): ParsedComposerCommand {
   };
 }
 
+function getBaseFilename(filename: string): string {
+  const trimmed = filename.trim();
+  const parts = trimmed.split(/[\\/]/);
+  return parts[parts.length - 1] ?? trimmed;
+}
+
 export function getFileExtension(filename: string): string {
-  const lastDot = filename.lastIndexOf('.');
-  if (lastDot < 0) return '';
-  return filename.slice(lastDot).toLowerCase();
+  const base = getBaseFilename(filename);
+  const lastDot = base.lastIndexOf('.');
+  if (lastDot <= 0) return '';
+  return base.slice(lastDot).toLowerCase();
 }
 
 export function isAcceptedIngestFile(file: File): boolean {
-  const ext = getFileExtension(file.name);
+  const base = getBaseFilename(file.name);
+  if (!base) return false;
+  const lowerBase = base.toLowerCase();
+  if (
+    (INGEST_LIMITS.ACCEPTED_FILENAMES as readonly string[]).some(
+      (name) => name.toLowerCase() === lowerBase,
+    )
+  ) {
+    return true;
+  }
+  const ext = getFileExtension(base);
+  if (!ext) return false;
   return (INGEST_LIMITS.ACCEPTED_EXTENSIONS as readonly string[]).includes(ext);
 }
 
@@ -77,7 +95,7 @@ export interface FileValidationResult {
 }
 
 /**
- * Validates incoming files against supported extensions, max file count (5),
+ * Validates incoming files against supported extensions/filenames, max file count (5),
  * per-file limit (10 MiB), and combined upload limit (25 MiB).
  */
 export function validateIngestFiles(
@@ -94,7 +112,7 @@ export function validateIngestFiles(
     if (!isAcceptedIngestFile(file)) {
       return {
         accepted: existingFiles,
-        error: `Unsupported file "${file.name}". Allowed formats: ${INGEST_LIMITS.ACCEPTED_EXTENSIONS.join(', ')}.`,
+        error: `Unsupported file "${file.name}". Supported formats: PDF, DOCX, Markdown, TXT, code/config/text files, Dockerfile, and Makefile.`,
       };
     }
 

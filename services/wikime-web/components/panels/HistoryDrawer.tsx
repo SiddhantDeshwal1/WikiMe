@@ -18,8 +18,10 @@ import { MotionDialog } from '@/components/motion/MotionDialog';
 import { useElasticOverscroll } from '@/hooks/useElasticOverscroll';
 import { deleteConversation, getConversation, listConversations } from '@/lib/apiClient';
 import type { ConversationDTO } from '@/lib/dtos';
+import { matchesConversationId, toChatRouteId } from '@/lib/ingestDisplay';
 import { useAuthStore } from '@/stores/authStore';
 import { useChatStore } from '@/stores/chatStore';
+import { useIngestStore } from '@/stores/ingestStore';
 import { useUIStore } from '@/stores/uiStore';
 import { cn } from '@/lib/utils';
 
@@ -46,6 +48,7 @@ export function HistoryDrawer() {
 
   const activeConversationId = useChatStore((state) => state.conversationId);
   const resetChat = useChatStore((state) => state.resetChat);
+  const markUploadsCleared = useChatStore((state) => state.markUploadsCleared);
   const setConversationId = useChatStore((state) => state.setConversationId);
   const setMessages = useChatStore((state) => state.setMessages);
   const clearStreamBuffer = useChatStore((state) => state.clearStreamBuffer);
@@ -83,8 +86,11 @@ export function HistoryDrawer() {
   const deleteMutation = useMutation({
     mutationFn: (conversationId: string) => deleteConversation(conversationId),
     onSuccess: (_res, conversationId) => {
-      if (activeConversationId === conversationId) {
+      if (matchesConversationId(activeConversationId, conversationId)) {
         resetChat();
+        if (pathname?.startsWith('/chat/')) {
+          router.push('/chat');
+        }
       }
       toast.success('Conversation deleted');
       void queryClient.invalidateQueries({ queryKey: ['conversations'] });
@@ -96,6 +102,10 @@ export function HistoryDrawer() {
   });
 
   const handleNewChat = () => {
+    const unassociatedIds = Object.values(useIngestStore.getState().drafts)
+      .filter((d) => !d.conversation_id)
+      .map((d) => d.ingest_id);
+    markUploadsCleared(unassociatedIds);
     resetChat();
     setHistoryDrawerOpen(false);
     if (pathname !== '/chat') {
@@ -108,13 +118,18 @@ export function HistoryDrawer() {
     setLoadingId(item.id);
     try {
       const detail = await getConversation(item.id);
+      const targetChatId = detail.chat_id ?? item.chat_id ?? toChatRouteId(detail.id);
       setStreaming(false);
       clearStreamBuffer();
-      setConversationId(detail.id);
+      setConversationId(detail.id, targetChatId);
       setMessages(Array.isArray(detail.messages) ? detail.messages : []);
+      if (Array.isArray(detail.ingests) && detail.ingests.length > 0) {
+        useIngestStore.getState().setDrafts(detail.ingests);
+      }
       setHistoryDrawerOpen(false);
-      if (pathname !== '/chat') {
-        router.push('/chat');
+      const targetPath = `/chat/${targetChatId}`;
+      if (pathname !== targetPath) {
+        router.push(targetPath);
       }
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Unable to load conversation.');

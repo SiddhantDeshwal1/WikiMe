@@ -1,7 +1,18 @@
 import { create } from 'zustand';
-import type { AuthSessionResponseDTO } from '@/lib/dtos';
+import type { AuthSessionResponseDTO, EffortLevel, ModelProfileId } from '@/lib/dtos';
 import { useChatStore } from '@/stores/chatStore';
 import { useIngestStore } from '@/stores/ingestStore';
+
+function normalizeModelProfile(value: unknown): ModelProfileId {
+  return value === 'reasoning' ? 'reasoning' : 'everyday';
+}
+
+function normalizeEffort(value: unknown, fallback: EffortLevel): EffortLevel {
+  if (value === 'low' || value === 'medium' || value === 'high') {
+    return value;
+  }
+  return fallback;
+}
 
 type CacheClearListener = () => void;
 const cacheClearListeners = new Set<CacheClearListener>();
@@ -69,6 +80,9 @@ export interface UserProfileStateUpdate {
   shareTestingData?: boolean;
   privacyNoticeAcknowledged?: boolean;
   privacyNoticeAcknowledgedAt?: string | null;
+  preferredModelProfile?: ModelProfileId;
+  preferredEffortEveryday?: EffortLevel;
+  preferredEffortReasoning?: EffortLevel;
 }
 
 export interface AuthState {
@@ -80,6 +94,9 @@ export interface AuthState {
   shareTestingData: boolean;
   privacyNoticeAcknowledged: boolean;
   privacyNoticeAcknowledgedAt: string | null;
+  preferredModelProfile: ModelProfileId;
+  preferredEffortEveryday: EffortLevel;
+  preferredEffortReasoning: EffortLevel;
   workspaceId: string | null;
   workspaceName: string | null;
   orgId: string | null;
@@ -112,6 +129,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   shareTestingData: false,
   privacyNoticeAcknowledged: true,
   privacyNoticeAcknowledgedAt: null,
+  preferredModelProfile: 'everyday',
+  preferredEffortEveryday: 'low',
+  preferredEffortReasoning: 'high',
   workspaceId: null,
   workspaceName: null,
   orgId: null,
@@ -137,6 +157,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           ? Boolean(payload.user.privacy_notice_acknowledged)
           : true,
       privacyNoticeAcknowledgedAt: payload.user.privacy_notice_acknowledged_at ?? null,
+      preferredModelProfile: normalizeModelProfile(payload.user.preferred_model_profile),
+      preferredEffortEveryday: normalizeEffort(payload.user.preferred_effort_everyday, 'low'),
+      preferredEffortReasoning: normalizeEffort(payload.user.preferred_effort_reasoning, 'high'),
       workspaceId: payload.workspace.id,
       workspaceName: payload.workspace.name,
       orgId: payload.workspace.org_id,
@@ -193,6 +216,18 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         profile.privacyNoticeAcknowledgedAt !== undefined
           ? profile.privacyNoticeAcknowledgedAt
           : state.privacyNoticeAcknowledgedAt,
+      preferredModelProfile:
+        profile.preferredModelProfile !== undefined
+          ? normalizeModelProfile(profile.preferredModelProfile)
+          : state.preferredModelProfile,
+      preferredEffortEveryday:
+        profile.preferredEffortEveryday !== undefined
+          ? normalizeEffort(profile.preferredEffortEveryday, state.preferredEffortEveryday)
+          : state.preferredEffortEveryday,
+      preferredEffortReasoning:
+        profile.preferredEffortReasoning !== undefined
+          ? normalizeEffort(profile.preferredEffortReasoning, state.preferredEffortReasoning)
+          : state.preferredEffortReasoning,
     }));
   },
 
@@ -205,6 +240,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       shareTestingData: false,
       privacyNoticeAcknowledged: true,
       privacyNoticeAcknowledgedAt: null,
+      preferredModelProfile: 'everyday',
+      preferredEffortEveryday: 'low',
+      preferredEffortReasoning: 'high',
       workspaceId: null,
       workspaceName: null,
       orgId: null,

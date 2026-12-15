@@ -1,8 +1,22 @@
 'use client';
 
-import React from 'react';
-import { AlertCircle, AlertTriangle, HelpCircle, Scale } from 'lucide-react';
-import { ChatMessageDTO, ClarificationPromptDTO } from '@/lib/dtos';
+import React, { useState } from 'react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  BookmarkPlus,
+  Check,
+  HelpCircle,
+  Loader2,
+  Scale,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { submitIngest as apiSubmitIngest } from '@/lib/apiClient';
+import { ChatMessageDTO, ClarificationPromptDTO, SaveProposalDTO } from '@/lib/dtos';
+import { toChatRouteId } from '@/lib/ingestDisplay';
+import { useChatStore } from '@/stores/chatStore';
+import { useIngestStore } from '@/stores/ingestStore';
+import { useUIStore } from '@/stores/uiStore';
 import { RichContent } from '../typography/RichContent';
 import { CitationCardsTray } from './CitationCardsTray';
 import { WikiMeAvatar } from './StreamingMessage';
@@ -11,6 +25,7 @@ export interface ChatMessageProps {
   message: ChatMessageDTO;
   className?: string;
   onSelectClarificationOption?: (option: string) => void;
+  onAcceptSaveProposal?: (proposal: SaveProposalDTO) => Promise<void> | void;
   canSelectClarificationOptions?: boolean;
   isStreaming?: boolean;
 }
@@ -76,6 +91,43 @@ export function extractClarification(message: ChatMessageDTO): ClarificationProm
   };
 }
 
+export function extractSaveProposal(message: ChatMessageDTO): SaveProposalDTO | null {
+  if (message.role !== 'assistant' || message.status === 'error') {
+    return null;
+  }
+
+  const meta = getRetrievalMetadata(message);
+  const rawProposal =
+    meta?.save_proposal &&
+    typeof meta.save_proposal === 'object' &&
+    !Array.isArray(meta.save_proposal)
+      ? (meta.save_proposal as Record<string, unknown>)
+      : null;
+
+  const isMarkedProposal =
+    message.status === 'save_proposal' ||
+    meta?.interaction_kind === 'save_proposal' ||
+    Boolean(rawProposal);
+
+  if (!isMarkedProposal) {
+    return null;
+  }
+
+  const rawText = typeof rawProposal?.text === 'string' ? rawProposal.text.trim() : '';
+  const text = rawText || message.content.trim();
+  if (!text) {
+    return null;
+  }
+
+  const rawRequestId =
+    typeof rawProposal?.request_id === 'string' ? rawProposal.request_id.trim() : '';
+
+  return {
+    request_id: rawRequestId || message.id,
+    text,
+  };
+}
+
 function getRetrievalMetadata(message: ChatMessageDTO): Record<string, unknown> | null {
   return message.retrieval_metadata &&
     typeof message.retrieval_metadata === 'object' &&
@@ -137,12 +189,17 @@ export function ChatMessage({
   message,
   className = '',
   onSelectClarificationOption,
+  onAcceptSaveProposal,
   canSelectClarificationOptions = true,
   isStreaming = false,
 }: ChatMessageProps) {
   const isUser = message.role === 'user';
   const isError = message.status === 'error' || message.status === 'failed';
   const clarification = extractClarification(message);
+  const saveProposal = extractSaveProposal(message);
+  const [proposalPending, setProposalPending] = useState(false);
+  const [proposalAccepted, setProposalAccepted] = useState(false);
+  const [proposalError, setProposalError] = useState<string | null>(null);
   const optionsEnabled = canSelectClarificationOptions && !isStreaming;
   const meta = getRetrievalMetadata(message);
   const outcome =
@@ -160,6 +217,68 @@ export function ChatMessage({
       ? meta.error_code.trim().toUpperCase()
       : null;
   const errorPresentation = getErrorPresentation(errorCode);
+
+  const handleReviewAndSave = async () => {
+    if (!saveProposal || proposalPending || proposalAccepted) return;
+    setProposalPending(true);
+    setProposalError(null);
+    try {
+      if (onAcceptSaveProposal) {
+        await onAcceptSaveProposal(saveProposal);
+      } else {
+        const isIncognitoMode = useUIStore.getState().isIncognitoMode;
+        const conversationId = useChatStore.getState().conversationId;
+        const res = await apiSubmitIngest(
+          {
+            text: saveProposal.text,
+            conversationId: !isIncognitoMode ? conversationId : undefined,
+            chatOrigin: !isIncognitoMode,
+          },
+          { idempotencyKey: `save_proposal:${saveProposal.request_id}` },
+        );
+        const now = new Date().toISOString();
+        useIngestStore.getState().upsertDraft({
+          ingest_id: res.ingest_id,
+          status: res.status,
+          review_revision: res.review_revision,
+          display_stage: res.display_stage,
+          display_message: res.display_message,
+          can_review: res.can_review,
+          can_retry: res.can_retry,
+          conversation_id: res.conversation_id ?? (!isIncognitoMode ? conversationId : null),
+          chat_id: res.chat_id ?? null,
+          title: null,
+          summary: null,
+          topics: [],
+          entities: [],
+          claims: [],
+          sources: [],
+          extracted_text_preview: saveProposal.text,
+          warnings: [],
+          conflicts: [],
+          failure: null,
+          created_at: now,
+          updated_at: now,
+        });
+        useIngestStore.getState().setActiveDraftId(res.ingest_id);
+        if (!isIncognitoMode && res.conversation_id && !conversationId) {
+          const nextChatId = res.chat_id || toChatRouteId(res.conversation_id);
+          useChatStore.getState().setConversationId(res.conversation_id, nextChatId);
+          if (/^[a-f0-9]{32}$/.test(nextChatId) && typeof window !== 'undefined') {
+            window.history.replaceState(window.history.state, '', `/chat/${nextChatId}`);
+          }
+        }
+        toast.success(res.message || 'Ready to review and save.');
+      }
+      setProposalAccepted(true);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to prepare save review.';
+      setProposalError(msg);
+      toast.error(msg);
+    } finally {
+      setProposalPending(false);
+    }
+  };
 
   if (isUser) {
     return (
@@ -240,6 +359,57 @@ export function ChatMessage({
                 ))}
               </div>
             )}
+          </div>
+        ) : saveProposal ? (
+          <div
+            data-save-proposal-card="true"
+            className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)] px-4 py-3.5 space-y-3 font-sans"
+          >
+            <div className="flex items-center gap-2 text-xs font-medium text-[var(--text-secondary)]">
+              <BookmarkPlus
+                className="w-4 h-4 shrink-0 text-[var(--accent-ring,#7CA6F8)]"
+                strokeWidth={2}
+                aria-hidden="true"
+              />
+              <span>Save to your saved knowledge</span>
+            </div>
+
+            <p className="text-sm leading-6 text-[var(--text-primary)] whitespace-pre-wrap break-words select-text">
+              {saveProposal.text}
+            </p>
+
+            {proposalError && (
+              <p role="alert" className="text-xs text-[var(--semantic-negative-text,#ff8a8d)]">
+                {proposalError}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center gap-2 pt-0.5">
+              <button
+                type="button"
+                disabled={proposalPending || proposalAccepted}
+                onClick={() => void handleReviewAndSave()}
+                className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium bg-[var(--btn-primary-bg,#EDEDED)] text-[var(--btn-primary-ink,#141415)] hover:bg-[var(--btn-primary-hover,#FFFFFF)] cursor-pointer transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+              >
+                {proposalPending ? (
+                  <>
+                    <Loader2
+                      className="w-3.5 h-3.5 animate-spin"
+                      strokeWidth={2}
+                      aria-hidden="true"
+                    />
+                    <span>Preparing review…</span>
+                  </>
+                ) : proposalAccepted ? (
+                  <>
+                    <Check className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
+                    <span>Sent to review</span>
+                  </>
+                ) : (
+                  <span>Review &amp; Save</span>
+                )}
+              </button>
+            </div>
           </div>
         ) : (
           <div className="space-y-2.5">

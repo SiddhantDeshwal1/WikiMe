@@ -268,6 +268,7 @@ describe('Sidebar', () => {
     await waitFor(() => {
       expect(useChatStore.getState().conversationId).toBe('conv_1');
       expect(useChatStore.getState().messages).toHaveLength(2);
+      expect(mockPush).toHaveBeenCalledWith('/chat/conv_1');
     });
   });
 

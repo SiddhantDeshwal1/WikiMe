@@ -91,6 +91,8 @@ export function PrivacyConsentModal({ open, onOpenChange }: PrivacyConsentModalP
     <ModalCard
       open={resolvedOpen}
       onOpenChange={handleOpenChange}
+      size="wide"
+      compact
       title="We value your privacy"
       description="Your personal knowledge stays private to your workspace. Choose whether you would also like to share anonymized data to help us test improvements."
       notice={
@@ -116,19 +118,21 @@ export function PrivacyConsentModal({ open, onOpenChange }: PrivacyConsentModalP
         </>
       }
     >
-      <ModalCardFeature icon={<ShieldCheck />} title="Workspace isolation">
-        Your uploaded documents, notes, and chat history stay scoped privately to your account and
-        workspace.
-      </ModalCardFeature>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <ModalCardFeature icon={<ShieldCheck />} title="Workspace isolation">
+          Your uploaded documents, notes, and chat history stay scoped privately to your account and
+          workspace.
+        </ModalCardFeature>
 
-      <ModalCardFeature icon={<FlaskConical />} title="Testing & quality evaluation">
-        Enabling optional sharing lets our engineering team diagnose edge cases and test new recall
-        quality improvements.
-      </ModalCardFeature>
+        <ModalCardFeature icon={<FlaskConical />} title="Testing & quality evaluation">
+          Enabling optional sharing lets our engineering team diagnose edge cases and test new
+          recall quality improvements.
+        </ModalCardFeature>
+      </div>
 
       <label
         htmlFor="privacy-share-testing-data"
-        className="flex items-start gap-3 rounded-2xl border border-neutral-800 bg-neutral-950/70 p-4 cursor-pointer select-none transition-colors motion-reduce:transition-none hover:border-neutral-700 focus-within:ring-2 focus-within:ring-blue-400 focus-within:ring-offset-2 focus-within:ring-offset-neutral-900"
+        className="flex min-h-[44px] items-start gap-3 rounded-2xl border border-neutral-800 bg-neutral-950/70 p-3.5 cursor-pointer select-none transition-colors motion-reduce:transition-none hover:border-neutral-700 focus-within:ring-2 focus-within:ring-blue-400 focus-within:ring-offset-2 focus-within:ring-offset-neutral-900"
       >
         <input
           id="privacy-share-testing-data"

@@ -10,12 +10,18 @@ import {
 } from '@/lib/apiClient';
 import { API_ENDPOINTS } from '@/lib/constants';
 import type {
+  ChatIntent,
   ChatRequestDTO,
   ChatRequestHistoryTurnDTO,
+  ChatResponseMode,
   CitationItemDTO,
   ConversationDetailDTO,
+  EffortLevel,
+  ModelProfileId,
 } from '@/lib/dtos';
+import { toChatRouteId } from '@/lib/ingestDisplay';
 import { useChatStore } from '@/stores/chatStore';
+import { useIngestStore } from '@/stores/ingestStore';
 import { useUIStore } from '@/stores/uiStore';
 
 export interface SseFrame {
@@ -199,13 +205,22 @@ function resolveStatusStage(parsed: Record<string, unknown> | null): ThinkingSta
   return 'unknown';
 }
 
+export interface SendMessageOptions {
+  modelProfile?: ModelProfileId;
+  effort?: EffortLevel;
+}
+
 export interface UseChatStreamResult {
   isStreaming: boolean;
+  isPendingIntent: boolean;
+  showProgress: boolean;
+  intent: ChatIntent | null;
+  responseMode: ChatResponseMode | null;
   streamingStatus: string | null;
   thinkingStage: ThinkingStage | null;
   streamError: string | null;
   streamErrorCode: string | null;
-  sendMessage: (query: string) => Promise<void>;
+  sendMessage: (query: string, options?: SendMessageOptions) => Promise<void>;
   stopGeneration: () => void;
   loadConversation: (conversationId: string) => Promise<ConversationDetailDTO>;
   clearError: () => void;
@@ -220,10 +235,15 @@ export function useChatStream(): UseChatStreamResult {
   const addCitation = useChatStore((s) => s.addCitation);
   const commitTurn = useChatStore((s) => s.commitTurn);
   const commitClarification = useChatStore((s) => s.commitClarification);
+  const commitSaveProposal = useChatStore((s) => s.commitSaveProposal);
   const setStreaming = useChatStore((s) => s.setStreaming);
   const clearStreamBuffer = useChatStore((s) => s.clearStreamBuffer);
   const setMessages = useChatStore((s) => s.setMessages);
 
+  const [isPendingIntent, setIsPendingIntent] = useState(false);
+  const [showProgress, setShowProgress] = useState(false);
+  const [intent, setIntent] = useState<ChatIntent | null>(null);
+  const [responseMode, setResponseMode] = useState<ChatResponseMode | null>(null);
   const [streamingStatus, setStreamingStatus] = useState<string | null>(null);
   const [thinkingStage, setThinkingStage] = useState<ThinkingStage | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
@@ -231,6 +251,11 @@ export function useChatStream(): UseChatStreamResult {
 
   const isStreamingRef = useRef(false);
   const thinkingStageRef = useRef<ThinkingStage | null>(null);
+  const showProgressRef = useRef(false);
+  const intentReceivedRef = useRef(false);
+  const streamGenerationRef = useRef(0);
+  const lastHandledResetVersionRef = useRef(useChatStore.getState().streamResetVersion);
+  const activeRequestIdRef = useRef<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const abortedByUserRef = useRef(false);
   const pendingTokensRef = useRef('');
@@ -288,6 +313,12 @@ export function useChatStream(): UseChatStreamResult {
 
   const clearThinkingState = useCallback(() => {
     thinkingStageRef.current = null;
+    showProgressRef.current = false;
+    intentReceivedRef.current = false;
+    setIsPendingIntent(false);
+    setShowProgress(false);
+    setIntent(null);
+    setResponseMode(null);
     setThinkingStage(null);
     setStreamingStatus(null);
   }, []);
@@ -299,7 +330,33 @@ export function useChatStream(): UseChatStreamResult {
   }, [clearThinkingState, isStreaming, storeConversationId]);
 
   useEffect(() => {
+    // External reset/cancel (e.g. clicking New chat or switching session in Sidebar)
+    return useChatStore.subscribe((state, prevState) => {
+      if (state.streamResetVersion === prevState.streamResetVersion) {
+        return;
+      }
+      if (state.streamResetVersion === lastHandledResetVersionRef.current) {
+        return;
+      }
+      lastHandledResetVersionRef.current = state.streamResetVersion;
+      streamGenerationRef.current += 1;
+      activeRequestIdRef.current = null;
+      if (abortControllerRef.current) {
+        abortedByUserRef.current = true;
+        abortControllerRef.current.abort();
+        abortControllerRef.current = null;
+      }
+      cancelScheduledFlush();
+      pendingTokensRef.current = '';
+      isStreamingRef.current = false;
+      clearThinkingState();
+    });
+  }, [cancelScheduledFlush, clearThinkingState]);
+
+  useEffect(() => {
     return () => {
+      streamGenerationRef.current += 1;
+      activeRequestIdRef.current = null;
       abortedByUserRef.current = true;
       abortControllerRef.current?.abort();
       cancelScheduledFlush();
@@ -310,6 +367,8 @@ export function useChatStream(): UseChatStreamResult {
     if (!isStreamingRef.current && !useChatStore.getState().isStreaming) {
       return;
     }
+    streamGenerationRef.current += 1;
+    activeRequestIdRef.current = null;
     abortedByUserRef.current = true;
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
@@ -326,6 +385,8 @@ export function useChatStream(): UseChatStreamResult {
 
   const loadConversation = useCallback(
     async (conversationId: string): Promise<ConversationDetailDTO> => {
+      streamGenerationRef.current += 1;
+      activeRequestIdRef.current = null;
       if (abortControllerRef.current) {
         abortedByUserRef.current = true;
         abortControllerRef.current.abort();
@@ -341,8 +402,11 @@ export function useChatStream(): UseChatStreamResult {
       clearStreamBuffer();
 
       const detail = await getConversation(conversationId);
-      setConversationId(detail.id);
+      setConversationId(detail.id, detail.chat_id ?? toChatRouteId(detail.id));
       setMessages(Array.isArray(detail.messages) ? detail.messages : []);
+      if (Array.isArray(detail.ingests) && detail.ingests.length > 0) {
+        useIngestStore.getState().setDrafts(detail.ingests);
+      }
       return detail;
     },
     [
@@ -356,13 +420,21 @@ export function useChatStream(): UseChatStreamResult {
   );
 
   const sendMessage = useCallback(
-    async (rawQuery: string): Promise<void> => {
+    async (rawQuery: string, options?: SendMessageOptions): Promise<void> => {
       const trimmedQuery = rawQuery.trim();
       if (!trimmedQuery) return;
       if (isStreamingRef.current || useChatStore.getState().isStreaming) return;
 
-      const conversationId = useChatStore.getState().conversationId;
-      const { isIncognitoMode, isThinkModeActive } = useUIStore.getState();
+      const chatState = useChatStore.getState();
+      const conversationId = chatState.conversationId;
+      const myResetVersion = chatState.streamResetVersion;
+      lastHandledResetVersionRef.current = myResetVersion;
+      const uiState = useUIStore.getState();
+      const { isIncognitoMode, isThinkModeActive } = uiState;
+      const modelProfile: ModelProfileId =
+        options?.modelProfile ?? uiState.modelProfile ?? 'everyday';
+      const effort: EffortLevel =
+        options?.effort ?? (isThinkModeActive ? 'high' : (uiState.effort ?? 'low'));
 
       // For temporary/incognito sessions, capture bounded recent browser-memory turns before
       // appending the new user message so follow-up clarifications preserve context without DB persistence.
@@ -389,15 +461,26 @@ export function useChatStream(): UseChatStreamResult {
             })
         : undefined;
 
+      streamGenerationRef.current += 1;
+      const myGen = streamGenerationRef.current;
+      const requestId = generateIdempotencyKey();
+      activeRequestIdRef.current = requestId;
+
       isStreamingRef.current = true;
       abortedByUserRef.current = false;
       pendingTokensRef.current = '';
       cancelScheduledFlush();
       setStreamError(null);
       setStreamErrorCode(null);
-      thinkingStageRef.current = 'preparing';
-      setThinkingStage('preparing');
-      setStreamingStatus('Preparing your request');
+      thinkingStageRef.current = null;
+      showProgressRef.current = false;
+      intentReceivedRef.current = false;
+      setIsPendingIntent(true);
+      setShowProgress(false);
+      setIntent(null);
+      setResponseMode(null);
+      setThinkingStage(null);
+      setStreamingStatus(null);
 
       const controller = new AbortController();
       abortControllerRef.current = controller;
@@ -405,17 +488,22 @@ export function useChatStream(): UseChatStreamResult {
       appendUserMessage(trimmedQuery);
       setStreaming(true);
 
-      const requestId = generateIdempotencyKey();
       const requestBody: ChatRequestDTO = {
         query: trimmedQuery,
         client_request_id: requestId,
         temporary: isIncognitoMode,
-        think_mode: isThinkModeActive,
+        think_mode: effort === 'high',
+        model_profile: modelProfile,
+        effort,
         ...(!isIncognitoMode && conversationId ? { conversation_id: conversationId } : {}),
         ...(temporaryHistory && temporaryHistory.length > 0 ? { history: temporaryHistory } : {}),
       };
 
       let turnCommitted = false;
+
+      const isStaleStream = () =>
+        myGen !== streamGenerationRef.current ||
+        myResetVersion !== useChatStore.getState().streamResetVersion;
 
       const invalidateChatCaches = () => {
         const client = getRegisteredQueryClient();
@@ -426,22 +514,69 @@ export function useChatStream(): UseChatStreamResult {
       };
 
       const handleFrame = (frame: SseFrame) => {
+        if (isStaleStream()) {
+          return;
+        }
         const parsed = parseJsonSafe(frame.data);
 
         switch (frame.event) {
           case 'conversation': {
-            const conversationId =
+            const nextConversationId =
               typeof parsed?.conversation_id === 'string' ? parsed.conversation_id : '';
             const chatId = typeof parsed?.chat_id === 'string' ? parsed.chat_id : '';
-            if (conversationId && !isIncognitoMode) {
-              setConversationId(conversationId);
-              if (/^[a-f0-9]{32}$/.test(chatId) && typeof window !== 'undefined') {
-                window.history.replaceState(window.history.state, '', `/chat/${chatId}`);
+            const frameRequestId = typeof parsed?.request_id === 'string' ? parsed.request_id : '';
+            if (frameRequestId && frameRequestId !== requestId) {
+              break;
+            }
+            if (nextConversationId && !isIncognitoMode) {
+              const resolvedChatId = /^[a-f0-9]{32}$/i.test(chatId)
+                ? chatId.toLowerCase()
+                : toChatRouteId(nextConversationId);
+              setConversationId(nextConversationId, resolvedChatId);
+              if (/^[a-f0-9]{32}$/.test(resolvedChatId) && typeof window !== 'undefined') {
+                const targetPath = `/chat/${resolvedChatId}`;
+                if (window.location.pathname !== targetPath) {
+                  window.history.replaceState(window.history.state, '', targetPath);
+                }
               }
             }
             break;
           }
+          case 'intent': {
+            intentReceivedRef.current = true;
+            setIsPendingIntent(false);
+            const nextIntent =
+              typeof parsed?.intent === 'string' ? (parsed.intent as ChatIntent) : null;
+            const nextResponseMode =
+              typeof parsed?.response_mode === 'string'
+                ? (parsed.response_mode as ChatResponseMode)
+                : null;
+            const nextShowProgress = Boolean(parsed?.show_progress);
+            setIntent(nextIntent);
+            setResponseMode(nextResponseMode);
+            showProgressRef.current = nextShowProgress;
+            setShowProgress(nextShowProgress);
+            if (!nextShowProgress) {
+              thinkingStageRef.current = null;
+              setThinkingStage(null);
+              setStreamingStatus(null);
+            } else if (thinkingStageRef.current === null) {
+              thinkingStageRef.current = 'understanding';
+              setThinkingStage('understanding');
+              setStreamingStatus('Understanding your question');
+            }
+            break;
+          }
           case 'status': {
+            setIsPendingIntent(false);
+            // If an authoritative intent event hid progress, do not flash ThoughtChain.
+            if (intentReceivedRef.current && !showProgressRef.current) {
+              break;
+            }
+            if (!showProgressRef.current) {
+              showProgressRef.current = true;
+              setShowProgress(true);
+            }
             const msg =
               (typeof parsed?.message === 'string' && parsed.message.trim()) ||
               (typeof parsed?.stage === 'string' && parsed.stage.trim()) ||
@@ -468,6 +603,7 @@ export function useChatStream(): UseChatStreamResult {
             break;
           }
           case 'token': {
+            setIsPendingIntent(false);
             const token =
               typeof parsed?.token === 'string'
                 ? parsed.token
@@ -483,6 +619,27 @@ export function useChatStream(): UseChatStreamResult {
             if (parsed && typeof parsed.item_id === 'string') {
               addCitation(parsed as unknown as CitationItemDTO);
             }
+            break;
+          }
+          case 'save_proposal': {
+            const text = typeof parsed?.text === 'string' ? parsed.text.trim() : '';
+            if (!text) {
+              break;
+            }
+            const proposalRequestId =
+              typeof parsed?.request_id === 'string' && parsed.request_id.trim()
+                ? parsed.request_id.trim()
+                : requestId;
+            cancelScheduledFlush();
+            pendingTokensRef.current = '';
+            clearStreamBuffer();
+            commitSaveProposal({
+              request_id: proposalRequestId,
+              text,
+            });
+            turnCommitted = true;
+            clearThinkingState();
+            invalidateChatCaches();
             break;
           }
           case 'no_answer': {
@@ -565,7 +722,11 @@ export function useChatStream(): UseChatStreamResult {
               parsed.conversation_id &&
               !isIncognitoMode
             ) {
-              setConversationId(parsed.conversation_id);
+              const doneChatId =
+                typeof parsed?.chat_id === 'string' && /^[a-f0-9]{32}$/i.test(parsed.chat_id)
+                  ? parsed.chat_id.toLowerCase()
+                  : toChatRouteId(parsed.conversation_id);
+              setConversationId(parsed.conversation_id, doneChatId);
             }
             const rawMeta =
               parsed?.retrieval_metadata &&
@@ -625,8 +786,13 @@ export function useChatStream(): UseChatStreamResult {
           signal: controller.signal,
         });
 
+        if (isStaleStream()) {
+          return;
+        }
+
         if (!response.ok) {
           const errMsg = await extractHttpErrorMessage(response);
+          if (isStaleStream()) return;
           setStreamError(errMsg);
           toast.error(errMsg);
           clearStreamBuffer();
@@ -644,6 +810,14 @@ export function useChatStream(): UseChatStreamResult {
 
           while (true) {
             const { value, done } = await reader.read();
+            if (isStaleStream()) {
+              try {
+                await reader.cancel();
+              } catch {
+                // ignore cancellation error
+              }
+              break;
+            }
             if (done) {
               const tail = decoder.decode();
               for (const frame of parser.feed(tail)) {
@@ -661,21 +835,26 @@ export function useChatStream(): UseChatStreamResult {
           }
         } else {
           const text = await response.text();
-          for (const frame of parser.feed(text)) {
-            handleFrame(frame);
-          }
-          for (const frame of parser.flush()) {
-            handleFrame(frame);
+          if (!isStaleStream()) {
+            for (const frame of parser.feed(text)) {
+              handleFrame(frame);
+            }
+            for (const frame of parser.flush()) {
+              handleFrame(frame);
+            }
           }
         }
 
-        if (!turnCommitted && !abortedByUserRef.current) {
+        if (!isStaleStream() && !turnCommitted && !abortedByUserRef.current) {
           flushPendingTokens();
           commitTurn();
           turnCommitted = true;
           clearThinkingState();
         }
       } catch (err) {
+        if (isStaleStream()) {
+          return;
+        }
         const isAbort =
           abortedByUserRef.current || (err instanceof Error && err.name === 'AbortError');
         if (isAbort) {
@@ -698,9 +877,12 @@ export function useChatStream(): UseChatStreamResult {
           clearThinkingState();
         }
       } finally {
-        isStreamingRef.current = false;
-        abortControllerRef.current = null;
-        setStreaming(false);
+        if (!isStaleStream()) {
+          isStreamingRef.current = false;
+          activeRequestIdRef.current = null;
+          abortControllerRef.current = null;
+          setStreaming(false);
+        }
       }
     },
     [
@@ -711,6 +893,7 @@ export function useChatStream(): UseChatStreamResult {
       clearStreamBuffer,
       clearThinkingState,
       commitClarification,
+      commitSaveProposal,
       commitTurn,
       flushPendingTokens,
       scheduleTokenAppend,
@@ -721,6 +904,10 @@ export function useChatStream(): UseChatStreamResult {
 
   return {
     isStreaming,
+    isPendingIntent,
+    showProgress,
+    intent,
+    responseMode,
     streamingStatus,
     thinkingStage,
     streamError,

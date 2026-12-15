@@ -39,8 +39,10 @@ import {
   listDeadReports,
 } from '@/lib/apiClient';
 import type { ConversationDTO } from '@/lib/dtos';
+import { matchesConversationId, toChatRouteId } from '@/lib/ingestDisplay';
 import { useAuthStore } from '@/stores/authStore';
 import { useChatStore } from '@/stores/chatStore';
+import { useIngestStore } from '@/stores/ingestStore';
 import { useUIStore } from '@/stores/uiStore';
 import { cn } from '@/lib/utils';
 import { UserAvatar } from './UserAvatar';
@@ -89,6 +91,7 @@ export function Sidebar({
 
   const activeConversationId = useChatStore((s) => s.conversationId);
   const resetChat = useChatStore((s) => s.resetChat);
+  const markUploadsCleared = useChatStore((s) => s.markUploadsCleared);
   const setConversationId = useChatStore((s) => s.setConversationId);
   const setMessages = useChatStore((s) => s.setMessages);
   const clearStreamBuffer = useChatStore((s) => s.clearStreamBuffer);
@@ -190,6 +193,10 @@ export function Sidebar({
   };
 
   const handleNewChatClick = () => {
+    const unassociatedIds = Object.values(useIngestStore.getState().drafts)
+      .filter((d) => !d.conversation_id)
+      .map((d) => d.ingest_id);
+    markUploadsCleared(unassociatedIds);
     resetChat();
     closeAllDrawers();
     onMobileClose?.();
@@ -215,11 +222,15 @@ export function Sidebar({
     setLoadingConversationId(item.id);
     try {
       const detail = await getConversation(item.id);
+      const targetChatId = detail.chat_id ?? item.chat_id ?? toChatRouteId(detail.id);
       setStreaming(false);
       clearStreamBuffer();
-      setConversationId(detail.id);
+      setConversationId(detail.id, targetChatId);
       setMessages(Array.isArray(detail.messages) ? detail.messages : []);
-      navigateTo('/chat');
+      if (Array.isArray(detail.ingests) && detail.ingests.length > 0) {
+        useIngestStore.getState().setDrafts(detail.ingests);
+      }
+      navigateTo(`/chat/${targetChatId}`);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Unable to load conversation.');
     } finally {
@@ -550,7 +561,10 @@ export function Sidebar({
         </Collapse>
         <ul className="flex flex-col gap-0.5">
           {filteredHistory.map((item) => {
-            const isSelected = activeConversationId === item.id && pathname === '/chat';
+            const itemChatId = item.chat_id ?? toChatRouteId(item.id);
+            const isSelected =
+              matchesConversationId(activeConversationId, item.id) ||
+              pathname === `/chat/${itemChatId}`;
             return (
               <li key={item.id}>
                 <button

@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
-import { CitationItemDTO } from '@/lib/dtos';
+import type { ChatResponseMode, CitationItemDTO } from '@/lib/dtos';
 import type { ThinkingStage } from '@/hooks/useChatStream';
 import { WikiMeMark } from '@/components/brand/WikiMeMark';
 import {
@@ -18,6 +18,9 @@ import { CitationCardsTray } from './CitationCardsTray';
 export interface StreamingMessageProps {
   content?: string;
   citations?: CitationItemDTO[];
+  isPendingIntent?: boolean;
+  showProgress?: boolean;
+  responseMode?: ChatResponseMode | null;
   streamingStatus?: string | null;
   thinkingStage?: ThinkingStage | null;
   className?: string;
@@ -28,91 +31,116 @@ interface ResolvedThoughtStep {
   label: string;
   detail: string;
   status: ThoughtStepStatus;
-  liveStatus?: string | null;
 }
 
-const ORDERED_STAGES = [
-  'preparing',
+const GROUNDED_STAGES = [
   'understanding',
   'retrieving',
   'checking_evidence',
   'generating',
   'verifying',
 ] as const;
-type OrderedStage = (typeof ORDERED_STAGES)[number];
 
-const STAGE_DEFINITIONS: Record<OrderedStage, { label: string; detail: string }> = {
-  preparing: {
-    label: 'Preparing your request',
-    detail: 'Validating query and preparing workspace context',
-  },
+const GENERAL_STAGES = ['understanding', 'generating'] as const;
+
+type KnownStage = (typeof GROUNDED_STAGES)[number];
+
+const STAGE_DEFINITIONS: Record<KnownStage, { label: string; detail: string }> = {
   understanding: {
     label: 'Understanding your question',
-    detail: 'Interpreting intent and clarifying key terms',
+    detail: 'Interpreting intent and context',
   },
   retrieving: {
-    label: 'Searching saved knowledge',
-    detail: 'Retrieving and ranking relevant passages from your saved notes',
+    label: 'Checking your saved knowledge',
+    detail: 'Looking through your saved notes and documents',
   },
   checking_evidence: {
     label: 'Checking evidence sufficiency',
-    detail: 'Evaluating coverage and checking for gaps across saved sources',
+    detail: 'Checking whether your saved sources cover the question',
   },
   generating: {
     label: 'Preparing your answer',
-    detail: 'Drafting a grounded response from retrieved evidence',
+    detail: 'Drafting a clear response',
   },
   verifying: {
-    label: 'Verifying citations and accuracy',
-    detail: 'Waiting for verified answer before releasing response',
+    label: 'Verifying answer',
+    detail: 'Checking accuracy and citations before displaying',
   },
 };
 
-function inferStageFromLegacyStatus(status: string | null): ThinkingStage {
+function inferStageFromLegacyStatus(status: string | null): ThinkingStage | null {
   const normalized = status?.trim().toLowerCase() || '';
-  if (!normalized) return 'preparing';
-  if (normalized.includes('preparing')) return 'preparing';
-  if (normalized.includes('understanding')) return 'understanding';
-  if (normalized.includes('retrieving') || normalized.includes('searching')) return 'retrieving';
+  if (!normalized) return null;
+  if (normalized.includes('preparing your request') || normalized.includes('understanding')) {
+    return 'understanding';
+  }
+  if (
+    normalized.includes('retrieving') ||
+    normalized.includes('searching') ||
+    normalized.includes('checking your saved')
+  ) {
+    return 'retrieving';
+  }
   if (normalized.includes('checking evidence')) return 'checking_evidence';
-  if (normalized.includes('generating') || normalized.includes('drafting')) return 'generating';
+  if (
+    normalized.includes('generating') ||
+    normalized.includes('drafting') ||
+    normalized.includes('preparing your answer')
+  ) {
+    return 'generating';
+  }
   if (normalized.includes('verifying')) return 'verifying';
   return 'unknown';
+}
+
+function sanitizeUnknownStatus(status: string | null): string {
+  if (!status) return 'Working on your request';
+  // Guard against leaking raw internal implementation names, token budgets, or UUIDs.
+  if (
+    /\b(qdrant|pgvector|tsvector|bm25|rerank|token_budget|max_tokens)\b/i.test(status) ||
+    /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i.test(status)
+  ) {
+    return 'Working on your request';
+  }
+  return status;
 }
 
 function resolveThoughtSteps(
   thinkingStage: ThinkingStage | null | undefined,
   streamingStatus: string | null | undefined,
+  responseMode: ChatResponseMode | null | undefined,
 ): ResolvedThoughtStep[] {
   const trimmedStatus = streamingStatus?.trim() || null;
-  const effectiveStage = thinkingStage ?? inferStageFromLegacyStatus(trimmedStatus);
+  const inferred = thinkingStage ?? inferStageFromLegacyStatus(trimmedStatus) ?? 'understanding';
+  const effectiveStage: ThinkingStage = inferred === 'preparing' ? 'understanding' : inferred;
 
   if (effectiveStage === 'unknown') {
     return [
       {
         id: 'unknown',
-        label: trimmedStatus || 'Working on your request',
-        detail: 'Processing your request and gathering context',
+        label: sanitizeUnknownStatus(trimmedStatus),
+        detail: 'Working on your request',
         status: 'active',
-        liveStatus: null,
       },
     ];
   }
 
-  const activeIndex = ORDERED_STAGES.indexOf(effectiveStage);
+  const orderedStages: readonly KnownStage[] =
+    responseMode === 'general' ? GENERAL_STAGES : GROUNDED_STAGES;
 
-  return ORDERED_STAGES.map((stageId, index) => {
+  const activeIndex = orderedStages.indexOf(effectiveStage as KnownStage);
+  const resolvedIndex = activeIndex >= 0 ? activeIndex : 0;
+
+  return orderedStages.map((stageId, index) => {
     const def = STAGE_DEFINITIONS[stageId];
     const status: ThoughtStepStatus =
-      index < activeIndex ? 'done' : index === activeIndex ? 'active' : 'pending';
+      index < resolvedIndex ? 'done' : index === resolvedIndex ? 'active' : 'pending';
 
     return {
       id: stageId,
       label: def.label,
       detail: def.detail,
       status,
-      liveStatus:
-        status === 'active' && trimmedStatus && trimmedStatus !== def.label ? trimmedStatus : null,
     };
   });
 }
@@ -136,21 +164,34 @@ export function WikiMeAvatar({ size = 24 }: { size?: number }) {
 export function StreamingMessage({
   content = '',
   citations = [],
+  isPendingIntent = false,
+  showProgress,
+  responseMode = null,
   streamingStatus = null,
   thinkingStage = null,
   className = '',
 }: StreamingMessageProps) {
   const hasContent = Boolean(content.trim());
-  const hadAwaitedTokensRef = useRef(!hasContent);
-  const [showThoughtChain, setShowThoughtChain] = useState(!hasContent);
+  const isProgressAllowed =
+    showProgress !== undefined ? showProgress : Boolean(thinkingStage || streamingStatus?.trim());
+  const shouldDisplayThoughtChain = isProgressAllowed && !hasContent;
+
+  const hadAwaitedTokensRef = useRef(shouldDisplayThoughtChain);
+  const [showThoughtChain, setShowThoughtChain] = useState(shouldDisplayThoughtChain);
   const [isExitingThoughtChain, setIsExitingThoughtChain] = useState(false);
   const [userExpandedSteps, setUserExpandedSteps] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (!hasContent) {
-      hadAwaitedTokensRef.current = true;
-      setIsExitingThoughtChain(false);
-      setShowThoughtChain(true);
+      if (isProgressAllowed) {
+        hadAwaitedTokensRef.current = true;
+        setIsExitingThoughtChain(false);
+        setShowThoughtChain(true);
+      } else {
+        hadAwaitedTokensRef.current = false;
+        setIsExitingThoughtChain(false);
+        setShowThoughtChain(false);
+      }
       return;
     }
 
@@ -177,12 +218,14 @@ export function StreamingMessage({
     }, 180);
 
     return () => window.clearTimeout(timer);
-  }, [hasContent]);
+  }, [hasContent, isProgressAllowed]);
 
   const steps = useMemo(
-    () => resolveThoughtSteps(thinkingStage, streamingStatus),
-    [thinkingStage, streamingStatus],
+    () => resolveThoughtSteps(thinkingStage, streamingStatus, responseMode),
+    [responseMode, streamingStatus, thinkingStage],
   );
+
+  const showNeutralPending = !hasContent && !showThoughtChain && isPendingIntent;
 
   return (
     <div className={`flex items-start gap-3 w-full max-w-[760px] bg-transparent ${className}`}>
@@ -193,6 +236,19 @@ export function StreamingMessage({
 
       {/* Lightweight plain-text streaming body (full markdown renders on commit in ChatMessage) */}
       <div className="flex-1 min-w-0 space-y-2">
+        {showNeutralPending && (
+          <div
+            data-testid="chat-pending-intent"
+            role="status"
+            aria-label="Preparing reply"
+            className="inline-flex items-center gap-1.5 py-2 px-1"
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-muted,#85858B)] animate-pulse motion-reduce:animate-none" />
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-muted,#85858B)] animate-pulse [animation-delay:150ms] motion-reduce:animate-none" />
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-muted,#85858B)] animate-pulse [animation-delay:300ms] motion-reduce:animate-none" />
+          </div>
+        )}
+
         {showThoughtChain && (
           <div
             role={isExitingThoughtChain ? undefined : 'status'}
@@ -225,11 +281,6 @@ export function StreamingMessage({
                       <ThoughtChainTrigger>{step.label}</ThoughtChainTrigger>
                       <ThoughtChainContent>
                         <ThoughtChainItem>{step.detail}</ThoughtChainItem>
-                        {step.liveStatus && (
-                          <ThoughtChainItem>
-                            <span>{step.liveStatus}</span>
-                          </ThoughtChainItem>
-                        )}
                       </ThoughtChainContent>
                     </ThoughtChainStep>
                   );

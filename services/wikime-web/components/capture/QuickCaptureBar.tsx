@@ -1,11 +1,13 @@
 'use client';
 
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { CornerDownLeft, FileText, Link2, Paperclip, Plus, X } from 'lucide-react';
+import { toast } from 'sonner';
 import { MotionDialog } from '@/components/motion/MotionDialog';
-
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Link2, FileText, Plus, X, CornerDownLeft } from 'lucide-react';
-import { isValidUrl, cn } from '@/lib/utils';
 import { useQuickCapture } from '@/hooks/useQuickCapture';
+import { formatFileSize, validateIngestFiles } from '@/lib/commands';
+import { INGEST_LIMITS } from '@/lib/constants';
+import { cn, isValidUrl } from '@/lib/utils';
 import { useUIStore } from '@/stores/uiStore';
 
 export interface QuickCaptureBarProps {
@@ -27,8 +29,10 @@ export function QuickCaptureBar({
   className,
 }: QuickCaptureBarProps) {
   const [value, setValue] = useState('');
+  const [attachedFiles, setAttachedFiles] = useState<File[]>([]);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const storeIsOpen = useUIStore((s) => s.isQuickCaptureOpen);
   const setStoreIsOpen = useUIStore((s) => s.setQuickCaptureOpen);
@@ -80,6 +84,7 @@ export function QuickCaptureBar({
       return () => clearTimeout(timer);
     } else {
       setValue('');
+      setAttachedFiles([]);
       setSubmitError(null);
     }
   }, [isOpen]);
@@ -87,18 +92,37 @@ export function QuickCaptureBar({
   const trimmed = value.trim();
   const isUrl = trimmed.length > 0 && isValidUrl(trimmed);
   const isNote = trimmed.length > 0 && !isUrl;
+  const canSubmit = trimmed.length > 0 || attachedFiles.length > 0;
+
+  const handleAddFiles = (incoming: FileList | File[] | null) => {
+    if (!incoming || incoming.length === 0) return;
+    const result = validateIngestFiles(Array.from(incoming), attachedFiles);
+    if (result.error) {
+      setSubmitError(result.error);
+      toast.error(result.error);
+      return;
+    }
+    setSubmitError(null);
+    setAttachedFiles(result.accepted);
+  };
+
+  const handleRemoveFile = (index: number) => {
+    setAttachedFiles((prev) => prev.filter((_, idx) => idx !== index));
+    setSubmitError(null);
+  };
 
   const handleSubmit = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!trimmed || isPending) return;
+    if (!canSubmit || isPending) return;
 
     setSubmitError(null);
-    const result = await capture(trimmed);
+    const result = await capture(trimmed, attachedFiles);
     if (result) {
       setValue('');
+      setAttachedFiles([]);
       setIsOpen(false);
     } else {
-      setSubmitError('Upload failed. Your note was kept so you can retry.');
+      setSubmitError('Upload failed. Your note and files were kept so you can retry.');
     }
   };
 
@@ -115,12 +139,36 @@ export function QuickCaptureBar({
         role="dialog"
         aria-modal="true"
         aria-label="Quick Capture Bar"
+        onDragOver={(e) => {
+          if (e.dataTransfer?.types?.includes('Files')) {
+            e.preventDefault();
+          }
+        }}
+        onDrop={(e) => {
+          if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
+            e.preventDefault();
+            handleAddFiles(e.dataTransfer.files);
+          }
+        }}
         className={cn(
-          'fixed left-1/2 top-16 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-[620px] rounded-2xl bg-[var(--bg-card)]',
+          'fixed left-1/2 top-16 -translate-x-1/2 z-50 w-[calc(100%-2rem)] max-w-[620px] rounded-2xl bg-[var(--bg-card)] font-sans',
           'border border-[var(--border-strong)] p-4 focus:outline-none',
           className,
         )}
       >
+        <input
+          ref={fileInputRef}
+          type="file"
+          multiple
+          accept={INGEST_LIMITS.ACCEPT_ATTR}
+          aria-label="Attach files to Quick Capture"
+          className="hidden"
+          onChange={(e) => {
+            handleAddFiles(e.target.files);
+            e.target.value = '';
+          }}
+        />
+
         <form
           onSubmit={(e) => {
             void handleSubmit(e);
@@ -187,7 +235,18 @@ export function QuickCaptureBar({
 
           {/* Actions */}
           <div className="flex-shrink-0 flex items-center gap-2">
-            {trimmed.length > 0 && (
+            <button
+              type="button"
+              disabled={isPending || attachedFiles.length >= INGEST_LIMITS.MAX_FILES}
+              onClick={() => fileInputRef.current?.click()}
+              aria-label="Attach files"
+              title="Attach files"
+              className="h-8 w-8 flex items-center justify-center rounded-lg text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-raised)] transition-[color,background-color] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:opacity-40"
+            >
+              <Paperclip className="w-4 h-4" strokeWidth={2} aria-hidden="true" />
+            </button>
+
+            {canSubmit && (
               <button
                 type="submit"
                 disabled={isPending}
@@ -220,6 +279,31 @@ export function QuickCaptureBar({
           </div>
         </form>
 
+        {attachedFiles.length > 0 && (
+          <ul className="mt-3 flex flex-wrap gap-2" aria-label="Selected files">
+            {attachedFiles.map((file, idx) => (
+              <li
+                key={`${file.name}-${file.size}-${file.lastModified}`}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 py-1 text-xs text-[var(--text-primary)]"
+              >
+                <FileText className="w-3.5 h-3.5 text-[var(--text-muted)]" strokeWidth={2} />
+                <span className="max-w-[160px] truncate">{file.name}</span>
+                <span className="text-[11px] text-[var(--text-muted)] tabular-nums">
+                  {formatFileSize(file.size)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleRemoveFile(idx)}
+                  aria-label={`Remove ${file.name}`}
+                  className="ml-0.5 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <X className="w-3 h-3" strokeWidth={2} aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
         {submitError && (
           <p role="alert" className="mt-2 text-xs text-[var(--semantic-negative-text,#ff8a8d)]">
             {submitError}
@@ -228,7 +312,7 @@ export function QuickCaptureBar({
 
         {/* Shortcut Footer */}
         <div className="mt-3 pt-3 border-t border-[var(--border-hairline)] flex items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
-          <span>Paste a URL or write a note to review & index</span>
+          <span>Paste a URL, write a note, or attach files to review &amp; save</span>
           <span className="inline-flex items-center gap-2 font-sans tabular-nums text-xs text-[var(--text-muted)] shrink-0">
             <kbd className="rounded px-2 py-1 leading-none bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-secondary)]">
               Esc

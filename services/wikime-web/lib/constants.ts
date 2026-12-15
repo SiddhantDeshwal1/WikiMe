@@ -49,17 +49,84 @@ export const API_ENDPOINTS = {
   AUTH_IDENTITIES: '/api/v1/auth/identities',
   AUTH_CAPABILITIES: '/api/v1/auth/capabilities',
   AUTH_PREFERENCES: '/api/v1/auth/preferences',
+  CHAT_CAPABILITIES: '/api/v1/chat/capabilities',
   USAGE_TOKENS: '/api/v1/usage/tokens',
 } as const;
+
+const ACCEPTED_INGEST_EXTENSIONS = [
+  '.pdf',
+  '.docx',
+  '.txt',
+  '.md',
+  '.markdown',
+  '.py',
+  '.js',
+  '.jsx',
+  '.ts',
+  '.tsx',
+  '.mjs',
+  '.cjs',
+  '.java',
+  '.c',
+  '.h',
+  '.cpp',
+  '.hpp',
+  '.cs',
+  '.go',
+  '.rs',
+  '.rb',
+  '.php',
+  '.swift',
+  '.kt',
+  '.kts',
+  '.scala',
+  '.sh',
+  '.bash',
+  '.zsh',
+  '.sql',
+  '.html',
+  '.htm',
+  '.css',
+  '.scss',
+  '.json',
+  '.jsonl',
+  '.yaml',
+  '.yml',
+  '.toml',
+  '.ini',
+  '.cfg',
+  '.xml',
+  '.csv',
+  '.tsv',
+  '.log',
+  '.rst',
+  '.mdx',
+] as const;
+
+const ACCEPTED_INGEST_FILENAMES = ['Dockerfile', 'Makefile'] as const;
 
 export const INGEST_LIMITS = {
   MAX_FILES: 5,
   MAX_FILE_BYTES: 10 * 1024 * 1024,
   MAX_TOTAL_BYTES: 25 * 1024 * 1024,
-  ACCEPTED_EXTENSIONS: ['.txt', '.md', '.markdown', '.pdf', '.docx'] as const,
-  ACCEPT_ATTR: '.txt,.md,.markdown,.pdf,.docx',
+  ACCEPTED_EXTENSIONS: ACCEPTED_INGEST_EXTENSIONS,
+  ACCEPTED_FILENAMES: ACCEPTED_INGEST_FILENAMES,
+  ACCEPT_ATTR: [...ACCEPTED_INGEST_EXTENSIONS, ...ACCEPTED_INGEST_FILENAMES].join(','),
   POLL_INTERVAL_MS: 2000,
   MAX_BACKOFF_MS: 30000,
+} as const;
+
+export const MODEL_PROFILES = {
+  everyday: {
+    id: 'everyday',
+    label: 'Everyday — Nemotron Nano',
+    defaultEffort: 'low',
+  },
+  reasoning: {
+    id: 'reasoning',
+    label: 'Deep reasoning — Nemotron Super',
+    defaultEffort: 'high',
+  },
 } as const;
 
 export function getOAuthStartUrl(provider: 'google' | 'github'): string {

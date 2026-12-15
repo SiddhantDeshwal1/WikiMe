@@ -139,18 +139,17 @@ describe('V1_039 Phase 3 — Motion Principles', () => {
     expect(c4.firstElementChild).toHaveClass('wm-page-enter', 'w-full');
   });
 
-  it('renders continuous ingestion progress track width matching step progression and CompletionBurst on INDEXED', async () => {
+  it('renders ThoughtChain step progression and CompletionBurst on INDEXED', async () => {
     const extractingDraft = makeDraft({ status: 'EXTRACTING' });
     const { rerender, container } = renderWithQuery(<IngestReviewCard draft={extractingDraft} />);
 
-    const track = screen.getByTestId('ingestion-progress-track');
-    expect(track).toHaveAttribute('data-progress-percent', '20');
-    expect(track.style.width).toBe('20%');
-    const progressList = screen.getByRole('list', { name: 'Ingestion progress' });
-    expect(within(progressList).getByText('Extracting').closest('li')).toHaveAttribute(
-      'aria-current',
-      'step',
-    );
+    const chain = screen.getByLabelText('Upload progress');
+    expect(
+      within(chain).getByText('Parsing').closest('[data-slot="thought-chain-step"]'),
+    ).toHaveAttribute('data-status', 'active');
+    expect(
+      within(chain).getByText('Review').closest('[data-slot="thought-chain-step"]'),
+    ).toHaveAttribute('data-status', 'pending');
     expect(container.querySelectorAll('.wm-particle-dot')).toHaveLength(0);
 
     const indexedDraft = makeDraft({
@@ -166,11 +165,17 @@ describe('V1_039 Phase 3 — Motion Principles', () => {
     );
 
     await waitFor(() => {
-      const updatedTrack = screen.getByTestId('ingestion-progress-track');
-      expect(updatedTrack).toHaveAttribute('data-progress-percent', '100');
-      expect(updatedTrack.style.width).toBe('100%');
+      const updatedChain = screen.getByLabelText('Upload progress');
+      expect(
+        within(updatedChain).getByText('Parsing').closest('[data-slot="thought-chain-step"]'),
+      ).toHaveAttribute('data-status', 'done');
+      expect(
+        within(updatedChain).getByText('Review').closest('[data-slot="thought-chain-step"]'),
+      ).toHaveAttribute('data-status', 'done');
     });
-    expect(screen.getByText('Saved and searchable')).toBeInTheDocument();
+    expect(
+      screen.getByText('Done — saved to memory and available for questions'),
+    ).toBeInTheDocument();
     expect(container.querySelectorAll('.wm-particle-dot')).toHaveLength(8);
   });
 

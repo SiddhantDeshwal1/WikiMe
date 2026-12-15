@@ -107,6 +107,13 @@ describe('PrivacyConsentModal & authStore onboarding state', () => {
 
     const dialog = screen.getByRole('dialog', { name: 'We value your privacy' });
     expect(dialog).toBeInTheDocument();
+    expect(dialog).toHaveAttribute('data-modal-size', 'wide');
+    expect(dialog).toHaveAttribute('data-modal-compact', 'true');
+    expect(dialog).toHaveClass(
+      'max-w-[720px]',
+      'w-[calc(100vw-32px)]',
+      'max-h-[calc(100dvh-2rem)]',
+    );
 
     const headings = within(dialog).getAllByRole('heading', {
       level: 2,
@@ -122,13 +129,23 @@ describe('PrivacyConsentModal & authStore onboarding state', () => {
       ),
     ).toBeVisible();
 
-    expect(within(dialog).getByText('Workspace isolation')).toBeVisible();
+    const isolationHeading = within(dialog).getByText('Workspace isolation');
+    expect(isolationHeading).toBeVisible();
     expect(within(dialog).getByText('Testing & quality evaluation')).toBeVisible();
+    const featureGrid = isolationHeading.closest('.grid');
+    expect(featureGrid).toHaveClass('grid-cols-1', 'sm:grid-cols-2');
+
     expect(
       within(dialog).getByText(
         'You can review or update your privacy preferences anytime in Settings.',
       ),
     ).toBeVisible();
+
+    const continueBtn = within(dialog).getByRole('button', { name: 'Continue' });
+    const laterBtn = within(dialog).getByRole('button', { name: 'Decide later in Settings' });
+    expect(continueBtn).toHaveClass('min-h-[44px]');
+    expect(laterBtn).toHaveClass('min-h-[44px]');
+    expect(continueBtn.parentElement).toHaveClass('sm:flex-row-reverse');
 
     const checkbox = within(dialog).getByRole('checkbox', {
       name: /share data for testing purposes/i,

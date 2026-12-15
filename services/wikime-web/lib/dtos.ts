@@ -27,14 +27,56 @@ export interface ChatRequestHistoryTurnDTO {
   retrieval_metadata?: Record<string, unknown>;
 }
 
+export type ChatIntent =
+  | 'greeting'
+  | 'conversation'
+  | 'general_question'
+  | 'memory_question'
+  | 'save_memory'
+  | 'clarification';
+
+export type ChatResponseMode =
+  'conversational' | 'general' | 'grounded' | 'ingest' | 'clarification';
+
+export type ModelProfileId = 'everyday' | 'reasoning';
+
+export type EffortLevel = 'low' | 'medium' | 'high';
+
+export interface ChatModelCapabilityDTO {
+  id: ModelProfileId;
+  label: string;
+  enabled: boolean;
+  default_effort: EffortLevel;
+  supported_efforts: EffortLevel[];
+  unavailable_reason?: string | null;
+}
+
+export interface ChatCapabilitiesDTO {
+  models: ChatModelCapabilityDTO[];
+  default_model_profile: ModelProfileId;
+  default_effort: EffortLevel;
+  upload: {
+    max_files: number;
+    max_file_bytes: number;
+    max_total_bytes: number;
+    accepted_extensions: string[];
+    accepted_filenames: string[];
+  };
+}
+
+export interface SaveProposalDTO {
+  request_id: string;
+  text: string;
+}
+
 export interface ChatRequestDTO {
   conversation_id?: string;
   query: string;
   client_request_id?: string;
   temporary?: boolean;
   think_mode?: boolean;
-  model_profile?: 'everyday' | 'reasoning';
-  effort?: 'low' | 'medium' | 'high';
+  model_profile?: ModelProfileId;
+  effort?: EffortLevel;
   history?: ChatRequestHistoryTurnDTO[];
 }
 
@@ -56,6 +98,12 @@ export interface IngestSubmitResponseDTO {
   status: IngestStatus;
   review_revision: number;
   message: string;
+  display_stage?: string;
+  display_message?: string | null;
+  can_review?: boolean;
+  can_retry?: boolean;
+  conversation_id?: string | null;
+  chat_id?: string | null;
 }
 
 export interface IngestSourceDTO {
@@ -225,6 +273,12 @@ export interface IngestDraftDTO {
   total_assertions_count?: number;
   extraction_warnings?: ExtractionWarningDTO[];
   expires_at?: string | null;
+  display_stage?: string;
+  display_message?: string | null;
+  can_review?: boolean;
+  can_retry?: boolean;
+  conversation_id?: string | null;
+  chat_id?: string | null;
 }
 
 export interface IngestListResponseDTO {
@@ -513,6 +567,7 @@ export type ConversationItemDTO = ConversationDTO;
 
 export interface ConversationDetailDTO extends ConversationDTO {
   messages: ChatMessageDTO[];
+  ingests?: IngestDraftDTO[];
 }
 
 export interface AuthUserDTO {
@@ -522,12 +577,18 @@ export interface AuthUserDTO {
   share_testing_data?: boolean;
   privacy_notice_acknowledged?: boolean;
   privacy_notice_acknowledged_at?: string | null;
+  preferred_model_profile?: ModelProfileId;
+  preferred_effort_everyday?: EffortLevel;
+  preferred_effort_reasoning?: EffortLevel;
 }
 
 export interface UpdateUserPreferencesRequestDTO {
   display_name?: string;
   share_testing_data?: boolean;
   acknowledge_privacy_notice?: boolean;
+  preferred_model_profile?: ModelProfileId;
+  preferred_effort_everyday?: EffortLevel;
+  preferred_effort_reasoning?: EffortLevel;
 }
 
 export interface DailyTokenUsageItemDTO {

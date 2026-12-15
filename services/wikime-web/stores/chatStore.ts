@@ -4,7 +4,9 @@ import {
   ChatMessageDTO,
   CitationItemDTO,
   ClarificationPromptDTO,
+  SaveProposalDTO,
 } from '@/lib/dtos';
+import { toChatRouteId } from '@/lib/ingestDisplay';
 
 function generateId(): string {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {
@@ -15,20 +17,27 @@ function generateId(): string {
 
 export interface ChatState {
   conversationId: string | null;
+  chatId: string | null;
   messages: ChatMessageDTO[];
   streamBuffer: string;
   citations: CitationItemDTO[];
   isStreaming: boolean;
+  streamResetVersion: number;
+  clearedUploadIds: Record<string, boolean>;
   confirmModal: ActionConfirmEventDTO | null;
 
-  setConversationId: (conversationId: string | null) => void;
+  setConversationId: (conversationId: string | null, chatId?: string | null) => void;
+  setChatId: (chatId: string | null) => void;
   appendUserMessage: (text: string) => void;
   appendTokenChunk: (chunk: string) => void;
   addCitation: (citation: CitationItemDTO) => void;
   commitTurn: (retrievalMetadata?: Record<string, unknown>) => void;
   commitClarification: (clarification: ClarificationPromptDTO) => void;
+  commitSaveProposal: (proposal: SaveProposalDTO) => void;
   setConfirmModal: (modal: ActionConfirmEventDTO | null) => void;
   setStreaming: (isStreaming: boolean) => void;
+  cancelActiveStream: () => void;
+  markUploadsCleared: (ingestIds: string[]) => void;
   resetChat: () => void;
   clearStreamBuffer: () => void;
   setMessages: (messages: ChatMessageDTO[]) => void;
@@ -36,14 +45,26 @@ export interface ChatState {
 
 export const useChatStore = create<ChatState>((set, get) => ({
   conversationId: null,
+  chatId: null,
   messages: [],
   streamBuffer: '',
   citations: [],
   isStreaming: false,
+  streamResetVersion: 0,
+  clearedUploadIds: {},
   confirmModal: null,
 
-  setConversationId: (conversationId: string | null) => {
-    set({ conversationId });
+  setConversationId: (conversationId: string | null, explicitChatId?: string | null) => {
+    const resolvedChatId = explicitChatId
+      ? explicitChatId.trim()
+      : conversationId
+        ? toChatRouteId(conversationId)
+        : null;
+    set({ conversationId, chatId: resolvedChatId });
+  },
+
+  setChatId: (chatId: string | null) => {
+    set({ chatId });
   },
 
   appendUserMessage: (text: string) => {
@@ -134,6 +155,27 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }));
   },
 
+  commitSaveProposal: (proposal: SaveProposalDTO) => {
+    const assistantMessage: ChatMessageDTO = {
+      id: generateId(),
+      role: 'assistant',
+      content: proposal.text,
+      status: 'save_proposal',
+      timestamp: new Date().toISOString(),
+      retrieval_metadata: {
+        interaction_kind: 'save_proposal',
+        save_proposal: proposal,
+      },
+    };
+
+    set((state) => ({
+      messages: [...state.messages, assistantMessage],
+      streamBuffer: '',
+      isStreaming: false,
+      citations: [],
+    }));
+  },
+
   setConfirmModal: (modal: ActionConfirmEventDTO | null) => {
     set({ confirmModal: modal });
   },
@@ -142,15 +184,37 @@ export const useChatStore = create<ChatState>((set, get) => ({
     set({ isStreaming });
   },
 
+  cancelActiveStream: () => {
+    set((state) => ({
+      isStreaming: false,
+      streamBuffer: '',
+      citations: [],
+      streamResetVersion: state.streamResetVersion + 1,
+    }));
+  },
+
+  markUploadsCleared: (ingestIds: string[]) => {
+    if (ingestIds.length === 0) return;
+    set((state) => {
+      const next = { ...state.clearedUploadIds };
+      for (const id of ingestIds) {
+        next[id] = true;
+      }
+      return { clearedUploadIds: next };
+    });
+  },
+
   resetChat: () => {
-    set({
+    set((state) => ({
       conversationId: null,
+      chatId: null,
       messages: [],
       streamBuffer: '',
       citations: [],
       isStreaming: false,
+      streamResetVersion: state.streamResetVersion + 1,
       confirmModal: null,
-    });
+    }));
   },
 
   clearStreamBuffer: () => {

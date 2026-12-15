@@ -1038,3 +1038,13 @@ const items: AlertStackItem[] = [
 
 ### 16.6 Curvy OLED `AlertStack` & `Toaster`
 - Standardizes `AlertCard` (`components/ui/alert-stack.tsx`) and Sonner `<Toaster>` (`AppShell.tsx`) on `rounded-2xl` (`16px` curvy corners), `#000000` OLED contrast (`bg-background` / `bg-black`), and `200ms` cubic-bezier transitions (`duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]`, `motion-reduce:transition-none`) as documented in Section 14.1.
+
+---
+
+## 17. V1_049 Intent-Aware Chat, Unified Upload Workspace, Functional Model Routing & Wide Privacy Modal
+
+- **Intent-Gated Progress (`StreamingMessage.tsx`, `useChatStream.ts`)**: Before `intent` SSE arrives, `StreamingMessage` renders a compact neutral `chat-pending-intent` dot rather than flashing `ThoughtChain`. Greetings, casual conversation, save proposals, and simple clarifications (`show_progress=false`) omit `ThoughtChain`; general questions and grounded memory questions reveal only relevant user-facing `font-sans` steps (`Understanding your question`, `Checking your saved knowledge`, `Preparing your answer`).
+- **Canonical `/chat/[chatId]` (`app/(dashboard)/chat/layout.tsx`, `ChatWorkspace.tsx`)**: Persistent workspace controller shared across `/chat` and `/chat/[chatId]` (`32` lowercase hex chars). Updating the URL via `window.history.replaceState` on the `conversation` SSE event never remounts the workspace or aborts the stream; reload/deep links hydrate both `messages` and conversation-scoped `ingests`.
+- **Unified `/upload` & Public Stage Projection (`ChatWorkspace.tsx`, `IngestReviewCard.tsx`, `lib/ingestDisplay.ts`)**: Explicit `'idle' | 'upload_entry' | 'submitting' | 'active'` lifecycle unmounts `<Hero />` on `/upload` while keeping one `<ChatComposer />` mounted. Review uses inline `ThoughtChain` (`Parsing` -> `Review` -> `Done` / `Could not finish`), collapsing into a compact `"Saving…"` card on confirmation while background indexing runs. Supports 47 document/code/text extensions plus `Dockerfile` and `Makefile`.
+- **NVIDIA Profiles & Effort Persistence (`ai-chat-input.tsx`, `ChatComposer.tsx`)**: Replaces decorative names with capability-backed `Everyday — Nemotron Nano` (default `Low`) and `Deep reasoning — Nemotron Super` (default `High`), retaining per-profile effort choices via `PATCH /api/v1/auth/preferences` and synchronizing `ThinkMenu`.
+- **Wide Compact `PrivacyConsentModal` (`modal-card.tsx`, `PrivacyConsentModal.tsx`)**: Scoped `size="wide"` (`max-w-[720px]`, `w-[calc(100vw-32px)]`) `compact` `ModalCard` variant used exclusively by `PrivacyConsentModal`, rendering a 2-column feature grid and horizontal action row at `sm:` (`>=640px`) and 1-column layout below `640px`.

@@ -856,6 +856,14 @@ test.describe('Authentication E2E Flows', () => {
     // Newly provisioned user sees post-signup ModalCard ("We value your privacy")
     const privacyDialog = page.getByRole('dialog', { name: /we value your privacy/i });
     await expect(privacyDialog).toBeVisible();
+    const dialogBox = await privacyDialog.boundingBox();
+    expect(dialogBox).not.toBeNull();
+    expect(dialogBox!.width).toBeGreaterThanOrEqual(520);
+    expect(dialogBox!.width).toBeLessThanOrEqual(720);
+    const viewport = page.viewportSize();
+    if (viewport) {
+      expect(dialogBox!.height).toBeLessThanOrEqual(viewport.height);
+    }
     const testingCheckbox = privacyDialog.getByRole('checkbox', {
       name: /share data for testing purposes/i,
     });

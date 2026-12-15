@@ -127,7 +127,8 @@ describe('useIngest hydration & visibility-aware 2s polling', () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][0]).toBe('/api/v1/ingest?status=active');
-    expect(screen.getByText(/upload received—processing/i)).toBeInTheDocument();
+    expect(screen.getByText('Preparing your review')).toBeInTheDocument();
+    expect(screen.queryByText('QUEUED')).not.toBeInTheDocument();
 
     // Advance 2000ms -> polls once and gets ANALYZING
     await act(async () => {
@@ -195,8 +196,13 @@ describe('useIngest hydration & visibility-aware 2s polling', () => {
       await Promise.resolve();
     });
 
-    expect(screen.queryByText('Saved and searchable')).not.toBeInTheDocument();
-    expect(toast.success).not.toHaveBeenCalledWith('Saved and searchable');
+    expect(
+      screen.queryByText('Done — saved to memory and available for questions'),
+    ).not.toBeInTheDocument();
+    expect(toast.success).not.toHaveBeenCalledWith(
+      'Done — saved to memory and available for questions',
+    );
+    expect(screen.queryByText('INDEXING')).not.toBeInTheDocument();
 
     // First poll at 2000ms fails with 502 -> next poll backs off to 4000ms
     await act(async () => {
@@ -215,8 +221,13 @@ describe('useIngest hydration & visibility-aware 2s polling', () => {
       await vi.advanceTimersByTimeAsync(2000);
     });
     expect(fetchMock).toHaveBeenCalledTimes(3);
-    expect(screen.getByText('Saved and searchable')).toBeInTheDocument();
-    expect(toast.success).toHaveBeenCalledWith('Saved and searchable');
+    expect(
+      screen.getByText('Done — saved to memory and available for questions'),
+    ).toBeInTheDocument();
+    expect(toast.success).toHaveBeenCalledWith(
+      'Done — saved to memory and available for questions',
+    );
+    expect(screen.queryByText('INDEXED')).not.toBeInTheDocument();
   });
 });
 
@@ -370,11 +381,15 @@ describe('IngestReviewCard interactions', () => {
     expect(screen.getByDisplayValue('Server Newer Revision')).toBeInTheDocument();
     expect(screen.getByText('rev 3')).toBeInTheDocument();
 
-    // Save again with rev 3 -> succeeds and shows Saved and searchable
+    // Save again with rev 3 -> succeeds with INDEXED and shows Done status
     await user.click(screen.getByRole('button', { name: 'Save to memory' }));
     await waitFor(() => {
-      expect(screen.getByText('Saved and searchable')).toBeInTheDocument();
+      expect(
+        screen.getByText('Done — saved to memory and available for questions'),
+      ).toBeInTheDocument();
     });
+    expect(screen.queryByText('AWAITING_REVIEW')).not.toBeInTheDocument();
+    expect(screen.queryByText('INDEXED')).not.toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 

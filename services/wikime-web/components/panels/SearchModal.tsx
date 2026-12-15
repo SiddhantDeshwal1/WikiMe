@@ -19,8 +19,10 @@ import { toast } from 'sonner';
 import { MotionDialog } from '@/components/motion/MotionDialog';
 import { getConversation, getMemory, searchKnowledge } from '@/lib/apiClient';
 import type { SearchResultDTO } from '@/lib/dtos';
+import { toChatRouteId } from '@/lib/ingestDisplay';
 import { useAuthStore } from '@/stores/authStore';
 import { useChatStore } from '@/stores/chatStore';
+import { useIngestStore } from '@/stores/ingestStore';
 import { useUIStore } from '@/stores/uiStore';
 import { cn } from '@/lib/utils';
 
@@ -138,13 +140,18 @@ export function SearchModal() {
         setLoadingChatId(conversationId);
         try {
           const detail = await getConversation(conversationId);
+          const targetChatId = detail.chat_id ?? toChatRouteId(detail.id);
           setStreaming(false);
           clearStreamBuffer();
-          setConversationId(detail.id);
+          setConversationId(detail.id, targetChatId);
           setMessages(Array.isArray(detail.messages) ? detail.messages : []);
+          if (Array.isArray(detail.ingests) && detail.ingests.length > 0) {
+            useIngestStore.getState().setDrafts(detail.ingests);
+          }
           setSearchModalOpen(false);
-          if (pathname !== '/chat') {
-            router.push('/chat');
+          const targetPath = `/chat/${targetChatId}`;
+          if (pathname !== targetPath) {
+            router.push(targetPath);
           }
         } catch (err) {
           toast.error(err instanceof Error ? err.message : 'Unable to load conversation.');

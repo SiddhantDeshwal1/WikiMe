@@ -2,7 +2,9 @@
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import * as Tooltip from '@radix-ui/react-tooltip';
 import {
+  BrainCircuit,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -12,6 +14,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import { transcribeAudio } from '@/lib/apiClient';
 import {
   formatMicrophoneError,
@@ -19,11 +22,18 @@ import {
   stopMediaRecorderToBlob,
 } from '@/lib/audio/recorder';
 import { blobTo16kMonoWav, MAX_VOICE_RECORDING_SECONDS } from '@/lib/audio/wavEncoder';
+import { validateIngestFiles } from '@/lib/commands';
+import { INGEST_LIMITS, MODEL_PROFILES } from '@/lib/constants';
+import type {
+  ChatModelCapabilityDTO,
+  EffortLevel as ApiEffortLevel,
+  ModelProfileId,
+} from '@/lib/dtos';
 import { cn } from '@/lib/utils';
 
-export type ModelName = 'GPT 5.5' | 'Opus 4.8' | 'Gemini 3.5 Flash' | 'Composer 2.5' | 'GLM 5.2';
+export type ModelName = 'Everyday — Nemotron Nano' | 'Deep reasoning — Nemotron Super';
 
-export type EffortLevel = 'Low' | 'Medium' | 'Max Effort';
+export type EffortLevel = 'Low' | 'Medium' | 'High';
 
 export interface PromptAttachment {
   id: string;
@@ -37,7 +47,9 @@ export interface PromptAttachment {
 export interface PromptSubmitData {
   text: string;
   model: ModelName;
+  modelProfile: ModelProfileId;
   effort: EffortLevel;
+  effortValue: ApiEffortLevel;
   attachments: File[];
 }
 
@@ -56,9 +68,12 @@ export interface PromptInputProps extends Omit<
   model?: ModelName;
   defaultModel?: ModelName;
   onModelChange?: (model: ModelName) => void;
+  availableModels?: ChatModelCapabilityDTO[];
   effort?: EffortLevel;
   defaultEffort?: EffortLevel;
   onEffortChange?: (effort: EffortLevel) => void;
+  supportedEfforts?: ApiEffortLevel[];
+  onAttachmentsChange?: (files: File[]) => void;
   isStreaming?: boolean;
   onStopGeneration?: () => void;
   isVoiceActive?: boolean;
@@ -86,37 +101,31 @@ type GalleryPhase = 'opening' | 'open' | 'closing';
 const SPRING_EASE = 'cubic-bezier(0.175, 0.885, 0.32, 1.275)';
 
 const MODELS: readonly ModelName[] = [
-  'GPT 5.5',
-  'Opus 4.8',
-  'Gemini 3.5 Flash',
-  'Composer 2.5',
-  'GLM 5.2',
+  MODEL_PROFILES.everyday.label,
+  MODEL_PROFILES.reasoning.label,
 ];
 
-const EFFORT_LEVELS: readonly EffortLevel[] = ['Low', 'Medium', 'Max Effort'];
+const EFFORT_LEVELS: readonly EffortLevel[] = ['Low', 'Medium', 'High'];
 
-const MODEL_ICON_META: Record<ModelName, { src: string; monochrome: boolean }> = {
-  'GPT 5.5': {
-    src: 'https://unpkg.com/@lobehub/icons-static-svg@latest/icons/openai.svg',
-    monochrome: true,
-  },
-  'Opus 4.8': {
-    src: 'https://unpkg.com/@lobehub/icons-static-svg@latest/icons/claude-color.svg',
-    monochrome: false,
-  },
-  'Gemini 3.5 Flash': {
-    src: 'https://unpkg.com/@lobehub/icons-static-svg@latest/icons/gemini-color.svg',
-    monochrome: false,
-  },
-  'Composer 2.5': {
-    src: 'https://unpkg.com/@lobehub/icons-static-svg@latest/icons/cursor.svg',
-    monochrome: true,
-  },
-  'GLM 5.2': {
-    src: 'https://unpkg.com/@lobehub/icons-static-svg@latest/icons/zhipu-color.svg',
-    monochrome: false,
-  },
-};
+export function modelLabelToProfileId(model: ModelName): ModelProfileId {
+  return model === MODEL_PROFILES.reasoning.label ? 'reasoning' : 'everyday';
+}
+
+export function profileIdToModelLabel(profile: ModelProfileId): ModelName {
+  return profile === 'reasoning' ? MODEL_PROFILES.reasoning.label : MODEL_PROFILES.everyday.label;
+}
+
+export function effortLabelToApiValue(effort: EffortLevel): ApiEffortLevel {
+  if (effort === 'High') return 'high';
+  if (effort === 'Medium') return 'medium';
+  return 'low';
+}
+
+export function apiValueToEffortLabel(effort: ApiEffortLevel): EffortLevel {
+  if (effort === 'high') return 'High';
+  if (effort === 'medium') return 'Medium';
+  return 'Low';
+}
 
 function getPrefersReducedMotion(): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -153,11 +162,15 @@ function createAttachmentId(): string {
 }
 
 function getFileExtension(filename: string): string {
-  const dotIndex = filename.lastIndexOf('.');
-  if (dotIndex <= 0 || dotIndex === filename.length - 1) {
+  const base = filename.trim().split(/[\\/]/).pop() ?? filename.trim();
+  const lower = base.toLowerCase();
+  if (lower === 'dockerfile') return 'DOCKERFILE';
+  if (lower === 'makefile') return 'MAKEFILE';
+  const dotIndex = base.lastIndexOf('.');
+  if (dotIndex <= 0 || dotIndex === base.length - 1) {
     return 'FILE';
   }
-  return filename.slice(dotIndex + 1, dotIndex + 9).toUpperCase();
+  return base.slice(dotIndex + 1, dotIndex + 11).toUpperCase();
 }
 
 function formatFileSize(bytes: number): string {
@@ -324,55 +337,21 @@ function DynamicBarsIcon({
   );
 }
 
-function RemoteModelImg({
-  src,
-  alt,
-  monochrome,
-  className,
-}: {
-  src: string;
-  alt: string;
-  monochrome: boolean;
-  className?: string;
-}) {
-  const [failed, setFailed] = useState(false);
-
-  if (failed) {
+function ModelIcon({ model, className }: { model: ModelName; className?: string }) {
+  if (model === MODEL_PROFILES.reasoning.label) {
     return (
-      <Sparkles
+      <BrainCircuit
         className={cn('h-3.5 w-3.5 shrink-0 text-[#f4f4f4]/80', className)}
         strokeWidth={2}
         aria-hidden="true"
       />
     );
   }
-
   return (
-    // eslint-disable-next-line @next/next/no-img-element -- external SVG icon mirrors and blob attachment previews are rendered directly
-    <img
-      src={src}
-      alt={alt}
-      width={14}
-      height={14}
-      onError={() => setFailed(true)}
-      className={cn(
-        'h-3.5 w-3.5 shrink-0 object-contain',
-        monochrome && 'brightness-0 invert opacity-90',
-        className,
-      )}
-    />
-  );
-}
-
-function ModelIcon({ model, className }: { model: ModelName; className?: string }) {
-  const meta = MODEL_ICON_META[model];
-  return (
-    <RemoteModelImg
-      key={meta.src}
-      src={meta.src}
-      alt=""
-      monochrome={meta.monochrome}
-      className={className}
+    <Sparkles
+      className={cn('h-3.5 w-3.5 shrink-0 text-[#f4f4f4]/80', className)}
+      strokeWidth={2}
+      aria-hidden="true"
     />
   );
 }
@@ -466,7 +445,7 @@ export function DocumentAttachmentTile({
         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border bg-[#1c1c1e] text-[#f4f4f4]/80">
           <FileText className="h-3.5 w-3.5" strokeWidth={2} aria-hidden="true" />
         </span>
-        <span className="rounded-md bg-[#f4f4f4]/8 px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wide text-[#f4f4f4]/70">
+        <span className="rounded-md bg-[#f4f4f4]/8 px-1.5 py-0.5 font-sans text-[10px] font-medium uppercase tracking-wide text-[#f4f4f4]/70">
           {extension}
         </span>
       </div>
@@ -932,13 +911,16 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
     placeholder = 'Ask anything...',
     disabled = false,
     autoFocus = false,
-    maxAttachments = 6,
+    maxAttachments = INGEST_LIMITS.MAX_FILES,
     model,
-    defaultModel = 'GPT 5.5',
+    defaultModel = MODEL_PROFILES.everyday.label,
     onModelChange,
+    availableModels,
     effort,
-    defaultEffort = 'Medium',
+    defaultEffort = 'Low',
     onEffortChange,
+    supportedEfforts,
+    onAttachmentsChange,
     isStreaming = false,
     onStopGeneration,
     isVoiceActive = false,
@@ -975,6 +957,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
   const [isRecording, setIsRecording] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [voiceError, setVoiceError] = useState<string | null>(null);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
   const [galleryActiveId, setGalleryActiveId] = useState<string | null>(null);
   const [textareaHeight, setTextareaHeight] = useState<number>(56);
   const [isSmoothResize, setIsSmoothResize] = useState(false);
@@ -1237,68 +1220,61 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
     };
   }, [isModelMenuOpen]);
 
-  const addImageFiles = useCallback(
+  useEffect(() => {
+    attachmentsRef.current = attachments;
+    onAttachmentsChange?.(attachments.map((item) => item.file));
+  }, [attachments, onAttachmentsChange]);
+
+  const addFiles = useCallback(
     (fileList: FileList | File[]) => {
-      const incoming = Array.from(fileList).filter((file) => file.type.startsWith('image/'));
+      const incoming = Array.from(fileList);
       if (incoming.length === 0) return;
+
+      const existingFiles = attachmentsRef.current.map((item) => item.file);
+      const validation = validateIngestFiles(incoming, existingFiles);
+      if (validation.error) {
+        setAttachmentError(validation.error);
+        toast.error(validation.error);
+        return;
+      }
+
+      if (validation.accepted.length > maxAttachments) {
+        const msg = `You can attach at most ${maxAttachments} files per upload.`;
+        setAttachmentError(msg);
+        toast.error(msg);
+        return;
+      }
+
+      setAttachmentError(null);
 
       // Cancel mid-exit tray cleanup if a new attachment arrives during closing animation
       if (closingAttachmentsRef.current.length > 0) {
         finalizeTrayExit();
       }
 
-      const currentCount = attachmentsRef.current.length;
-      const remaining = Math.max(0, maxAttachments - currentCount);
-      if (remaining === 0) return;
+      const existingSet = new Set(existingFiles);
+      const newlyAddedFiles = validation.accepted.filter((file) => !existingSet.has(file));
+      if (newlyAddedFiles.length === 0) return;
 
-      const nextItems: PromptAttachment[] = incoming.slice(0, remaining).map((file) => {
-        const id = createAttachmentId();
-        const previewUrl = URL.createObjectURL(file);
-        return {
-          id,
-          file,
-          previewUrl,
-          kind: 'image',
-          width: 800,
-          height: 600,
-        };
-      });
+      const nextItems: PromptAttachment[] = newlyAddedFiles.map((file) => ({
+        id: createAttachmentId(),
+        file,
+        previewUrl: '',
+        kind: 'document',
+      }));
 
-      if (currentCount > 0) {
+      if (existingFiles.length > 0) {
         triggerSmoothResize();
       }
 
       setAttachments((prev) => [...prev, ...nextItems]);
-
-      for (const item of nextItems) {
-        const probe = new Image();
-        probe.onload = () => {
-          const naturalW = probe.naturalWidth > 0 ? probe.naturalWidth : 800;
-          const naturalH = probe.naturalHeight > 0 ? probe.naturalHeight : 600;
-          setAttachments((prev) =>
-            prev.map((att) =>
-              att.id === item.id ? { ...att, width: naturalW, height: naturalH } : att,
-            ),
-          );
-        };
-        probe.onerror = () => {
-          setAttachments((prev) =>
-            prev.map((att) =>
-              att.id === item.id
-                ? { ...att, width: att.width ?? 800, height: att.height ?? 600 }
-                : att,
-            ),
-          );
-        };
-        probe.src = item.previewUrl;
-      }
     },
     [finalizeTrayExit, maxAttachments, triggerSmoothResize],
   );
 
   const handleFileInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     if (event.target.files) {
-      addImageFiles(event.target.files);
+      addFiles(event.target.files);
     }
     event.target.value = '';
   };
@@ -1309,6 +1285,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
       const target = current.find((item) => item.id === id);
       if (!target) return;
 
+      setAttachmentError(null);
       if (current.length === 1) {
         // Final attachment removed: retain visual shell until tray exit finishes
         if (closingAttachmentsRef.current.length > 0) {
@@ -1319,7 +1296,9 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
         setAttachments([]);
       } else {
         triggerSmoothResize();
-        URL.revokeObjectURL(target.previewUrl);
+        if (target.previewUrl) {
+          URL.revokeObjectURL(target.previewUrl);
+        }
         setAttachments((prev) => prev.filter((item) => item.id !== id));
       }
 
@@ -1331,6 +1310,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
   const clearAllAttachmentsWithExit = useCallback(() => {
     const current = attachmentsRef.current;
     if (current.length === 0) return;
+    setAttachmentError(null);
     if (closingAttachmentsRef.current.length > 0) {
       finalizeTrayExit();
     }
@@ -1339,7 +1319,25 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
     setAttachments([]);
   }, [finalizeTrayExit]);
 
-  const handleSelectModel = (nextModel: ModelName) => {
+  const modelOptions = useMemo(() => {
+    if (availableModels && availableModels.length > 0) {
+      return availableModels.map((item) => ({
+        id: item.id,
+        label: (item.label || profileIdToModelLabel(item.id)) as ModelName,
+        enabled: item.enabled,
+        unavailableReason: item.unavailable_reason ?? null,
+      }));
+    }
+    return MODELS.map((label) => ({
+      id: modelLabelToProfileId(label),
+      label,
+      enabled: true,
+      unavailableReason: null as string | null,
+    }));
+  }, [availableModels]);
+
+  const handleSelectModel = (nextModel: ModelName, enabled = true) => {
+    if (!enabled) return;
     if (!isModelControlled) {
       setInternalModel(nextModel);
     }
@@ -1348,9 +1346,17 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
     modelTriggerRef.current?.focus();
   };
 
+  const allowedEffortLabels = useMemo(() => {
+    if (supportedEfforts && supportedEfforts.length > 0) {
+      const mapped = supportedEfforts.map(apiValueToEffortLabel);
+      return mapped.length > 0 ? mapped : EFFORT_LEVELS;
+    }
+    return EFFORT_LEVELS;
+  }, [supportedEfforts]);
+
   const handleCycleEffort = () => {
-    const idx = EFFORT_LEVELS.indexOf(currentEffort);
-    const nextEffort = EFFORT_LEVELS[(idx + 1) % EFFORT_LEVELS.length];
+    const idx = allowedEffortLabels.indexOf(currentEffort);
+    const nextEffort = allowedEffortLabels[(idx + 1) % allowedEffortLabels.length];
     if (!isEffortControlled) {
       setInternalEffort(nextEffort);
     }
@@ -1368,7 +1374,9 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
         onSubmit?.({
           text: currentValue.trim(),
           model: currentModel,
+          modelProfile: modelLabelToProfileId(currentModel),
           effort: currentEffort,
+          effortValue: effortLabelToApiValue(currentEffort),
           attachments: files,
         }),
       );
@@ -1569,10 +1577,8 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
     if (disabled) return;
     const files = event.clipboardData?.files;
     if (files && files.length > 0) {
-      const hasImages = Array.from(files).some((file) => file.type.startsWith('image/'));
-      if (hasImages) {
-        addImageFiles(files);
-      }
+      event.preventDefault();
+      addFiles(files);
     }
   };
 
@@ -1619,7 +1625,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
     setDragItemCount(0);
     if (disabled) return;
     if (event.dataTransfer?.files && event.dataTransfer.files.length > 0) {
-      addImageFiles(event.dataTransfer.files);
+      addFiles(event.dataTransfer.files);
     }
   };
 
@@ -1681,11 +1687,11 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/*"
+        accept={INGEST_LIMITS.ACCEPT_ATTR}
         multiple
         tabIndex={-1}
         onChange={handleFileInputChange}
-        aria-label="Upload image attachments"
+        aria-label="Attach files"
         className="hidden"
       />
 
@@ -1818,7 +1824,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
               </span>
             </div>
             <span className="text-xs font-medium text-[#f4f4f4]">
-              {dragItemCount > 1 ? `Drop ${dragItemCount} files to attach` : 'Drop image to attach'}
+              {dragItemCount > 1 ? `Drop ${dragItemCount} files to attach` : 'Drop file to attach'}
             </span>
           </div>
         ) : null}
@@ -1884,16 +1890,16 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
               )}
             >
               <div className="relative flex min-w-0 items-center gap-1">
-                {/* Attach images button */}
+                {/* Attach files button */}
                 <button
                   type="button"
                   disabled={disabled || attachments.length >= maxAttachments}
                   onClick={() => fileInputRef.current?.click()}
-                  aria-label="Attach images"
+                  aria-label="Choose files to attach"
                   title={
                     attachments.length >= maxAttachments
-                      ? `Maximum ${maxAttachments} images reached`
-                      : 'Attach images'
+                      ? `Maximum ${maxAttachments} files reached`
+                      : 'Attach files'
                   }
                   className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#f4f4f4]/65 transition-colors duration-150 hover:bg-[#f4f4f4]/10 hover:text-[#f4f4f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/35 disabled:cursor-not-allowed disabled:opacity-40"
                 >
@@ -1938,7 +1944,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
                           ? 'none'
                           : `opacity 180ms ease, transform 240ms ${SPRING_EASE}`,
                       }}
-                      className="animate-in absolute bottom-full left-0 z-40 mb-2 w-52 origin-bottom-left rounded-2xl border border-border bg-popover p-1 shadow-xl motion-reduce:animate-none"
+                      className="animate-in absolute bottom-full left-0 z-40 mb-2 w-64 origin-bottom-left rounded-2xl border border-border bg-popover p-1 shadow-xl motion-reduce:animate-none"
                     >
                       <div className="relative flex flex-col">
                         <div
@@ -1953,9 +1959,10 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
                           }}
                           className="pointer-events-none absolute inset-x-0 rounded-xl bg-[#f4f4f4]/10"
                         />
-                        {MODELS.map((option) => {
-                          const selected = option === currentModel;
+                        {modelOptions.map((option) => {
+                          const selected = option.label === currentModel;
                           const updateHighlight = (el: HTMLButtonElement) => {
+                            if (!option.enabled) return;
                             setHoverStyle({
                               top: el.offsetTop,
                               height: el.offsetHeight,
@@ -1965,25 +1972,40 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
 
                           return (
                             <button
-                              key={option}
+                              key={option.id}
                               type="button"
                               role="option"
                               aria-selected={selected}
+                              aria-disabled={!option.enabled}
+                              disabled={!option.enabled}
+                              title={
+                                !option.enabled && option.unavailableReason
+                                  ? option.unavailableReason
+                                  : undefined
+                              }
                               onMouseEnter={(event) => updateHighlight(event.currentTarget)}
                               onFocus={(event) => updateHighlight(event.currentTarget)}
-                              onClick={() => handleSelectModel(option)}
+                              onClick={() => handleSelectModel(option.label, option.enabled)}
                               className={cn(
-                                'relative z-10 flex w-full cursor-pointer items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs transition-colors duration-150 focus:outline-none',
+                                'relative z-10 flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs transition-colors duration-150 focus:outline-none',
+                                option.enabled ? 'cursor-pointer' : 'cursor-not-allowed opacity-45',
                                 selected ? 'font-medium text-[#f4f4f4]' : 'text-[#f4f4f4]/75',
                               )}
                             >
-                              <span className="flex items-center gap-2">
-                                <ModelIcon model={option} />
-                                <span>{option}</span>
+                              <span className="flex min-w-0 flex-col">
+                                <span className="flex items-center gap-2">
+                                  <ModelIcon model={option.label} />
+                                  <span className="truncate">{option.label}</span>
+                                </span>
+                                {!option.enabled && (
+                                  <span className="pl-5 text-[10px] text-[#f4f4f4]/55">
+                                    {option.unavailableReason || 'Unavailable'}
+                                  </span>
+                                )}
                               </span>
                               {selected ? (
                                 <Check
-                                  className="h-3.5 w-3.5 text-[#f4f4f4]"
+                                  className="h-3.5 w-3.5 shrink-0 text-[#f4f4f4]"
                                   strokeWidth={2}
                                   aria-hidden="true"
                                 />
@@ -1996,21 +2018,41 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
                   ) : null}
                 </div>
 
-                {/* Effort cycler */}
-                <button
-                  type="button"
-                  disabled={disabled}
-                  onClick={handleCycleEffort}
-                  aria-label={`Cycle effort level (${currentEffort})`}
-                  title="Cycle effort level"
-                  className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-[#f4f4f4]/75 transition-colors duration-150 hover:bg-[#f4f4f4]/10 hover:text-[#f4f4f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/35 disabled:cursor-not-allowed disabled:opacity-40"
-                >
-                  <DynamicBarsIcon
-                    effort={currentEffort}
-                    prefersReducedMotion={prefersReducedMotion}
-                  />
-                  <MorphingText text={currentEffort} prefersReducedMotion={prefersReducedMotion} />
-                </button>
+                {/* Effort cycler with tooltip */}
+                <Tooltip.Provider delayDuration={150}>
+                  <Tooltip.Root>
+                    <Tooltip.Trigger asChild>
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={handleCycleEffort}
+                        aria-label={`Cycle effort level (${currentEffort})`}
+                        title="Controls reasoning depth and token budget for substantive answers"
+                        className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-[#f4f4f4]/75 transition-colors duration-150 hover:bg-[#f4f4f4]/10 hover:text-[#f4f4f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/35 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <DynamicBarsIcon
+                          effort={currentEffort}
+                          prefersReducedMotion={prefersReducedMotion}
+                        />
+                        <MorphingText
+                          text={currentEffort}
+                          prefersReducedMotion={prefersReducedMotion}
+                        />
+                      </button>
+                    </Tooltip.Trigger>
+                    <Tooltip.Portal>
+                      <Tooltip.Content
+                        side="top"
+                        sideOffset={8}
+                        collisionPadding={8}
+                        className="z-50 max-w-xs rounded-lg border border-[var(--gx-border,#1e1e24)] bg-[var(--gx-composer,#0a0a0d)] px-3 py-1.5 text-xs text-[var(--gx-text,#e8eaed)] shadow-lg"
+                      >
+                        Controls reasoning depth and token budget for substantive answers
+                        <Tooltip.Arrow className="fill-[var(--gx-composer,#0a0a0d)]" />
+                      </Tooltip.Content>
+                    </Tooltip.Portal>
+                  </Tooltip.Root>
+                </Tooltip.Provider>
               </div>
             </div>
 
@@ -2074,6 +2116,23 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
           </>
         )}
       </div>
+
+      {attachmentError && !showVoiceOverlay ? (
+        <div
+          role="alert"
+          className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-[#e5484d]/35 bg-[#e5484d]/10 px-3 py-1.5 text-xs text-[#fca5a5]"
+        >
+          <span>{attachmentError}</span>
+          <button
+            type="button"
+            onClick={() => setAttachmentError(null)}
+            aria-label="Dismiss attachment error"
+            className="flex h-5 w-5 shrink-0 cursor-pointer items-center justify-center rounded-full text-[#fca5a5]/80 hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/40"
+          >
+            <X className="h-3 w-3" strokeWidth={2} aria-hidden="true" />
+          </button>
+        </div>
+      ) : null}
 
       {voiceError && !showVoiceOverlay ? (
         <div

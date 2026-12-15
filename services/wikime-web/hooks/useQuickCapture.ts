@@ -26,9 +26,10 @@ export function useQuickCapture(options?: UseQuickCaptureOptions) {
   const [error, setError] = useState<Error | null>(null);
 
   const capture = useCallback(
-    async (rawInput: string): Promise<IngestSubmitResponseDTO | null> => {
+    async (rawInput: string, files?: File[]): Promise<IngestSubmitResponseDTO | null> => {
       const trimmed = rawInput.trim();
-      if (!trimmed) return null;
+      const hasFiles = (files?.length ?? 0) > 0;
+      if (!trimmed && !hasFiles) return null;
 
       setIsPending(true);
       setIsSuccess(false);
@@ -36,7 +37,10 @@ export function useQuickCapture(options?: UseQuickCaptureOptions) {
       setError(null);
 
       try {
-        const res = await submitIngest({ text: trimmed });
+        const res = await submitIngest({
+          ...(trimmed ? { text: trimmed } : {}),
+          ...(hasFiles ? { files } : {}),
+        });
         setIsSuccess(true);
         options?.onSuccess?.(res);
         return res;

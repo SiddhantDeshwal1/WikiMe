@@ -315,7 +315,7 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await expect(mobileDrawer).toHaveCount(0);
   });
 
-  test(`96px attachment thumbnails, FLIP gallery trajectory, and tray exit animation (${reducedMotion})`, async ({
+  test(`96px document attachment tiles, format rejection, and tray exit animation (${reducedMotion})`, async ({
     page,
   }) => {
     await page.emulateMedia({ reducedMotion });
@@ -323,217 +323,56 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/chat');
 
-    const landscapePng = createSolidPng(120, 80, [48, 120, 220]);
-    const portraitPng = createSolidPng(80, 120, [220, 96, 140]);
+    const fileInput = page.getByLabel('Attach files');
 
-    const fileInput = page.getByLabel('Upload image attachments');
+    // Unsupported image input shows an honest error without attaching a tile
+    const unsupportedPng = createSolidPng(120, 80, [48, 120, 220]);
     await fileInput.setInputFiles([
-      { name: 'landscape.png', mimeType: 'image/png', buffer: landscapePng },
-      { name: 'portrait.png', mimeType: 'image/png', buffer: portraitPng },
+      { name: 'unsupported.png', mimeType: 'image/png', buffer: unsupportedPng },
+    ]);
+    await expect(page.getByRole('main').getByText(/Unsupported file/i)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Remove unsupported.png' })).toHaveCount(0);
+
+    // Supported document/code attachments render 96px-tall tiles inside the animated tray
+    await fileInput.setInputFiles([
+      {
+        name: 'notes.md',
+        mimeType: 'text/markdown',
+        buffer: Buffer.from('# Architecture\n', 'utf-8'),
+      },
+      {
+        name: 'app.py',
+        mimeType: 'text/x-python',
+        buffer: Buffer.from('def main():\n    return 1\n', 'utf-8'),
+      },
     ]);
 
-    const thumb1Btn = page.getByRole('button', { name: 'Preview landscape.png' });
-    const thumb2Btn = page.getByRole('button', { name: 'Preview portrait.png' });
-    await expect(thumb1Btn).toBeVisible();
-    await expect(thumb2Btn).toBeVisible();
+    const removeDoc1Btn = page.getByRole('button', { name: 'Remove notes.md' });
+    const removeDoc2Btn = page.getByRole('button', { name: 'Remove app.py' });
+    await expect(removeDoc1Btn).toBeVisible();
+    await expect(removeDoc2Btn).toBeVisible();
 
-    // Wait for thumbnail entry animations to settle and verify 96x96 thumbnail tiles
-    const thumb1Tile = thumb1Btn.locator('..');
-    const thumb2Tile = thumb2Btn.locator('..');
-    await thumb1Tile.evaluate(async (el) => {
+    const doc1Tile = removeDoc1Btn.locator('..');
+    const doc2Tile = removeDoc2Btn.locator('..');
+    await doc1Tile.evaluate(async (el) => {
       await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})));
     });
-    await thumb2Tile.evaluate(async (el) => {
+    await doc2Tile.evaluate(async (el) => {
       await Promise.all(el.getAnimations().map((a) => a.finished.catch(() => {})));
     });
 
-    await expect
-      .poll(async () => {
-        const rect = await thumb1Tile.boundingBox();
-        return rect ? `${Math.round(rect.width)}x${Math.round(rect.height)}` : '';
-      })
-      .toBe('96x96');
-    await expect
-      .poll(async () => {
-        const rect = await thumb2Tile.boundingBox();
-        return rect ? `${Math.round(rect.width)}x${Math.round(rect.height)}` : '';
-      })
-      .toBe('96x96');
+    await expect.poll(async () => Math.round((await doc1Tile.boundingBox())?.height ?? 0)).toBe(96);
+    await expect.poll(async () => Math.round((await doc2Tile.boundingBox())?.height ?? 0)).toBe(96);
 
-    const thumb1Rect = await thumb1Btn.boundingBox();
-    const thumb2Rect = await thumb2Btn.boundingBox();
-    expect(thumb1Rect).not.toBeNull();
-    expect(thumb2Rect).not.toBeNull();
-    if (!thumb1Rect || !thumb2Rect) {
-      throw new Error('Expected attachment thumbnail bounding boxes to be present');
-    }
-
-    // Track requestAnimationFrame geometry while opening image 1
-    await page.evaluate(() => {
-      interface CapturedFrame {
-        left: number;
-        top: number;
-        width: number;
-        height: number;
-      }
-      const frames: CapturedFrame[] = [];
-      let rafId = 0;
-      const sample = () => {
-        const dialog = document.querySelector('[role="dialog"][aria-label^="Image preview:"]');
-        const img = dialog?.querySelector('img');
-        const frameEl = img?.parentElement;
-        if (frameEl) {
-          const r = frameEl.getBoundingClientRect();
-          frames.push({
-            left: Math.round(r.left * 10) / 10,
-            top: Math.round(r.top * 10) / 10,
-            width: Math.round(r.width * 10) / 10,
-            height: Math.round(r.height * 10) / 10,
-          });
-        }
-        rafId = requestAnimationFrame(sample);
-      };
-      rafId = requestAnimationFrame(sample);
-      Object.assign(window, {
-        stopGalleryOpenTrace: () => {
-          cancelAnimationFrame(rafId);
-          return frames;
-        },
-      });
-    });
-
-    await thumb1Btn.click();
-    const galleryDialog = page.getByRole('dialog', { name: 'Image preview: landscape.png' });
-    await expect(galleryDialog).toBeVisible();
-    await galleryDialog.locator('img').evaluate(async (img) => {
-      const frame = img.parentElement;
-      if (!frame) return;
-      await Promise.all(frame.getAnimations().map((a) => a.finished.catch(() => {})));
-    });
-    // Wait one extra frame for settled target geometry
-    await page.evaluate(
-      () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
-    );
-
-    const openFrames = await page.evaluate(() =>
-      (
-        window as unknown as {
-          stopGalleryOpenTrace: () => Array<{
-            left: number;
-            top: number;
-            width: number;
-            height: number;
-          }>;
-        }
-      ).stopGalleryOpenTrace(),
-    );
-
-    expect(openFrames.length).toBeGreaterThan(0);
-    if (reducedMotion === 'no-preference') {
-      const distinctOpenWidths = new Set(openFrames.map((f) => Math.round(f.width)));
-      expect(distinctOpenWidths.size).toBeGreaterThanOrEqual(3);
-      expect(openFrames[0].width).toBeLessThan(openFrames[openFrames.length - 1].width);
-    }
-
-    // Navigate to image 2 (portrait.png) and confirm portrait proportions settle
-    await page.getByRole('button', { name: 'Next image' }).click();
-    const galleryDialog2 = page.getByRole('dialog', { name: 'Image preview: portrait.png' });
-    await expect(galleryDialog2).toBeVisible();
-    await galleryDialog2.locator('img').evaluate(async (img) => {
-      const frame = img.parentElement;
-      if (!frame) return;
-      await Promise.all(frame.getAnimations().map((a) => a.finished.catch(() => {})));
-    });
-    await page.evaluate(
-      () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())),
-    );
-
-    // Track requestAnimationFrame geometry during close toward image 2 thumbnail
-    await page.evaluate(() => {
-      interface CapturedFrame {
-        left: number;
-        top: number;
-        width: number;
-        height: number;
-      }
-      const frames: CapturedFrame[] = [];
-      let rafId = 0;
-      const sample = () => {
-        const dialog = document.querySelector('[role="dialog"][aria-label^="Image preview:"]');
-        const img = dialog?.querySelector('img');
-        const frameEl = img?.parentElement;
-        if (frameEl) {
-          const r = frameEl.getBoundingClientRect();
-          frames.push({
-            left: Math.round(r.left * 10) / 10,
-            top: Math.round(r.top * 10) / 10,
-            width: Math.round(r.width * 10) / 10,
-            height: Math.round(r.height * 10) / 10,
-          });
-        }
-        rafId = requestAnimationFrame(sample);
-      };
-      rafId = requestAnimationFrame(sample);
-      Object.assign(window, {
-        stopGalleryCloseTrace: () => {
-          cancelAnimationFrame(rafId);
-          return frames;
-        },
-      });
-    });
-
-    await page.getByRole('button', { name: 'Close image preview' }).click();
-    await expect(page.locator('[role="dialog"][aria-label^="Image preview:"]')).toHaveCount(0);
-
-    const closeFrames = await page.evaluate(() =>
-      (
-        window as unknown as {
-          stopGalleryCloseTrace: () => Array<{
-            left: number;
-            top: number;
-            width: number;
-            height: number;
-          }>;
-        }
-      ).stopGalleryCloseTrace(),
-    );
-
-    if (reducedMotion === 'no-preference') {
-      const distinctCloseBoxes = new Set(
-        closeFrames.map((f) => `${Math.round(f.left)},${Math.round(f.top)},${Math.round(f.width)}`),
-      );
-      expect(
-        distinctCloseBoxes.size,
-        `Expected >= 2 distinct close frames, got: ${JSON.stringify(closeFrames)}`,
-      ).toBeGreaterThanOrEqual(2);
-      const firstFrame = closeFrames[0];
-      const lastFrame = closeFrames[closeFrames.length - 1];
-      const thumb2CenterX = thumb2Rect.x + thumb2Rect.width / 2;
-      const thumb1CenterX = thumb1Rect.x + thumb1Rect.width / 2;
-      const lastCenterX = lastFrame.left + lastFrame.width / 2;
-      const firstCenterX = firstFrame.left + firstFrame.width / 2;
-      // Confirm non-snapping intermediate frame during reverse trajectory toward image 2
-      const hasIntermediatePosition = closeFrames.some(
-        (f) => f.left > thumb2Rect.x + 10 && f.left < firstFrame.left - 10,
-      );
-      expect(hasIntermediatePosition).toBe(true);
-      expect(Math.abs(lastCenterX - thumb2CenterX)).toBeLessThan(
-        Math.abs(lastCenterX - thumb1CenterX),
-      );
-      expect(Math.abs(lastCenterX - thumb2CenterX)).toBeLessThan(
-        Math.abs(firstCenterX - thumb2CenterX),
-      );
-    }
-
-    // Remove image 1, then track tray height as image 2 is removed until empty
-    await page.getByRole('button', { name: 'Remove landscape.png' }).click();
-    await expect(thumb1Btn).toHaveCount(0);
-    await expect(thumb2Btn).toBeVisible();
+    // Remove file 1, then track tray height as file 2 is removed until empty
+    await removeDoc1Btn.click();
+    await expect(removeDoc1Btn).toHaveCount(0);
+    await expect(removeDoc2Btn).toBeVisible();
 
     await page.evaluate(() => {
-      const thumb = document.querySelector('[aria-label="Preview portrait.png"]');
-      // Button -> AttachmentThumb div -> tray panel div -> tray outer height-animated div
-      const trayHeightEl = thumb?.parentElement?.parentElement?.parentElement;
+      const btn = document.querySelector('[aria-label="Remove app.py"]');
+      // Button -> DocumentAttachmentTile div -> tray panel div -> tray outer height-animated div
+      const trayHeightEl = btn?.parentElement?.parentElement?.parentElement;
       const heights: number[] = [];
       let rafId = 0;
       const sample = () => {
@@ -551,14 +390,13 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
       });
     });
 
-    const thumb2Dom = page.locator('[aria-label="Preview portrait.png"]');
-    await page.getByRole('button', { name: 'Remove portrait.png' }).click();
+    const removeDoc2Dom = page.locator('[aria-label="Remove app.py"]');
+    await removeDoc2Btn.click();
     if (reducedMotion === 'no-preference') {
-      // Tray hides from accessibility tree immediately while DOM node animates closed
-      await expect(thumb2Btn).toHaveCount(0);
-      await expect(thumb2Dom).toHaveCount(1);
+      await expect(removeDoc2Btn).toHaveCount(0);
+      await expect(removeDoc2Dom).toHaveCount(1);
     }
-    await expect(thumb2Dom).toHaveCount(0);
+    await expect(removeDoc2Dom).toHaveCount(0);
 
     const trayHeights = await page.evaluate(() =>
       (window as unknown as { stopTrayExitTrace: () => number[] }).stopTrayExitTrace(),

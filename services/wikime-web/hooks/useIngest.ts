@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo } from 'react';
 import { toast } from 'sonner';
 import {
   ApiError,
+  type MutationRequestOptions,
   confirmIngest as apiConfirmIngest,
   discardIngest as apiDiscardIngest,
   getIngest,
@@ -17,6 +18,7 @@ import {
   submitIngestCorrection as apiSubmitIngestCorrection,
 } from '@/lib/apiClient';
 import { INGEST_LIMITS } from '@/lib/constants';
+import { toChatRouteId } from '@/lib/ingestDisplay';
 import type {
   ConfirmIngestPayloadDTO,
   IngestAssertionListResponseDTO,
@@ -28,6 +30,7 @@ import type {
   PatchIngestPayloadDTO,
 } from '@/lib/dtos';
 import { useAuthStore } from '@/stores/authStore';
+import { useChatStore } from '@/stores/chatStore';
 import {
   POLLABLE_INGEST_STATUSES,
   registerIngestResetListener,
@@ -71,7 +74,7 @@ function invalidateMemoryCaches(): void {
 function markIndexedIfNeeded(draft: IngestDraftDTO): void {
   if (draft.status === 'INDEXED' && !indexedNotifiedIds.has(draft.ingest_id)) {
     indexedNotifiedIds.add(draft.ingest_id);
-    toast.success('Saved and searchable');
+    toast.success('Done — saved to memory and available for questions');
     invalidateMemoryCaches();
   }
 }
@@ -217,19 +220,22 @@ export function useIngest(options: UseIngestOptions = {}) {
   );
 
   const hydrateActiveDrafts = useCallback(
-    async (force = false): Promise<IngestDraftDTO[]> => {
+    async (force = false, conversationId?: string | null): Promise<IngestDraftDTO[]> => {
       const state = useIngestStore.getState();
-      if (!force && state.isHydrated) {
+      if (!force && state.isHydrated && !conversationId) {
         return Object.values(state.drafts);
       }
-      if (hydrationPromise) {
+      if (hydrationPromise && !conversationId) {
         return hydrationPromise;
       }
 
       setHydrating(true);
-      hydrationPromise = (async () => {
+      const promise = (async () => {
         try {
-          const items = await listIngests('active');
+          const items = await listIngests(
+            'active',
+            conversationId ? { conversationId } : undefined,
+          );
           setDrafts(items);
           for (const item of items) {
             if (item.status === 'INDEXED') {
@@ -244,11 +250,16 @@ export function useIngest(options: UseIngestOptions = {}) {
           setLastError(message);
           return [];
         } finally {
-          hydrationPromise = null;
+          if (!conversationId) {
+            hydrationPromise = null;
+          }
         }
       })();
 
-      return hydrationPromise;
+      if (!conversationId) {
+        hydrationPromise = promise;
+      }
+      return promise;
     },
     [setDrafts, setHydrating, setLastError],
   );
@@ -275,16 +286,34 @@ export function useIngest(options: UseIngestOptions = {}) {
   }, [autoHydrate, isAuthenticated, isHydrated, hydrateActiveDrafts]);
 
   const submitIngest = useCallback(
-    async (input: { text?: string; files?: File[] }): Promise<IngestSubmitResponseDTO> => {
+    async (
+      input: {
+        text?: string;
+        files?: File[];
+        conversationId?: string | null;
+        chatOrigin?: boolean;
+      },
+      mutationOptions?: MutationRequestOptions,
+    ): Promise<IngestSubmitResponseDTO> => {
       setSubmitting(true);
       setLastError(null);
       try {
-        const res = await apiSubmitIngest(input);
+        const res = await apiSubmitIngest(input, mutationOptions);
         const now = new Date().toISOString();
+        const resolvedConvId = res.conversation_id ?? input.conversationId ?? null;
+        const resolvedChatId =
+          res.chat_id ?? (resolvedConvId ? toChatRouteId(resolvedConvId) : null);
+
         const initialDraft: IngestDraftDTO = {
           ingest_id: res.ingest_id,
           status: res.status,
           review_revision: res.review_revision,
+          display_stage: res.display_stage,
+          display_message: res.display_message,
+          can_review: res.can_review,
+          can_retry: res.can_retry,
+          conversation_id: resolvedConvId,
+          chat_id: resolvedChatId,
           title: null,
           summary: null,
           topics: [],
@@ -309,6 +338,21 @@ export function useIngest(options: UseIngestOptions = {}) {
 
         upsertDraft(initialDraft);
         setActiveDraftId(res.ingest_id);
+
+        if (input.chatOrigin && resolvedConvId && !useChatStore.getState().conversationId) {
+          useChatStore.getState().setConversationId(resolvedConvId, resolvedChatId);
+          if (
+            resolvedChatId &&
+            /^[a-f0-9]{32}$/.test(resolvedChatId) &&
+            typeof window !== 'undefined'
+          ) {
+            const targetPath = `/chat/${resolvedChatId}`;
+            if (window.location.pathname !== targetPath) {
+              window.history.replaceState(window.history.state, '', targetPath);
+            }
+          }
+        }
+
         consecutivePollErrors = 0;
         scheduleNextPoll();
         toast.success(res.message || 'Upload received—processing.');

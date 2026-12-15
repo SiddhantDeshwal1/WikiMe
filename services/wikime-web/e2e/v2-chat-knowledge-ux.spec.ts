@@ -59,6 +59,19 @@ async function installBaseMocks(
     await route.fulfill({ json: SESSION_PAYLOAD });
   });
 
+  await page.route('**/api/v1/chat/capabilities', async (route) => {
+    await route.fulfill({
+      json: {
+        default_model_profile: 'everyday',
+        default_effort: 'low',
+        models: [
+          { id: 'everyday', label: 'Everyday — Nemotron Nano', available: true },
+          { id: 'reasoning', label: 'Deep reasoning — Nemotron Super', available: true },
+        ],
+      },
+    });
+  });
+
   await page.route('**/api/v1/conversations**', async (route) => {
     const method = route.request().method();
     if (method !== 'GET') {
@@ -195,6 +208,11 @@ test.describe('Phase 11 Stage 11.1 — V2 Chat & Knowledge UX E2E (Mocked)', () 
           const stream = new ReadableStream<Uint8Array>({
             async start(controller) {
               await waitForNextStep();
+              controller.enqueue(
+                encoder.encode(
+                  'event: intent\ndata: {"intent":"memory_question","response_mode":"grounded","show_progress":true}\n\n',
+                ),
+              );
               controller.enqueue(
                 encoder.encode(
                   'event: status\ndata: {"stage":"understanding","message":"Understanding your question..."}\n\n',
@@ -375,7 +393,7 @@ test.describe('Phase 11 Stage 11.1 — V2 Chat & Knowledge UX E2E (Mocked)', () 
       .filter({ hasText: 'Understanding your question' });
     const stepRetrieving = chatLog
       .locator('[data-slot="thought-chain-step"]')
-      .filter({ hasText: 'Searching saved knowledge' });
+      .filter({ hasText: 'Checking your saved knowledge' });
     const stepCheckingEvidence = chatLog
       .locator('[data-slot="thought-chain-step"]')
       .filter({ hasText: 'Checking evidence sufficiency' });
@@ -384,7 +402,7 @@ test.describe('Phase 11 Stage 11.1 — V2 Chat & Knowledge UX E2E (Mocked)', () 
       .filter({ hasText: 'Preparing your answer' });
     const stepVerifying = chatLog
       .locator('[data-slot="thought-chain-step"]')
-      .filter({ hasText: 'Verifying citations and accuracy' });
+      .filter({ hasText: 'Verifying answer' });
 
     const advance = async () => {
       await page.evaluate(() => {
@@ -411,7 +429,7 @@ test.describe('Phase 11 Stage 11.1 — V2 Chat & Knowledge UX E2E (Mocked)', () 
     await expect(stepGenerating).toHaveAttribute('data-status', 'done');
     await expect(stepVerifying).toHaveAttribute('data-status', 'active');
     await expect(
-      chatLog.getByText('Waiting for verified answer before releasing response'),
+      chatLog.getByText('Checking accuracy and citations before displaying'),
     ).toBeVisible();
 
     // Token arrival shows "Verified response" pill and approved answer text

@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, render, renderHook, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ChatMessage } from '@/components/chat/ChatMessage';
 import { ChatMessageList } from '@/components/chat/ChatMessageList';
 import { CitationCardsTray } from '@/components/chat/CitationCardsTray';
 import { StreamingMessage } from '@/components/chat/StreamingMessage';
@@ -389,12 +390,24 @@ describe('useChatStream & Chat RAG UI', () => {
     expect(msgs[msgs.length - 1]?.content).toContain('Partial answer');
   });
 
-  it('renders streamingStatus in lightweight StreamingMessage without markdown AST re-parse', () => {
-    render(<StreamingMessage content="" streamingStatus="Searching saved knowledge..." />);
-    expect(screen.getByText('Searching saved knowledge...')).toBeInTheDocument();
+  it('renders streamingStatus in lightweight StreamingMessage when stage is unknown and maps known stages to user-facing labels', () => {
+    const { rerender } = render(
+      <StreamingMessage content="" showProgress streamingStatus="Searching saved knowledge..." />,
+    );
+    expect(screen.getByText('Checking your saved knowledge')).toBeInTheDocument();
+
+    rerender(
+      <StreamingMessage
+        content=""
+        showProgress
+        thinkingStage="unknown"
+        streamingStatus="Custom working step..."
+      />,
+    );
+    expect(screen.getByText('Custom working step...')).toBeInTheDocument();
   });
 
-  it('immediately transitions thinkingStage to preparing before fetch resolves', async () => {
+  it('starts in neutral isPendingIntent state without flashing ThoughtChain until intent enables progress', async () => {
     const { wrapper } = createWrapper();
     let resolveFetch!: (response: Response) => void;
     const fetchPromise = new Promise<Response>((resolve) => {
@@ -412,36 +425,48 @@ describe('useChatStream & Chat RAG UI', () => {
       sendPromise = result.current.sendMessage('What did I save about HNSW?');
     });
 
-    expect(result.current.thinkingStage).toBe('preparing');
-    expect(result.current.streamingStatus).toBe('Preparing your request');
+    expect(result.current.isPendingIntent).toBe(true);
+    expect(result.current.showProgress).toBe(false);
+    expect(result.current.thinkingStage).toBeNull();
+    expect(result.current.streamingStatus).toBeNull();
     expect(useChatStore.getState().isStreaming).toBe(true);
 
-    const { container } = render(
+    const { rerender } = render(
       <StreamingMessage
         content=""
+        isPendingIntent={result.current.isPendingIntent}
+        showProgress={result.current.showProgress}
+        responseMode={result.current.responseMode}
         thinkingStage={result.current.thinkingStage}
         streamingStatus={result.current.streamingStatus}
       />,
     );
 
-    expect(
-      screen.getByText('Preparing your request').closest('[data-slot="thought-chain-step"]'),
-    ).toHaveAttribute('data-status', 'active');
-    expect(
-      screen.getByText('Searching saved knowledge').closest('[data-slot="thought-chain-step"]'),
-    ).toHaveAttribute('data-status', 'pending');
-    expect(
-      screen.getByText('Preparing your answer').closest('[data-slot="thought-chain-step"]'),
-    ).toHaveAttribute('data-status', 'pending');
-    expect(container.querySelector('.wm-spin-750')).toBeInTheDocument();
+    expect(screen.getByTestId('chat-pending-intent')).toBeInTheDocument();
+    expect(screen.queryByText('Understanding your question')).not.toBeInTheDocument();
 
-    const sseBody = createSseStream(['event: done\ndata: {"conversation_id":"conv_prep"}\n\n']);
+    const sseBody = createSseStream([
+      'event: intent\ndata: {"intent":"memory_question","response_mode":"grounded","show_progress":true}\n\n',
+      'event: status\ndata: {"stage":"understanding","message":"Understanding your question..."}\n\n',
+      'event: done\ndata: {"conversation_id":"conv_prep"}\n\n',
+    ]);
     await act(async () => {
       resolveFetch(new Response(sseBody, { status: 200 }));
       await sendPromise;
     });
 
+    rerender(
+      <StreamingMessage
+        content=""
+        isPendingIntent={result.current.isPendingIntent}
+        showProgress={result.current.showProgress}
+        responseMode={result.current.responseMode}
+        thinkingStage={result.current.thinkingStage}
+        streamingStatus={result.current.streamingStatus}
+      />,
+    );
     expect(result.current.thinkingStage).toBeNull();
+    expect(result.current.isPendingIntent).toBe(false);
     expect(useChatStore.getState().isStreaming).toBe(false);
   });
 
@@ -462,12 +487,28 @@ describe('useChatStream & Chat RAG UI', () => {
     });
 
     await waitFor(() => {
-      expect(result.current.thinkingStage).toBe('preparing');
+      expect(result.current.isPendingIntent).toBe(true);
+    });
+
+    await act(async () => {
+      controlled.push(
+        'event: intent\ndata: {"intent":"memory_question","response_mode":"grounded","show_progress":true}\n\n',
+      );
+      controlled.push(
+        'event: status\ndata: {"stage":"understanding","message":"Understanding your question..."}\n\n',
+      );
+    });
+    await waitFor(() => {
+      expect(result.current.thinkingStage).toBe('understanding');
+      expect(result.current.showProgress).toBe(true);
     });
 
     const { rerender } = render(
       <StreamingMessage
         content=""
+        isPendingIntent={result.current.isPendingIntent}
+        showProgress={result.current.showProgress}
+        responseMode={result.current.responseMode}
         thinkingStage={result.current.thinkingStage}
         streamingStatus={result.current.streamingStatus}
       />,
@@ -486,15 +527,18 @@ describe('useChatStream & Chat RAG UI', () => {
     rerender(
       <StreamingMessage
         content=""
+        isPendingIntent={result.current.isPendingIntent}
+        showProgress={result.current.showProgress}
+        responseMode={result.current.responseMode}
         thinkingStage={result.current.thinkingStage}
         streamingStatus={result.current.streamingStatus}
       />,
     );
     expect(
-      screen.getByText('Preparing your request').closest('[data-slot="thought-chain-step"]'),
+      screen.getByText('Understanding your question').closest('[data-slot="thought-chain-step"]'),
     ).toHaveAttribute('data-status', 'done');
     expect(
-      screen.getByText('Searching saved knowledge').closest('[data-slot="thought-chain-step"]'),
+      screen.getByText('Checking your saved knowledge').closest('[data-slot="thought-chain-step"]'),
     ).toHaveAttribute('data-status', 'active');
     expect(
       screen.getByText('Preparing your answer').closest('[data-slot="thought-chain-step"]'),
@@ -522,20 +566,23 @@ describe('useChatStream & Chat RAG UI', () => {
     rerender(
       <StreamingMessage
         content=""
+        isPendingIntent={result.current.isPendingIntent}
+        showProgress={result.current.showProgress}
+        responseMode={result.current.responseMode}
         thinkingStage={result.current.thinkingStage}
         streamingStatus={result.current.streamingStatus}
       />,
     );
     expect(
-      screen.getByText('Preparing your request').closest('[data-slot="thought-chain-step"]'),
+      screen.getByText('Understanding your question').closest('[data-slot="thought-chain-step"]'),
     ).toHaveAttribute('data-status', 'done');
     expect(
-      screen.getByText('Searching saved knowledge').closest('[data-slot="thought-chain-step"]'),
+      screen.getByText('Checking your saved knowledge').closest('[data-slot="thought-chain-step"]'),
     ).toHaveAttribute('data-status', 'done');
     expect(
       screen.getByText('Preparing your answer').closest('[data-slot="thought-chain-step"]'),
     ).toHaveAttribute('data-status', 'active');
-    expect(screen.getByText('Synthesizing grounded response...')).toBeInTheDocument();
+    expect(screen.getByText('Drafting a clear response')).toBeInTheDocument();
 
     // Duplicate generating and out-of-order retrieving events must not regress stage
     await act(async () => {
@@ -555,6 +602,181 @@ describe('useChatStream & Chat RAG UI', () => {
       controlled.close();
       await sendPromise;
     });
+  });
+
+  it('keeps ThoughtChain hidden for show_progress:false greetings and forwards model_profile & effort', async () => {
+    const { wrapper } = createWrapper();
+    const controlled = createControlledSseStream();
+    let capturedBody: Record<string, unknown> | null = null;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input, init) => {
+        capturedBody = JSON.parse(String(init?.body ?? '{}'));
+        return new Response(controlled.stream, { status: 200 });
+      }),
+    );
+
+    const { result } = renderHook(() => useChatStream(), { wrapper });
+
+    let sendPromise!: Promise<void>;
+    act(() => {
+      sendPromise = result.current.sendMessage('hi', {
+        modelProfile: 'everyday',
+        effort: 'low',
+      });
+    });
+
+    await waitFor(() => {
+      expect(capturedBody).not.toBeNull();
+    });
+    expect(capturedBody).toMatchObject({
+      query: 'hi',
+      model_profile: 'everyday',
+      effort: 'low',
+      think_mode: false,
+    });
+
+    await act(async () => {
+      controlled.push(
+        'event: intent\ndata: {"intent":"greeting","response_mode":"conversational","show_progress":false}\n\n',
+      );
+    });
+
+    expect(result.current.showProgress).toBe(false);
+    expect(result.current.isPendingIntent).toBe(false);
+
+    render(
+      <StreamingMessage
+        content=""
+        isPendingIntent={result.current.isPendingIntent}
+        showProgress={result.current.showProgress}
+        responseMode={result.current.responseMode}
+        thinkingStage={result.current.thinkingStage}
+        streamingStatus={result.current.streamingStatus}
+      />,
+    );
+    expect(screen.queryByText('Understanding your question')).not.toBeInTheDocument();
+
+    await act(async () => {
+      controlled.push('event: token\ndata: {"token":"Hello! How can I help?"}\n\n');
+      controlled.push('event: done\ndata: {"conversation_id":"conv_greet"}\n\n');
+      controlled.close();
+      await sendPromise;
+    });
+
+    expect(useChatStore.getState().messages.at(-1)?.content).toBe('Hello! How can I help?');
+  });
+
+  it('handles save_proposal SSE event and submits Review & Save with save_proposal idempotency key', async () => {
+    const { wrapper } = createWrapper();
+    const user = userEvent.setup();
+    const controlled = createControlledSseStream();
+    const ingestCalls: Array<{
+      url: string;
+      headers: HeadersInit | undefined;
+      body: BodyInit | null | undefined;
+    }> = [];
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input, init) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        if (url === '/api/v1/ingest') {
+          ingestCalls.push({
+            url,
+            headers: init?.headers,
+            body: init?.body,
+          });
+          return new Response(
+            JSON.stringify({
+              ingest_id: 'ing_prop_1',
+              status: 'QUEUED',
+              review_revision: 1,
+              conversation_id: 'conv_save_1',
+              chat_id: '11111111111111111111111111111111',
+            }),
+            { status: 202, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(controlled.stream, { status: 200 });
+      }),
+    );
+
+    const { result } = renderHook(() => useChatStream(), { wrapper });
+    let sendPromise!: Promise<void>;
+    act(() => {
+      sendPromise = result.current.sendMessage('Remember that my API deadline is Friday');
+    });
+
+    await act(async () => {
+      controlled.push(
+        'event: conversation\ndata: {"conversation_id":"conv_save_1","chat_id":"11111111111111111111111111111111"}\n\n',
+      );
+      controlled.push(
+        'event: save_proposal\ndata: {"request_id":"req_sp_1","text":"My API deadline is Friday."}\n\n',
+      );
+      controlled.push('event: done\ndata: {"conversation_id":"conv_save_1"}\n\n');
+      controlled.close();
+      await sendPromise;
+    });
+
+    const assistantMsg = useChatStore.getState().messages.at(-1)!;
+    expect(assistantMsg.retrieval_metadata?.interaction_kind).toBe('save_proposal');
+    expect(assistantMsg.retrieval_metadata?.save_proposal).toEqual({
+      request_id: 'req_sp_1',
+      text: 'My API deadline is Friday.',
+    });
+
+    render(<ChatMessage message={assistantMsg} />, { wrapper });
+    expect(screen.getByText('My API deadline is Friday.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Review & Save' }));
+
+    await waitFor(() => {
+      expect(ingestCalls).toHaveLength(1);
+    });
+    expect(new Headers(ingestCalls[0].headers).get('Idempotency-Key')).toBe(
+      'save_proposal:req_sp_1',
+    );
+    const submittedBody = ingestCalls[0].body;
+    expect(submittedBody).toBeInstanceOf(FormData);
+    expect((submittedBody as FormData).get('text')).toBe('My API deadline is Friday.');
+    expect((submittedBody as FormData).get('conversation_id')).toBe('conv_save_1');
+    expect((submittedBody as FormData).get('chat_origin')).toBe('true');
+  });
+
+  it('ignores late SSE frames after resetChat cancels an active stream', async () => {
+    const { wrapper } = createWrapper();
+    const controlled = createControlledSseStream();
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(controlled.stream, { status: 200 })),
+    );
+
+    const { result } = renderHook(() => useChatStream(), { wrapper });
+    let sendPromise!: Promise<void>;
+    act(() => {
+      sendPromise = result.current.sendMessage('Question in old chat');
+    });
+
+    await waitFor(() => {
+      expect(useChatStore.getState().isStreaming).toBe(true);
+    });
+
+    act(() => {
+      useChatStore.getState().resetChat();
+    });
+
+    await act(async () => {
+      controlled.push('event: token\ndata: {"delta":"Stale late token"}\n\n');
+      controlled.push('event: done\ndata: {"conversation_id":"conv_stale"}\n\n');
+      controlled.close();
+      await sendPromise;
+    });
+
+    expect(useChatStore.getState().conversationId).toBeNull();
+    expect(useChatStore.getState().messages).toHaveLength(0);
   });
 
   it('maps message-only status fallback cleanly and sets unrecognized status to unknown without marking prior stages done', async () => {
@@ -605,7 +827,7 @@ describe('useChatStream & Chat RAG UI', () => {
         streamingStatus={result.current.streamingStatus}
       />,
     );
-    expect(screen.getByText('Working on your request')).toBeInTheDocument();
+    expect(screen.getAllByText('Working on your request').length).toBeGreaterThanOrEqual(1);
     expect(
       container.querySelectorAll('[data-slot="thought-chain-step"][data-status="done"]'),
     ).toHaveLength(0);

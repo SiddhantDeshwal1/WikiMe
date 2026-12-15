@@ -86,6 +86,19 @@ test.describe('WikiMe Knowledge Loop E2E (Mocked)', () => {
       await route.continue();
     });
 
+    await page.route('**/api/v1/chat/capabilities', async (route) => {
+      await route.fulfill({
+        json: {
+          default_model_profile: 'everyday',
+          default_effort: 'low',
+          models: [
+            { id: 'everyday', label: 'Everyday — Nemotron Nano', available: true },
+            { id: 'reasoning', label: 'Deep reasoning — Nemotron Super', available: true },
+          ],
+        },
+      });
+    });
+
     await page.route('**/api/v1/conversations**', async (route) => {
       await route.fulfill({ json: { items: [] } });
     });
@@ -219,7 +232,9 @@ test.describe('WikiMe Knowledge Loop E2E (Mocked)', () => {
     await page.getByRole('button', { name: 'Save to memory' }).click();
 
     await expect(
-      page.getByRole('region', { name: /Upload review/i }).getByText('Saved and searchable'),
+      page
+        .getByRole('region', { name: /Upload review/i })
+        .getByText('Done — saved to memory and available for questions'),
     ).toBeVisible();
     await page.getByRole('button', { name: 'Dismiss completed upload' }).click();
 
@@ -238,14 +253,14 @@ test.describe('WikiMe Knowledge Loop E2E (Mocked)', () => {
     ).toBeVisible();
 
     await page.getByRole('button', { name: /Cycle effort level/i }).click();
-    await expect(
-      page.getByRole('button', { name: 'Cycle effort level (Max Effort)' }),
-    ).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Cycle effort level (Medium)' })).toBeVisible();
 
     await page.getByRole('button', { name: /Select model/i }).click();
     await expect(page.getByRole('listbox', { name: 'Select model' })).toBeVisible();
-    await page.getByRole('option', { name: 'Opus 4.8' }).click();
-    await expect(page.getByRole('button', { name: 'Select model (Opus 4.8)' })).toBeVisible();
+    await page.getByRole('option', { name: 'Deep reasoning — Nemotron Super' }).click();
+    await expect(
+      page.getByRole('button', { name: 'Select model (Deep reasoning — Nemotron Super)' }),
+    ).toBeVisible();
 
     await promptInput.fill('How does PgBouncer share server sockets?');
     await page.getByRole('button', { name: 'Send prompt' }).click();
@@ -327,6 +342,18 @@ test.describe('WikiMe Knowledge Loop E2E (Mocked)', () => {
           };
       await route.fulfill({ json: body });
     });
+    await page.route('**/api/v1/chat/capabilities', async (route) => {
+      await route.fulfill({
+        json: {
+          default_model_profile: 'everyday',
+          default_effort: 'low',
+          models: [
+            { id: 'everyday', label: 'Everyday — Nemotron Nano', available: true },
+            { id: 'reasoning', label: 'Deep reasoning — Nemotron Super', available: true },
+          ],
+        },
+      });
+    });
     await page.route('**/api/v1/conversations**', async (route) => {
       await route.fulfill({ json: { items: [] } });
     });
@@ -370,6 +397,18 @@ test.describe('WikiMe Knowledge Loop E2E (Mocked)', () => {
           const encoder = new TextEncoder();
           const stream = new ReadableStream<Uint8Array>({
             async start(controller) {
+              await waitForNextStage();
+              controller.enqueue(
+                encoder.encode(
+                  'event: intent\ndata: {"intent":"memory_question","response_mode":"grounded","show_progress":true}\n\n',
+                ),
+              );
+              controller.enqueue(
+                encoder.encode(
+                  'event: status\ndata: {"stage":"understanding","message":"Understanding your question..."}\n\n',
+                ),
+              );
+
               await waitForNextStage();
               controller.enqueue(
                 encoder.encode(
@@ -423,27 +462,34 @@ test.describe('WikiMe Knowledge Loop E2E (Mocked)', () => {
     await page.getByRole('button', { name: 'Send prompt' }).click();
 
     const chatLog = page.getByRole('log');
-    const stepPreparing = chatLog
+    const stepUnderstanding = chatLog
       .locator('[data-slot="thought-chain-step"]')
-      .filter({ hasText: 'Preparing your request' });
+      .filter({ hasText: 'Understanding your question' });
     const stepRetrieving = chatLog
       .locator('[data-slot="thought-chain-step"]')
-      .filter({ hasText: 'Searching saved knowledge' });
+      .filter({ hasText: 'Checking your saved knowledge' });
     const stepGenerating = chatLog
       .locator('[data-slot="thought-chain-step"]')
       .filter({ hasText: 'Preparing your answer' });
 
-    // Stage 1: Preparing your request (active)
-    await expect(stepPreparing).toHaveAttribute('data-status', 'active');
+    // Initial neutral pending indicator before intent/status arrives
+    await expect(chatLog.getByTestId('chat-pending-intent')).toBeVisible();
+    await expect(chatLog.locator('[data-slot="thought-chain"]')).toHaveCount(0);
+
+    // Stage 1: Understanding your question (active)
+    await page.evaluate(() => {
+      (window as unknown as { __advanceStagedSse: () => void }).__advanceStagedSse();
+    });
+    await expect(stepUnderstanding).toHaveAttribute('data-status', 'active');
     await expect(stepRetrieving).toHaveAttribute('data-status', 'pending');
     await expect(stepGenerating).toHaveAttribute('data-status', 'pending');
     await expect(chatLog.locator('.wm-spin-750')).toHaveCount(1);
 
-    // Stage 2: Searching saved knowledge (retrieving)
+    // Stage 2: Checking your saved knowledge (retrieving)
     await page.evaluate(() => {
       (window as unknown as { __advanceStagedSse: () => void }).__advanceStagedSse();
     });
-    await expect(stepPreparing).toHaveAttribute('data-status', 'done');
+    await expect(stepUnderstanding).toHaveAttribute('data-status', 'done');
     await expect(stepRetrieving).toHaveAttribute('data-status', 'active');
     await expect(stepGenerating).toHaveAttribute('data-status', 'pending');
     await expect(chatLog.locator('.wm-spin-750')).toHaveCount(1);
@@ -452,7 +498,7 @@ test.describe('WikiMe Knowledge Loop E2E (Mocked)', () => {
     await page.evaluate(() => {
       (window as unknown as { __advanceStagedSse: () => void }).__advanceStagedSse();
     });
-    await expect(stepPreparing).toHaveAttribute('data-status', 'done');
+    await expect(stepUnderstanding).toHaveAttribute('data-status', 'done');
     await expect(stepRetrieving).toHaveAttribute('data-status', 'done');
     await expect(stepGenerating).toHaveAttribute('data-status', 'active');
     await expect(chatLog.locator('.wm-spin-750')).toHaveCount(1);
@@ -469,5 +515,123 @@ test.describe('WikiMe Knowledge Loop E2E (Mocked)', () => {
     // Verify ThoughtChain exits and zero spinners remain after completion
     await expect(chatLog.locator('[data-slot="thought-chain"]')).toHaveCount(0);
     await expect(chatLog.locator('.wm-spin-750')).toHaveCount(0);
+  });
+
+  test('supports /upload entry without empty chat creation, greeting without ThoughtChain flash, and /chat/[chatId] reload hydration', async ({
+    page,
+  }) => {
+    const validChatId = '11111111111111111111111111111111';
+    const convUuid = '11111111-1111-1111-1111-111111111111';
+
+    await page.route('**/api/v1/auth/**', async (route) => {
+      const url = new URL(route.request().url());
+      if (url.pathname.endsWith('/refresh') && route.request().method() === 'POST') {
+        await route.fulfill({
+          json: {
+            access_token: 'e2e.v1049.jwt',
+            token_type: 'bearer',
+            expires_in: 900,
+            user: {
+              id: 'usr_v1049',
+              email: 'owner@wikime.dev',
+              display_name: 'Owner',
+              preferred_model_profile: 'everyday',
+              preferred_effort_everyday: 'low',
+              preferred_effort_reasoning: 'high',
+            },
+            workspace: { id: 'ws_1', org_id: 'org_1', name: 'Personal', role: 'owner' },
+          },
+        });
+        return;
+      }
+      await route.fulfill({
+        json: {
+          email_signup: { enabled: true },
+          oauth: { google: { enabled: false }, github: { enabled: false } },
+        },
+      });
+    });
+
+    await page.route('**/api/v1/chat/capabilities', async (route) => {
+      await route.fulfill({
+        json: {
+          default_model_profile: 'everyday',
+          default_effort: 'low',
+          models: [
+            { id: 'everyday', label: 'Everyday — Nemotron Nano', available: true },
+            { id: 'reasoning', label: 'Deep reasoning — Nemotron Super', available: true },
+          ],
+        },
+      });
+    });
+
+    await page.route('**/api/v1/conversations**', async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (path.endsWith(`/${validChatId}`) || path.endsWith(`/${convUuid}`)) {
+        await route.fulfill({
+          json: {
+            id: convUuid,
+            chat_id: validChatId,
+            title: 'Greeting thread',
+            timestamp: '2026-12-15T10:00:00Z',
+            messages: [
+              { id: 'm1', role: 'user', content: 'hi', timestamp: '2026-12-15T10:00:00Z' },
+              {
+                id: 'm2',
+                role: 'assistant',
+                content: 'Hi there! How can I help?',
+                timestamp: '2026-12-15T10:00:01Z',
+              },
+            ],
+            ingests: [],
+          },
+        });
+        return;
+      }
+      await route.fulfill({ json: { items: [] } });
+    });
+    await page.route('**/api/v1/ingest**', async (route) => {
+      await route.fulfill({ json: { items: [] } });
+    });
+    await page.route('**/api/v1/conflicts**', async (route) => {
+      await route.fulfill({ json: { conflicts: [] } });
+    });
+    await page.route('**/api/v1/dead-reports**', async (route) => {
+      await route.fulfill({ json: { items: [] } });
+    });
+    await page.route('**/api/v1/chat', async (route) => {
+      const sse = [
+        `event: conversation\ndata: {"conversation_id":"${convUuid}","chat_id":"${validChatId}"}\n\n`,
+        'event: intent\ndata: {"intent":"greeting","response_mode":"conversational","show_progress":false}\n\n',
+        'event: token\ndata: {"token":"Hi there! How can I help?"}\n\n',
+        `event: done\ndata: {"conversation_id":"${convUuid}","status":"completed"}\n\n`,
+      ].join('');
+      await route.fulfill({
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+        body: sse,
+      });
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/chat');
+
+    // Bare /upload enters upload workspace cleanly without creating a chat
+    const promptInput = page.getByLabel('Prompt');
+    await promptInput.fill('/upload');
+    await page.getByRole('button', { name: 'Send prompt' }).click();
+    await expect(page.getByText('Drop files or type notes to save to your memory')).toBeVisible();
+    await expect(page).toHaveURL(/\/chat$/);
+    await page.getByRole('button', { name: 'Cancel' }).click();
+
+    // Greeting routes to /chat/[chatId] with zero ThoughtChain flash and reloads cleanly
+    await promptInput.fill('hi');
+    await page.getByRole('button', { name: 'Send prompt' }).click();
+    await expect(page.getByText('Hi there! How can I help?')).toBeVisible();
+    await expect(page.locator('[data-slot="thought-chain"]')).toHaveCount(0);
+    await expect(page).toHaveURL(new RegExp(`/chat/${validChatId}$`));
+
+    await page.reload();
+    await expect(page.getByText('Hi there! How can I help?')).toBeVisible();
   });
 });

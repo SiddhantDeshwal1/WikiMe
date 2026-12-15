@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, CheckCircle2, Loader2, RefreshCw, Search, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { listDeadReports, listIngests } from '@/lib/apiClient';
+import { getIngestDisplay } from '@/lib/ingestDisplay';
 import type { DeadReportDTO } from '@/lib/dtos';
 import { useIngest } from '@/hooks/useIngest';
 import { useAuthStore } from '@/stores/authStore';
@@ -170,45 +171,53 @@ export function TriageDashboard() {
         <section aria-label="Failed upload drafts" className="mt-6 space-y-3">
           <h2 className="text-sm font-medium text-[var(--text-primary)]">Failed upload drafts</h2>
           <div className="space-y-2">
-            {failedDrafts.map((draft) => (
-              <div
-                key={draft.ingest_id}
-                className="rounded-xl border border-[rgba(229,72,77,0.35)] bg-[var(--bg-card)] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <p className="font-medium text-[var(--text-primary)] truncate">
-                    {draft.title || draft.sources[0]?.original_filename || 'Knowledge upload'}
-                  </p>
-                  <p className="text-[var(--semantic-negative-text,#ff8a8d)]">
-                    {draft.failure?.message || 'Upload processing failed.'}
-                  </p>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  {draft.failure?.retryable !== false && (
+            {failedDrafts.map((draft) => {
+              const display = getIngestDisplay(draft);
+              return (
+                <div
+                  key={draft.ingest_id}
+                  className="rounded-xl border border-[rgba(229,72,77,0.35)] bg-[var(--bg-card)] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs font-sans"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <p className="font-medium text-[var(--text-primary)] truncate">
+                        {draft.title || draft.sources[0]?.original_filename || 'Knowledge upload'}
+                      </p>
+                      <span className="inline-flex items-center rounded-full border border-[rgba(229,72,77,0.35)] bg-[rgba(229,72,77,0.1)] px-2 py-0.5 text-[11px] font-medium text-[var(--semantic-negative-text,#ff8a8d)] shrink-0">
+                        {display.displayStage}
+                      </span>
+                    </div>
+                    <p className="text-[var(--semantic-negative-text,#ff8a8d)]">
+                      {display.displayMessage}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {display.canRetry && (
+                      <button
+                        type="button"
+                        disabled={busyDraftId === draft.ingest_id}
+                        onClick={() => void handleRetryFailedDraft(draft.ingest_id)}
+                        className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)] font-medium cursor-pointer disabled:opacity-50"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
+                        <span>Retry</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={busyDraftId === draft.ingest_id}
-                      onClick={() => void handleRetryFailedDraft(draft.ingest_id)}
-                      className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 bg-[var(--btn-primary-bg)] text-[var(--btn-primary-ink)] font-medium cursor-pointer disabled:opacity-50"
+                      onClick={() =>
+                        void handleDiscardFailedDraft(draft.ingest_id, draft.review_revision)
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer disabled:opacity-50"
                     >
-                      <RefreshCw className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
-                      <span>Retry</span>
+                      <Trash2 className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
+                      <span>Discard</span>
                     </button>
-                  )}
-                  <button
-                    type="button"
-                    disabled={busyDraftId === draft.ingest_id}
-                    onClick={() =>
-                      void handleDiscardFailedDraft(draft.ingest_id, draft.review_revision)
-                    }
-                    className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 border border-[var(--border-hairline)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer disabled:opacity-50"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
-                    <span>Discard</span>
-                  </button>
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}

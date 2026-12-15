@@ -8,6 +8,7 @@ import { ChatComposer } from '@/components/chat/ChatComposer';
 import { QuickCaptureBar } from '@/components/capture/QuickCaptureBar';
 import { DocumentAttachmentTile } from '@/components/ui/ai-chat-input';
 import { COMPOSER_COMMAND_HELP, parseComposerCommand } from '@/lib/commands';
+import { INGEST_LIMITS } from '@/lib/constants';
 import { useAuthStore } from '@/stores/authStore';
 import { useIngestStore } from '@/stores/ingestStore';
 import { useUIStore } from '@/stores/uiStore';
@@ -90,6 +91,9 @@ beforeEach(() => {
   useUIStore.setState({
     composerMode: 'chat',
     isThinkModeActive: false,
+    modelProfile: 'everyday',
+    effort: 'low',
+    effortByProfile: { everyday: 'low', reasoning: 'high' },
     isQuickCaptureOpen: false,
   });
   useIngestStore.getState().resetIngests();
@@ -181,102 +185,132 @@ describe('ChatComposer', () => {
     expect(sendBtn).toBeEnabled();
 
     await user.keyboard('{Enter}');
-    expect(onSubmit).toHaveBeenNthCalledWith(1, 'What did I save about pgvector?');
+    expect(onSubmit).toHaveBeenNthCalledWith(1, {
+      text: 'What did I save about pgvector?',
+      modelProfile: 'everyday',
+      effort: 'low',
+      attachments: [],
+    });
     expect(input).toHaveValue('');
     expect(screen.getByRole('button', { name: 'Use voice input' })).toBeInTheDocument();
 
     await user.type(input, '  Explain transaction pooling  ');
     await user.click(screen.getByRole('button', { name: 'Send prompt' }));
-    expect(onSubmit).toHaveBeenNthCalledWith(2, 'Explain transaction pooling');
+    expect(onSubmit).toHaveBeenNthCalledWith(2, {
+      text: 'Explain transaction pooling',
+      modelProfile: 'everyday',
+      effort: 'low',
+      attachments: [],
+    });
     expect(input).toHaveValue('');
   });
 
-  it('opens model dropdown listbox, selects Opus 4.8 and Gemini 3.5 Flash, and closes on selection or Escape', async () => {
+  it('opens model dropdown listbox, selects Deep reasoning — Nemotron Super with per-profile effort memory, and closes on selection or Escape', async () => {
     const user = userEvent.setup();
     renderComposer();
 
     await user.click(screen.getByRole('textbox', { name: 'Prompt' }));
 
-    const trigger = screen.getByRole('button', { name: 'Select model (GPT 5.5)' });
+    const trigger = screen.getByRole('button', {
+      name: 'Select model (Everyday — Nemotron Nano)',
+    });
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
 
     await user.click(trigger);
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByRole('listbox', { name: 'Select model' })).toBeInTheDocument();
 
-    await user.click(screen.getByRole('option', { name: 'Opus 4.8' }));
-    expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Select model (Opus 4.8)' })).toHaveAttribute(
-      'aria-expanded',
-      'false',
-    );
-
-    await user.click(screen.getByRole('button', { name: 'Select model (Opus 4.8)' }));
-    await user.click(screen.getByRole('option', { name: 'Gemini 3.5 Flash' }));
+    // Selecting Deep reasoning for the first time defaults effort to High
+    await user.click(screen.getByRole('option', { name: 'Deep reasoning — Nemotron Super' }));
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
     expect(
-      screen.getByRole('button', { name: 'Select model (Gemini 3.5 Flash)' }),
-    ).toBeInTheDocument();
+      screen.getByRole('button', { name: 'Select model (Deep reasoning — Nemotron Super)' }),
+    ).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('button', { name: 'Cycle effort level (High)' })).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Select model (Gemini 3.5 Flash)' }));
+    // Change reasoning effort to Medium, switch back to Everyday (remembers Low), then back to Deep reasoning (remembers Medium)
+    await user.click(screen.getByRole('button', { name: 'Cycle effort level (High)' }));
+    await user.click(screen.getByRole('button', { name: 'Cycle effort level (Low)' }));
+    expect(screen.getByRole('button', { name: 'Cycle effort level (Medium)' })).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole('button', { name: 'Select model (Deep reasoning — Nemotron Super)' }),
+    );
+    await user.click(screen.getByRole('option', { name: 'Everyday — Nemotron Nano' }));
+    expect(screen.getByRole('button', { name: 'Cycle effort level (Low)' })).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole('button', { name: 'Select model (Everyday — Nemotron Nano)' }),
+    );
+    await user.click(screen.getByRole('option', { name: 'Deep reasoning — Nemotron Super' }));
+    expect(screen.getByRole('button', { name: 'Cycle effort level (Medium)' })).toBeInTheDocument();
+
+    await user.click(
+      screen.getByRole('button', { name: 'Select model (Deep reasoning — Nemotron Super)' }),
+    );
     expect(screen.getByRole('listbox', { name: 'Select model' })).toBeInTheDocument();
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
     expect(
-      screen.getByRole('button', { name: 'Select model (Gemini 3.5 Flash)' }),
+      screen.getByRole('button', { name: 'Select model (Deep reasoning — Nemotron Super)' }),
     ).toBeInTheDocument();
   });
 
-  it('cycles effort level Medium -> Max Effort -> Low -> Medium', async () => {
+  it('cycles effort level Low -> Medium -> High -> Low and shows effort tooltip text', async () => {
     const user = userEvent.setup();
     renderComposer();
 
     await user.click(screen.getByRole('textbox', { name: 'Prompt' }));
 
-    await user.click(screen.getByRole('button', { name: 'Cycle effort level (Medium)' }));
-    expect(
-      screen.getByRole('button', { name: 'Cycle effort level (Max Effort)' }),
-    ).toBeInTheDocument();
+    const effortBtn = screen.getByRole('button', { name: 'Cycle effort level (Low)' });
+    expect(effortBtn).toHaveAttribute(
+      'title',
+      'Controls reasoning depth and token budget for substantive answers',
+    );
 
-    await user.click(screen.getByRole('button', { name: 'Cycle effort level (Max Effort)' }));
-    expect(screen.getByRole('button', { name: 'Cycle effort level (Low)' })).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: 'Cycle effort level (Low)' }));
+    await user.click(effortBtn);
     expect(screen.getByRole('button', { name: 'Cycle effort level (Medium)' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Cycle effort level (Medium)' }));
+    expect(screen.getByRole('button', { name: 'Cycle effort level (High)' })).toBeInTheDocument();
+    expect(useUIStore.getState().isThinkModeActive).toBe(true);
+
+    await user.click(screen.getByRole('button', { name: 'Cycle effort level (High)' }));
+    expect(screen.getByRole('button', { name: 'Cycle effort level (Low)' })).toBeInTheDocument();
+    expect(useUIStore.getState().isThinkModeActive).toBe(false);
   });
 
-  it('supports image attachments preview modal and removal while ignoring non-image files', async () => {
+  it('supports Phase 6 document/code attachments (including Dockerfile and Makefile) and rejects unsupported images with clear error', async () => {
     const user = userEvent.setup({ applyAccept: false });
     renderComposer();
 
-    const fileInput = screen.getByLabelText('Upload image attachments');
-    expect(fileInput).toHaveAttribute('accept', 'image/*');
+    const fileInput = screen.getByLabelText('Attach files');
+    expect(fileInput).toHaveAttribute('accept', INGEST_LIMITS.ACCEPT_ATTR);
 
-    // Non-image files are ignored
-    const textFile = new File(['hello'], 'notes.txt', { type: 'text/plain' });
-    await user.upload(fileInput, textFile);
-    expect(screen.queryByRole('button', { name: 'Preview notes.txt' })).not.toBeInTheDocument();
-
-    // Image file shows preview thumbnail
+    // Unsupported image file shows clear error alert/toast and is not silently dropped
     const imageFile = new File(['png-bytes'], 'diagram.png', { type: 'image/png' });
     await user.upload(fileInput, imageFile);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/unsupported file "diagram\.png"/i);
+    expect(toast.error).toHaveBeenCalledWith(
+      expect.stringMatching(/unsupported file "diagram\.png"/i),
+    );
 
-    const previewBtn = screen.getByRole('button', { name: 'Preview diagram.png' });
-    expect(previewBtn).toBeInTheDocument();
+    // Supported text, Python, and extensionless Dockerfile attach cleanly as DocumentAttachmentTiles
+    const pyFile = new File(['def hello():\n    pass\n'], 'main.py', { type: 'text/x-python' });
+    const dockerFile = new File(['FROM node:22-alpine\n'], 'Dockerfile', { type: '' });
+    await user.upload(fileInput, [pyFile, dockerFile]);
 
-    // Opening thumbnail opens AttachmentGalleryModal and Escape closes it
-    await user.click(previewBtn);
-    const modal = screen.getByRole('dialog', { name: 'Image preview: diagram.png' });
-    expect(modal).toBeInTheDocument();
+    expect(screen.getByText('main.py')).toBeInTheDocument();
+    expect(screen.getByText('PY')).toBeInTheDocument();
+    expect(screen.getByText('Dockerfile')).toBeInTheDocument();
+    expect(screen.getByText('DOCKERFILE')).toBeInTheDocument();
 
-    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Remove main.py' }));
+    expect(screen.queryByText('main.py')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Remove Dockerfile' }));
     await waitFor(() => {
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(screen.queryByText('Dockerfile')).not.toBeInTheDocument();
     });
-
-    // Removing removes the thumbnail
-    await user.click(screen.getByRole('button', { name: 'Remove diagram.png' }));
-    expect(screen.queryByRole('button', { name: 'Preview diagram.png' })).not.toBeInTheDocument();
   });
 
   it('morphs inline into GlyphMoundVoiceInput, cancels back to PromptInput, and populates transcript via SpeechRecognition', async () => {
@@ -345,13 +379,19 @@ describe('ChatComposer', () => {
     await user.keyboard('{Enter}');
 
     expect(onSubmit).toHaveBeenCalledTimes(1);
-    expect(onSubmit).toHaveBeenCalledWith('Summarize my saved notes');
+    expect(onSubmit).toHaveBeenCalledWith({
+      text: 'Summarize my saved notes',
+      modelProfile: 'everyday',
+      effort: 'low',
+      attachments: [],
+    });
     expect(fetchMock).not.toHaveBeenCalled();
     expect(input).toHaveValue('');
   });
 
-  it('handles /upload <text> via /api/v1/ingest with draft retention on 503, opens Quick Capture on empty /upload, and shows help toast on /unknown', async () => {
+  it('handles /upload <text> via /api/v1/ingest with draft retention on 503, triggers inline upload entry on bare /upload, and shows help toast on /unknown', async () => {
     const user = userEvent.setup();
+    const onEnterUploadEntry = vi.fn();
     const fetchMock = vi
       .mocked(global.fetch)
       .mockResolvedValueOnce(
@@ -373,7 +413,7 @@ describe('ChatComposer', () => {
         }),
       );
 
-    const onSubmit = renderComposer();
+    const onSubmit = renderComposer({ onEnterUploadEntry });
     const input = screen.getByRole('textbox', { name: 'Prompt' });
 
     // 202 Accepted clears draft after /upload <text>
@@ -407,12 +447,13 @@ describe('ChatComposer', () => {
     });
     expect(input).toHaveValue('/upload Unsaved note draft');
 
-    // Empty /upload opens Quick Capture
+    // Empty /upload enters inline upload entry instead of opening Quick Capture or hitting backend
     await user.clear(input);
     await user.type(input, '/upload');
     await user.keyboard('{Enter}');
 
-    expect(useUIStore.getState().isQuickCaptureOpen).toBe(true);
+    expect(onEnterUploadEntry).toHaveBeenCalledTimes(1);
+    expect(useUIStore.getState().isQuickCaptureOpen).toBe(false);
     expect(input).toHaveValue('');
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(onSubmit).not.toHaveBeenCalled();
@@ -427,186 +468,59 @@ describe('ChatComposer', () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
-  it('shows toast.info notice, preserves text and thumbnails, and does not revoke object URLs when submitting chat with attached images', async () => {
+  it('routes attached files through submitIngest, retains text and files on failure, and clears on 202 acceptance', async () => {
     const user = userEvent.setup({ applyAccept: false });
-    const createSpy = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock-chat-image');
-    const revokeSpy = vi.spyOn(URL, 'revokeObjectURL');
+    const fetchMock = vi
+      .mocked(global.fetch)
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ detail: 'Upload failed temporarily' }), {
+          status: 503,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            ingest_id: 'ing_file_1',
+            job_id: 'job_file_1',
+            status: 'QUEUED',
+            review_revision: 1,
+            message: 'Upload received—processing.',
+          }),
+          { status: 202, headers: { 'Content-Type': 'application/json' } },
+        ),
+      );
     const onSubmit = renderComposer();
 
-    const fileInput = screen.getByLabelText('Upload image attachments');
-    const imageFile = new File(['png-bytes'], 'diagram.png', { type: 'image/png' });
-    await user.upload(fileInput, imageFile);
-    expect(createSpy).toHaveBeenCalledTimes(1);
+    const fileInput = screen.getByLabelText('Attach files');
+    const tsFile = new File(['export const ok = true;\n'], 'check.ts', {
+      type: 'text/typescript',
+    });
+    await user.upload(fileInput, tsFile);
 
     const input = screen.getByRole('textbox', { name: 'Prompt' });
-    await user.type(input, 'Explain this diagram');
+    await user.type(input, 'Save this TypeScript module');
     await user.click(screen.getByRole('button', { name: 'Send prompt' }));
 
-    expect(toast.info).toHaveBeenCalledWith(
-      'Image attachments are not supported in chat requests yet and were kept in your composer.',
-    );
-    expect(onSubmit).not.toHaveBeenCalled();
-    expect(input).toHaveValue('Explain this diagram');
-    expect(screen.getByRole('button', { name: 'Preview diagram.png' })).toBeInTheDocument();
-    expect(revokeSpy).not.toHaveBeenCalled();
-  });
-
-  it('renders sibling AttachmentThumb buttons, delays URL.revokeObjectURL on final removal, and runs AttachmentGalleryModal lifecycle', async () => {
-    vi.useFakeTimers();
-    const origInnerWidth = window.innerWidth;
-    const origInnerHeight = window.innerHeight;
-    let urlSeq = 0;
-    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
-      urlSeq += 1;
-      return `blob:mock-img-${urlSeq}`;
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(1);
     });
-    const revokeSpy = vi.spyOn(URL, 'revokeObjectURL');
+    expect(onSubmit).not.toHaveBeenCalled();
+    // Preserved after failure
+    expect(input).toHaveValue('Save this TypeScript module');
+    expect(screen.getByText('check.ts')).toBeInTheDocument();
 
-    try {
-      Object.defineProperty(window, 'innerWidth', {
-        writable: true,
-        configurable: true,
-        value: 1280,
-      });
-      Object.defineProperty(window, 'innerHeight', {
-        writable: true,
-        configurable: true,
-        value: 720,
-      });
-
-      renderComposer();
-
-      const fileInput = screen.getByLabelText('Upload image attachments');
-      const firstFile = new File(['img-1'], 'first.png', { type: 'image/png' });
-      const secondFile = new File(['img-2'], 'second.png', { type: 'image/png' });
-
-      act(() => {
-        fireEvent.change(fileInput, { target: { files: [firstFile, secondFile] } });
-      });
-
-      const firstPreviewBtn = screen.getByRole('button', { name: 'Preview first.png' });
-      const firstRemoveBtn = screen.getByRole('button', { name: 'Remove first.png' });
-      const secondPreviewBtn = screen.getByRole('button', { name: 'Preview second.png' });
-
-      // Sibling preview and remove buttons inside 96x96px (h-24 w-24) thumb container
-      expect(firstPreviewBtn.parentElement).toBe(firstRemoveBtn.parentElement);
-      expect(firstPreviewBtn.contains(firstRemoveBtn)).toBe(false);
-      expect(firstRemoveBtn.contains(firstPreviewBtn)).toBe(false);
-      expect(firstPreviewBtn.parentElement).toHaveClass('h-24', 'w-24');
-
-      vi.spyOn(firstPreviewBtn, 'getBoundingClientRect').mockReturnValue(
-        new DOMRect(40, 300, 96, 96),
-      );
-      vi.spyOn(secondPreviewBtn, 'getBoundingClientRect').mockReturnValue(
-        new DOMRect(144, 300, 96, 96),
-      );
-
-      // Opening phase
-      act(() => {
-        fireEvent.click(firstPreviewBtn);
-      });
-
-      const dialog = screen.getByRole('dialog', { name: 'Image preview: first.png' });
-      const backdrop = dialog.firstElementChild as HTMLElement;
-      const frame = dialog.querySelector('img')?.parentElement as HTMLElement;
-      const closeBtn = screen.getByRole('button', { name: 'Close image preview' });
-
-      expect(backdrop).toHaveStyle({ opacity: '0' });
-      expect(closeBtn).toHaveStyle({ opacity: '0' });
-      expect(frame).toHaveStyle({ left: '40px', top: '300px', width: '96px', height: '96px' });
-
-      // Open phase after next animation frame
-      await act(async () => {
-        vi.advanceTimersByTime(20);
-      });
-
-      expect(backdrop).toHaveStyle({ opacity: '1' });
-      expect(closeBtn).toHaveStyle({ opacity: '1' });
-      expect(frame).toHaveStyle({ left: '360px', top: '150px', width: '560px', height: '420px' });
-
-      // window.resize recalculates targetRect
-      Object.defineProperty(window, 'innerWidth', {
-        writable: true,
-        configurable: true,
-        value: 640,
-      });
-      Object.defineProperty(window, 'innerHeight', {
-        writable: true,
-        configurable: true,
-        value: 480,
-      });
-      act(() => {
-        window.dispatchEvent(new Event('resize'));
-      });
-
-      expect(frame).toHaveStyle({ left: '71px', top: '53px', width: '499px', height: '374px' });
-
-      // Next button and ArrowRight update active closing target
-      act(() => {
-        fireEvent.click(screen.getByRole('button', { name: 'Next image' }));
-      });
-      expect(screen.getByRole('dialog', { name: 'Image preview: second.png' })).toBeInTheDocument();
-      expect(screen.getByText('2 / 2')).toBeInTheDocument();
-
-      act(() => {
-        fireEvent.keyDown(window, { key: 'ArrowLeft' });
-      });
-      expect(screen.getByRole('dialog', { name: 'Image preview: first.png' })).toBeInTheDocument();
-
-      act(() => {
-        fireEvent.keyDown(window, { key: 'ArrowRight' });
-      });
-      expect(screen.getByRole('dialog', { name: 'Image preview: second.png' })).toBeInTheDocument();
-
-      // Escape transitions to closing phase targeting secondPreviewBtn rect
-      act(() => {
-        fireEvent.keyDown(window, { key: 'Escape' });
-      });
-      expect(screen.getByRole('dialog', { name: 'Image preview: second.png' })).toBeInTheDocument();
-      expect(backdrop).toHaveStyle({ opacity: '0' });
-      expect(frame).toHaveStyle({ left: '144px', top: '300px', width: '96px', height: '96px' });
-
-      // Unmounts after closing animation timer and restores focus to secondPreviewBtn
-      await act(async () => {
-        vi.advanceTimersByTime(350);
-      });
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-      expect(secondPreviewBtn).toHaveFocus();
-
-      // Non-final removal revokes immediately
-      act(() => {
-        fireEvent.click(screen.getByRole('button', { name: 'Remove first.png' }));
-      });
-      expect(revokeSpy).toHaveBeenCalledWith('blob:mock-img-1');
-
-      // Final removal delays URL.revokeObjectURL until after closing animation
-      act(() => {
-        fireEvent.click(screen.getByRole('button', { name: 'Remove second.png' }));
-      });
-      expect(revokeSpy).not.toHaveBeenCalledWith('blob:mock-img-2');
-
-      await act(async () => {
-        vi.advanceTimersByTime(200);
-      });
-      expect(revokeSpy).not.toHaveBeenCalledWith('blob:mock-img-2');
-
-      await act(async () => {
-        vi.advanceTimersByTime(250);
-      });
-      expect(revokeSpy).toHaveBeenCalledWith('blob:mock-img-2');
-    } finally {
-      Object.defineProperty(window, 'innerWidth', {
-        writable: true,
-        configurable: true,
-        value: origInnerWidth,
-      });
-      Object.defineProperty(window, 'innerHeight', {
-        writable: true,
-        configurable: true,
-        value: origInnerHeight,
-      });
-      vi.useRealTimers();
-    }
+    // Retry succeeds -> clears text and file tile
+    await user.click(screen.getByRole('button', { name: 'Send prompt' }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+    await waitFor(() => {
+      expect(input).toHaveValue('');
+    });
+    await waitFor(() => {
+      expect(screen.queryByText('check.ts')).not.toBeInTheDocument();
+    });
   });
 
   it('DocumentAttachmentTile renders filename, extension, and formatted size without inventing img previews', async () => {

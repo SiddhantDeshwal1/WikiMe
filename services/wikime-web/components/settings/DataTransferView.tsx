@@ -16,6 +16,7 @@ import { toast } from 'sonner';
 import { ApiError, listConversations, listMemories, submitIngest } from '@/lib/apiClient';
 import { formatFileSize, validateIngestFiles } from '@/lib/commands';
 import { INGEST_LIMITS } from '@/lib/constants';
+import { getIngestDisplay } from '@/lib/ingestDisplay';
 import type { IngestDraftDTO, IngestSubmitResponseDTO } from '@/lib/dtos';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/authStore';
@@ -328,8 +329,8 @@ export function DataTransferView() {
 
           <div className="pt-4 space-y-4">
             <p className="text-xs text-[var(--text-secondary)] tabular-nums">
-              Up to {INGEST_LIMITS.MAX_FILES} files per batch · 10 MiB per file · 25 MiB total ·{' '}
-              {INGEST_LIMITS.ACCEPTED_EXTENSIONS.join(', ')}
+              Up to {INGEST_LIMITS.MAX_FILES} files per batch · 10 MiB per file · 25 MiB total ·
+              PDF, DOCX, Markdown, TXT, code/config/text files, Dockerfile, and Makefile
             </p>
 
             <input
@@ -377,7 +378,8 @@ export function DataTransferView() {
                   Select files or drop them here
                 </span>
                 <span className="text-xs text-[var(--text-muted)]">
-                  Supports .txt, .md, .markdown, .pdf, and .docx
+                  Supports PDF, DOCX, Markdown, TXT, code/config/text files, Dockerfile, and
+                  Makefile
                 </span>
               </div>
             </button>
@@ -499,7 +501,16 @@ export function DataTransferView() {
                         `Accepted ${uploadSummary.fileCount} file(s) for processing.`}
                     </p>
                     <p className="text-[var(--text-secondary)] tabular-nums">
-                      Status: {uploadSummary.response.status} · Batch{' '}
+                      Status:{' '}
+                      {
+                        getIngestDisplay({
+                          status: uploadSummary.response.status,
+                          display_stage: uploadSummary.response.display_stage,
+                          display_message: uploadSummary.response.display_message,
+                          failure: null,
+                        }).displayStage
+                      }{' '}
+                      · Batch{' '}
                       {uploadSummary.fileCount === 1
                         ? '1 file'
                         : `${uploadSummary.fileCount} files`}

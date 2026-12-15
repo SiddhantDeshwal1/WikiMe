@@ -137,12 +137,26 @@ describe('Phase 11 Stage 11.1 — V2 Chat UX, Verified Delivery & Evidence Inspe
     });
 
     await waitFor(() => {
-      expect(result.current.thinkingStage).toBe('preparing');
+      expect(result.current.isPendingIntent).toBe(true);
+      expect(result.current.showProgress).toBe(false);
+      expect(result.current.thinkingStage).toBeNull();
+    });
+
+    await act(async () => {
+      controlled.push(
+        'event: intent\ndata: {"intent":"memory_question","response_mode":"grounded","show_progress":true}\n\n',
+      );
+    });
+    await waitFor(() => {
+      expect(result.current.showProgress).toBe(true);
     });
 
     const { rerender } = render(
       <StreamingMessage
         content=""
+        isPendingIntent={result.current.isPendingIntent}
+        showProgress={result.current.showProgress}
+        responseMode={result.current.responseMode}
         thinkingStage={result.current.thinkingStage}
         streamingStatus={result.current.streamingStatus}
       />,
@@ -161,7 +175,7 @@ describe('Phase 11 Stage 11.1 — V2 Chat UX, Verified Delivery & Evidence Inspe
       {
         stage: 'retrieving',
         message: 'Retrieving saved knowledge...',
-        label: 'Searching saved knowledge',
+        label: 'Checking your saved knowledge',
       },
       {
         stage: 'checking_evidence',
@@ -176,7 +190,7 @@ describe('Phase 11 Stage 11.1 — V2 Chat UX, Verified Delivery & Evidence Inspe
       {
         stage: 'verifying',
         message: 'Verifying citations and accuracy...',
-        label: 'Verifying citations and accuracy',
+        label: 'Verifying answer',
       },
     ];
 
@@ -193,6 +207,9 @@ describe('Phase 11 Stage 11.1 — V2 Chat UX, Verified Delivery & Evidence Inspe
       rerender(
         <StreamingMessage
           content=""
+          isPendingIntent={result.current.isPendingIntent}
+          showProgress={result.current.showProgress}
+          responseMode={result.current.responseMode}
           thinkingStage={result.current.thinkingStage}
           streamingStatus={result.current.streamingStatus}
         />,
@@ -203,7 +220,7 @@ describe('Phase 11 Stage 11.1 — V2 Chat UX, Verified Delivery & Evidence Inspe
     }
 
     expect(
-      screen.getByText('Waiting for verified answer before releasing response'),
+      screen.getByText('Checking accuracy and citations before displaying'),
     ).toBeInTheDocument();
 
     // Unknown additive stage falls back cleanly without crashing
@@ -306,12 +323,13 @@ describe('Phase 11 Stage 11.1 — V2 Chat UX, Verified Delivery & Evidence Inspe
     const { container, rerender } = render(
       <StreamingMessage
         content=""
+        showProgress
         thinkingStage="verifying"
         streamingStatus="Verifying citations and accuracy..."
       />,
     );
 
-    expect(screen.getByText('Verifying citations and accuracy')).toBeInTheDocument();
+    expect(screen.getByText('Verifying answer')).toBeInTheDocument();
 
     rerender(
       <StreamingMessage

@@ -18,6 +18,7 @@ const mockPush = vi.fn();
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace: vi.fn(), push: mockPush }),
   usePathname: () => '/chat',
+  useParams: () => ({}),
 }));
 
 vi.mock('sonner', () => ({
@@ -34,6 +35,8 @@ vi.mock('@/hooks/useIngest', () => ({
     activeDrafts: [],
     activeDraftId: null,
     setActiveDraftId: vi.fn(),
+    isSubmitting: false,
+    submitIngest: vi.fn(),
   }),
 }));
 
@@ -226,7 +229,11 @@ describe('V2 Clarification SSE, UI, and Continuation', () => {
 
     const capturedBodies: Array<Record<string, unknown>> = [];
     let callIdx = 0;
-    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/api/v1/chat/capabilities')) {
+        return new Response(JSON.stringify({}), { status: 200 });
+      }
       callIdx += 1;
       capturedBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
 
@@ -272,7 +279,7 @@ describe('V2 Clarification SSE, UI, and Continuation', () => {
       expect(screen.getByText('Rotate PostgreSQL via Vault.')).toBeInTheDocument();
     });
 
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(capturedBodies).toHaveLength(2);
     expect(capturedBodies[0].conversation_id).toBeUndefined();
     expect(capturedBodies[0].history).toBeUndefined();
     expect(capturedBodies[1]).toMatchObject({
@@ -353,7 +360,11 @@ describe('V2 Clarification SSE, UI, and Continuation', () => {
 
     const capturedBodies: Array<Record<string, unknown>> = [];
     let callIdx = 0;
-    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.includes('/api/v1/chat/capabilities')) {
+        return new Response(JSON.stringify({}), { status: 200 });
+      }
       callIdx += 1;
       capturedBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
 

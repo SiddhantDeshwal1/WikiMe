@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef } from 'react';
 import { AlertCircle } from 'lucide-react';
-import { ChatMessageDTO, CitationItemDTO } from '@/lib/dtos';
+import { ChatMessageDTO, ChatResponseMode, CitationItemDTO } from '@/lib/dtos';
 import type { ThinkingStage } from '@/hooks/useChatStream';
 import { useChatStore } from '@/stores/chatStore';
 import { useElasticOverscroll } from '@/hooks/useElasticOverscroll';
@@ -12,6 +12,9 @@ import { StreamingMessage } from './StreamingMessage';
 export interface ChatMessageListProps {
   messages?: ChatMessageDTO[];
   isStreaming?: boolean;
+  isPendingIntent?: boolean;
+  showProgress?: boolean;
+  responseMode?: ChatResponseMode | null;
   streamBuffer?: string;
   citations?: CitationItemDTO[];
   streamingStatus?: string | null;
@@ -24,6 +27,9 @@ export interface ChatMessageListProps {
 export function ChatMessageList({
   messages,
   isStreaming,
+  isPendingIntent = false,
+  showProgress,
+  responseMode = null,
   streamBuffer,
   citations,
   streamingStatus = null,
@@ -77,6 +83,9 @@ export function ChatMessageList({
           <StreamingMessage
             content={activeStreamBuffer}
             citations={activeCitations}
+            isPendingIntent={isPendingIntent}
+            showProgress={showProgress}
+            responseMode={responseMode}
             streamingStatus={streamingStatus}
             thinkingStage={thinkingStage}
           />
