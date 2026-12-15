@@ -972,9 +972,13 @@ class V2RagPipeline:
         query: str,
         history: Sequence[Mapping[str, Any]] = (),
         think_mode: bool = False,
+        model_profile: str = "everyday",
+        effort: str | None = None,
         request_id: str | None = None,
     ) -> AsyncIterator[RagEvent]:
         """Execute full verified v2 RAG pipeline before streaming approved answer tokens."""
+        # Kept explicit in the request contract; model routing is resolved by the dispatcher.
+        del model_profile, effort
         t_request_start = time.perf_counter()
         breakdown = TokenUsageBreakdown(
             user_id=str(user_id),

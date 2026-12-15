@@ -296,6 +296,7 @@ def _row_to_conversation_dto(row: dict[str, Any]) -> ConversationDTO:
     ts = row.get("last_message_at") or row["updated_at"] or row["created_at"]
     return ConversationDTO(
         id=row["id"],
+        chat_id=row["id"].hex,
         title=str(row.get("title") or "New Chat"),
         last_message_at=row.get("last_message_at"),
         created_at=row["created_at"],
@@ -889,6 +890,16 @@ async def stream_chat(
         clarification_text = ""
         done_emitted = False
 
+        if conv_id is not None:
+            yield _format_sse(
+                "conversation",
+                {
+                    "conversation_id": str(conv_id),
+                    "chat_id": conv_id.hex,
+                    "request_id": request_id,
+                },
+            )
+
         ai_stream = ai_client.stream_rag_chat(
             workspace_id=str(auth.workspace_id),
             user_id=str(auth.user_id),
@@ -896,6 +907,8 @@ async def stream_chat(
             query=query,
             history=history,
             think_mode=payload.think_mode,
+            model_profile=payload.model_profile,
+            effort=payload.effort,
             request_id=request_id,
         )
 

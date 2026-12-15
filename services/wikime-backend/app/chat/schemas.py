@@ -22,6 +22,8 @@ class ChatRequest(BaseModel):
     client_request_id: str | None = Field(default=None, max_length=128)
     temporary: bool = False
     think_mode: bool = False
+    model_profile: Literal["everyday", "reasoning"] = "everyday"
+    effort: Literal["low", "medium", "high"] | None = None
     history: list[ChatHistoryTurnDTO] = Field(default_factory=list, max_length=20)
 
 
@@ -38,6 +40,7 @@ class ChatMessageDTO(BaseModel):
 
 class ConversationDTO(BaseModel):
     id: uuid.UUID
+    chat_id: str
     title: str
     last_message_at: datetime | None = None
     created_at: datetime

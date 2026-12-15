@@ -93,6 +93,8 @@ class AiClientProtocol(Protocol):
         query: str,
         history: Sequence[Mapping[str, Any]] = (),
         think_mode: bool = False,
+        model_profile: str = "everyday",
+        effort: str | None = None,
         request_id: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]: ...
 
@@ -355,6 +357,8 @@ class HttpAiServiceClient:
         query: str,
         history: Sequence[Mapping[str, Any]] = (),
         think_mode: bool = False,
+        model_profile: str = "everyday",
+        effort: str | None = None,
         request_id: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         payload: dict[str, Any] = {
@@ -364,6 +368,8 @@ class HttpAiServiceClient:
             "query": query,
             "history": [dict(turn) for turn in history],
             "think_mode": bool(think_mode),
+            "model_profile": model_profile,
+            "effort": effort,
         }
         headers = self._build_headers(
             request_id=request_id,

@@ -33,6 +33,8 @@ export interface ChatRequestDTO {
   client_request_id?: string;
   temporary?: boolean;
   think_mode?: boolean;
+  model_profile?: 'everyday' | 'reasoning';
+  effort?: 'low' | 'medium' | 'high';
   history?: ChatRequestHistoryTurnDTO[];
 }
 
@@ -497,6 +499,7 @@ export interface ChatMessageDTO {
 
 export interface ConversationDTO {
   id: string;
+  chat_id?: string;
   title: string;
   last_message_at?: string | null;
   created_at?: string;

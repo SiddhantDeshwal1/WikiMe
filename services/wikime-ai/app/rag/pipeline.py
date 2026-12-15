@@ -227,6 +227,8 @@ class RagPipeline:
         query: str,
         history: Sequence[Mapping[str, Any]] = (),
         think_mode: bool = False,
+        model_profile: str = "everyday",
+        effort: str | None = None,
         request_id: str | None = None,
     ) -> AsyncIterator[RagEvent]:
         """Yield status, clarification, token, citation, no_answer, error, and done events."""
@@ -237,6 +239,8 @@ class RagPipeline:
                 query=query,
                 history=history,
                 think_mode=think_mode,
+                model_profile=model_profile,
+                effort=effort,
                 request_id=request_id,
             ):
                 yield event

@@ -230,6 +230,29 @@
 
 ---
 
+## V1_049 — Intent-Aware Chat, Unified Upload UX & Functional Model Routing
+
+- **Author/Assignee:** @siddhantdeshwal1
+- **Task:** V1_049 - Intent-Aware Chat, Unified Upload UX & Functional Model Routing
+- **Started:** 2026-12-15 21:06:32
+- **Plan:** `plan_v1_049_intent_chat_upload_model_routing.md`
+- **Assignment:** Added alongside existing unfinished tasks with user approval; no task replaced.
+
+#### Sprint Checklist (`V1_049`)
+
+- [x] Phase 0: Register task, inspect affected flows, complete detailed plan, verify docs, and print plan in terminal.
+- [ ] Phase 1: Lock contracts and reproduce intent, URL, upload, modal, and model-selection defects.
+- [ ] Phase 2: Add intent-first orchestration and separate conversational/general-answer paths from grounded recall.
+- [ ] Phase 3: Add early conversation identity events, alphanumeric URLs, hydration, and first-request idempotency.
+- [ ] Phase 4: Wire NVIDIA model profiles and real effort settings end to end.
+- [ ] Phase 5: Unify upload layout, ThoughtChain presentation, review interactions, and user-facing stages.
+- [ ] Phase 6: Extend file formats and lossless code extraction throughout the ingestion pipeline.
+- [ ] Phase 7: Measure and reduce save latency while preserving durable asynchronous publication.
+- [ ] Phase 8: Widen and shorten the signup privacy modal with accessible responsive layout.
+- [ ] Phase 9: Run acceptance gates, update contracts/docs, and prepare release verification.
+
+---
+
 ## Remaining Operational Steps (Deferred — Do Later)
 
 - [ ] **Ops 1 — Resend Dashboard Closure & Neon Baseline Inspection (`V1_046`):**

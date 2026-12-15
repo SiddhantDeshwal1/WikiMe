@@ -68,6 +68,8 @@ class RagStreamRequest(BaseModel):
     query: str = Field(..., min_length=1, max_length=4000)
     history: list[HistoryTurn] = Field(default_factory=list)
     think_mode: bool = False
+    model_profile: Literal["everyday", "reasoning"] = "everyday"
+    effort: Literal["low", "medium", "high"] | None = None
     request_id: str | None = None
     conversation_id: str | None = None
 
@@ -548,6 +550,8 @@ def create_app(
                 query=body.query,
                 history=history_dicts,
                 think_mode=body.think_mode,
+                model_profile=body.model_profile,
+                effort=body.effort,
                 request_id=resolved_request_id,
             )
             try:

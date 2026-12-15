@@ -429,6 +429,18 @@ export function useChatStream(): UseChatStreamResult {
         const parsed = parseJsonSafe(frame.data);
 
         switch (frame.event) {
+          case 'conversation': {
+            const conversationId =
+              typeof parsed?.conversation_id === 'string' ? parsed.conversation_id : '';
+            const chatId = typeof parsed?.chat_id === 'string' ? parsed.chat_id : '';
+            if (conversationId && !isIncognitoMode) {
+              setConversationId(conversationId);
+              if (/^[a-f0-9]{32}$/.test(chatId) && typeof window !== 'undefined') {
+                window.history.replaceState(window.history.state, '', `/chat/${chatId}`);
+              }
+            }
+            break;
+          }
           case 'status': {
             const msg =
               (typeof parsed?.message === 'string' && parsed.message.trim()) ||
