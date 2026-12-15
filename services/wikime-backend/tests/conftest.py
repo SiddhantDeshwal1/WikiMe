@@ -473,6 +473,14 @@ class FakeAiClient:
         self.chat_error: AiServiceError | None = None
         self.stream_delay_seconds: float = 0.0
         self.stream_closed: bool = False
+        self.transcribe_calls: list[dict[str, Any]] = []
+        self.transcribe_response: dict[str, Any] = {
+            "text": "Hello WikiMe",
+            "language": "en",
+            "model": "whisper-large-v3",
+            "duration_seconds": 1.25,
+        }
+        self.transcribe_error: AiServiceError | None = None
 
     async def recheck_ingest(
         self,
@@ -592,6 +600,30 @@ class FakeAiClient:
                 yield evt
         finally:
             self.stream_closed = True
+
+    async def transcribe_audio(
+        self,
+        *,
+        audio_bytes: bytes,
+        filename: str,
+        content_type: str,
+        language: str | None = None,
+        prompt: str | None = None,
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        self.transcribe_calls.append(
+            {
+                "audio_bytes": audio_bytes,
+                "filename": filename,
+                "content_type": content_type,
+                "language": language,
+                "prompt": prompt,
+                "request_id": request_id,
+            }
+        )
+        if self.transcribe_error is not None:
+            raise self.transcribe_error
+        return dict(self.transcribe_response)
 
 
 class FakeQdrantStore:

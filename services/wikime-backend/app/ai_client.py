@@ -6,13 +6,15 @@ import json
 import logging
 from collections.abc import AsyncIterator, Mapping, Sequence
 from datetime import datetime
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Protocol, TypeAlias, runtime_checkable
 
 import httpx
 
 from app.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
+
+AudioTranscriptionPayload: TypeAlias = dict[str, Any]
 
 
 class AiServiceError(RuntimeError):
@@ -94,6 +96,17 @@ class AiClientProtocol(Protocol):
         request_id: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]: ...
 
+    async def transcribe_audio(
+        self,
+        *,
+        audio_bytes: bytes,
+        filename: str,
+        content_type: str,
+        language: str | None = None,
+        prompt: str | None = None,
+        request_id: str | None = None,
+    ) -> dict[str, Any]: ...
+
 
 class HttpAiServiceClient:
     """Pooled httpx.AsyncClient implementation targeting wikime-ai /internal/v1/*."""
@@ -105,6 +118,7 @@ class HttpAiServiceClient:
         internal_token: str = "",
         request_timeout: float = 60.0,
         stream_timeout: float = 180.0,
+        audio_timeout: float = 60.0,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
@@ -112,6 +126,12 @@ class HttpAiServiceClient:
         self._stream_timeout = httpx.Timeout(
             connect=10.0,
             read=stream_timeout,
+            write=30.0,
+            pool=10.0,
+        )
+        self._audio_timeout = httpx.Timeout(
+            connect=10.0,
+            read=audio_timeout,
             write=30.0,
             pool=10.0,
         )
@@ -146,22 +166,23 @@ class HttpAiServiceClient:
     async def close(self) -> None:
         await self._client.aclose()
 
-    async def _post_json(
+    async def _post_and_parse(
         self,
         path: str,
-        payload: dict[str, Any],
         *,
         request_id: str | None = None,
+        timeout_detail: str = "AI service request timed out.",
+        **post_kwargs: Any,
     ) -> dict[str, Any]:
         try:
             response = await self._client.post(
                 path,
-                json=payload,
                 headers=self._build_headers(request_id=request_id),
+                **post_kwargs,
             )
         except httpx.TimeoutException as exc:
             raise AiServiceError(
-                "AI service request timed out.",
+                timeout_detail,
                 status_code=504,
                 code="AI_SERVICE_TIMEOUT",
                 retryable=True,
@@ -191,6 +212,44 @@ class HttpAiServiceClient:
 
         data = response.json()
         return data if isinstance(data, dict) else {"data": data}
+
+    async def _post_json(
+        self,
+        path: str,
+        payload: dict[str, Any],
+        *,
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        return await self._post_and_parse(
+            path,
+            request_id=request_id,
+            json=payload,
+        )
+
+    async def transcribe_audio(
+        self,
+        *,
+        audio_bytes: bytes,
+        filename: str,
+        content_type: str,
+        language: str | None = None,
+        prompt: str | None = None,
+        request_id: str | None = None,
+    ) -> AudioTranscriptionPayload:
+        form_data: dict[str, str] = {}
+        if language is not None and language.strip():
+            form_data["language"] = language.strip()
+        if prompt is not None and prompt.strip():
+            form_data["prompt"] = prompt.strip()
+
+        return await self._post_and_parse(
+            "/internal/v1/audio/transcribe",
+            request_id=request_id,
+            timeout_detail="AI audio transcription request timed out.",
+            files={"file": (filename, audio_bytes, content_type)},
+            data=form_data or None,
+            timeout=self._audio_timeout,
+        )
 
     async def recheck_ingest(
         self,
@@ -403,6 +462,7 @@ def init_ai_client(cfg: Settings) -> HttpAiServiceClient:
         internal_token=cfg.AI_INTERNAL_TOKEN,
         request_timeout=cfg.AI_REQUEST_TIMEOUT_SECONDS,
         stream_timeout=cfg.AI_STREAM_TIMEOUT_SECONDS,
+        audio_timeout=cfg.AI_AUDIO_TIMEOUT_SECONDS,
     )
     return _ai_client
 

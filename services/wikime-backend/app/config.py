@@ -99,6 +99,7 @@ class Settings(BaseSettings):
     AI_INTERNAL_TOKEN: str = ""
     AI_REQUEST_TIMEOUT_SECONDS: float = Field(default=60.0, ge=1.0)
     AI_STREAM_TIMEOUT_SECONDS: float = Field(default=180.0, ge=5.0)
+    AI_AUDIO_TIMEOUT_SECONDS: float = Field(default=60.0, ge=1.0)
 
     QDRANT_URL: str = "http://qdrant:6333"
     QDRANT_API_KEY: str = ""
@@ -136,6 +137,7 @@ class Settings(BaseSettings):
     MAX_UPLOAD_FILES: int = Field(default=5, ge=1)
     MAX_UPLOAD_FILE_BYTES: int = Field(default=10485760, ge=1)
     MAX_UPLOAD_TOTAL_BYTES: int = Field(default=26214400, ge=1)
+    MAX_AUDIO_UPLOAD_BYTES: int = Field(default=10 * 1024 * 1024, ge=1024)
 
     REDIS_URL: str = ""
     REDIS_ENABLED: bool = True

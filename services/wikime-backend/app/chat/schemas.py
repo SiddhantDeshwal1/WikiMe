@@ -89,3 +89,10 @@ class TokenUsageResponseDTO(BaseModel):
     days: list[DailyTokenUsageItemDTO] = Field(default_factory=list)
     five_hour_limit: TokenLimitWindowDTO | None = None
     weekly_limit: TokenLimitWindowDTO | None = None
+
+
+class AudioTranscriptionResponse(BaseModel):
+    text: str
+    language: str | None = None
+    model: str = ""
+    duration_seconds: float | None = None
