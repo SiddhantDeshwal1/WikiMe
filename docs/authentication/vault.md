@@ -27,7 +27,7 @@ Production runs on `alpha-home-01` with **read-only** access to OCI Vault:
      - `qdrant.env` (`QDRANT_PROVIDER=local` only): `QDRANT_API_KEY` (mapped for local `wikime-qdrant.service` Quadlet; omitted under `QDRANT_PROVIDER=cloud`).
      - `backend.env`: non-secret base config + backend secrets (`POSTGRES_PASSWORD`, `JWT_SECRET`, `RESEND_API_KEY`, `GOOGLE_CLIENT_SECRET`, `QDRANT_API_KEY`, `AI_INTERNAL_TOKEN`) + derived `POSTGRES_URL`.
      - `worker.env`: non-secret base config + email outbox worker secrets (`POSTGRES_PASSWORD`, `JWT_SECRET`, `RESEND_API_KEY`) + derived `POSTGRES_URL`.
-     - `knowledge-worker.env`: non-secret base config + knowledge ingestion worker secrets (`POSTGRES_PASSWORD`, `AI_INTERNAL_TOKEN`, `QDRANT_API_KEY`) + derived `POSTGRES_URL`.
+     - `knowledge-worker.env`: non-secret base config + knowledge ingestion worker secrets (`POSTGRES_PASSWORD` on `local`, `NVIDIA_API_KEY`, `QDRANT_API_KEY`) + derived `POSTGRES_URL`.
      - `ai.env`: non-secret base config + `wikime-ai` secrets (`POSTGRES_PASSWORD`, `NVIDIA_API_KEY`, `AI_INTERNAL_TOKEN`, `QDRANT_API_KEY`) + derived `POSTGRES_URL`.
      - `migrate.env`: migration subset (`POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_MIGRATE_USER`, `OWNER_EMAIL`, `OWNER_DISPLAY_NAME`, `DEFAULT_ORG_NAME`, `DEFAULT_WORKSPACE_NAME`, `MAX_RETRIES`, `RETRY_DELAY_SECONDS`) + DB password, `OWNER_PASSWORD_HASH`, `QDRANT_API_KEY` (`when:QDRANT_ENABLED=true`), and derived `POSTGRES_URL`.
      - `web.env`: **secret-free** allowlisted subset (`PORT`, `NODE_ENV`, `PUBLIC_WEB_URL`, `BACKEND_INTERNAL_URL`, `DOMAIN`, `WEB_HOST_PORT`).
@@ -115,7 +115,7 @@ Server names follow `<namespace>-<role>-<index>`. The WikiMe production host is 
 
 #### Active WikiMe Runtime Keys (in `infra/config/oci-secrets.json`)
 
-> **Live Provider Note:** Production cut over to Neon (`POSTGRES_PROVIDER=neon`) in `V1_033` Phase 3 (`2026-12-11`) and configured Qdrant Cloud (`ap-northeast-2`, `QDRANT_PROVIDER=cloud`, `QDRANT_ENABLED=true`, no local `wikime-qdrant` container) in `V1_045`. Per the active-only rule, `infra/config/oci-secrets.json` maps the 7 active keys below (`NEON_APP_PASSWORD`, `NEON_MIGRATE_PASSWORD`, `JWT_SECRET`, `OWNER_PASSWORD_HASH`, `RESEND_API_KEY`, `GOOGLE_CLIENT_SECRET`, and `QDRANT_API_KEY`). Local `alpha-home-01-wikime-postgres-password` is retained in `alpha-vault-01` during the 14-day `wikime_postgres_data` hold; `V1_032` AI keys (`NVIDIA_API_KEY`, `AI_INTERNAL_TOKEN`) remain unmapped while `AI_ENABLED=false` (`KNOWLEDGE_RAG_ENABLED=false`, `KNOWLEDGE_ACCURACY_V2_ENABLED=false`).
+> **Live Provider Note:** Production cut over to Neon (`POSTGRES_PROVIDER=neon`) in `V1_033` Phase 3 (`2026-12-11`), configured Qdrant Cloud (`ap-northeast-2`, `QDRANT_PROVIDER=cloud`, `QDRANT_ENABLED=true`, no local `wikime-qdrant` container) in `V1_045`, and enabled the v1 AI/RAG pipeline (`AI_ENABLED=true`, `KNOWLEDGE_RAG_ENABLED=true`, `KNOWLEDGE_ACCURACY_V2_ENABLED=false`) in `V1_047`. Per the active-only rule, `infra/config/oci-secrets.json` maps the 9 active keys below (`NEON_APP_PASSWORD`, `NEON_MIGRATE_PASSWORD`, `JWT_SECRET`, `OWNER_PASSWORD_HASH`, `RESEND_API_KEY`, `GOOGLE_CLIENT_SECRET`, `QDRANT_API_KEY`, `NVIDIA_API_KEY`, and `AI_INTERNAL_TOKEN`). Local `alpha-home-01-wikime-postgres-password` is retained in `alpha-vault-01` during the 14-day `wikime_postgres_data` hold.
 
 | OCI Secret Name | Env Var | `required` Rule | Container Targets | Notes |
 | --- | --- | --- | --- | --- |
@@ -126,6 +126,8 @@ Server names follow `<namespace>-<role>-<index>`. The WikiMe production host is 
 | `alpha-home-01-wikime-resend-api-key` | `RESEND_API_KEY` | `when:RESEND_ENABLED=true` | `backend`, `worker` | Resend sending key (`wikime_resend_enabled: "true"`) |
 | `alpha-home-01-wikime-google-client-secret` | `GOOGLE_CLIENT_SECRET` | `when:GOOGLE_OAUTH_ENABLED=true` | `backend` | Google OIDC client secret for `alpha-home-01-wikime-web-client` |
 | `alpha-home-01-wikime-qdrant-01` | `QDRANT_API_KEY` | `when:QDRANT_ENABLED=true` | `migrate`, `backend`, `ai`, `knowledge_worker` | Qdrant Cloud (`ap-northeast-2`, `https://80f72bc9-d7d3-4801-a148-8d0f9b1136fa.ap-northeast-2-0.aws.cloud.qdrant.io`, `wikime_memories_v1_2048`) under `QDRANT_PROVIDER=cloud` |
+| `alpha-home-01-wikime-nvidia-api-key` | `NVIDIA_API_KEY` | `when:AI_ENABLED=true` | `ai`, `knowledge_worker` | NVIDIA NIM key for Nemotron 3.5 structuring, conflict comparison, embedding, rerank, and RAG (`wikime_ai_enabled: "true"`) |
+| `alpha-home-01-wikime-ai-internal-token` | `AI_INTERNAL_TOKEN` | `when:AI_ENABLED=true` | `backend`, `ai` | Constant-time `X-Internal-Service-Token` authenticating `wikime-backend` -> `wikime-ai` `/internal/v1/*` |
 
 #### Valid Non-WikiMe Global Key (Excluded from `oci-secrets.json`)
 
@@ -149,8 +151,6 @@ Provision in `alpha-vault-01` and add to `infra/config/oci-secrets.json` **only*
 | Neon Admin (Break-Glass) | `alpha-home-01-wikime-neon-owner-password` | `wikime_owner` project owner (`alpha-home-01-wikime-postgres`) | Optional operator break-glass secret in `alpha-vault-01`; excluded from `oci-secrets.json` |
 | Legacy Local PG (Hold) | `alpha-home-01-wikime-postgres-password` | `POSTGRES_PASSWORD` (pre-cutover) | Unmapped from `oci-secrets.json` after Phase 3 cutover; retain during 14-day local volume hold (`2026-12-25`) |
 | Email Webhooks (`V1_046`) | `alpha-home-01-wikime-resend-webhook-secret` | `RESEND_WEBHOOK_SECRET` (`backend` only) | Deploy verified `/api/v1/webhooks/resend` endpoint first (`wikime_resend_webhook_enabled: "false"`); provision from laptop, map in `oci-secrets.json` (`targets: ["backend"]`, `required: "when:RESEND_WEBHOOK_ENABLED=true"`), flip `wikime_resend_webhook_enabled: "true"`, then activate Resend webhook subscription |
-| AI / Knowledge (`V1_032`) | `alpha-home-01-wikime-nvidia-api-key` | `NVIDIA_API_KEY` | Provision and map when enabling `wikime_ai_enabled: "true"` |
-| AI / Knowledge (`V1_032`) | `alpha-home-01-wikime-ai-internal-token` | `AI_INTERNAL_TOKEN` | Provision and map when enabling `wikime_ai_enabled: "true"` |
 | OAuth | `alpha-home-01-wikime-github-client-secret` | `GITHUB_CLIENT_SECRET` | Enable only when `wikime_github_oauth_enabled: "true"` |
 | Databases (Deferred) | `alpha-home-01-wikime-mongodb-password` | `MONGODB_PASSWORD` | Deferred; requires [`docs/database/atlas-contract.md`](../database/atlas-contract.md) & owning feature |
 | Databases | `alpha-home-01-wikime-cassandra-password` | `CASSANDRA_PASSWORD` | Future only |
