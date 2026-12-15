@@ -343,3 +343,9 @@ The former multimodal blueprint, high-level specifications, and PHASE/STEP check
   - [ ] Phase 2: Verify local infra checks, Python/web test suites, and isolated NVIDIA NIM readiness (`check_nvidia_readiness.py`)
   - [ ] Phase 3: Create feature-grouped commits (`GENAI=YES`), push to `origin/main`, and watch `.github/workflows/ci-deploy.yml` until all checks and GHCR image builds pass
   - [ ] Phase 4: Deploy to `alpha-home-01` (Ansible bootstrap, read-only Vault check, `pull-deploy.sh`/`deploy.sh` rollout) and verify end-to-end live pipeline (`/readyz`, upload -> extract -> review/confirm -> Qdrant `INDEXED` -> `/chat` RAG streaming retrieval)
+
+- [ ] **V1_048: Full Cross-Browser Voice-to-Text Pipeline (Browser Audio Capture + Backend/NVIDIA NIM ASR)**
+  - [ ] Phase 1: Add NVIDIA NIM ASR adapter (`POST /internal/v1/audio/transcribe`, `ASR_MODEL`, `NVIDIA_ASR_URL`, bounded multipart upload, pooled retry client, redacted logging) and infra Ansible/env wiring
+  - [ ] Phase 2: Add backend audio proxy endpoint (`POST /api/v1/audio/transcribe` with `KnowledgeAuthDep`, audio magic-byte/size validation, `AiServiceClient.transcribe_audio`)
+  - [ ] Phase 3: Upgrade `wikime-web` voice capture (`MediaRecorder` + 16 kHz mono WAV encoder, optional `SpeechRecognition` live interim preview, removal of fake `liveMode` demo simulation fallback, honest permission/error feedback via `AlertStack`, and `POST /api/v1/audio/transcribe` client integration)
+  - [ ] Phase 4: Verify all AI, backend, web, and infra tests, create feature-grouped commits (`GENAI=YES`), push to `origin/main`, and verify CI + production rollout on `alpha-home-01`

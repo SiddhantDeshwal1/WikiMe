@@ -215,6 +215,19 @@
 
 ---
 
+- **Author/Assignee:** @siddhantdeshwal1
+- **Task:** V1_048 - Full Cross-Browser Voice-to-Text Pipeline (Browser Audio Capture + Backend/NVIDIA NIM ASR)
+- **Started:** 2026-12-15 17:27:00
+
+## Sprint Checklist (`V1_048`)
+
+- [x] Phase 1: `wikime-ai` NVIDIA NIM ASR adapter (`POST /internal/v1/audio/transcribe`, `ASR_MODEL`, `NVIDIA_ASR_URL`) & infra Ansible/env wiring (incl. Caddy `microphone=(self)`)
+- [x] Phase 2: `wikime-backend` `POST /api/v1/audio/transcribe` authenticated proxy with magic-byte/size validation & `AiServiceClient.transcribe_audio`
+- [x] Phase 3: `wikime-web` cross-browser `MediaRecorder` + 16 kHz mono WAV encoder, honest error states (no fake `liveMode` demo fallback), and `POST /api/v1/audio/transcribe` wiring in `GlyphMoundVoiceInput` / `ChatComposer`
+- [ ] Phase 4: Full `ai`, `backend`, `web`, and `infra` test verification, feature-grouped commits (`GENAI=YES`), push to `origin/main`, CI watch, and live verification on `alpha-home-01`
+
+---
+
 ## Remaining Operational Steps (Deferred — Do Later)
 
 - [ ] **Ops 1 — Resend Dashboard Closure & Neon Baseline Inspection (`V1_046`):**
