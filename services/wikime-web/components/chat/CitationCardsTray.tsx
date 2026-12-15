@@ -208,7 +208,8 @@ export function CitationCardsTray({ citations, className = '' }: CitationCardsTr
         {citations.map((citation, idx) => {
           const cardKey = getCitationKey(citation, idx);
           const isExpanded = !!expandedIds[cardKey];
-          const isUnavailable = Boolean(citation.source_unavailable) || citation.available === false;
+          const isUnavailable =
+            Boolean(citation.source_unavailable) || citation.available === false;
           const scoreLabel = isUnavailable ? null : formatNumericScore(citation);
           const numericScore = scoreLabel !== null ? Number(scoreLabel) : 0;
           const isHighMatch = scoreLabel !== null && numericScore >= 0.85;
@@ -263,7 +264,11 @@ export function CitationCardsTray({ citations, className = '' }: CitationCardsTr
                       </span>
                       {citation.filename && citation.filename !== citation.title && (
                         <span className="hidden sm:inline-flex items-center gap-1 rounded-md bg-[var(--bg-raised)] border border-[var(--border-hairline)] px-1.5 py-0.5 text-[11px] font-sans tabular-nums text-[var(--text-secondary)] truncate max-w-[160px]">
-                          <FileText className="w-3 h-3 shrink-0" strokeWidth={2} aria-hidden="true" />
+                          <FileText
+                            className="w-3 h-3 shrink-0"
+                            strokeWidth={2}
+                            aria-hidden="true"
+                          />
                           <span className="truncate">{citation.filename}</span>
                         </span>
                       )}
@@ -282,7 +287,9 @@ export function CitationCardsTray({ citations, className = '' }: CitationCardsTr
                       title="Match score"
                       aria-label={`Match score ${scoreLabel}`}
                       className={`text-xs font-sans tabular-nums ${
-                        isHighMatch ? 'text-[var(--semantic-positive)]' : 'text-[var(--accent-ring)]'
+                        isHighMatch
+                          ? 'text-[var(--semantic-positive)]'
+                          : 'text-[var(--accent-ring)]'
                       }`}
                     >
                       {scoreLabel}
@@ -458,7 +465,11 @@ export function CitationCardsTray({ citations, className = '' }: CitationCardsTr
                                   aria-hidden="true"
                                 />
                               ) : (
-                                <Download className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
+                                <Download
+                                  className="w-3.5 h-3.5"
+                                  strokeWidth={2}
+                                  aria-hidden="true"
+                                />
                               )}
                               <span>Download {citation.filename || 'source'}</span>
                             </button>

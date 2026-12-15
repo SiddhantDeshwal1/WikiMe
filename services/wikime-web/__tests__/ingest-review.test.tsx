@@ -500,8 +500,7 @@ describe('IngestReviewCard interactions', () => {
 
   it('expands assertions & Unicode/Devanagari/emoji excerpts via keyboard and paginates with Load more assertions', async () => {
     const user = userEvent.setup();
-    const unicodeQuotation =
-      'हिन्दी स्रोत पाठ: इंडेक्स तेज़ खोज 🚀 सुनिश्चित करता है।';
+    const unicodeQuotation = 'हिन्दी स्रोत पाठ: इंडेक्स तेज़ खोज 🚀 सुनिश्चित करता है।';
 
     const draftWithAssertions = makeDraft({
       ingest_id: 'ing_asrt',

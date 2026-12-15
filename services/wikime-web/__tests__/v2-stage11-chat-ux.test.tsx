@@ -202,7 +202,9 @@ describe('Phase 11 Stage 11.1 — V2 Chat UX, Verified Delivery & Evidence Inspe
       ).toHaveAttribute('data-status', 'active');
     }
 
-    expect(screen.getByText('Waiting for verified answer before releasing response')).toBeInTheDocument();
+    expect(
+      screen.getByText('Waiting for verified answer before releasing response'),
+    ).toBeInTheDocument();
 
     // Unknown additive stage falls back cleanly without crashing
     await act(async () => {
@@ -241,7 +243,9 @@ describe('Phase 11 Stage 11.1 — V2 Chat UX, Verified Delivery & Evidence Inspe
       const stream = new ReadableStream<Uint8Array>({
         start(controller) {
           controller.enqueue(
-            encoder.encode('event: status\ndata: {"stage":"verifying","message":"Verifying citations and accuracy..."}\n\n'),
+            encoder.encode(
+              'event: status\ndata: {"stage":"verifying","message":"Verifying citations and accuracy..."}\n\n',
+            ),
           );
           init?.signal?.addEventListener('abort', () => {
             try {
@@ -329,8 +333,7 @@ describe('Phase 11 Stage 11.1 — V2 Chat UX, Verified Delivery & Evidence Inspe
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString();
       if (
-        url ===
-        '/api/v1/memories/mem_1/evidence/ev_1?version_id=ver_2&source_revision_id=rev_3'
+        url === '/api/v1/memories/mem_1/evidence/ev_1?version_id=ver_2&source_revision_id=rev_3'
       ) {
         return new Response(
           JSON.stringify({
@@ -432,16 +435,16 @@ describe('Phase 11 Stage 11.1 — V2 Chat UX, Verified Delivery & Evidence Inspe
 
     await user.click(screen.getByRole('button', { name: /Inspect evidence/i }));
     expect(
-      await screen.findByText('Exact backend-verified paragraph about PgBouncer transaction pooling.'),
+      await screen.findByText(
+        'Exact backend-verified paragraph about PgBouncer transaction pooling.',
+      ),
     ).toBeInTheDocument();
     expect(screen.getByText('Database Architecture › PgBouncer')).toBeInTheDocument();
     expect(screen.getByText('Section: Connection Pooling')).toBeInTheDocument();
     expect(screen.getByText('Revision 3')).toBeInTheDocument();
     expect(screen.getByText('v2')).toBeInTheDocument();
     expect(screen.getByText('Saved 2026-12-01')).toBeInTheDocument();
-    expect(
-      screen.getByText('PgBouncer runs in transaction pooling mode.'),
-    ).toBeInTheDocument();
+    expect(screen.getByText('PgBouncer runs in transaction pooling mode.')).toBeInTheDocument();
     expect(screen.getByText('C1')).toBeInTheDocument();
 
     // Card 2: expand and click Inspect evidence -> 404 EVIDENCE_UNAVAILABLE
@@ -466,9 +469,7 @@ describe('Phase 11 Stage 11.1 — V2 Chat UX, Verified Delivery & Evidence Inspe
           retrieval_metadata: {
             outcome: 'partial',
             missing_information: ['Disaster recovery region password policy'],
-            conflicts: [
-              'Runbook v1 says 30 days TTL; Runbook v2 says 90 days TTL.',
-            ],
+            conflicts: ['Runbook v1 says 30 days TTL; Runbook v2 says 90 days TTL.'],
             snapshot_disclaimer: 'Grounded in verified snapshot checked at 2026-12-14T18:00:00Z.',
           },
         }}
@@ -476,9 +477,7 @@ describe('Phase 11 Stage 11.1 — V2 Chat UX, Verified Delivery & Evidence Inspe
     );
 
     expect(screen.getByText('Partial answer')).toBeInTheDocument();
-    expect(
-      screen.getByText(/Haan, primary DB rotation script/),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/Haan, primary DB rotation script/)).toBeInTheDocument();
     expect(screen.getByText('Missing from saved knowledge')).toBeInTheDocument();
     expect(screen.getByText('Disaster recovery region password policy')).toBeInTheDocument();
     expect(screen.getByText('Source disagreements')).toBeInTheDocument();
@@ -496,7 +495,8 @@ describe('Phase 11 Stage 11.1 — V2 Chat UX, Verified Delivery & Evidence Inspe
           id: 'msg_err_changed',
           role: 'assistant',
           status: 'error',
-          content: 'Saved knowledge was updated or deleted while preparing your answer. Please retry.',
+          content:
+            'Saved knowledge was updated or deleted while preparing your answer. Please retry.',
           timestamp: '2026-12-14T18:01:00Z',
           retrieval_metadata: {
             error_code: 'KNOWLEDGE_CHANGED',

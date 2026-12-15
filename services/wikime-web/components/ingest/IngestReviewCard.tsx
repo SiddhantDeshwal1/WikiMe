@@ -263,10 +263,7 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
   const isAnalysisStale = draft.analysis_status === 'STALE';
   const formattedExpiry = useMemo(() => formatDraftExpiryUtc(draft), [draft]);
   const extractionWarnings = draft.extraction_warnings ?? [];
-  const totalAssertionsCount = Math.max(
-    draft.total_assertions_count ?? 0,
-    loadedAssertions.length,
-  );
+  const totalAssertionsCount = Math.max(draft.total_assertions_count ?? 0, loadedAssertions.length);
   const hasMoreAssertions = loadedAssertions.length < totalAssertionsCount;
 
   const currentStepIndex = STATUS_PROGRESSION.indexOf(draft.status);
@@ -401,9 +398,7 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
 
   const toggleSupersedeAssertion = (assertionId: string) => {
     setSelectedSupersedeIds((prev) =>
-      prev.includes(assertionId)
-        ? prev.filter((id) => id !== assertionId)
-        : [...prev, assertionId],
+      prev.includes(assertionId) ? prev.filter((id) => id !== assertionId) : [...prev, assertionId],
     );
   };
 
@@ -781,7 +776,11 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
       {extractionWarnings.length > 0 && (
         <div className="space-y-2" aria-label="Extraction and verification warnings">
           <h4 className="text-xs font-medium text-[var(--text-secondary,#A1A1A6)] flex items-center gap-1.5">
-            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" strokeWidth={2} aria-hidden="true" />
+            <AlertTriangle
+              className="w-3.5 h-3.5 text-amber-400 shrink-0"
+              strokeWidth={2}
+              aria-hidden="true"
+            />
             Extraction &amp; verification notices
           </h4>
           <ul className="space-y-2">
@@ -890,11 +889,23 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
                           )}
                         >
                           {isSupported ? (
-                            <CheckCircle2 className="w-3 h-3 shrink-0" strokeWidth={2} aria-hidden="true" />
+                            <CheckCircle2
+                              className="w-3 h-3 shrink-0"
+                              strokeWidth={2}
+                              aria-hidden="true"
+                            />
                           ) : isContradicted ? (
-                            <ShieldAlert className="w-3 h-3 shrink-0" strokeWidth={2} aria-hidden="true" />
+                            <ShieldAlert
+                              className="w-3 h-3 shrink-0"
+                              strokeWidth={2}
+                              aria-hidden="true"
+                            />
                           ) : (
-                            <AlertTriangle className="w-3 h-3 shrink-0" strokeWidth={2} aria-hidden="true" />
+                            <AlertTriangle
+                              className="w-3 h-3 shrink-0"
+                              strokeWidth={2}
+                              aria-hidden="true"
+                            />
                           )}
                           <span>{verificationLabel}</span>
                         </span>

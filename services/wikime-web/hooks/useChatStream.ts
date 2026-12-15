@@ -523,9 +523,7 @@ export function useChatStream(): UseChatStreamResult {
                 ? parsed.message.trim()
                 : 'Unable to generate a response.';
             const errCode =
-              typeof parsed?.code === 'string' && parsed.code.trim()
-                ? parsed.code.trim()
-                : null;
+              typeof parsed?.code === 'string' && parsed.code.trim() ? parsed.code.trim() : null;
             const staleReasons = Array.isArray(parsed?.stale_reasons)
               ? parsed.stale_reasons.filter(
                   (item): item is string => typeof item === 'string' && item.trim().length > 0,
@@ -564,8 +562,7 @@ export function useChatStream(): UseChatStreamResult {
                 ? (parsed.retrieval_metadata as Record<string, unknown>)
                 : null;
             const disclaimer =
-              typeof parsed?.snapshot_disclaimer === 'string' &&
-              parsed.snapshot_disclaimer.trim()
+              typeof parsed?.snapshot_disclaimer === 'string' && parsed.snapshot_disclaimer.trim()
                 ? parsed.snapshot_disclaimer.trim()
                 : undefined;
             const doneErrorCode =
@@ -584,9 +581,7 @@ export function useChatStream(): UseChatStreamResult {
                 ...(disclaimer && !rawMeta?.snapshot_disclaimer
                   ? { snapshot_disclaimer: disclaimer }
                   : {}),
-                ...(doneErrorCode && !rawMeta?.error_code
-                  ? { error_code: doneErrorCode }
-                  : {}),
+                ...(doneErrorCode && !rawMeta?.error_code ? { error_code: doneErrorCode } : {}),
                 ...(deliveryStatus && !rawMeta?.delivery_status
                   ? { delivery_status: deliveryStatus }
                   : {}),

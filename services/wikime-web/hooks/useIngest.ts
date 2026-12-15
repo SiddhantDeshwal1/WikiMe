@@ -443,11 +443,7 @@ export function useIngest(options: UseIngestOptions = {}) {
   );
 
   const fetchDraftAssertions = useCallback(
-    async (
-      ingestId: string,
-      limit = 20,
-      offset = 0,
-    ): Promise<IngestAssertionListResponseDTO> => {
+    async (ingestId: string, limit = 20, offset = 0): Promise<IngestAssertionListResponseDTO> => {
       return apiListIngestAssertions(ingestId, { limit, offset });
     },
     [],
