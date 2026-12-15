@@ -14,17 +14,17 @@ The former multimodal blueprint, high-level specifications, and PHASE/STEP check
 
 # Roadmap & Tasks
 
-- [ ] **V1_049: Intent-Aware Chat, Unified Upload UX & Functional Model Routing**
+- [x] **V1_049: Intent-Aware Chat, Unified Upload UX & Functional Model Routing**
   - [x] Complete code-grounded plan `plan_v1_049_intent_chat_upload_model_routing.md` and print it in the terminal (authorized alongside existing sprint tasks).
-  - [ ] Widen and shorten the post-signup privacy modal with responsive layout.
-  - [ ] Route greetings, conversation, general questions, memory questions, and save/upload requests before retrieval; gate ThoughtChain progress by intent.
-  - [ ] Publish backend-generated alphanumeric chat URLs on first submission, with reload/history and retry-safe persistence.
-  - [ ] Unify `/upload`, file attachments, inline review, matching typography, and backend-owned progress presentation.
-  - [ ] Reduce measured save latency, keep publication work asynchronous, and expose only relevant user-facing stages.
-  - [ ] Extend validated file ingestion and extraction to source code and structured text; preserve Markdown/PDF/DOCX support.
-  - [ ] Connect model and effort controls to verified NVIDIA model profiles and request-scoped inference settings.
-  - [ ] Verify integration, isolation, accessibility, latency, and compatibility; reconcile service docs and release gates.
-  - NOTE: V1_004 overlaps intent/model routing only; its cache, LiteLLM, and speculative escalation scope remains deferred. V1_044 accuracy-v2 release gate remains unchanged.
+  - [x] Widen and shorten the post-signup privacy modal with responsive layout.
+  - [x] Route greetings, conversation, general questions, memory questions, and save/upload requests before retrieval; gate ThoughtChain progress by intent.
+  - [x] Publish backend-generated alphanumeric chat URLs on first submission, with reload/history and retry-safe persistence.
+  - [x] Unify `/upload`, file attachments, inline review, matching typography, and backend-owned progress presentation.
+  - [x] Reduce measured save latency, keep publication work asynchronous, and expose only relevant user-facing stages.
+  - [x] Extend validated file ingestion and extraction to source code and structured text; preserve Markdown/PDF/DOCX support.
+  - [x] Connect model and effort controls to verified NVIDIA model profiles and request-scoped inference settings.
+  - [x] Verify integration, isolation, accessibility, latency, and compatibility; reconcile service docs and release gates.
+  - NOTE: V1_004 overlaps intent/model routing only; its cache, LiteLLM, and speculative escalation scope remains deferred. V1_044 accuracy-v2 release gate remains unchanged. Offline provider mocks verify all 6 profile/effort payloads and routing corpus; opt-in live NVIDIA endpoint readiness remains a release-host step when `NVIDIA_API_KEY` is present.
 
 - [x] **V1_001: Improving the Onboarding**
   - [x] Standardize git commit format with `GENAI=YES/NO` convention in `RULES.md` and `GEMINI.md`
