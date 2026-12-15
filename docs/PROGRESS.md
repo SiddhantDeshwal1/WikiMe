@@ -337,3 +337,9 @@ The former multimodal blueprint, high-level specifications, and PHASE/STEP check
   - [x] Phase 2: Post-commit disposable Redis wake signals, local retry/lease timers, Redis reconnect without PG queries, and single 03:00 UTC daily recovery scan
   - [x] Phase 3: Migration `0010` (`email_webhook_inbox` + `email_outbox` reconciliation columns), `POST /api/v1/webhooks/resend` with pre-DB Svix HMAC verification & provider-time ordering, stop `GET /emails` polling & 24h stale `needs_reconciliation`
   - [x] Phase 4: Reconcile Redis deployment wiring, `/readyz` probes, `alpha-home-01-wikime-resend-webhook-secret` activation runbook (`manage-secrets`), and full verification suites (post-deploy 24–48h live Neon observation & Resend dashboard inspection remain after deploy)
+
+- [ ] **V1_047: Enable Live AI, Uploads & Hybrid RAG Retrieval (v1 Production Rollout)**
+  - [ ] Phase 1: Map `NVIDIA_API_KEY` (`alpha-home-01-wikime-nvidia-api-key`) and `AI_INTERNAL_TOKEN` (`alpha-home-01-wikime-ai-internal-token`) in `infra/config/oci-secrets.json`, reconcile Nemotron 3.5 model IDs and flip `wikime_ai_enabled: "true"` + `wikime_knowledge_rag_enabled: "true"` in `infra/ansible/group_vars/all/main.yml` (keeping `KNOWLEDGE_ACCURACY_V2_ENABLED=False`), and update active secret/deployment docs
+  - [ ] Phase 2: Verify local infra checks, Python/web test suites, and isolated NVIDIA NIM readiness (`check_nvidia_readiness.py`)
+  - [ ] Phase 3: Create feature-grouped commits (`GENAI=YES`), push to `origin/main`, and watch `.github/workflows/ci-deploy.yml` until all checks and GHCR image builds pass
+  - [ ] Phase 4: Deploy to `alpha-home-01` (Ansible bootstrap, read-only Vault check, `pull-deploy.sh`/`deploy.sh` rollout) and verify end-to-end live pipeline (`/readyz`, upload -> extract -> review/confirm -> Qdrant `INDEXED` -> `/chat` RAG streaming retrieval)

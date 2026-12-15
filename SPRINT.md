@@ -202,6 +202,19 @@
 
 ---
 
+- **Author/Assignee:** @siddhantdeshwal1
+- **Task:** V1_047 - Enable Live AI, Uploads & Hybrid RAG Retrieval (v1 Production Rollout)
+- **Started:** 2026-12-15 17:13:00
+
+## Sprint Checklist (`V1_047`)
+
+- [x] Phase 1: Wire `NVIDIA_API_KEY` & `AI_INTERNAL_TOKEN` in `oci-secrets.json`, reconcile Nemotron 3.5 models & enable `wikime_ai_enabled` / `wikime_knowledge_rag_enabled` in `main.yml` (keeping `KNOWLEDGE_ACCURACY_V2_ENABLED=False`), and sync docs
+- [x] Phase 2: Run all local infra validators, unit/integration suites (`db`, `backend`, `ai`, `web`), and isolated NVIDIA NIM readiness checks *(local dev NVIDIA key returned 403; Vault key will be verified on `alpha-home-01` in Phase 4)*
+- [ ] Phase 3: Create feature-grouped commits (`GENAI=YES`), push to `origin/main`, and monitor `.github/workflows/ci-deploy.yml` until passing
+- [ ] Phase 4: Sync `alpha-home-01` (Ansible bootstrap + read-only Vault check + auto-deploy rollout) and verify live `/readyz`, upload -> confirm (`INDEXED`), and `/chat` RAG streaming retrieval
+
+---
+
 ## Remaining Operational Steps (Deferred — Do Later)
 
 - [ ] **Ops 1 — Resend Dashboard Closure & Neon Baseline Inspection (`V1_046`):**
