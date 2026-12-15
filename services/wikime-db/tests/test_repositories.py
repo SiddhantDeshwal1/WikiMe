@@ -1157,3 +1157,92 @@ async def test_token_usage_repository_rolling_window_events(
         "oldest_event_at": None,
         "request_count": 0,
     }
+
+
+@pytest.mark.asyncio
+async def test_ingest_conversation_association_and_chunk_line_provenance(
+    db_pool: asyncpg.Pool,
+) -> None:
+    """Ingest drafts filter cleanly by conversation_id and memory_chunks preserve line_start/line_end."""
+    tenant = await _seed_tenant(db_pool, email="conv-ingest@wikime.dev")
+    conv_repo = ConversationRepository(db_pool)
+    ingest_repo = IngestRepository(db_pool)
+    mem_repo = MemoryRepository(db_pool)
+
+    conv_a = await conv_repo.create_conversation(
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        title="Chat A",
+    )
+    conv_b = await conv_repo.create_conversation(
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        title="Chat B",
+    )
+
+    draft_a = await ingest_repo.create_draft(
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        raw_text_input="alpha note",
+        conversation_id=conv_a["id"],
+    )
+    await ingest_repo.create_draft(
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        raw_text_input="beta note",
+        conversation_id=conv_b["id"],
+    )
+    await ingest_repo.create_draft(
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        raw_text_input="triage note",
+    )
+
+    scoped_a = await ingest_repo.list_drafts(
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        status_filter="all",
+        conversation_id=conv_a["id"],
+    )
+    assert [d["id"] for d in scoped_a] == [draft_a["id"]]
+    assert scoped_a[0]["conversation_id"] == conv_a["id"]
+
+    published = await mem_repo.publish_item_version(
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        org_id=tenant["org_id"],
+        title="sample.py",
+        summary="Python helper",
+        extracted_text="def hello():\n    return 'world'\n",
+        source_kind="file",
+        chunks=[
+            {
+                "chunk_index": 0,
+                "source_filename": "sample.py",
+                "char_start": 0,
+                "char_end": 33,
+                "line_start": 1,
+                "line_end": 2,
+                "token_count": 8,
+                "chunk_text": "def hello():\n    return 'world'\n",
+            }
+        ],
+    )
+    chunk_id = published["chunks"][0]["id"]
+    verified = await mem_repo.verify_indexed_chunks(
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        chunk_ids=[chunk_id],
+    )
+    assert len(verified) == 1
+    assert verified[0]["line_start"] == 1
+    assert verified[0]["line_end"] == 2
+
+    fts_hits = await mem_repo.search_chunks_fts(
+        workspace_id=tenant["workspace_id"],
+        user_id=tenant["user_id"],
+        query_text="hello world",
+    )
+    assert len(fts_hits) == 1
+    assert fts_hits[0]["line_start"] == 1
+    assert fts_hits[0]["line_end"] == 2

@@ -700,6 +700,13 @@ Additive columns on baseline tables:
 - `ingest_drafts`: `source_revision_id`, `analyzed_source_revision_id`, `analyzed_manifest_fingerprint`, `analyzed_knowledge_revision`
 - `knowledge_jobs`: `source_revision_id`, `build_id`, `manifest_fingerprint`, `checkpoint_json`, `idempotency_key` (with partial unique index `uq_knowledge_jobs_idempotency`)
 
+### 1.16 V1_049 Chat/Ingest Association, User Model Preferences & Line Provenance (`0011_v1_049_chat_ingest_preferences.sql`)
+
+Forward-only additive schema updates for `V1_049`:
+- `ingest_drafts`: adds nullable `conversation_id UUID REFERENCES conversations(id) ON DELETE SET NULL` and partial index `idx_ingest_drafts_conversation_id (conversation_id, updated_at DESC) WHERE conversation_id IS NOT NULL`. Deleting a conversation sets `conversation_id` to `NULL` without deleting saved memories or unassociated triage drafts.
+- `users`: adds `preferred_model_profile TEXT NOT NULL DEFAULT 'everyday'` (`'everyday' | 'reasoning'`), `preferred_effort_everyday TEXT NOT NULL DEFAULT 'low'` (`'low' | 'medium' | 'high'`), and `preferred_effort_reasoning TEXT NOT NULL DEFAULT 'high'` (`'low' | 'medium' | 'high'`).
+- `memory_chunks`: adds nullable `line_start INTEGER` and `line_end INTEGER` columns for code and structured-text citation line ranges.
+
 ---
 
 ## 3. Deferred Cache Schema (Redis RediSearch — Not Used in v1)

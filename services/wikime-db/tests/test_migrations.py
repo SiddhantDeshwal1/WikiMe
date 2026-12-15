@@ -137,6 +137,7 @@ async def test_run_migrations_applies_initial_schema_and_records_version(
         "0008_v2_tag_sync_and_access.sql",
         "0009_v2_embedding_generations.sql",
         "0010_neon_sleep_webhook_inbox_and_email_reconcile.sql",
+        "0011_v1_049_chat_ingest_preferences.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -152,6 +153,7 @@ async def test_run_migrations_applies_initial_schema_and_records_version(
             "0008_v2_tag_sync_and_access.sql",
             "0009_v2_embedding_generations.sql",
             "0010_neon_sleep_webhook_inbox_and_email_reconcile.sql",
+            "0011_v1_049_chat_ingest_preferences.sql",
         ):
             migration_sql = (DEFAULT_MIGRATIONS_DIR / filename).read_text(
                 encoding="utf-8"
@@ -238,6 +240,7 @@ async def test_run_migrations_is_idempotent(clean_pg_url: str) -> None:
         "0008_v2_tag_sync_and_access.sql",
         "0009_v2_embedding_generations.sql",
         "0010_neon_sleep_webhook_inbox_and_email_reconcile.sql",
+        "0011_v1_049_chat_ingest_preferences.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -603,6 +606,7 @@ async def test_migration_0002_preserves_pre_existing_users_and_sessions_and_back
         "0008_v2_tag_sync_and_access.sql",
         "0009_v2_embedding_generations.sql",
         "0010_neon_sleep_webhook_inbox_and_email_reconcile.sql",
+        "0011_v1_049_chat_ingest_preferences.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -1346,6 +1350,7 @@ async def test_migration_0003_preserves_existing_outbox_and_owner_rows_and_backf
         "0008_v2_tag_sync_and_access.sql",
         "0009_v2_embedding_generations.sql",
         "0010_neon_sleep_webhook_inbox_and_email_reconcile.sql",
+        "0011_v1_049_chat_ingest_preferences.sql",
     ]
 
     reapplied = await run_migrations(
@@ -1705,6 +1710,7 @@ async def test_migration_0004_preserves_pre_existing_users_items_and_audit_logs(
         "0008_v2_tag_sync_and_access.sql",
         "0009_v2_embedding_generations.sql",
         "0010_neon_sleep_webhook_inbox_and_email_reconcile.sql",
+        "0011_v1_049_chat_ingest_preferences.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -1812,6 +1818,7 @@ async def test_migration_0005_user_preferences_and_token_usage_constraints(
         "0008_v2_tag_sync_and_access.sql",
         "0009_v2_embedding_generations.sql",
         "0010_neon_sleep_webhook_inbox_and_email_reconcile.sql",
+        "0011_v1_049_chat_ingest_preferences.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -2055,6 +2062,7 @@ async def test_migration_0007_v2_source_evidence_and_builds(
         "0008_v2_tag_sync_and_access.sql",
         "0009_v2_embedding_generations.sql",
         "0010_neon_sleep_webhook_inbox_and_email_reconcile.sql",
+        "0011_v1_049_chat_ingest_preferences.sql",
     ]
 
     reapplied_0007 = await run_migrations(
@@ -2922,6 +2930,7 @@ async def test_migration_0009_v2_embedding_generations(
     assert applied == [
         "0009_v2_embedding_generations.sql",
         "0010_neon_sleep_webhook_inbox_and_email_reconcile.sql",
+        "0011_v1_049_chat_ingest_preferences.sql",
     ]
     assert (
         await run_migrations(
@@ -3084,7 +3093,10 @@ async def test_migration_0010_webhook_inbox_and_email_reconcile(
         max_retries=2,
         retry_delay_seconds=0.1,
     )
-    assert applied == ["0010_neon_sleep_webhook_inbox_and_email_reconcile.sql"]
+    assert applied == [
+        "0010_neon_sleep_webhook_inbox_and_email_reconcile.sql",
+        "0011_v1_049_chat_ingest_preferences.sql",
+    ]
     assert (
         await run_migrations(
             clean_pg_url,
@@ -3224,5 +3236,131 @@ async def test_migration_0010_webhook_inbox_and_email_reconcile(
             "SELECT outbox_id FROM email_webhook_inbox WHERE event_id = 'svix_evt_1';"
         )
         assert linked_outbox_id is None
+    finally:
+        await conn.close()
+
+
+@pytest.mark.asyncio
+async def test_migration_0011_v1_049_chat_ingest_preferences(
+    clean_pg_url: str, tmp_path: Path
+) -> None:
+    """Migration 0011 adds ingest_drafts.conversation_id, user chat preferences, and chunk line ranges idempotently."""
+    pre_0011_dir = tmp_path / "migrations_0001_0010"
+    pre_0011_dir.mkdir()
+    for filename in (
+        "0001_initial_auth_schema.sql",
+        "0002_signup_oauth_and_outbox.sql",
+        "0003_outbox_worker_lease_and_delivery.sql",
+        "0004_knowledge_ingestion_and_recall.sql",
+        "0005_user_preferences_and_token_usage.sql",
+        "0006_token_usage_windows.sql",
+        "0007_v2_source_evidence_and_builds.sql",
+        "0008_v2_tag_sync_and_access.sql",
+        "0009_v2_embedding_generations.sql",
+        "0010_neon_sleep_webhook_inbox_and_email_reconcile.sql",
+    ):
+        (pre_0011_dir / filename).write_text(
+            (DEFAULT_MIGRATIONS_DIR / filename).read_text(encoding="utf-8"),
+            encoding="utf-8",
+        )
+
+    await run_migrations(
+        clean_pg_url,
+        migrations_dir=pre_0011_dir,
+        max_retries=2,
+        retry_delay_seconds=0.1,
+    )
+
+    applied = await run_migrations(
+        clean_pg_url,
+        migrations_dir=DEFAULT_MIGRATIONS_DIR,
+        max_retries=2,
+        retry_delay_seconds=0.1,
+    )
+    assert applied == ["0011_v1_049_chat_ingest_preferences.sql"]
+    assert (
+        await run_migrations(
+            clean_pg_url,
+            migrations_dir=DEFAULT_MIGRATIONS_DIR,
+            max_retries=2,
+            retry_delay_seconds=0.1,
+        )
+        == []
+    )
+
+    migration_0011_sql = (
+        DEFAULT_MIGRATIONS_DIR / "0011_v1_049_chat_ingest_preferences.sql"
+    ).read_text(encoding="utf-8")
+
+    conn = await asyncpg.connect(clean_pg_url)
+    try:
+        # Raw DDL replay is idempotent
+        await conn.execute(migration_0011_sql)
+
+        user_id = await conn.fetchval(
+            """
+            INSERT INTO users (email, display_name, email_verified_at)
+            VALUES ('u0011@wikime.dev', 'U11', CURRENT_TIMESTAMP)
+            RETURNING id;
+            """
+        )
+        prefs = await conn.fetchrow(
+            """
+            SELECT preferred_model_profile, preferred_effort_everyday, preferred_effort_reasoning
+            FROM users WHERE id = $1;
+            """,
+            user_id,
+        )
+        assert prefs is not None
+        assert prefs["preferred_model_profile"] == "everyday"
+        assert prefs["preferred_effort_everyday"] == "low"
+        assert prefs["preferred_effort_reasoning"] == "high"
+
+        with pytest.raises(asyncpg.CheckViolationError):
+            await conn.execute(
+                "UPDATE users SET preferred_model_profile = 'invalid' WHERE id = $1;",
+                user_id,
+            )
+
+        org_id = await conn.fetchval(
+            "INSERT INTO organizations (name) VALUES ('Org 11') RETURNING id;"
+        )
+        ws_id = await conn.fetchval(
+            "INSERT INTO workspaces (org_id, name) VALUES ($1, 'WS 11') RETURNING id;",
+            org_id,
+        )
+        conv_id = await conn.fetchval(
+            "INSERT INTO conversations (workspace_id, user_id, title) VALUES ($1, $2, 'Upload chat') RETURNING id;",
+            ws_id,
+            user_id,
+        )
+        draft_id = await conn.fetchval(
+            """
+            INSERT INTO ingest_drafts (workspace_id, user_id, conversation_id, raw_text_input)
+            VALUES ($1, $2, $3, 'hello')
+            RETURNING id;
+            """,
+            ws_id,
+            user_id,
+            conv_id,
+        )
+        await conn.execute("DELETE FROM conversations WHERE id = $1;", conv_id)
+        linked_conv = await conn.fetchval(
+            "SELECT conversation_id FROM ingest_drafts WHERE id = $1;",
+            draft_id,
+        )
+        assert linked_conv is None
+
+        chunk_cols = {
+            row["column_name"]
+            for row in await conn.fetch(
+                """
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = 'public' AND table_name = 'memory_chunks';
+                """
+            )
+        }
+        assert {"line_start", "line_end"}.issubset(chunk_cols)
     finally:
         await conn.close()

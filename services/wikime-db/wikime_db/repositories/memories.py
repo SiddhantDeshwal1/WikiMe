@@ -213,6 +213,7 @@ class MemoryRepository:
                         upload_source_id, source_filename, chunk_index,
                         page_number, section_heading, paragraph_start,
                         paragraph_end, char_start, char_end,
+                        line_start, line_end,
                         token_count, chunk_text, qdrant_point_id, created_at
                     )
                     VALUES (
@@ -220,11 +221,13 @@ class MemoryRepository:
                         $5, $6, $7,
                         $8, $9, $10,
                         $11, $12, $13,
-                        $14, $15, $16, $17
+                        $14, $15,
+                        $16, $17, $18, $19
                     )
                     RETURNING id, item_id, item_version_id, chunk_index,
                               source_filename, page_number, section_heading,
                               paragraph_start, paragraph_end, char_start, char_end,
+                              line_start, line_end,
                               token_count, chunk_text, qdrant_point_id, created_at;
                     """,
                     item_id,
@@ -240,6 +243,8 @@ class MemoryRepository:
                     chunk.get("paragraph_end"),
                     chunk.get("char_start"),
                     chunk.get("char_end"),
+                    chunk.get("line_start"),
+                    chunk.get("line_end"),
                     max(0, int(chunk.get("token_count", 0))),
                     chunk["chunk_text"],
                     as_uuid(qdrant_point_id) if qdrant_point_id is not None else None,
@@ -294,6 +299,8 @@ class MemoryRepository:
                     mc.paragraph_end,
                     mc.char_start,
                     mc.char_end,
+                    mc.line_start,
+                    mc.line_end,
                     mc.token_count,
                     mc.chunk_text,
                     mc.qdrant_point_id,
@@ -362,6 +369,8 @@ class MemoryRepository:
                     mc.paragraph_end,
                     mc.char_start,
                     mc.char_end,
+                    mc.line_start,
+                    mc.line_end,
                     mc.token_count,
                     mc.chunk_text,
                     mc.qdrant_point_id,
@@ -433,6 +442,8 @@ class MemoryRepository:
                     mc.paragraph_end,
                     mc.char_start,
                     mc.char_end,
+                    mc.line_start,
+                    mc.line_end,
                     mc.token_count,
                     mc.chunk_text,
                     mc.qdrant_point_id

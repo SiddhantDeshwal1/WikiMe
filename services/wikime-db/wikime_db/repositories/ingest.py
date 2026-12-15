@@ -99,6 +99,7 @@ class IngestRepository:
         raw_text_input: str | None = None,
         sources: Sequence[Mapping[str, Any]] = (),
         source_revision_id: uuid.UUID | str | None = None,
+        conversation_id: uuid.UUID | str | None = None,
         expires_in_days: int = 7,
         now: datetime | None = None,
         conn: asyncpg.Connection | None = None,
@@ -109,21 +110,24 @@ class IngestRepository:
         ws_id = as_uuid(workspace_id)
         uid = as_uuid(user_id)
         src_rev_id = as_uuid(source_revision_id) if source_revision_id is not None else None
+        conv_id = as_uuid(conversation_id) if conversation_id is not None else None
 
         async with borrow_conn(self._pool, conn) as db:
             draft_row = await db.fetchrow(
                 """
                 INSERT INTO ingest_drafts (
                     workspace_id, user_id, status, review_revision,
-                    raw_text_input, source_revision_id, expires_at, created_at, updated_at
+                    raw_text_input, source_revision_id, conversation_id,
+                    expires_at, created_at, updated_at
                 )
-                VALUES ($1, $2, 'QUEUED', 1, $3, $4, $5, $6, $6)
+                VALUES ($1, $2, 'QUEUED', 1, $3, $4, $5, $6, $7, $7)
                 RETURNING *;
                 """,
                 ws_id,
                 uid,
                 raw_text_input,
                 src_rev_id,
+                conv_id,
                 expires_at,
                 ts,
             )
@@ -209,6 +213,7 @@ class IngestRepository:
         workspace_id: uuid.UUID | str,
         user_id: uuid.UUID | str,
         status_filter: str = "active",
+        conversation_id: uuid.UUID | str | None = None,
         limit: int = 50,
         offset: int = 0,
         conn: asyncpg.Connection | None = None,
@@ -216,6 +221,7 @@ class IngestRepository:
         """List ingest drafts for a workspace+user filtered by active, failed, or all."""
         ws_id = as_uuid(workspace_id)
         uid = as_uuid(user_id)
+        conv_id = as_uuid(conversation_id) if conversation_id is not None else None
         filter_key = (status_filter or "active").lower()
 
         if filter_key == "active":
@@ -228,7 +234,25 @@ class IngestRepository:
             raise ValueError(f"Unsupported status_filter: {status_filter}")
 
         async with borrow_conn(self._pool, conn) as db:
-            if statuses is not None:
+            if statuses is not None and conv_id is not None:
+                rows = await db.fetch(
+                    """
+                    SELECT * FROM ingest_drafts
+                    WHERE workspace_id = $1
+                      AND user_id = $2
+                      AND status = ANY($3::text[])
+                      AND conversation_id = $4
+                    ORDER BY updated_at DESC
+                    LIMIT $5 OFFSET $6;
+                    """,
+                    ws_id,
+                    uid,
+                    statuses,
+                    conv_id,
+                    max(1, int(limit)),
+                    max(0, int(offset)),
+                )
+            elif statuses is not None:
                 rows = await db.fetch(
                     """
                     SELECT * FROM ingest_drafts
@@ -241,6 +265,22 @@ class IngestRepository:
                     ws_id,
                     uid,
                     statuses,
+                    max(1, int(limit)),
+                    max(0, int(offset)),
+                )
+            elif conv_id is not None:
+                rows = await db.fetch(
+                    """
+                    SELECT * FROM ingest_drafts
+                    WHERE workspace_id = $1
+                      AND user_id = $2
+                      AND conversation_id = $3
+                    ORDER BY updated_at DESC
+                    LIMIT $4 OFFSET $5;
+                    """,
+                    ws_id,
+                    uid,
+                    conv_id,
                     max(1, int(limit)),
                     max(0, int(offset)),
                 )
