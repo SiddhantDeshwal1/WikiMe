@@ -1,16 +1,16 @@
-# Plan: `V1_044` — Sequential Implementation of WikiMe's Text Knowledge Layer (`docs/AI_PLAN.md`)
+# Plan: `V1_044` — Sequential Implementation of WikiMe's Text Knowledge Layer (`docs/plans/ongoing/AI_PLAN.md`)
 
 **Task ID:** `V1_044`
 **Branch:** `main` (local commits per phase; push only after explicit user approval)
-**Canonical Execution Checklist:** [`docs/AI_PLAN.md`](docs/AI_PLAN.md)
-**Evidence Directory:** [`docs/history/ai-implementation/`](docs/history/ai-implementation/)
+**Canonical Execution Checklist:** [`docs/plans/ongoing/AI_PLAN.md`](AI_PLAN.md)
+**Evidence Directory:** [`docs/history/ai-implementation/`](../../history/ai-implementation)
 
 ## Governance & Phase Loop
 
-1. Execute [`docs/AI_PLAN.md`](docs/AI_PLAN.md) phases and checkboxes sequentially (`P00` → `P12`), one task at a time.
+1. Execute [`docs/plans/ongoing/AI_PLAN.md`](AI_PLAN.md) phases and checkboxes sequentially (`P00` → `P12`), one task at a time.
 2. Do not mark a checkbox until implemented, verified, and recorded in `docs/history/ai-implementation/`.
 3. After completing each phase:
-   - Mark completed items in `docs/AI_PLAN.md`, `plan_v1_044_text_knowledge_layer.md`, `docs/PROGRESS.md`, and `SPRINT.md`.
+   - Mark completed items in `docs/plans/ongoing/AI_PLAN.md`, `plan_v1_044_text_knowledge_layer.md`, `docs/PROGRESS.md`, and `SPRINT.md`.
    - Update affected docs if needed.
    - Commit locally on `main` (never push without explicit user approval).
    - Ask the user for next steps before starting the next phase.
@@ -181,23 +181,23 @@
 - [x] **P11.S2.T1:** Added multi-stage `TokenUsageBreakdown` (`v2_telemetry.py` + `v2_pipeline.py` + `chat/router.py`) attributing provider/estimated usage and exact `request_count` once per retry/repair to `auth.user_id`.
 - [x] **P11.S2.T2:** Added allowlisted `RedactedDiagnosticEvent` & `sanitize_diagnostic_payload` keeping raw notes, prompts, drafts, queries, and private reasoning strictly out of logs (`test_v2_observability_and_bounds.py` + `test_v2_token_accounting_and_telemetry.py`).
 - [x] **P11.S2.T3:** Added dedicated chat-vs-worker provider capacity isolation (`app/nvidia/lanes.py`, `client.py`, `config.py`, `worker.py`) preventing ingestion floods from starving active chat or triggering unbounded worker tasks.
-- [x] **P11.S2.T4:** Added `WorkerReliabilityMetrics`, quality-vs-infrastructure `DEFAULT_ALERT_THRESHOLDS`, and [`docs/deployment/observability-and-alerts.md`](docs/deployment/observability-and-alerts.md).
+- [x] **P11.S2.T4:** Added `WorkerReliabilityMetrics`, quality-vs-infrastructure `DEFAULT_ALERT_THRESHOLDS`, and [`docs/deployment/observability-and-alerts.md`](../../deployment/observability-and-alerts.md).
 - [x] **P11.S2.GATE:** Passed full `wikime-db` (`143 passed` on PG 18), `wikime-backend` (`146 passed` on PG 18), `wikime-ai` (`499 passed, 3 xfailed`), `wikime-web` (`29/29`, `build`, `e2e`), and `ruff check`.
 
 ## Phase 12
 
-Track canonically in [`docs/AI_PLAN.md`](docs/AI_PLAN.md) (`P12.S1` through `P12.S3`), with execution archive [`docs/history/ai-implementation/phase_12_release_readiness.md`](docs/history/ai-implementation/phase_12_release_readiness.md) and release report [`docs/history/ai-implementation/v2_release_readiness_report.md`](docs/history/ai-implementation/v2_release_readiness_report.md):
+Track canonically in [`docs/plans/ongoing/AI_PLAN.md`](AI_PLAN.md) (`P12.S1` through `P12.S3`), with execution archive [`docs/history/ai-implementation/phase_12_release_readiness.md`](../../history/ai-implementation/phase_12_release_readiness.md) and release report [`docs/history/ai-implementation/v2_release_readiness_report.md`](../../history/ai-implementation/v2_release_readiness_report.md):
 
 - [x] **P12.S1.T1:** Implemented `classify_legacy_memory`, `LegacyProvenanceQuality`, `LegacyBackfillStore`, `list_legacy_items_for_backfill`, and `create_backfill_source_revision` (`legacy_backfill.py` + `evidence.py`) reconstructing pasted originals strictly from authoritative sources while never labeling old summaries as originals.
 - [x] **P12.S1.T2:** Implemented `LegacyBackfillRunner` with resumable version/manifest checkpoints (`get_backfill_checkpoint` / `save_backfill_checkpoint`) building v2 beside v1 without losing existing file memories.
 - [x] **P12.S1.T3:** Implemented `LegacyBaselineChunkAdapter`, `AdaptedMixedCandidate`, `merge_mixed_corpus_candidates`, and `verify_legacy_citation_for_release` (`legacy_mixed_adapter.py`) blocking unsupported or deleted legacy citations.
 - [x] **P12.S1.T4:** Implemented `rollback_generation` & `rollback_build_safely` preserving same-source manifests and deletion tombstones and blocking pre-correction rollbacks (`UnsafeBuildRollbackError`).
 - [x] **P12.S1.GATE:** Passed live PG 18 & mixed-corpus tests (`test_v2_legacy_backfill_repo.py` `4 passed`, `test_v2_legacy_backfill_and_mixed.py` `5 passed`, `test_v2_phase12_backfill_pg.py` `1 passed`).
-- [x] **P12.S2.T1:** Froze `bundle_sha256` + prompts/config/thresholds and executed the 150-question held-out set ONCE via `run_once_heldout_release_eval` into [`heldout_150_release_report.json`](docs/history/ai-implementation/heldout_150_release_report.json) with no held-out tuning.
+- [x] **P12.S2.T1:** Froze `bundle_sha256` + prompts/config/thresholds and executed the 150-question held-out set ONCE via `run_once_heldout_release_eval` into [`heldout_150_release_report.json`](../../history/ai-implementation/heldout_150_release_report.json) with no held-out tuning.
 - [ ] **P12.S2.T2:** Verified explicit metrics & denominators (`source_loss=0/24`, `isolation=0/5784`, `direct_recall=42/42`, `multipart=56/57`, `supported_claims=178/183`, `citations=183/183`, `unnecessary_abstention=7/141=0.0496`); **blocker remaining:** `unanswerable_abstention_rate = 0.3333 (3/9) < 0.9500`.
 - [x] **P12.S2.T3:** Published end-to-end correctness/completeness, verifier false accept/reject, conflict/clarification slices, `Recall@80`/`Recall@12`/`nDCG@12` (`A3`), latency distributions, token/cost telemetry, and dev ablations.
 - [x] **P12.S2.T4:** Passed full live PG 18 + Qdrant cross-service suites (`wikime-db` `147`, `wikime-backend` `146`, `wikime-ai` `510, 3 xfailed`, `wikime-web` `29 files / 213 tests` + `typecheck`/`lint`/`build`), `ruff`, and `compileall`, and reconciled service docs.
-- [ ] **P12.S2.GATE:** Blocked on `unanswerable_abstention_rate = 3/9` (`gate_passed: false` recorded honestly in [`v2_release_readiness_report.md`](docs/history/ai-implementation/v2_release_readiness_report.md)).
+- [ ] **P12.S2.GATE:** Blocked on `unanswerable_abstention_rate = 3/9` (`gate_passed: false` recorded honestly in [`v2_release_readiness_report.md`](../../history/ai-implementation/v2_release_readiness_report.md)).
 - [x] **P12.S3.T1:** Staged and committed verified Phase 12 implementation & docs locally on `main` under `V1_044`.
 - [ ] **P12.S3.T2:** Push to `origin/main` & CI monitoring — awaiting explicit user approval and blocker resolution.
 - [x] **P12.S3.T3:** Published release-readiness report with tested model versions, calibrated `0.8` threshold, known limitations (`A1`/`A2`, offline eval scope), and `KNOWLEDGE_ACCURACY_V2_ENABLED=False` preserved.

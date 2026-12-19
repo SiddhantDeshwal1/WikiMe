@@ -151,7 +151,7 @@
 ---
 
 - **Author/Assignee:** @siddhantdeshwal1
-- **Task:** V1_044 - Sequential Implementation of WikiMe's Text Knowledge Layer (`AI_PLAN.md`)
+- **Task:** V1_044 - Sequential Implementation of WikiMe's Text Knowledge Layer (`docs/plans/ongoing/AI_PLAN.md`)
 - **Started:** 2026-12-14 02:44:30
 
 ## Sprint Checklist (`V1_044`)
@@ -169,8 +169,8 @@
 - [x] Phase 10: Drafting, verification, and approved delivery (Stage 10.1 server-side composer; Stage 10.2 full-prose verification & 1-shot repair; Stage 10.3 pre-release PG check, progressive SSE & persistence)
 - [x] Phase 11: Frontend integration, observability, and reliability (Stage 11.1 chat/evidence/clarification UX; Stage 11.2 token accounting, redacted observability & worker bounds)
 - [ ] Phase 12: Legacy compatibility, backfill, and final acceptance (Stage 12.1 implemented & PG18-verified; Stage 12.2 frozen once-only held-out run executed & release-readiness report published before A1/A2 — `gate_passed: false` blocker on `unanswerable_abstention_rate=3/9` + documented re-evaluation required after A1/A2; `P12.S3.T2` push to `origin/main` awaiting explicit user approval)
-- [x] Add-on A1: Access and tag synchronization (plan: `plan_v1_044_addons_a1_a2.md`)
-- [x] Add-on A2: Embedding compatibility and rebuild (plan: `plan_v1_044_addons_a1_a2.md`)
+- [x] Add-on A1: Access and tag synchronization (plan: `docs/plans/completed/plan_v1_044_addons_a1_a2.md`)
+- [x] Add-on A2: Embedding compatibility and rebuild (plan: `docs/plans/completed/plan_v1_044_addons_a1_a2.md`)
 - [x] Add-on A3: Explicit retrieval and answer evaluation (done in Phase 12)
 
 ---
@@ -190,7 +190,7 @@
 ---
 
 - **Author/Assignee:** @siddhantdeshwal1
-- **Task:** V1_046 - Let Neon Sleep Between Real Work (`plan_v1_046_neon_sleep.md`)
+- **Task:** V1_046 - Let Neon Sleep Between Real Work (`docs/plans/pending/plan_v1_046_neon_sleep.md`)
 - **Started:** 2026-12-15 10:26:00
 
 ## Sprint Checklist (`V1_046`)
@@ -236,7 +236,7 @@
 - **Task:** V1_049 - Intent-Aware Chat, Unified Upload UX & Functional Model Routing
 - **Started:** 2026-12-15 21:06:32
 - **Finished:** 2026-12-15 17:03:01
-- **Plan:** `docs/history/plan_v1_049_intent_chat_upload_model_routing.md`
+- **Plan:** `docs/plans/completed/plan_v1_049_intent_chat_upload_model_routing.md`
 - **Assignment:** Added alongside existing unfinished tasks with user approval; no task replaced.
 
 #### Sprint Checklist (`V1_049`)
@@ -267,6 +267,23 @@
 - [x] Update code, deployment settings, and user-facing model metadata.
 - [x] Extend readiness checks and run tests against the selected models.
 - [x] Complete git-commit workflow and push to origin/main.
+
+## V1_052 — Plan Archive Organization & Planning Rules
+
+- **Author/Assignee:** @siddhantdeshwal1
+- **Task:** V1_052 - Plan Archive Organization & Planning Rules
+- **Started:** 2026-12-19 19:59:39
+- **Finished:** 2026-12-19 20:03:30
+- **Plan:** `docs/plans/ongoing/plan_v1_052_plan_archive_organization.md`
+- **Assignment:** Continues the previously authorized archive work alongside active V1_033 and V1_044; the latest V1_049 and V1_050 implementations remain intact.
+
+### Sprint Checklist (`V1_052`)
+
+- [x] Phase 0: Register the archive work under the unique V1_052 ID and retain the latest remote implementation.
+- [x] Phase 1: Inventory and classify Markdown plans against current task status.
+- [x] Phase 2: Move plans into the canonical status directories and repair links.
+- [x] Phase 3: Update governance and current AI documentation.
+- [x] Phase 4: Verify, commit, push, and archive the plan.
 
 ## Remaining Operational Steps (Deferred — Do Later)
 

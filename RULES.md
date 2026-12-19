@@ -9,8 +9,12 @@ All documentation files must reside in the `docs/` directory. This includes, but
 - Core fundamentals and requirements
 - Design docs and technical guides
 
-## 2. Implementation Notes & Markdown Archiving
-Any intermediate markdown files, task notes, or scratchpads created during implementation (e.g., `notes.md`, task checklists, temporary scratch notes, etc.) must be moved to the `docs/history/` directory once they have served their purpose or implementation has concluded.
+## 2. Plans, Implementation Notes & Markdown Archiving
+- Every task plan must be a Markdown file kept under exactly one status directory in `docs/plans/`: `completed/`, `pending/`, or `ongoing/`. Do not create task plans at the repository root, under `docs/history/`, or inside service directories.
+- Put plans for active work in `docs/plans/ongoing/`, plans awaiting work or a decision in `docs/plans/pending/`, and move plans to `docs/plans/completed/` when their planned work is complete. Update plan links when moving a plan.
+- Each plan must contain multiple phases, with multiple actionable steps in each phase, formatted as Markdown checkboxes (`- [ ]`). Execute phases and steps in order. Do not advance to the next step until the preceding step is implemented, verified, and checked (`- [x]`); do not advance to the next phase until all its checkboxes are complete.
+- Keep affected documentation synchronized with implementation as work proceeds. When an approved design already covers the work, retain and link that design instead of creating a duplicate. Remove or replace obsolete documentation only after its replacement is available and references have been reconciled.
+- Intermediate scratch notes and task-specific working notes that are not plans must be moved to `docs/history/` once they have served their purpose or implementation has concluded.
 
 ## 3. Progress Tracking & Sprint Workflow (`docs/PROGRESS.md` & `SPRINT.md`)
 

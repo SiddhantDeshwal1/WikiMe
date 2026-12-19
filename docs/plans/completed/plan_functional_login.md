@@ -3,9 +3,9 @@
 > **Document Status:** Planned (Awaiting User Sign-off)  
 > **Target Task:** `V1_008: Client Authentication & Session Persistence (STEP_07_07)`  
 > **Cross-Repo Specifications:**
-> - Backend: [`../wikime-backend/docs/LOGIN_API_REQUIREMENTS.md`](../wikime-backend/docs/LOGIN_API_REQUIREMENTS.md)
-> - Database: [`../wikime-db/docs/LOGIN_DB_REQUIREMENTS.md`](../wikime-db/docs/LOGIN_DB_REQUIREMENTS.md)
-> - Web Client: [`docs/LOGIN_WEB_REQUIREMENTS.md`](docs/LOGIN_WEB_REQUIREMENTS.md)
+> - Backend: [`../wikime-backend/docs/LOGIN_API_REQUIREMENTS.md`](../../../services/wikime-backend/docs/LOGIN_API_REQUIREMENTS.md)
+> - Database: [`../wikime-db/docs/LOGIN_DB_REQUIREMENTS.md`](../../../services/wikime-db/docs/LOGIN_DB_REQUIREMENTS.md)
+> - Web Client: [`docs/LOGIN_WEB_REQUIREMENTS.md`](../../../services/wikime-web/docs/LOGIN_WEB_REQUIREMENTS.md)
 
 ---
 

@@ -251,7 +251,7 @@ Regression scenarios: Unicode round trips; case/indentation distinctions; negati
 
 ## 8. Implementation sequence and migration
 
-The detailed execution checklist is [AI_PLAN](../AI_PLAN.md): 13 strictly sequential phases (`V1_044`) with stage gates, typed contracts, test evidence, migration boundaries, and local phased commits on `main` (pushing only upon explicit user approval). Runtime checkboxes there remain unchecked until implemented and verified.
+The detailed execution checklist is [AI_PLAN](../plans/ongoing/AI_PLAN.md): 13 strictly sequential phases (`V1_044`) with stage gates, typed contracts, test evidence, migration boundaries, and local phased commits on `main` (pushing only upon explicit user approval). Runtime checkboxes there remain unchecked until implemented and verified.
 
 The following runtime work remains pending; this documentation change does not load a sprint or implement it.
 

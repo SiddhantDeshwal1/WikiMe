@@ -14,6 +14,18 @@ The former multimodal blueprint, high-level specifications, and PHASE/STEP check
 
 # Roadmap & Tasks
 
+- [ ] **V1_051: AI Agent Quality, Adaptive Retrieval & Release Gates** ([pending plan](plans/pending/plan_v1_051_ai_agent_quality.md))
+  - [x] Merge the intent, enterprise-checkpoint, and agentic-retrieval research drafts into one pending plan based on the latest V1_049 implementation.
+  - [ ] Measure routing, upload, search, evidence, answer, safety, cost, and model-change failures by stage without duplicating completed V1_049 work.
+  - [ ] Resolve V1_044's failed abstention gate through its documented re-evaluation and live-provider staging procedure before enabling v2.
+  - [ ] Gate future external actions and semantic caching on a concrete product need, permission contract, and measured benefit.
+
+- [x] **V1_052: Plan Archive Organization & Planning Rules**
+  - [x] Preserve the latest V1_049 and V1_050 implementations while reconciling the older local plan archive work under a unique task ID.
+  - [x] Move Markdown plans into `docs/plans/completed/`, `pending/`, or `ongoing/` according to their current status and repair links.
+  - [x] Document the phased checkbox workflow and side-by-side documentation requirement in `RULES.md`.
+  - [x] Verify plan inventory and links, make multiple commits, push to origin, and archive the completed plan.
+
 - [x] **V1_050: Refresh NVIDIA Model Portfolio and Production Routing**
   - [x] Verify four hosted models for WikiMe classification/chat, reasoning, embedding, and reranking.
   - [x] Replace the retired Nano classifier and Everyday model; align backend metadata and deployment configuration.
@@ -21,7 +33,7 @@ The former multimodal blueprint, high-level specifications, and PHASE/STEP check
   - [x] Run verification, commit coordinated changes, and push to origin/main.
 
 - [x] **V1_049: Intent-Aware Chat, Unified Upload UX & Functional Model Routing**
-  - [x] Complete code-grounded plan `plan_v1_049_intent_chat_upload_model_routing.md` and print it in the terminal (authorized alongside existing sprint tasks).
+  - [x] Complete code-grounded plan [`plan_v1_049_intent_chat_upload_model_routing.md`](plans/completed/plan_v1_049_intent_chat_upload_model_routing.md) and print it in the terminal (authorized alongside existing sprint tasks).
   - [x] Widen and shorten the post-signup privacy modal with responsive layout.
   - [x] Route greetings, conversation, general questions, memory questions, and save/upload requests before retrieval; gate ThoughtChain progress by intent.
   - [x] Publish backend-generated alphanumeric chat URLs on first submission, with reload/history and retry-safe persistence.
@@ -326,7 +338,7 @@ The former multimodal blueprint, high-level specifications, and PHASE/STEP check
   - [x] Phase 3 (`ProfileView`, `UserAvatar`, `SettingsSidebarShell` & Chat `Sidebar`): Remove `"Open settings"` from `ProfileView` & add 5h/weekly `RateLimitMeter`s; replace `"My Invoice"` in `UserAvatar` with display-only Weekly Limit bar+`Gauge`; make Settings sidebar non-collapsible with top transparent curvy `"Back to app"`, live search bar, and zero `"Back to chat"` buttons; add Chat `Sidebar` footer `Gauge` submenu, bigger/thicker/curvier icons, remove `"Expand sidebar"` button, and smooth 60fps `motion.aside` expand/collapse
   - [x] Phase 4 (Docs, Tests, Screenshots, Push & CI): Update `FRONTEND_DESIGN.md`, update & expand Vitest + Playwright E2E tests, verify all checks & screenshots, commit in feature-grouped commits (`GENAI=YES`), push to `origin/main`, and monitor GitHub Actions until passing
 
-- [ ] **V1_044: Sequential Implementation of WikiMe's Text Knowledge Layer (`AI_PLAN.md`)**
+- [ ] **V1_044: Sequential Implementation of WikiMe's Text Knowledge Layer ([`AI_PLAN.md`](plans/ongoing/AI_PLAN.md))**
   - [x] Phase 0: Establish an executable baseline (repository/code/migration/test-resource inventory, 300-question benchmark corpus & 150/150 split, opt-in live-provider runner, baseline development run & defect reproductions)
   - [x] Phase 1: Shared contracts and provider capabilities (`EvidenceRef`, `Assertion`, `QueryPlan`, `AnswerDraft`/`AnswerVerification`, manifests, `KNOWLEDGE_ACCURACY_V2_ENABLED`, `QUERY_MODEL`/`VERIFY_MODEL`, lossless tokenizer & readiness gate)
   - [x] Phase 2: Authoritative source and evidence storage (forward-only v2 schema & migrations, tenant-safe repositories, revision-aware workflows, build lifecycle, shared exact hashing)
@@ -340,7 +352,7 @@ The former multimodal blueprint, high-level specifications, and PHASE/STEP check
   - [x] Phase 10: Drafting, verification, and approved delivery (server-side structured composer, full-prose verification & 1-shot repair, pre-release PG recheck, progressive verified SSE & atomic persistence)
   - [x] Phase 11: Frontend integration, observability, and reliability (`useChatStream`, waiting/verification UI, citation inspection, clarification/conflict UX, token accounting, redacted diagnostics & load bounds)
   - [ ] Phase 12: Legacy compatibility, backfill, and final acceptance (Stage 12.1 implemented & PG18-verified; Stage 12.2 frozen once-only 150-question held-out evaluation executed & release-readiness report published before A1/A2 — BLOCKED on `unanswerable_abstention_rate: 3/9 < 0.95` + documented re-evaluation required after A1/A2; `P12.S3.T2` push to `origin/main` awaiting explicit user approval; `KNOWLEDGE_ACCURACY_V2_ENABLED=False` preserved)
-  - [x] Add-on A1: Access and tag synchronization (migration `0008`, `KnowledgeTagSyncRepository`, live `workspace_members` check in `_V2_ACTIVE_CHUNK_WHERE`, `TagVectorSyncWorker`, `V2HybridRetriever` PG re-verification, `PUT /api/v1/memories/{item_id}/tags`) — see `plan_v1_044_addons_a1_a2.md`
+  - [x] Add-on A1: Access and tag synchronization (migration `0008`, `KnowledgeTagSyncRepository`, live `workspace_members` check in `_V2_ACTIVE_CHUNK_WHERE`, `TagVectorSyncWorker`, `V2HybridRetriever` PG re-verification, `PUT /api/v1/memories/{item_id}/tags`) — see [`plan_v1_044_addons_a1_a2.md`](plans/completed/plan_v1_044_addons_a1_a2.md)
   - [x] Add-on A2: Embedding compatibility and rebuild (`EmbeddingFingerprint`, migration `0009`, `V2BuildArtifactBuilder`/`LegacyBackfillRunner`, fail-closed `EmbeddingCompatibilityError` guard, resumable `ReembedGenerationRunner` + safe rollback)
   - [x] Add-on A3: Explicit retrieval and answer evaluation (completed in Phase 12)
 

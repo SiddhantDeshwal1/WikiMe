@@ -2,7 +2,7 @@
 
 - **Task ID:** `V1_044` (Additions `A1`, `A2`; `A3` completed in Phase 12)
 - **Design Spec:** [`docs/architecture/access-and-embedding-sync.md`](../../architecture/access-and-embedding-sync.md)
-- **Plan:** [`plan_v1_044_addons_a1_a2.md`](../../../plan_v1_044_addons_a1_a2.md)
+- **Plan:** [`plan_v1_044_addons_a1_a2.md`](../../plans/completed/plan_v1_044_addons_a1_a2.md)
 - **Feature Default:** `KNOWLEDGE_ACCURACY_V2_ENABLED=False` preserved
 
 ---

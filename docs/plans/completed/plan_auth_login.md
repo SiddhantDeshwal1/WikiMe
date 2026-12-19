@@ -2,7 +2,7 @@
 
 > **Document Status:** Planned (Awaiting User Sign-off)  
 > **Target Task:** `V1_008: Client Authentication & Session Persistence (STEP_07_07)`  
-> **Backend Reference Note:** [`docs/BACKEND_AUTH_REQUIREMENTS.md`](docs/BACKEND_AUTH_REQUIREMENTS.md)
+> **Backend Reference Note:** [`docs/BACKEND_AUTH_REQUIREMENTS.md`](../../../services/wikime-web/docs/BACKEND_AUTH_REQUIREMENTS.md)
 
 ---
 
