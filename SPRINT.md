@@ -274,7 +274,7 @@
 - **Task:** V1_052 - Plan Archive Organization & Planning Rules
 - **Started:** 2026-12-19 19:59:39
 - **Finished:** 2026-12-19 20:03:30
-- **Plan:** `docs/plans/ongoing/plan_v1_052_plan_archive_organization.md`
+- **Plan:** `docs/plans/completed/plan_v1_052_plan_archive_organization.md`
 - **Assignment:** Continues the previously authorized archive work alongside active V1_033 and V1_044; the latest V1_049 and V1_050 implementations remain intact.
 
 ### Sprint Checklist (`V1_052`)

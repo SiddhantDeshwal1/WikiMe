@@ -1,7 +1,7 @@
 # V1_052 — Plan Archive Organization & Planning Rules
 
 **Author/Assignee:** @siddhantdeshwal1
-**Status:** Ongoing
+**Status:** Completed
 **Task ID:** `V1_052`
 
 ## Execution protocol
@@ -39,6 +39,6 @@ Complete phases and checkboxes in order. A checkbox is complete only after its c
 
 - [x] Verify the 54-plan inventory and 48/2/4 classification, confirm no plan remains outside `docs/plans/`, and run a scoped local-link audit (`0` broken links across 59 Markdown files); `git diff --check` passes.
 - [x] Set V1_052 completion metadata and update the task and sprint checklists after all prior steps pass (`Finished: 2026-12-19 20:03:30`).
-- [ ] Prepare multiple feature-grouped commits using the repository `git-commit` workflow and `GENAI=YES` formatting.
-- [ ] Push the V1_052 commits to `origin` and verify the remote branch contains them.
-- [ ] Move this completed plan from `ongoing/` to `completed/` and update references after implementation is complete.
+- [x] Prepare multiple feature-grouped commits using the repository `git-commit` workflow and `GENAI=YES` formatting (`df80bb7`, `d88b168`).
+- [x] Push the V1_052 commits to `origin` and verify the remote branch contains them (`d88b168` matched `origin/main`).
+- [x] Move this completed plan from `ongoing/` to `completed/` and update references after implementation is complete.
