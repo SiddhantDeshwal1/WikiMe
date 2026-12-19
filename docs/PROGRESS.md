@@ -4,11 +4,11 @@
 
 The [approved text knowledge design](architecture/text-knowledge-design.md) and [technical system prompts](architecture/text-knowledge-prompts.md) are the canonical target for pasted-text ingestion and answering. They prioritize immutable sources, evidence-linked assertions, contextual hybrid retrieval, explicit conflict decisions, and verification before answer display.
 
-**Implemented baseline:** V1_026–V1_032 record the PostgreSQL job/review lifecycle, NVIDIA adapters, Qdrant + PostgreSQL FTS, RRF/reranking, and streamed RAG answers. Those completed tasks do not mean the newly approved accuracy design is implemented or deployed. Service contracts label baseline behavior separately from target additions.
+**Implemented production baseline:** V1_026–V1_032 provide reviewed ingestion, NVIDIA adapters, Qdrant + PostgreSQL FTS, RRF/reranking, and streamed RAG answers. V1_049 adds intent-first chat, upload workflows, and functional model routing. Production still uses the v1 knowledge path.
 
-**Approved target, implementation pending:** lossless Unicode/hash fixes, verified assertions and source spans, safe correction/merge semantics, child retrieval for summary hits, bounded query planning, sufficiency checks, pre-display verification, and real-provider evaluation. See the design's ordered implementation and acceptance criteria; no runtime task is marked complete by this documentation work.
+**Accuracy v2 release blocked:** V1_044 implemented lossless source handling, verified assertions, child retrieval, query planning, evidence sufficiency, and pre-display verification. Its held-out unanswerable abstention was `3/9`, below the required `0.95`; documented re-evaluation after A1/A2 and live-provider staging evidence remain outstanding. Keep `KNOWLEDGE_ACCURACY_V2_ENABLED=False` until the existing gate passes.
 
-**Deferred:** reels/scraping and file extraction changes, graph retrieval, fine-tuning, semantic answer caching, synthetic question indexing, and HyDE experiments. PostgreSQL remains canonical; Qdrant is derived. Redis, LiteLLM, and Jev are not requirements of the approved design.
+**Deferred:** reels/scraping, graph retrieval, fine-tuning, semantic answer caching, synthetic question indexing, and HyDE experiments. PostgreSQL remains canonical; Qdrant is derived. LiteLLM and Jev are not requirements of the approved design. The [pending V1_051 plan](plans/pending/plan_v1_051_ai_agent_quality.md) coordinates measured chat and retrieval quality work without reopening completed V1_049 steps.
 
 The former multimodal blueprint, high-level specifications, and PHASE/STEP checklists are preserved in [historical architecture](history/architecture_before_text_accuracy_design.md). Operational topology remains in [the platform overview](architecture/overview.md), [database hub](database/README.md), and [deployment hub](deployment/README.md). Existing task IDs and completion history below remain intact.
 
