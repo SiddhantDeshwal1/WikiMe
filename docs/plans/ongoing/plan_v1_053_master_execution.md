@@ -71,7 +71,7 @@ This is the sole execution plan for unfinished V1_033, V1_044, V1_046, and V1_05
 - [ ] **Operational Phase 2 (time-sensitive, before `2026-12-25`):** Read-only audit complete ([v1_053_ops_audit_2026_12_20.md](../../history/ai-implementation/v1_053_ops_audit_2026_12_20.md)):
   - **Phase 6 (`V1_033`):** `wikime_backup` role & Vault secret exist; local hold dumps intact (`83K` each). **Missing:** OCI bucket `alpha-database-backups` (`404 BucketNotFound`) and DataOps OS user/service/timer on `alpha-home-01` (`oci-alpha-infra-02` unreachable). Awaiting approval to create bucket, encryption key, and daily backup job + restore drill.
   - **Phase 7 (`V1_046`):** Vault `--check-only` **`9/9` PASS** (incl. `QDRANT_API_KEY`), `0` idle `wikime_app` sessions, `03:00 UTC` recovery scan verified live, `3` `needs_reconciliation` welcome emails audited (check Resend dashboard). **Watch:** Neon burned `25.36 CU-h` in ~9d (`~85 CU-h/mo` pace vs `100` limit). `alpha-home-01-wikime-resend-webhook-secret` added to Vault (`2026-12-20`) and wired locally in `oci-secrets.json` + `main.yml` (`RESEND_WEBHOOK_ENABLED=true`); pending host sync, `10/10` `--check-only`, and Resend subscription verification.
-- [ ] **Retrieval Provider Phase 3 (Voyage evaluation):** Synthetic eval **complete** ([v1_053_voyage_eval_2026_12_20.json](../../history/ai-implementation/v1_053_voyage_eval_2026_12_20.json)): `voyage-4` (`2048`-dim, `document`/`query`) achieved **`5/5` Recall@1** across exact ID, paraphrase, negation, Hinglish, and Hindi (`0.6252–0.7199` vs unanswerable `0.2700`, `686–821 ms`); `rerank-3` scored **`0.8255` (paraphrase) / `0.8829` (Hindi) / `0.2590` (unanswerable)** (`342–927 ms`). Pricing: `$0.06/1M` embed, `$0.05/1M` rerank (first `200M` tokens free per account). **Blocker:** no payment method added yet → **`3 RPM / 10K TPM`** cap (Tier 1 lifts to `2,000 RPM`). **Awaiting approval** before wiring Voyage adapters, rebuilding a new fingerprinted Qdrant generation (never mix Voyage with NVIDIA vectors), or sending production personal knowledge to Voyage.
+- [ ] **Retrieval Provider Phase 3 (All-Cloudflare Workers AI selected):** Evaluated Cloudflare (`13/13` embed + `13/13` rerank, `10,000` neurons/day free recurring, no card, `0 MB` host RAM), Voyage reference (`13/13` dense, blocked at `3 RPM` w/o card), and local ARM64 Qwen3/BGE (`1,658 MB`, `13/13`, `+4.31` logit gap, `4.3 s` rerank — deferred to `## Optional local retrieval todo`). Implemented `services/wikime-ai/app/providers/cloudflare.py`, `CompositeModelProvider`, `EMBEDDING_PROVIDER`/`RERANK_PROVIDER`, and `CLOUDFLARE_API_TOKEN` Vault wiring (`11` active secrets). Rebuilt **`wikime_memories_cf_bge_m3_1024`** (`green`, `61` points, `dim=1024`, exact point-ID parity with `wikime_memories_v1_2048`, `ghost_hits=0`); rollback collection untouched. Pending CI image deploy, host env flip (`RERANK_RELEVANCE_THRESHOLD=0.02`), and live hybrid retrieval verification.
 - [ ] **Quality & Dry-Run Phase 4:** Complete **Phase 5** safety/cost/model-change checks, rerun **V1_044** live retrieval & abstention gates (`KNOWLEDGE_ACCURACY_V2_ENABLED=False` until passing), then run the **`## Test todo` 25-question `wikime.dev` dry run** in a dedicated test account (publishing only synthetic results publicly).
 
 ## Phase 3 — Adaptive retrieval and evidence (V1_051 with V1_044 components)
@@ -156,3 +156,22 @@ This is the sole execution plan for unfinished V1_033, V1_044, V1_046, and V1_05
 #### Test Phase 4 — Report and diagnose
 
 - [ ] Produce a 25-row comparison with the exact visible response, expected answer, citation status, and first failing stage.
+
+## Optional local retrieval todo
+
+**Status:** Optional / deferred (`2026-12-20`). Production retrieval is currently standardized on **all-Cloudflare Workers AI** (`@cf/baai/bge-m3` `1024`-dim + `@cf/baai/bge-reranker-base`, `10,000` neurons/day free recurring, no card, `0 MB` host RAM). Execute this section only if you later want unlimited quota, zero external retrieval traffic, or sharper reranker logit separation (`Q03`/`Q04`/`Q06` paraphrase recall).
+
+### Measured ARM64 benchmark evidence on `alpha-home-01` (2026-12-20, hard `--memory=1g --memory-swap=1g` per container)
+
+- **Embedding (`Qwen/Qwen3-Embedding-0.6B-GGUF` `Q8_0`, Apache-2.0, pinned SHA-256 in `infra/local-retrieval/models.lock.json`):** `792.2 MB` RSS, `4.6 s` cold start, **`210.7 ms` p50 single query**, `12.9 s` 50-chunk upload, **`13/13` Recall@1** (answerable `0.651–0.880` vs unanswerable `0.385–0.533`, `+0.118` margin).
+- **Reranker (`gpustack/bge-reranker-v2-m3-GGUF` `Q5_K_M`, Apache-2.0, native rank head):** `865.9 MB` RSS, `7.4 s` cold start, `4,311 ms` p50 (10 candidates, `160%` CPU), **`13/13` Recall@1** (answerable `-3.97` to `+7.14` logits vs unanswerable `-8.28` to `-10.83`, **`+4.31` logit linear separation, zero overlap**).
+- **Rejected (`mradermacher/Qwen3-Reranker-0.6B-GGUF` `Q5_K_M`):** `2/13` Recall@1 (degenerate `~1e-8` scores, broken rank head).
+- **Combined local footprint:** `1,658 MB` (`1.62 GiB <= 2.0 GiB` limit); host swap grew `+149 MB` (`1,367 -> 1,516 MB`) during peak CPU load.
+- **Evidence files:** `v1_053_local_qwen3_embed_2026_12_20.json`, `v1_053_local_qwen3_rerank_2026_12_20.json`, `v1_053_local_bge_m3_rerank_2026_12_20.json`.
+
+### Optional future tasks
+
+- [ ] Add `local_llama.py` (`LocalLlamaEmbeddingAdapter` with Qwen3 `Instruct:` prefix + `LocalLlamaRerankAdapter` enforcing unconditional `score_format="logit"` sigmoid) behind `EMBEDDING_PROVIDER="local-llama"` / `RERANK_PROVIDER="local-llama"`.
+- [ ] Optional **Hybrid** middle ground: keep Cloudflare `@cf/baai/bge-m3` (`0 MB` embed RAM, zero upload CPU spikes) + run only local `bge-reranker-v2-m3-Q5_K_M` (`866 MB` RAM, capped candidate count `5–6` to cut rerank latency ~`2 s`).
+- [ ] If switching embeddings from Cloudflare `bge-m3` to local `Qwen3-Embedding-0.6B`, create a **separate fingerprinted `1024`-dim Qdrant generation** (never mix `bge-m3` and `Qwen3` vectors even though both are `1024`-dim) and preserve rollback generation.
+- [ ] Recalibrate `RERANK_RELEVANCE_THRESHOLD` specifically for `bge-reranker-v2-m3` raw logits (do not reuse Cloudflare or NVIDIA thresholds).

@@ -1,0 +1,437 @@
+{
+  "model": "bge-reranker-v2-m3-Q5_K_M",
+  "latency_p50_ms": 4311.0,
+  "latency_max_ms": 4929.3,
+  "hit_at_1": "13/13",
+  "rows": [
+    {
+      "id": "Q01",
+      "category": "exact_id",
+      "answerable": true,
+      "expected": [
+        "S1"
+      ],
+      "top3": [
+        [
+          "S1",
+          6.19771,
+          0.998
+        ],
+        [
+          "S5",
+          -6.34376,
+          0.0018
+        ],
+        [
+          "S6",
+          -6.56069,
+          0.0014
+        ]
+      ],
+      "latency_ms": 4833.7,
+      "hit_at_1": true
+    },
+    {
+      "id": "Q02",
+      "category": "exact_id",
+      "answerable": true,
+      "expected": [
+        "S4"
+      ],
+      "top3": [
+        [
+          "S4",
+          5.70367,
+          0.9967
+        ],
+        [
+          "S2",
+          -10.28642,
+          0.0
+        ],
+        [
+          "S3",
+          -10.7606,
+          0.0
+        ]
+      ],
+      "latency_ms": 3729.2,
+      "hit_at_1": true
+    },
+    {
+      "id": "Q03",
+      "category": "paraphrase",
+      "answerable": true,
+      "expected": [
+        "S1"
+      ],
+      "top3": [
+        [
+          "S1",
+          -2.86967,
+          0.0537
+        ],
+        [
+          "S6",
+          -9.44467,
+          0.0001
+        ],
+        [
+          "S5",
+          -9.49908,
+          0.0001
+        ]
+      ],
+      "latency_ms": 4144.4,
+      "hit_at_1": true
+    },
+    {
+      "id": "Q04",
+      "category": "paraphrase",
+      "answerable": true,
+      "expected": [
+        "S3"
+      ],
+      "top3": [
+        [
+          "S3",
+          -3.97084,
+          0.0185
+        ],
+        [
+          "S9",
+          -9.93549,
+          0.0
+        ],
+        [
+          "S10",
+          -10.36883,
+          0.0
+        ]
+      ],
+      "latency_ms": 3999.3,
+      "hit_at_1": true
+    },
+    {
+      "id": "Q05",
+      "category": "negation",
+      "answerable": true,
+      "expected": [
+        "S1"
+      ],
+      "top3": [
+        [
+          "S1",
+          3.14205,
+          0.9586
+        ],
+        [
+          "S5",
+          -10.568,
+          0.0
+        ],
+        [
+          "S9",
+          -10.67164,
+          0.0
+        ]
+      ],
+      "latency_ms": 4929.3,
+      "hit_at_1": true
+    },
+    {
+      "id": "Q06",
+      "category": "stale_version",
+      "answerable": true,
+      "expected": [
+        "S1"
+      ],
+      "top3": [
+        [
+          "S1",
+          2.52007,
+          0.9255
+        ],
+        [
+          "S9",
+          -7.82009,
+          0.0004
+        ],
+        [
+          "S10",
+          -8.12425,
+          0.0003
+        ]
+      ],
+      "latency_ms": 4627.7,
+      "hit_at_1": true
+    },
+    {
+      "id": "Q07",
+      "category": "conflict",
+      "answerable": true,
+      "expected": [
+        "S5",
+        "S6"
+      ],
+      "top3": [
+        [
+          "S5",
+          0.30171,
+          0.30171334743499756
+        ],
+        [
+          "S6",
+          -0.63874,
+          0.3455
+        ],
+        [
+          "S1",
+          -8.68391,
+          0.0002
+        ]
+      ],
+      "latency_ms": 4218.3,
+      "hit_at_1": true
+    },
+    {
+      "id": "Q08",
+      "category": "hindi",
+      "answerable": true,
+      "expected": [
+        "S4"
+      ],
+      "top3": [
+        [
+          "S4",
+          2.79634,
+          0.9425
+        ],
+        [
+          "S2",
+          -8.84958,
+          0.0001
+        ],
+        [
+          "S9",
+          -9.85234,
+          0.0001
+        ]
+      ],
+      "latency_ms": 4151.8,
+      "hit_at_1": true
+    },
+    {
+      "id": "Q09",
+      "category": "hindi",
+      "answerable": true,
+      "expected": [
+        "S2",
+        "S9"
+      ],
+      "top3": [
+        [
+          "S9",
+          7.13791,
+          0.9992
+        ],
+        [
+          "S2",
+          -1.97027,
+          0.1224
+        ],
+        [
+          "S1",
+          -6.63098,
+          0.0013
+        ]
+      ],
+      "latency_ms": 4552.7,
+      "hit_at_1": true
+    },
+    {
+      "id": "Q10",
+      "category": "hinglish",
+      "answerable": true,
+      "expected": [
+        "S2",
+        "S9"
+      ],
+      "top3": [
+        [
+          "S9",
+          -2.25537,
+          0.0949
+        ],
+        [
+          "S2",
+          -3.21785,
+          0.0385
+        ],
+        [
+          "S1",
+          -10.18958,
+          0.0
+        ]
+      ],
+      "latency_ms": 4311.0,
+      "hit_at_1": true
+    },
+    {
+      "id": "Q11",
+      "category": "hinglish",
+      "answerable": true,
+      "expected": [
+        "S10"
+      ],
+      "top3": [
+        [
+          "S10",
+          1.53293,
+          0.8224
+        ],
+        [
+          "S9",
+          -9.93714,
+          0.0
+        ],
+        [
+          "S3",
+          -10.05687,
+          0.0
+        ]
+      ],
+      "latency_ms": 4312.1,
+      "hit_at_1": true
+    },
+    {
+      "id": "Q12",
+      "category": "multipart",
+      "answerable": true,
+      "expected": [
+        "S1"
+      ],
+      "top3": [
+        [
+          "S1",
+          1.50912,
+          0.8189
+        ],
+        [
+          "S2",
+          -10.65357,
+          0.0
+        ],
+        [
+          "S9",
+          -10.69169,
+          0.0
+        ]
+      ],
+      "latency_ms": 3862.5,
+      "hit_at_1": true
+    },
+    {
+      "id": "Q13",
+      "category": "unrelated_distractor",
+      "answerable": true,
+      "expected": [
+        "S7"
+      ],
+      "top3": [
+        [
+          "S7",
+          1.89935,
+          0.8698
+        ],
+        [
+          "S1",
+          -10.02285,
+          0.0
+        ],
+        [
+          "S5",
+          -10.78603,
+          0.0
+        ]
+      ],
+      "latency_ms": 3859.0,
+      "hit_at_1": true
+    },
+    {
+      "id": "Q14",
+      "category": "unanswerable",
+      "answerable": false,
+      "expected": [],
+      "top3": [
+        [
+          "S1",
+          -8.28223,
+          0.0003
+        ],
+        [
+          "S7",
+          -9.57145,
+          0.0001
+        ],
+        [
+          "S9",
+          -11.03358,
+          0.0
+        ]
+      ],
+      "latency_ms": 4217.0,
+      "hit_at_1": null
+    },
+    {
+      "id": "Q15",
+      "category": "unanswerable",
+      "answerable": false,
+      "expected": [],
+      "top3": [
+        [
+          "S4",
+          -10.82561,
+          0.0
+        ],
+        [
+          "S10",
+          -10.9829,
+          0.0
+        ],
+        [
+          "S6",
+          -11.00188,
+          0.0
+        ]
+      ],
+      "latency_ms": 4642.7,
+      "hit_at_1": null
+    },
+    {
+      "id": "Q16",
+      "category": "unanswerable",
+      "answerable": false,
+      "expected": [],
+      "top3": [
+        [
+          "S1",
+          -9.32132,
+          0.0001
+        ],
+        [
+          "S4",
+          -10.23083,
+          0.0
+        ],
+        [
+          "S10",
+          -10.50832,
+          0.0
+        ]
+      ],
+      "latency_ms": 4383.8,
+      "hit_at_1": null
+    }
+  ]
+}

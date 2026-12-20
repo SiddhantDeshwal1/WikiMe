@@ -47,10 +47,10 @@ from app.extraction.runner import (
     enforce_submission_char_limit,
 )
 from app.extraction.text_md import parse_structured_paragraphs
-from app.nvidia import NvidiaModelProvider
 from app.nvidia.client import NvidiaHttpClient
 from app.nvidia.protocols import ModelProvider
 from app.nvidia.schemas import NvidiaProviderError
+from app.providers import build_model_provider
 from app.rag.v2_telemetry import (
     ProviderLaneLimiter,
     RedactedDiagnosticEvent,
@@ -1763,7 +1763,7 @@ async def main_async(cfg: Settings | None = None) -> None:
         collection_name=resolved_cfg.QDRANT_COLLECTION_NAME,
         dimension=resolved_cfg.EMBEDDING_DIMENSION,
     )
-    provider = NvidiaModelProvider.from_settings(resolved_cfg)
+    provider = build_model_provider(resolved_cfg)
     runner = KnowledgeWorkerRunner(
         cfg=resolved_cfg,
         pool=pool,

@@ -1,0 +1,730 @@
+{
+  "task_id": "V1_053",
+  "provider": "cloudflare-workers-ai",
+  "embed_model": "@cf/baai/bge-m3",
+  "embed_dim": 1024,
+  "rerank_model": "@cf/baai/bge-reranker-base",
+  "fixture": "services/wikime-ai/tests/eval/retrieval_compare_synthetic.json",
+  "embed_docs_ms": 959.6,
+  "embed_queries_ms": 521.0,
+  "answerable_rerank_hit_at_1": "13/13",
+  "results": [
+    {
+      "id": "Q01",
+      "category": "exact_id",
+      "answerable": true,
+      "expected": [
+        "S1"
+      ],
+      "dense_all_top2": [
+        [
+          "S1_STALE",
+          0.7432
+        ],
+        [
+          "S1",
+          0.7349
+        ]
+      ],
+      "dense_active_top2": [
+        [
+          "S1",
+          0.7349
+        ],
+        [
+          "S9",
+          0.4892
+        ]
+      ],
+      "rerank_active_top3": [
+        [
+          "S1",
+          0.9988
+        ],
+        [
+          "S7",
+          0.003
+        ],
+        [
+          "S6",
+          0.0014
+        ]
+      ],
+      "rerank_ms": 394.4,
+      "dense_hit_at_1": true,
+      "rerank_hit_at_1": true
+    },
+    {
+      "id": "Q02",
+      "category": "exact_id",
+      "answerable": true,
+      "expected": [
+        "S4"
+      ],
+      "dense_all_top2": [
+        [
+          "S4",
+          0.6654
+        ],
+        [
+          "S2",
+          0.4598
+        ]
+      ],
+      "dense_active_top2": [
+        [
+          "S4",
+          0.6654
+        ],
+        [
+          "S2",
+          0.4598
+        ]
+      ],
+      "rerank_active_top3": [
+        [
+          "S4",
+          0.9986
+        ],
+        [
+          "S3",
+          0.0
+        ],
+        [
+          "S1",
+          0.0
+        ]
+      ],
+      "rerank_ms": 390.4,
+      "dense_hit_at_1": true,
+      "rerank_hit_at_1": true
+    },
+    {
+      "id": "Q03",
+      "category": "paraphrase",
+      "answerable": true,
+      "expected": [
+        "S1"
+      ],
+      "dense_all_top2": [
+        [
+          "S1_STALE",
+          0.6683
+        ],
+        [
+          "S1",
+          0.6556
+        ]
+      ],
+      "dense_active_top2": [
+        [
+          "S1",
+          0.6556
+        ],
+        [
+          "S5",
+          0.5013
+        ]
+      ],
+      "rerank_active_top3": [
+        [
+          "S1",
+          0.0036
+        ],
+        [
+          "S6",
+          0.0
+        ],
+        [
+          "S2",
+          0.0
+        ]
+      ],
+      "rerank_ms": 842.0,
+      "dense_hit_at_1": true,
+      "rerank_hit_at_1": true
+    },
+    {
+      "id": "Q04",
+      "category": "paraphrase",
+      "answerable": true,
+      "expected": [
+        "S3"
+      ],
+      "dense_all_top2": [
+        [
+          "S3",
+          0.5186
+        ],
+        [
+          "S10",
+          0.4202
+        ]
+      ],
+      "dense_active_top2": [
+        [
+          "S3",
+          0.5186
+        ],
+        [
+          "S10",
+          0.4202
+        ]
+      ],
+      "rerank_active_top3": [
+        [
+          "S3",
+          0.0126
+        ],
+        [
+          "S2",
+          0.0
+        ],
+        [
+          "S1",
+          0.0
+        ]
+      ],
+      "rerank_ms": 334.3,
+      "dense_hit_at_1": true,
+      "rerank_hit_at_1": true
+    },
+    {
+      "id": "Q05",
+      "category": "negation",
+      "answerable": true,
+      "expected": [
+        "S1"
+      ],
+      "dense_all_top2": [
+        [
+          "S1",
+          0.7574
+        ],
+        [
+          "S1_STALE",
+          0.6914
+        ]
+      ],
+      "dense_active_top2": [
+        [
+          "S1",
+          0.7574
+        ],
+        [
+          "S5",
+          0.4681
+        ]
+      ],
+      "rerank_active_top3": [
+        [
+          "S1",
+          0.9615
+        ],
+        [
+          "S3",
+          0.0
+        ],
+        [
+          "S10",
+          0.0
+        ]
+      ],
+      "rerank_ms": 286.1,
+      "dense_hit_at_1": true,
+      "rerank_hit_at_1": true
+    },
+    {
+      "id": "Q06",
+      "category": "stale_version",
+      "answerable": true,
+      "expected": [
+        "S1"
+      ],
+      "dense_all_top2": [
+        [
+          "S1_STALE",
+          0.7169
+        ],
+        [
+          "S1",
+          0.6847
+        ]
+      ],
+      "dense_active_top2": [
+        [
+          "S1",
+          0.6847
+        ],
+        [
+          "S5",
+          0.4408
+        ]
+      ],
+      "rerank_active_top3": [
+        [
+          "S1",
+          0.012
+        ],
+        [
+          "S2",
+          0.0002
+        ],
+        [
+          "S10",
+          0.0001
+        ]
+      ],
+      "rerank_ms": 352.9,
+      "dense_hit_at_1": true,
+      "rerank_hit_at_1": true
+    },
+    {
+      "id": "Q07",
+      "category": "conflict",
+      "answerable": true,
+      "expected": [
+        "S5",
+        "S6"
+      ],
+      "dense_all_top2": [
+        [
+          "S5",
+          0.7272
+        ],
+        [
+          "S6",
+          0.7123
+        ]
+      ],
+      "dense_active_top2": [
+        [
+          "S5",
+          0.7272
+        ],
+        [
+          "S6",
+          0.7123
+        ]
+      ],
+      "rerank_active_top3": [
+        [
+          "S5",
+          0.1409
+        ],
+        [
+          "S6",
+          0.0873
+        ],
+        [
+          "S2",
+          0.0001
+        ]
+      ],
+      "rerank_ms": 517.6,
+      "dense_hit_at_1": true,
+      "rerank_hit_at_1": true
+    },
+    {
+      "id": "Q08",
+      "category": "hindi",
+      "answerable": true,
+      "expected": [
+        "S4"
+      ],
+      "dense_all_top2": [
+        [
+          "S4",
+          0.6419
+        ],
+        [
+          "S2",
+          0.4848
+        ]
+      ],
+      "dense_active_top2": [
+        [
+          "S4",
+          0.6419
+        ],
+        [
+          "S2",
+          0.4848
+        ]
+      ],
+      "rerank_active_top3": [
+        [
+          "S4",
+          0.22
+        ],
+        [
+          "S9",
+          0.0009
+        ],
+        [
+          "S2",
+          0.0002
+        ]
+      ],
+      "rerank_ms": 365.2,
+      "dense_hit_at_1": true,
+      "rerank_hit_at_1": true
+    },
+    {
+      "id": "Q09",
+      "category": "hindi",
+      "answerable": true,
+      "expected": [
+        "S2",
+        "S9"
+      ],
+      "dense_all_top2": [
+        [
+          "S9",
+          0.7489
+        ],
+        [
+          "S2",
+          0.6322
+        ]
+      ],
+      "dense_active_top2": [
+        [
+          "S9",
+          0.7489
+        ],
+        [
+          "S2",
+          0.6322
+        ]
+      ],
+      "rerank_active_top3": [
+        [
+          "S9",
+          0.9998
+        ],
+        [
+          "S2",
+          0.0114
+        ],
+        [
+          "S1",
+          0.0
+        ]
+      ],
+      "rerank_ms": 382.9,
+      "dense_hit_at_1": true,
+      "rerank_hit_at_1": true
+    },
+    {
+      "id": "Q10",
+      "category": "hinglish",
+      "answerable": true,
+      "expected": [
+        "S2",
+        "S9"
+      ],
+      "dense_all_top2": [
+        [
+          "S2",
+          0.5483
+        ],
+        [
+          "S9",
+          0.5255
+        ]
+      ],
+      "dense_active_top2": [
+        [
+          "S2",
+          0.5483
+        ],
+        [
+          "S9",
+          0.5255
+        ]
+      ],
+      "rerank_active_top3": [
+        [
+          "S9",
+          0.0419
+        ],
+        [
+          "S2",
+          0.0014
+        ],
+        [
+          "S1",
+          0.0
+        ]
+      ],
+      "rerank_ms": 380.6,
+      "dense_hit_at_1": true,
+      "rerank_hit_at_1": true
+    },
+    {
+      "id": "Q11",
+      "category": "hinglish",
+      "answerable": true,
+      "expected": [
+        "S10"
+      ],
+      "dense_all_top2": [
+        [
+          "S10",
+          0.6363
+        ],
+        [
+          "S3",
+          0.3596
+        ]
+      ],
+      "dense_active_top2": [
+        [
+          "S10",
+          0.6363
+        ],
+        [
+          "S3",
+          0.3596
+        ]
+      ],
+      "rerank_active_top3": [
+        [
+          "S10",
+          0.6505
+        ],
+        [
+          "S1",
+          0.0
+        ],
+        [
+          "S2",
+          0.0
+        ]
+      ],
+      "rerank_ms": 145.2,
+      "dense_hit_at_1": true,
+      "rerank_hit_at_1": true
+    },
+    {
+      "id": "Q12",
+      "category": "multipart",
+      "answerable": true,
+      "expected": [
+        "S1"
+      ],
+      "dense_all_top2": [
+        [
+          "S1",
+          0.5895
+        ],
+        [
+          "S1_STALE",
+          0.5728
+        ]
+      ],
+      "dense_active_top2": [
+        [
+          "S1",
+          0.5895
+        ],
+        [
+          "S6",
+          0.3448
+        ]
+      ],
+      "rerank_active_top3": [
+        [
+          "S1",
+          0.2694
+        ],
+        [
+          "S2",
+          0.0
+        ],
+        [
+          "S3",
+          0.0
+        ]
+      ],
+      "rerank_ms": 109.9,
+      "dense_hit_at_1": true,
+      "rerank_hit_at_1": true
+    },
+    {
+      "id": "Q13",
+      "category": "unrelated_distractor",
+      "answerable": true,
+      "expected": [
+        "S7"
+      ],
+      "dense_all_top2": [
+        [
+          "S7",
+          0.7126
+        ],
+        [
+          "S5",
+          0.4403
+        ]
+      ],
+      "dense_active_top2": [
+        [
+          "S7",
+          0.7126
+        ],
+        [
+          "S5",
+          0.4403
+        ]
+      ],
+      "rerank_active_top3": [
+        [
+          "S7",
+          0.7972
+        ],
+        [
+          "S1",
+          0.0
+        ],
+        [
+          "S2",
+          0.0
+        ]
+      ],
+      "rerank_ms": 343.0,
+      "dense_hit_at_1": true,
+      "rerank_hit_at_1": true
+    },
+    {
+      "id": "Q14",
+      "category": "unanswerable",
+      "answerable": false,
+      "expected": [],
+      "dense_all_top2": [
+        [
+          "S7",
+          0.5014
+        ],
+        [
+          "S1",
+          0.3356
+        ]
+      ],
+      "dense_active_top2": [
+        [
+          "S7",
+          0.5014
+        ],
+        [
+          "S1",
+          0.3356
+        ]
+      ],
+      "rerank_active_top3": [
+        [
+          "S1",
+          0.0002
+        ],
+        [
+          "S2",
+          0.0
+        ],
+        [
+          "S3",
+          0.0
+        ]
+      ],
+      "rerank_ms": 357.6,
+      "dense_hit_at_1": null,
+      "rerank_hit_at_1": null
+    },
+    {
+      "id": "Q15",
+      "category": "unanswerable",
+      "answerable": false,
+      "expected": [],
+      "dense_all_top2": [
+        [
+          "S4",
+          0.4274
+        ],
+        [
+          "S2",
+          0.4028
+        ]
+      ],
+      "dense_active_top2": [
+        [
+          "S4",
+          0.4274
+        ],
+        [
+          "S2",
+          0.4028
+        ]
+      ],
+      "rerank_active_top3": [
+        [
+          "S6",
+          0.0179
+        ],
+        [
+          "S9",
+          0.014
+        ],
+        [
+          "S5",
+          0.0005
+        ]
+      ],
+      "rerank_ms": 280.6,
+      "dense_hit_at_1": null,
+      "rerank_hit_at_1": null
+    },
+    {
+      "id": "Q16",
+      "category": "unanswerable",
+      "answerable": false,
+      "expected": [],
+      "dense_all_top2": [
+        [
+          "S2",
+          0.3703
+        ],
+        [
+          "S7",
+          0.3479
+        ]
+      ],
+      "dense_active_top2": [
+        [
+          "S2",
+          0.3703
+        ],
+        [
+          "S7",
+          0.3479
+        ]
+      ],
+      "rerank_active_top3": [
+        [
+          "S3",
+          0.0001
+        ],
+        [
+          "S2",
+          0.0
+        ],
+        [
+          "S8",
+          0.0
+        ]
+      ],
+      "rerank_ms": 354.0,
+      "dense_hit_at_1": null,
+      "rerank_hit_at_1": null
+    }
+  ]
+}

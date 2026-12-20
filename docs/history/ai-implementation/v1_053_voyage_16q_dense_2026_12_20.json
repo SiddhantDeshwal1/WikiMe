@@ -1,0 +1,374 @@
+{
+  "task_id": "V1_053",
+  "provider": "voyage",
+  "embed_model": "voyage-4",
+  "embed_dim": 2048,
+  "dense_hit_at_1": "13/13",
+  "results": [
+    {
+      "id": "Q01",
+      "category": "exact_id",
+      "answerable": true,
+      "expected": [
+        "S1"
+      ],
+      "dense_top3": [
+        [
+          "S1",
+          0.7385
+        ],
+        [
+          "S2",
+          0.2845
+        ],
+        [
+          "S5",
+          0.2821
+        ]
+      ],
+      "hit_at_1": true
+    },
+    {
+      "id": "Q02",
+      "category": "exact_id",
+      "answerable": true,
+      "expected": [
+        "S4"
+      ],
+      "dense_top3": [
+        [
+          "S4",
+          0.6469
+        ],
+        [
+          "S2",
+          0.2792
+        ],
+        [
+          "S9",
+          0.2554
+        ]
+      ],
+      "hit_at_1": true
+    },
+    {
+      "id": "Q03",
+      "category": "paraphrase",
+      "answerable": true,
+      "expected": [
+        "S1"
+      ],
+      "dense_top3": [
+        [
+          "S1",
+          0.688
+        ],
+        [
+          "S6",
+          0.325
+        ],
+        [
+          "S5",
+          0.3155
+        ]
+      ],
+      "hit_at_1": true
+    },
+    {
+      "id": "Q04",
+      "category": "paraphrase",
+      "answerable": true,
+      "expected": [
+        "S3"
+      ],
+      "dense_top3": [
+        [
+          "S3",
+          0.5401
+        ],
+        [
+          "S10",
+          0.2715
+        ],
+        [
+          "S4",
+          0.2295
+        ]
+      ],
+      "hit_at_1": true
+    },
+    {
+      "id": "Q05",
+      "category": "negation",
+      "answerable": true,
+      "expected": [
+        "S1"
+      ],
+      "dense_top3": [
+        [
+          "S1",
+          0.6411
+        ],
+        [
+          "S5",
+          0.1866
+        ],
+        [
+          "S6",
+          0.1854
+        ]
+      ],
+      "hit_at_1": true
+    },
+    {
+      "id": "Q06",
+      "category": "stale_version",
+      "answerable": true,
+      "expected": [
+        "S1"
+      ],
+      "dense_top3": [
+        [
+          "S1",
+          0.7222
+        ],
+        [
+          "S6",
+          0.2675
+        ],
+        [
+          "S2",
+          0.2595
+        ]
+      ],
+      "hit_at_1": true
+    },
+    {
+      "id": "Q07",
+      "category": "conflict",
+      "answerable": true,
+      "expected": [
+        "S5",
+        "S6"
+      ],
+      "dense_top3": [
+        [
+          "S5",
+          0.6709
+        ],
+        [
+          "S6",
+          0.647
+        ],
+        [
+          "S1",
+          0.2957
+        ]
+      ],
+      "hit_at_1": true
+    },
+    {
+      "id": "Q08",
+      "category": "hindi",
+      "answerable": true,
+      "expected": [
+        "S4"
+      ],
+      "dense_top3": [
+        [
+          "S4",
+          0.5944
+        ],
+        [
+          "S9",
+          0.2491
+        ],
+        [
+          "S2",
+          0.2337
+        ]
+      ],
+      "hit_at_1": true
+    },
+    {
+      "id": "Q09",
+      "category": "hindi",
+      "answerable": true,
+      "expected": [
+        "S2",
+        "S9"
+      ],
+      "dense_top3": [
+        [
+          "S9",
+          0.7117
+        ],
+        [
+          "S2",
+          0.5916
+        ],
+        [
+          "S10",
+          0.2959
+        ]
+      ],
+      "hit_at_1": true
+    },
+    {
+      "id": "Q10",
+      "category": "hinglish",
+      "answerable": true,
+      "expected": [
+        "S2",
+        "S9"
+      ],
+      "dense_top3": [
+        [
+          "S2",
+          0.6122
+        ],
+        [
+          "S9",
+          0.5756
+        ],
+        [
+          "S1",
+          0.3395
+        ]
+      ],
+      "hit_at_1": true
+    },
+    {
+      "id": "Q11",
+      "category": "hinglish",
+      "answerable": true,
+      "expected": [
+        "S10"
+      ],
+      "dense_top3": [
+        [
+          "S10",
+          0.6018
+        ],
+        [
+          "S2",
+          0.2249
+        ],
+        [
+          "S4",
+          0.2146
+        ]
+      ],
+      "hit_at_1": true
+    },
+    {
+      "id": "Q12",
+      "category": "multipart",
+      "answerable": true,
+      "expected": [
+        "S1"
+      ],
+      "dense_top3": [
+        [
+          "S1",
+          0.6457
+        ],
+        [
+          "S6",
+          0.2561
+        ],
+        [
+          "S5",
+          0.2439
+        ]
+      ],
+      "hit_at_1": true
+    },
+    {
+      "id": "Q13",
+      "category": "unrelated_distractor",
+      "answerable": true,
+      "expected": [
+        "S7"
+      ],
+      "dense_top3": [
+        [
+          "S7",
+          0.6668
+        ],
+        [
+          "S6",
+          0.2249
+        ],
+        [
+          "S5",
+          0.2099
+        ]
+      ],
+      "hit_at_1": true
+    },
+    {
+      "id": "Q14",
+      "category": "unanswerable",
+      "answerable": false,
+      "expected": [],
+      "dense_top3": [
+        [
+          "S7",
+          0.2697
+        ],
+        [
+          "S3",
+          0.1326
+        ],
+        [
+          "S1",
+          0.1309
+        ]
+      ],
+      "hit_at_1": null
+    },
+    {
+      "id": "Q15",
+      "category": "unanswerable",
+      "answerable": false,
+      "expected": [],
+      "dense_top3": [
+        [
+          "S4",
+          0.2553
+        ],
+        [
+          "S7",
+          0.235
+        ],
+        [
+          "S8",
+          0.2234
+        ]
+      ],
+      "hit_at_1": null
+    },
+    {
+      "id": "Q16",
+      "category": "unanswerable",
+      "answerable": false,
+      "expected": [],
+      "dense_top3": [
+        [
+          "S4",
+          0.2555
+        ],
+        [
+          "S2",
+          0.2248
+        ],
+        [
+          "S10",
+          0.2038
+        ]
+      ],
+      "hit_at_1": null
+    }
+  ]
+}

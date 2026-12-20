@@ -22,7 +22,6 @@ from wikime_db.repositories import KnowledgeEvidenceRepository, MemoryRepository
 
 from app.config import Settings, embedding_fingerprint_from_settings, get_settings
 from app.conflicts import ConflictEvaluator, MergeDraftResult
-from app.nvidia import NvidiaModelProvider
 from app.nvidia.schemas import (
     AudioTranscriptionResult,
     NvidiaAuthError,
@@ -30,6 +29,7 @@ from app.nvidia.schemas import (
     NvidiaRateLimitError,
     NvidiaUpstreamError,
 )
+from app.providers import build_model_provider
 from app.rag import (
     ChatDispatcher,
     EvidenceSufficiencyAssessor,
@@ -332,7 +332,7 @@ def _create_lifespan(cfg_override: Settings | None = None):
 
         model_provider = getattr(fastapi_app.state, "model_provider", None)
         if model_provider is None:
-            model_provider = NvidiaModelProvider.from_settings(cfg)
+            model_provider = build_model_provider(cfg)
             await model_provider.__aenter__()
             owns_provider = True
         fastapi_app.state.model_provider = model_provider
@@ -432,6 +432,8 @@ def create_app(
             "ai_enabled": active_cfg.AI_ENABLED,
             "qdrant_collection": active_cfg.QDRANT_COLLECTION_NAME,
             "embedding_dimension": active_cfg.EMBEDDING_DIMENSION,
+            "embedding_provider": active_cfg.EMBEDDING_PROVIDER,
+            "rerank_provider": active_cfg.RERANK_PROVIDER,
             "models": {
                 "structure": active_cfg.STRUCTURE_MODEL,
                 "conflict": active_cfg.CONFLICT_MODEL,
@@ -503,6 +505,10 @@ def create_app(
                 "ai_enabled": active_cfg.AI_ENABLED,
                 "postgres": pg_status,
                 "qdrant": qdrant_status,
+                "qdrant_collection": active_cfg.QDRANT_COLLECTION_NAME,
+                "embedding_provider": active_cfg.EMBEDDING_PROVIDER,
+                "rerank_provider": active_cfg.RERANK_PROVIDER,
+                "embedding_dimension": active_cfg.EMBEDDING_DIMENSION,
                 "timestamp": datetime.now(UTC).isoformat(),
             },
         )

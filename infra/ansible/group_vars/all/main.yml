@@ -42,8 +42,8 @@ wikime_qdrant_image: "docker.io/qdrant/qdrant:v1.12.6"
 wikime_qdrant_volume: "wikime_qdrant_data"
 wikime_qdrant_memory_limit: "768m"
 wikime_qdrant_url: "https://80f72bc9-d7d3-4801-a148-8d0f9b1136fa.ap-northeast-2-0.aws.cloud.qdrant.io"
-wikime_qdrant_collection_name: "wikime_memories_v1_2048"
-wikime_embedding_dimension: 2048
+wikime_qdrant_collection_name: "wikime_memories_cf_bge_m3_1024"
+wikime_embedding_dimension: 1024
 wikime_uploads_volume: "wikime_uploads_data"
 wikime_uploads_dir: "/var/lib/wikime/uploads"
 
@@ -68,9 +68,13 @@ wikime_answer_model: "nvidia/nemotron-3.5-super-vl-120b-a12b"
 wikime_everyday_model: "nvidia/nemotron-3.5-lightning-30b-a3b"
 wikime_reasoning_model: "nvidia/nemotron-3.5-super-vl-120b-a12b"
 wikime_intent_classifier_model: "nvidia/nemotron-3.5-lightning-30b-a3b"
-wikime_embedding_model: "nvidia/nemotron-3.5-embed-1b"
-wikime_rerank_model: "nvidia/nemotron-3.5-rerank-1b"
-wikime_rerank_relevance_threshold: "0.022"
+wikime_embedding_provider: "cloudflare"
+wikime_rerank_provider: "cloudflare"
+wikime_embedding_model: "@cf/baai/bge-m3"
+wikime_rerank_model: "@cf/baai/bge-reranker-base"
+wikime_rerank_relevance_threshold: "0.02"
+wikime_cloudflare_api_base_url: "https://api.cloudflare.com/client/v4"
+wikime_cloudflare_account_id: "6d59d4ec2477ddee44a01d5ffb345c1e"
 wikime_asr_model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
 
 # Runtime application settings written to /opt/wikime/env/prod.env

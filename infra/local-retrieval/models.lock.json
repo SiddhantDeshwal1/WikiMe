@@ -1,0 +1,42 @@
+{
+  "schema_version": "1.0",
+  "task_id": "V1_053",
+  "purpose": "Pinned ARM64 local retrieval benchmark artifacts (evaluation only; not enabled in production).",
+  "runtime_image": "ghcr.io/ggml-org/llama.cpp:server",
+  "combined_memory_limit_bytes": 2147483648,
+  "models": [
+    {
+      "role": "embedding",
+      "repo": "Qwen/Qwen3-Embedding-0.6B-GGUF",
+      "revision": "370f27d7550e0def9b39c1f16d3fbaa13aa67728",
+      "license": "apache-2.0",
+      "filename": "Qwen3-Embedding-0.6B-Q8_0.gguf",
+      "size_bytes": 639150592,
+      "sha256": "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439",
+      "dimension": 1024,
+      "url": "https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF/resolve/370f27d7550e0def9b39c1f16d3fbaa13aa67728/Qwen3-Embedding-0.6B-Q8_0.gguf"
+    },
+    {
+      "role": "reranker_primary",
+      "repo": "mradermacher/Qwen3-Reranker-0.6B-GGUF",
+      "revision": "6727da811d2cc45b078b744bffaaab122a0691da",
+      "license": "apache-2.0",
+      "filename": "Qwen3-Reranker-0.6B.Q5_K_M.gguf",
+      "size_bytes": 444184928,
+      "sha256": "cb31b179c7572fd3d0ddf1e2c8e5652ee1fff187872bf096f81c954b97107892",
+      "url": "https://huggingface.co/mradermacher/Qwen3-Reranker-0.6B-GGUF/resolve/6727da811d2cc45b078b744bffaaab122a0691da/Qwen3-Reranker-0.6B.Q5_K_M.gguf",
+      "note": "Community GGUF; verify non-degenerate yes/no or rank scores before trusting."
+    },
+    {
+      "role": "reranker_fallback",
+      "repo": "gpustack/bge-reranker-v2-m3-GGUF",
+      "revision": "3093af03b1a635e67b084b1d8c03c5f5e020fd05",
+      "license": "apache-2.0",
+      "filename": "bge-reranker-v2-m3-Q5_K_M.gguf",
+      "size_bytes": 468392352,
+      "sha256": "1a212007526c7083627eed92b39dd4472e90ff1374a03fb068733378220813ef",
+      "url": "https://huggingface.co/gpustack/bge-reranker-v2-m3-GGUF/resolve/3093af03b1a635e67b084b1d8c03c5f5e020fd05/bge-reranker-v2-m3-Q5_K_M.gguf",
+      "note": "Multilingual XLM-RoBERTa-Large fallback reranker with native rank head."
+    }
+  ]
+}

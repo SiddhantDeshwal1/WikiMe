@@ -473,9 +473,13 @@ def build_target_envs(
         "STRUCTURE_MODEL",
         "CONFLICT_MODEL",
         "ANSWER_MODEL",
+        "EMBEDDING_PROVIDER",
+        "RERANK_PROVIDER",
         "EMBEDDING_MODEL",
         "RERANK_MODEL",
         "RERANK_RELEVANCE_THRESHOLD",
+        "CLOUDFLARE_API_BASE_URL",
+        "CLOUDFLARE_ACCOUNT_ID",
         "ASR_MODEL",
     }
     worker_env = {k: v for k, v in non_secret_base.items() if k not in worker_excluded}

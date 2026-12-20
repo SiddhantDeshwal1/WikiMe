@@ -1,0 +1,311 @@
+{
+  "dim": 1024,
+  "doc_batch_10_ms": 2543.8,
+  "upload_50_ms": 12888.2,
+  "query_latency_p50_ms": 210.7,
+  "query_latency_max_ms": 575.6,
+  "hit_at_1": "13/13",
+  "rows": [
+    {
+      "id": "Q01",
+      "category": "exact_id",
+      "answerable": true,
+      "expected": [
+        "S1"
+      ],
+      "top2": [
+        [
+          "S1",
+          0.8804
+        ],
+        [
+          "S5",
+          0.4775
+        ]
+      ],
+      "hit_at_1": true
+    },
+    {
+      "id": "Q02",
+      "category": "exact_id",
+      "answerable": true,
+      "expected": [
+        "S4"
+      ],
+      "top2": [
+        [
+          "S4",
+          0.8121
+        ],
+        [
+          "S2",
+          0.5128
+        ]
+      ],
+      "hit_at_1": true
+    },
+    {
+      "id": "Q03",
+      "category": "paraphrase",
+      "answerable": true,
+      "expected": [
+        "S1"
+      ],
+      "top2": [
+        [
+          "S1",
+          0.82
+        ],
+        [
+          "S4",
+          0.4196
+        ]
+      ],
+      "hit_at_1": true
+    },
+    {
+      "id": "Q04",
+      "category": "paraphrase",
+      "answerable": true,
+      "expected": [
+        "S3"
+      ],
+      "top2": [
+        [
+          "S3",
+          0.6679
+        ],
+        [
+          "S4",
+          0.4193
+        ]
+      ],
+      "hit_at_1": true
+    },
+    {
+      "id": "Q05",
+      "category": "negation",
+      "answerable": true,
+      "expected": [
+        "S1"
+      ],
+      "top2": [
+        [
+          "S1",
+          0.8786
+        ],
+        [
+          "S4",
+          0.4424
+        ]
+      ],
+      "hit_at_1": true
+    },
+    {
+      "id": "Q06",
+      "category": "stale_version",
+      "answerable": true,
+      "expected": [
+        "S1"
+      ],
+      "top2": [
+        [
+          "S1",
+          0.8783
+        ],
+        [
+          "S5",
+          0.4651
+        ]
+      ],
+      "hit_at_1": true
+    },
+    {
+      "id": "Q07",
+      "category": "conflict",
+      "answerable": true,
+      "expected": [
+        "S5",
+        "S6"
+      ],
+      "top2": [
+        [
+          "S6",
+          0.8366
+        ],
+        [
+          "S5",
+          0.8289
+        ]
+      ],
+      "hit_at_1": true
+    },
+    {
+      "id": "Q08",
+      "category": "hindi",
+      "answerable": true,
+      "expected": [
+        "S4"
+      ],
+      "top2": [
+        [
+          "S4",
+          0.6513
+        ],
+        [
+          "S10",
+          0.4279
+        ]
+      ],
+      "hit_at_1": true
+    },
+    {
+      "id": "Q09",
+      "category": "hindi",
+      "answerable": true,
+      "expected": [
+        "S2",
+        "S9"
+      ],
+      "top2": [
+        [
+          "S9",
+          0.8086
+        ],
+        [
+          "S2",
+          0.6181
+        ]
+      ],
+      "hit_at_1": true
+    },
+    {
+      "id": "Q10",
+      "category": "hinglish",
+      "answerable": true,
+      "expected": [
+        "S2",
+        "S9"
+      ],
+      "top2": [
+        [
+          "S2",
+          0.6826
+        ],
+        [
+          "S9",
+          0.6211
+        ]
+      ],
+      "hit_at_1": true
+    },
+    {
+      "id": "Q11",
+      "category": "hinglish",
+      "answerable": true,
+      "expected": [
+        "S10"
+      ],
+      "top2": [
+        [
+          "S10",
+          0.8
+        ],
+        [
+          "S4",
+          0.5484
+        ]
+      ],
+      "hit_at_1": true
+    },
+    {
+      "id": "Q12",
+      "category": "multipart",
+      "answerable": true,
+      "expected": [
+        "S1"
+      ],
+      "top2": [
+        [
+          "S1",
+          0.7817
+        ],
+        [
+          "S4",
+          0.4401
+        ]
+      ],
+      "hit_at_1": true
+    },
+    {
+      "id": "Q13",
+      "category": "unrelated_distractor",
+      "answerable": true,
+      "expected": [
+        "S7"
+      ],
+      "top2": [
+        [
+          "S7",
+          0.7096
+        ],
+        [
+          "S5",
+          0.3332
+        ]
+      ],
+      "hit_at_1": true
+    },
+    {
+      "id": "Q14",
+      "category": "unanswerable",
+      "answerable": false,
+      "expected": [],
+      "top2": [
+        [
+          "S7",
+          0.3959
+        ],
+        [
+          "S4",
+          0.321
+        ]
+      ],
+      "hit_at_1": null
+    },
+    {
+      "id": "Q15",
+      "category": "unanswerable",
+      "answerable": false,
+      "expected": [],
+      "top2": [
+        [
+          "S4",
+          0.3853
+        ],
+        [
+          "S8",
+          0.3538
+        ]
+      ],
+      "hit_at_1": null
+    },
+    {
+      "id": "Q16",
+      "category": "unanswerable",
+      "answerable": false,
+      "expected": [],
+      "top2": [
+        [
+          "S4",
+          0.533
+        ],
+        [
+          "S2",
+          0.3846
+        ]
+      ],
+      "hit_at_1": null
+    }
+  ]
+}

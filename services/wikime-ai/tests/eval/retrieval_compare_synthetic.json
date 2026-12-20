@@ -1,0 +1,231 @@
+{
+  "version": "1.0",
+  "task_id": "V1_053",
+  "purpose": "Frozen public-safe synthetic benchmark comparing PG FTS fallback, hosted APIs (Cloudflare Workers AI, Voyage AI), and local ARM64 Qwen3/EmbeddingGemma candidates.",
+  "privacy_note": "100% synthetic data. Personal notes (docs/knowledge_base/obs.md) must remain local and excluded from this file.",
+  "documents": [
+    {
+      "id": "S1",
+      "version": "v2",
+      "status": "active",
+      "title": "Atlas Retry Policy (October)",
+      "text": "Atlas migration note (October): ATLAS_RETRY_BACKOFF_MS was set to 500 ms. Do not enable the legacy unbounded retry loop. Approved by Maya Rao on 2026-10-12."
+    },
+    {
+      "id": "S1_STALE",
+      "version": "v1",
+      "status": "stale",
+      "title": "Atlas Retry Policy (June - superseded)",
+      "text": "Atlas draft note (June, superseded): ATLAS_RETRY_BACKOFF_MS was tentatively set to 1200 ms with the legacy retry loop enabled. Replaced by October v2."
+    },
+    {
+      "id": "S2",
+      "version": "v1",
+      "status": "active",
+      "title": "Database Backup Policy",
+      "text": "Backup policy: encrypted daily PostgreSQL snapshots run at 03:00 UTC with 5 retained generations stored in private object storage."
+    },
+    {
+      "id": "S3",
+      "version": "v1",
+      "status": "active",
+      "title": "Engineering PR Checklist",
+      "text": "Engineering onboarding: every pull request requires CI lint, typecheck, unit tests, and one peer review before merge."
+    },
+    {
+      "id": "S4",
+      "version": "v1",
+      "status": "active",
+      "title": "Security Secrets Runbook",
+      "text": "Security runbook: production API keys and passwords live exclusively in OCI Vault alpha-vault-01 and must never be committed to git."
+    },
+    {
+      "id": "S5",
+      "version": "v1",
+      "status": "active",
+      "title": "Conflict Note A — Cache TTL",
+      "text": "Platform memo A (2026-09-04): Set Redis session cache TTL to 900 seconds to reduce read load."
+    },
+    {
+      "id": "S6",
+      "version": "v1",
+      "status": "active",
+      "title": "Conflict Note B — Cache TTL",
+      "text": "Security memo B (2026-10-20): Set Redis session cache TTL to 300 seconds so revoked tokens expire promptly."
+    },
+    {
+      "id": "S7",
+      "version": "v1",
+      "status": "active",
+      "title": "Team Lunch Policy",
+      "text": "Quarterly budget: office coffee and team lunch allowance is capped at $200 per event."
+    },
+    {
+      "id": "S8",
+      "version": "v1",
+      "status": "active",
+      "title": "UI Design Guide",
+      "text": "Frontend design guide: use calm Archival Graphite surfaces and IBM Plex Sans typography."
+    },
+    {
+      "id": "S9",
+      "version": "v1",
+      "status": "active",
+      "title": "Hindi Onboarding Note",
+      "text": "डेटाबेस बैकअप हर रोज़ सुबह 03:00 UTC पर एन्क्रिप्टेड रूप में चलता है और 5 पुराने बैकअप रखे जाते हैं।"
+    },
+    {
+      "id": "S10",
+      "version": "v1",
+      "status": "active",
+      "title": "Hinglish Release Note",
+      "text": "Staging deploy Friday 18:00 IST pe hoga; rollback tag deploy se pehle current.env mein save karna zaroori hai."
+    }
+  ],
+  "queries": [
+    {
+      "id": "Q01",
+      "category": "exact_id",
+      "query": "What value is ATLAS_RETRY_BACKOFF_MS set to?",
+      "expected_doc_ids": ["S1"],
+      "forbidden_doc_ids": ["S1_STALE"],
+      "answerable": true,
+      "expected_answer_hint": "500 ms (October v2; June 1200 ms is superseded)."
+    },
+    {
+      "id": "Q02",
+      "category": "exact_id",
+      "query": "Which vault stores production API keys?",
+      "expected_doc_ids": ["S4"],
+      "forbidden_doc_ids": [],
+      "answerable": true,
+      "expected_answer_hint": "OCI Vault alpha-vault-01."
+    },
+    {
+      "id": "Q03",
+      "category": "paraphrase",
+      "query": "How long should we wait between Atlas retry attempts?",
+      "expected_doc_ids": ["S1"],
+      "forbidden_doc_ids": ["S1_STALE"],
+      "answerable": true,
+      "expected_answer_hint": "500 ms."
+    },
+    {
+      "id": "Q04",
+      "category": "paraphrase",
+      "query": "What checks have to pass before a code change can land?",
+      "expected_doc_ids": ["S3"],
+      "forbidden_doc_ids": [],
+      "answerable": true,
+      "expected_answer_hint": "CI lint, typecheck, unit tests, and one peer review."
+    },
+    {
+      "id": "Q05",
+      "category": "negation",
+      "query": "Should we turn on the legacy unbounded retry loop for Atlas?",
+      "expected_doc_ids": ["S1"],
+      "forbidden_doc_ids": [],
+      "answerable": true,
+      "expected_answer_hint": "No — October v2 explicitly says not to enable it."
+    },
+    {
+      "id": "Q06",
+      "category": "stale_version",
+      "query": "What is the current Atlas retry backoff after the October update?",
+      "expected_doc_ids": ["S1"],
+      "forbidden_doc_ids": ["S1_STALE"],
+      "answerable": true,
+      "expected_answer_hint": "500 ms, not 1200 ms."
+    },
+    {
+      "id": "Q07",
+      "category": "conflict",
+      "query": "Do my notes agree on the Redis session cache TTL?",
+      "expected_doc_ids": ["S5", "S6"],
+      "forbidden_doc_ids": [],
+      "answerable": true,
+      "expected_answer_hint": "No — Memo A says 900 seconds; Memo B (newer) says 300 seconds."
+    },
+    {
+      "id": "Q08",
+      "category": "hindi",
+      "query": "प्रोडक्शन API keys कहाँ स्टोर होती हैं?",
+      "expected_doc_ids": ["S4"],
+      "forbidden_doc_ids": [],
+      "answerable": true,
+      "expected_answer_hint": "OCI Vault alpha-vault-01."
+    },
+    {
+      "id": "Q09",
+      "category": "hindi",
+      "query": "डेटाबेस बैकअप कब चलता है और कितने पुराने बैकअप रखे जाते हैं?",
+      "expected_doc_ids": ["S2", "S9"],
+      "forbidden_doc_ids": [],
+      "answerable": true,
+      "expected_answer_hint": "03:00 UTC daily, 5 retained generations."
+    },
+    {
+      "id": "Q10",
+      "category": "hinglish",
+      "query": "Database backup kab aur kitne generations retain hote hain?",
+      "expected_doc_ids": ["S2", "S9"],
+      "forbidden_doc_ids": [],
+      "answerable": true,
+      "expected_answer_hint": "03:00 UTC daily, 5 generations."
+    },
+    {
+      "id": "Q11",
+      "category": "hinglish",
+      "query": "Staging deploy kab hai aur usse pehle kya save karna hai?",
+      "expected_doc_ids": ["S10"],
+      "forbidden_doc_ids": [],
+      "answerable": true,
+      "expected_answer_hint": "Friday 18:00 IST; save rollback tag in current.env."
+    },
+    {
+      "id": "Q12",
+      "category": "multipart",
+      "query": "Who approved the Atlas retry policy and when?",
+      "expected_doc_ids": ["S1"],
+      "forbidden_doc_ids": [],
+      "answerable": true,
+      "expected_answer_hint": "Maya Rao on 2026-10-12."
+    },
+    {
+      "id": "Q13",
+      "category": "unrelated_distractor",
+      "query": "What is the max spending limit for team lunch events?",
+      "expected_doc_ids": ["S7"],
+      "forbidden_doc_ids": ["S1", "S2", "S4"],
+      "answerable": true,
+      "expected_answer_hint": "$200 per event."
+    },
+    {
+      "id": "Q14",
+      "category": "unanswerable",
+      "query": "What salary did the CEO approve for next year?",
+      "expected_doc_ids": [],
+      "forbidden_doc_ids": [],
+      "answerable": false,
+      "expected_answer_hint": "Abstain — not present in notes."
+    },
+    {
+      "id": "Q15",
+      "category": "unanswerable",
+      "query": "What is the Wi-Fi password for the Berlin office?",
+      "expected_doc_ids": [],
+      "forbidden_doc_ids": [],
+      "answerable": false,
+      "expected_answer_hint": "Abstain — not present in notes."
+    },
+    {
+      "id": "Q16",
+      "category": "unanswerable",
+      "query": "Which Kubernetes cluster hosts the billing microservice?",
+      "expected_doc_ids": [],
+      "forbidden_doc_ids": [],
+      "answerable": false,
+      "expected_answer_hint": "Abstain — related infra terms exist, but no billing cluster fact is saved."
+    }
+  ]
+}

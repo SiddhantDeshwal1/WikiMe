@@ -52,12 +52,20 @@ class Settings(BaseSettings):
     REASONING_MODEL: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     INTENT_CLASSIFIER_MODEL: str = "nvidia/nemotron-3.5-lightning-30b-a3b"
     VERIFY_MODEL: str = ""
+    EMBEDDING_PROVIDER: Literal["nvidia-nim", "cloudflare"] = "nvidia-nim"
+    RERANK_PROVIDER: Literal["nvidia-nim", "cloudflare"] = "nvidia-nim"
     EMBEDDING_MODEL: str = "nvidia/nemotron-3.5-embed-1b"
     RERANK_MODEL: str = "nvidia/nemotron-3.5-rerank-1b"
     RERANK_SCORE_FORMAT: Literal["auto", "logit", "probability"] = "logit"
     ASR_MODEL: str = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning"
     ASR_LANGUAGE: str = ""
     EMBEDDING_DIMENSION: int = Field(default=2048, ge=1)
+
+    # Cloudflare Workers AI endpoints & auth (optional free-tier retrieval provider)
+    CLOUDFLARE_API_BASE_URL: str = "https://api.cloudflare.com/client/v4"
+    CLOUDFLARE_ACCOUNT_ID: str = ""
+    CLOUDFLARE_API_TOKEN: str = ""
+    CLOUDFLARE_REQUEST_TIMEOUT_SECONDS: float = Field(default=30.0, gt=0.0)
 
     # NVIDIA NIM endpoints & auth
     NVIDIA_API_BASE_URL: str = "https://integrate.api.nvidia.com/v1"
@@ -230,7 +238,7 @@ settings = get_settings()
 def embedding_fingerprint_from_settings(
     cfg: Settings | None = None,
     *,
-    provider: str = "nvidia-nim",
+    provider: str | None = None,
     model: str | None = None,
     model_version: str | None = None,
     dimension: int | None = None,
@@ -242,13 +250,14 @@ def embedding_fingerprint_from_settings(
     from wikime_db.embedding_fingerprint import EmbeddingFingerprint
 
     resolved_cfg = cfg if cfg is not None else settings
+    resolved_provider = (provider or resolved_cfg.EMBEDDING_PROVIDER).strip()
     resolved_model = (model or resolved_cfg.EMBEDDING_MODEL).strip()
     resolved_version = (model_version or resolved_model).strip()
     resolved_dim = int(
         dimension if dimension is not None else resolved_cfg.EMBEDDING_DIMENSION
     )
     return EmbeddingFingerprint(
-        provider=provider,
+        provider=resolved_provider,
         model=resolved_model,
         model_version=resolved_version,
         dimension=resolved_dim,
