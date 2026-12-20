@@ -284,6 +284,16 @@ class NvidiaHttpClient:
                     continue
                 self._raise_for_status_error(status_code, retry_after_header)
 
+            if status_code == 400:
+                lower_body = (response.text or "").lower()
+                if "degraded function" in lower_body or "cannot be invoked" in lower_body:
+                    raise NvidiaUpstreamError(
+                        "NVIDIA API model is currently degraded and unavailable.",
+                        status_code=400,
+                        retryable=True,
+                        code="NVIDIA_MODEL_DEGRADED",
+                    )
+
             if status_code >= 400:
                 self._raise_for_status_error(status_code, retry_after_header)
 

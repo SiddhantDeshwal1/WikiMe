@@ -71,7 +71,7 @@ async def evaluate(*, live: bool) -> dict[str, object]:
                         response_model=IntentClassificationOutput,
                         model=settings.INTENT_CLASSIFIER_MODEL,
                         temperature=0.0,
-                        max_tokens=256,
+                        max_tokens=512,
                         json_schema_name="intent_classification",
                     )
                     row.update(

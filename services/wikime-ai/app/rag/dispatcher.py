@@ -223,15 +223,17 @@ INTENT_CLASSIFIER_SYSTEM_PROMPT = (
     "- conversation: casual chitchat, social remarks (e.g. 'How are you?'), personal feelings "
     "or worries (e.g. expressing anxiety about forgetting things without asking to search notes), "
     "or conversational banter. Never classify personal worries as greeting or memory_question.\n"
-    "- general_question: general world knowledge, coding help, debugging, math, conceptual questions, "
-    "or questions about commands/tools (including quoted commands like 'What does \"/upload\" mean?') "
-    "that do NOT ask about the user's saved notes, personal knowledge, or uploaded files.\n"
-    "- memory_question: questions or follow-ups asking about what the user previously saved, noted, "
-    "planned, mapped out, listed, uploaded, or stored in their personal knowledge base (including "
-    "greeting-prefixed questions like 'Hi, what did I save about Python?', personal-context phrases "
-    "like 'what roles have I mapped out?' or 'what details about my background should I mention?', "
-    "Hinglish/Hindi memory queries like 'Meri notes me kya tha?', or follow-ups referencing a previous "
-    "memory/clarification turn).\n"
+    "- general_question: universal world knowledge, coding help, debugging, math, conceptual questions, "
+    "or questions about what a command/tool means in general (e.g. 'What does \"/upload\" mean?' — "
+    "ONLY when the user is NOT asking about what is inside their own notes, plans, or uploaded files).\n"
+    "- memory_question: questions or follow-ups asking about the user's own saved material, plans, "
+    "choices, recommendations, upcoming items, preferences, background, or history — EVEN when the "
+    "literal words 'my notes' are omitted (including greeting-prefixed questions like 'Hi, what did "
+    "I save about Python?', personal-context phrases like 'what roles have I mapped out?', 'what "
+    "details about my background should I mention?', 'what should I study next?', 'what skill stack "
+    "did I note?', quoted-term lookups scoped to the user's notes like 'In my notes, what does "
+    "\"/upload\" refer to?', Hinglish/Hindi memory queries like 'Meri notes me kya tha?', or follow-ups "
+    "referencing a previous memory/clarification turn).\n"
     "- save_memory: explicit requests ONLY to remember, save, or store a note, fact, or preference "
     "(e.g. 'Remember that my API timeout is 30s'), OR plain requests to upload a file (e.g. 'Upload my "
     "report'). Populate proposed_save_text with the clean note text when inline content is provided.\n"
@@ -618,7 +620,7 @@ class ChatDispatcher:
                     response_model=IntentClassificationOutput,
                     model=self._classifier_model,
                     temperature=0.0,
-                    max_tokens=256,
+                    max_tokens=512,
                     json_schema_name="intent_classification",
                 ),
                 timeout=self._classifier_timeout_seconds,

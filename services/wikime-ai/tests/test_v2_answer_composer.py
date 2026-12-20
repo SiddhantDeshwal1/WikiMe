@@ -544,6 +544,35 @@ async def test_partial_exhaustive_scan_cannot_remain_complete_outcome() -> None:
     assert any("Qualified partial inventory only" in item for item in result.draft.missing_information)
 
 
+@pytest.mark.asyncio
+async def test_unsupported_sufficiency_downgrades_llm_partial_to_abstain() -> None:
+    pack = FakeEvidencePack(
+        passages=[FakePassage(evidence_id="E1", chunk_id="c1", retrieval_text="Related context only.")]
+    )
+    suff = _make_sufficiency_result(
+        final_outcome=FinalSufficiencyOutcome.UNSUPPORTED,
+        evidence_pack=pack,
+        missing_information=["Requested fact is not stated in saved notes."],
+    )
+    partial_from_llm = AnswerDraft(
+        blocks=[
+            AnswerBlock(
+                text="Your note mentions related context, but does not state the requested fact.",
+                claims=[],
+            )
+        ],
+        missing_information=["Requested fact is not stated in saved notes."],
+        conflicts=[],
+        outcome=AnswerOutcome.PARTIAL,
+    )
+    composer = V2AnswerComposer(FakeComposerChatModel([partial_from_llm]))
+    result = await composer.compose(query="What is the missing value?", sufficiency_result=suff)
+
+    assert result.draft.outcome == AnswerOutcome.ABSTAIN
+    assert result.is_no_answer is True
+    assert result.terminal_event == "no_answer"
+
+
 # ---------------------------------------------------------------------------
 # 3. Server-side-only execution, zero token/log leaks, truncation rejection
 # ---------------------------------------------------------------------------

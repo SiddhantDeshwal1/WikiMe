@@ -505,6 +505,11 @@ def _apply_sufficiency_guards(
 
     if outcome == AnswerOutcome.COMPLETE:
         outcome = _OUTCOME_DOWNGRADE_MAP.get(sufficiency_result.final_outcome, outcome)
+    elif (
+        sufficiency_result.final_outcome == FinalSufficiencyOutcome.UNSUPPORTED
+        and outcome == AnswerOutcome.PARTIAL
+    ):
+        outcome = AnswerOutcome.ABSTAIN
 
     manifest = sufficiency_result.exhaustive_manifest
     if manifest is not None and not manifest.is_complete:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -12,6 +13,9 @@ from wikime_db.vector_store import VectorIndex, VectorSearchHit
 
 from app.chunking.chunker import OfflineTiktokenOrFallback, TokenCounter
 from app.nvidia.protocols import EmbeddingModel, RerankModel
+from app.nvidia.schemas import NvidiaAuthError, NvidiaRateLimitError
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_VECTOR_LIMIT = 20
 DEFAULT_FTS_LIMIT = 20
@@ -125,6 +129,8 @@ class RetrievalResult:
     verified_candidates: int = 0
     reranked_survivors: int = 0
     total_tokens: int = 0
+    degraded_reason: str | None = None
+    fts_fallback_used: bool = False
 
 
 def _build_source_url(item_id: str, upload_source_id: Any, canonical_url: Any = None) -> str | None:
@@ -321,6 +327,91 @@ class HybridRetriever:
         )
         return ordered[:top_n]
 
+    async def _build_fts_only_fallback(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        fts_hits: Sequence[dict[str, Any]],
+        dense_hit_count: int,
+        fused_count: int,
+        degraded_reason: str,
+    ) -> RetrievalResult:
+        """Build a bounded, PG-verified FTS-only result when embedding or reranking fails."""
+        if not fts_hits:
+            return RetrievalResult(
+                passages=[],
+                dense_hits=dense_hit_count,
+                fts_hits=0,
+                fused_candidates=fused_count,
+                verified_candidates=0,
+                reranked_survivors=0,
+                total_tokens=0,
+                degraded_reason=degraded_reason,
+                fts_fallback_used=True,
+            )
+
+        chunk_ids = [
+            str(r["id"]) for r in fts_hits if r.get("id") is not None
+        ]
+        version_ids = list(
+            dict.fromkeys(
+                str(r["item_version_id"])
+                for r in fts_hits
+                if r.get("item_version_id") is not None
+            )
+        )
+        verified_rows = await self._memory_store.verify_indexed_chunks(
+            workspace_id=workspace_id,
+            user_id=user_id,
+            chunk_ids=chunk_ids,
+            item_version_ids=version_ids,
+        )
+        verified_by_id = {str(row["id"]): row for row in verified_rows if row.get("id") is not None}
+
+        scored: list[tuple[float, int, dict[str, Any]]] = []
+        seen_ids: set[str] = set()
+        for row in fts_hits:
+            cid = str(row.get("id") or "")
+            if not cid or cid in seen_ids or cid not in verified_by_id:
+                continue
+            seen_ids.add(cid)
+            fts_score = float(row.get("fts_score") or 0.0)
+            scored.append((fts_score, int(row.get("chunk_index") or 0), verified_by_id[cid]))
+
+        scored.sort(key=lambda item: (-item[0], item[1]))
+
+        selected: list[RetrievedPassage] = []
+        used_tokens = 0
+        for fts_score, _cidx, vrow in scored:
+            if len(selected) >= self._max_passages:
+                break
+            passage = _passage_from_pg_row(
+                vrow,
+                rerank_score=0.0,
+                rrf_score=fts_score,
+                tokenizer=self._tokenizer,
+                is_adjacent=False,
+            )
+            if used_tokens + passage.token_count > self._max_context_tokens:
+                if selected:
+                    continue
+                continue
+            selected.append(passage)
+            used_tokens += passage.token_count
+
+        return RetrievalResult(
+            passages=selected,
+            dense_hits=dense_hit_count,
+            fts_hits=len(fts_hits),
+            fused_candidates=fused_count,
+            verified_candidates=len(scored),
+            reranked_survivors=0,
+            total_tokens=used_tokens,
+            degraded_reason=degraded_reason,
+            fts_fallback_used=True,
+        )
+
     async def retrieve(
         self,
         *,
@@ -333,8 +424,8 @@ class HybridRetriever:
         if not cleaned:
             return RetrievalResult()
 
-        # 1. Parallel Qdrant dense + PostgreSQL weighted FTS
-        dense_hits, fts_hits = await asyncio.gather(
+        # 1. Parallel Qdrant dense + PostgreSQL weighted FTS (embedding outage must not drop FTS)
+        dense_outcome, fts_outcome = await asyncio.gather(
             self._search_dense(
                 workspace_id=workspace_id,
                 user_id=user_id,
@@ -346,7 +437,29 @@ class HybridRetriever:
                 query_text=cleaned,
                 limit=self._fts_limit,
             ),
+            return_exceptions=True,
         )
+        if isinstance(dense_outcome, asyncio.CancelledError):
+            raise dense_outcome
+        if isinstance(fts_outcome, BaseException):
+            raise fts_outcome
+        fts_hits: list[dict[str, Any]] = fts_outcome
+        if isinstance(dense_outcome, BaseException):
+            if isinstance(dense_outcome, (NvidiaAuthError, NvidiaRateLimitError)) and not fts_hits:
+                raise dense_outcome
+            logger.warning(
+                "Dense retrieval unavailable (%s); falling back to verified PG FTS only.",
+                type(dense_outcome).__name__,
+            )
+            return await self._build_fts_only_fallback(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                fts_hits=fts_hits,
+                dense_hit_count=0,
+                fused_count=0,
+                degraded_reason="embedding_unavailable",
+            )
+        dense_hits: list[VectorSearchHit] = dense_outcome
 
         # 2. Deduplicate & fuse via RRF (top 20)
         fused = self._fuse_rrf(dense_hits, fts_hits, top_n=self._rerank_top_n)
@@ -427,14 +540,30 @@ class HybridRetriever:
                 verified_candidates=0,
             )
 
-        # 4. Rerank verified passages via RERANK_MODEL
+        # 4. Rerank verified passages via RERANK_MODEL (fall back to PG FTS-only on outage)
         rerank_texts = [str(row.get("chunk_text") or "") for _, row in verified_candidates]
-        rerank_results = await self._rerank_model.rerank_passages(
-            cleaned,
-            rerank_texts,
-            model=self._rerank_model_name,
-            top_n=len(rerank_texts),
-        )
+        try:
+            rerank_results = await self._rerank_model.rerank_passages(
+                cleaned,
+                rerank_texts,
+                model=self._rerank_model_name,
+                top_n=len(rerank_texts),
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Reranker unavailable (%s); falling back to verified PG FTS only.",
+                type(exc).__name__,
+            )
+            return await self._build_fts_only_fallback(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                fts_hits=fts_hits,
+                dense_hit_count=len(dense_hits),
+                fused_count=len(fused),
+                degraded_reason="rerank_unavailable",
+            )
 
         # 5. Filter by RERANK_RELEVANCE_THRESHOLD
         surviving: list[RetrievedPassage] = []

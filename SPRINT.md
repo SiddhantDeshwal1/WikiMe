@@ -15,7 +15,9 @@
 - [x] Phase 2: Correct demonstrated routing and upload failures.
   - NOTE: Live NVIDIA routing improved `25/29 (86.2%) -> 28/29 (96.55%)` (target `>=95%`, zero greeting retrieval; `AQ028` sole mismatch). Added `is_no_file_upload_request()` guard and fixed backend `effective_model: null` telemetry. Tests: AI `7 passed`, backend `69/69` on PG18. Report: `docs/history/ai-implementation/v1_053_phase2_report.md`.
 - [ ] Phase 3: Improve measured retrieval and evidence gaps.
+  - NOTE: Live outage confirmed (`embed-1b` `400 DEGRADED`/timeout, `rerank-1b` `ReadTimeout`). Recovery P1 checkpoint committed (`c7d9fa0`). Recovery P2 safe PG FTS-only outage fallback & retryable `NVIDIA_MODEL_DEGRADED` implemented & verified (`v1_053_recovery_p2_report.md`). Top 3 working chat/omni models re-verified (`v1_053_model_selection_2026_12_20.md`). Recovery P3 remains externally blocked on healthy embed/rerank models.
 - [ ] Phase 4: Resolve abstention failures and pass V1_044 release gates.
+  - NOTE: Live `dev_150` fixes verified: `V2AnswerComposer._apply_sufficiency_guards()` downgrades `UNSUPPORTED`+`PARTIAL` -> `ABSTAIN` (`0/9 -> 8/8` abstentions, `0` forbidden leaks); `ANSWER_VERIFIER_SYSTEM_PROMPT` tightened (`Q221`/`Q224`/`Q225` `3/3 VERIF_OK`); `AQ028` fixed (`obs_indirect_25`: `12 -> 16` `memory_question`; `AQ016` passed adapter at `max_tokens=512`). See `v1_053_recovery_p4_report.md`. Holdout untouched; v2 remains disabled until live retrieval recovers and full gate runs.
 - [ ] Phase 5: Verify guardrails, cost, and model-change regression controls.
 - [ ] Phase 6: Complete V1_033 independent Neon recovery.
 - [ ] Phase 7: Complete V1_046 Neon sleep and Resend live operations.

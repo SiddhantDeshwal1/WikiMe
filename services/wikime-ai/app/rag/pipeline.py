@@ -30,6 +30,8 @@ from app.rag.model_routing import (
 from app.rag.prompts import (
     GROUNDED_ANSWER_SYSTEM_PROMPT,
     NO_ANSWER_MESSAGE,
+    SEARCH_LIMITED_MISS_MESSAGE,
+    SEARCH_LIMITED_NOTICE,
     escape_evidence_tags,
     format_evidence_passages,
 )
@@ -350,6 +352,70 @@ class RagPipeline:
                 exc.__class__.__name__,
             )
             yield RagEvent("error", _error_payload_from_exception(exc))
+            return
+
+        if retrieval.fts_fallback_used:
+            zero_usage = {
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+            }
+            if not retrieval.passages:
+                yield RagEvent("token", {"token": SEARCH_LIMITED_MISS_MESSAGE})
+                yield RagEvent(
+                    "done",
+                    {
+                        "finish_reason": "degraded_no_match",
+                        "degraded": True,
+                        "degraded_reason": retrieval.degraded_reason,
+                        "condensed_query": condensed_query,
+                        "retrieved_count": 0,
+                        "citation_count": 0,
+                        "model_profile": resolved_profile,
+                        "effort": resolved_effort,
+                        "effective_model": None,
+                        "usage": zero_usage,
+                    },
+                )
+                return
+
+            shown = retrieval.passages[:3]
+            lines = [SEARCH_LIMITED_NOTICE, ""]
+            citations: list[dict[str, Any]] = []
+            for idx, passage in enumerate(shown, start=1):
+                label = f"E{idx}"
+                loc_parts: list[str] = []
+                if passage.page_number is not None:
+                    loc_parts.append(f"p. {passage.page_number}")
+                if passage.line_start is not None:
+                    loc_line = (
+                        f"L{passage.line_start}-{passage.line_end}"
+                        if passage.line_end is not None and passage.line_end != passage.line_start
+                        else f"L{passage.line_start}"
+                    )
+                    loc_parts.append(loc_line)
+                loc_suffix = f" ({', '.join(loc_parts)})" if loc_parts else ""
+                lines.append(f"- **[{label}] {passage.title}**{loc_suffix}: {passage.snippet}")
+                citations.append(passage.to_citation_dict(label))
+
+            yield RagEvent("token", {"token": "\n".join(lines)})
+            for citation in citations:
+                yield RagEvent("citation", citation)
+            yield RagEvent(
+                "done",
+                {
+                    "finish_reason": "degraded_fts_only",
+                    "degraded": True,
+                    "degraded_reason": retrieval.degraded_reason,
+                    "condensed_query": condensed_query,
+                    "retrieved_count": len(shown),
+                    "citation_count": len(citations),
+                    "model_profile": resolved_profile,
+                    "effort": resolved_effort,
+                    "effective_model": None,
+                    "usage": zero_usage,
+                },
+            )
             return
 
         if not retrieval.passages:

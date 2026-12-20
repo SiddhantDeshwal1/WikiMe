@@ -125,6 +125,12 @@ ANSWER_VERIFIER_SYSTEM_PROMPT = (
     "  contradicted, missing required scope/attribution/negation, or when coverage_omissions,\n"
     "  conflict_omissions, or required_corrections are non-empty.\n"
     "- Populate verified_evidence_map mapping each SUPPORTED claim_id to its verified evidence IDs.\n"
+    "EXACT JSON SCHEMA RULES (no extra keys allowed):\n"
+    "- Each item in claim_verdicts MUST contain ONLY these keys: claim_id (string), claim_text (string or null), "
+    "verdict ('SUPPORTED' | 'PARTIALLY_SUPPORTED' | 'CONTRADICTED' | 'NOT_SUPPORTED'), "
+    "supporting_evidence_ids (array of strings — REQUIRED non-empty for SUPPORTED, MUST be [] for NOT_SUPPORTED), "
+    "and issue_codes (array of strings). Never emit 'evidence_ids' or 'notes'.\n"
+    "- release_decision MUST be exactly one of: 'approve', 'repair', 'partial_only', or 'abstain'. Never emit 'reject'.\n"
     "Return strictly valid JSON matching the AnswerVerification schema."
 )
 

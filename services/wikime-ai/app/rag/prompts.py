@@ -7,6 +7,14 @@ from collections.abc import Sequence
 from typing import Any
 
 NO_ANSWER_MESSAGE = "Nothing found in your saved knowledge."
+SEARCH_LIMITED_NOTICE = (
+    "Text search only — semantic search and reranking are temporarily unavailable."
+)
+SEARCH_LIMITED_MISS_MESSAGE = (
+    "Saved-knowledge search is temporarily limited (text search only), and no strong text "
+    "match was found. Your saved knowledge may still contain this information; please try "
+    "again once full search recovers."
+)
 
 _RETRIEVED_TAG_RE = re.compile(r"</?(?:retrieved_evidence|document_evidence)>", flags=re.IGNORECASE)
 
