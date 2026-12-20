@@ -78,7 +78,7 @@ wikime_cookie_secure: "true"
 wikime_cors_allowed_origins: "https://wikime.dev"
 wikime_public_web_url: "https://{{ wikime_domain }}"
 wikime_resend_enabled: "true"
-wikime_resend_webhook_enabled: "false"
+wikime_resend_webhook_enabled: "true"
 wikime_resend_from_email: "WikiMe <no-reply@{{ wikime_domain }}>"
 wikime_resend_welcome_from_email: "WikiMe <welcome-no-reply@{{ wikime_domain }}>"
 wikime_outbox_worker_poll_seconds: 5

@@ -1,0 +1,187 @@
+{
+  "task_id": "V1_053",
+  "phase": "Phase 3 \u2014 Voyage synthetic evaluation",
+  "embed_model": "voyage-4",
+  "embed_dim": 2048,
+  "rerank_model": "rerank-3",
+  "account_rate_limit_note": "Free/no-payment-method tier observed: 3 RPM / 10K TPM until payment method added.",
+  "embed_calls": [
+    {
+      "kind": "document_batch",
+      "count": 6,
+      "dim": 2048,
+      "tokens": 123,
+      "latency_ms": 821.4
+    },
+    {
+      "kind": "query_batch",
+      "count": 6,
+      "dim": 2048,
+      "tokens": 80,
+      "latency_ms": 686.3
+    }
+  ],
+  "rerank_calls": [
+    {
+      "query_id": "Q2",
+      "type": "paraphrase",
+      "expected": "D1",
+      "scores": [
+        [
+          "D1",
+          0.8255
+        ],
+        [
+          "D2",
+          0.2469
+        ],
+        [
+          "D3",
+          0.2446
+        ],
+        [
+          "D6",
+          0.2435
+        ],
+        [
+          "D5",
+          0.2432
+        ],
+        [
+          "D4",
+          0.2432
+        ]
+      ],
+      "tokens": 177,
+      "latency_ms": 907.4
+    },
+    {
+      "query_id": "Q5",
+      "type": "hindi",
+      "expected": "D6",
+      "scores": [
+        [
+          "D6",
+          0.8829
+        ],
+        [
+          "D2",
+          0.279
+        ],
+        [
+          "D3",
+          0.2522
+        ],
+        [
+          "D1",
+          0.2438
+        ],
+        [
+          "D4",
+          0.243
+        ],
+        [
+          "D5",
+          0.243
+        ]
+      ],
+      "tokens": 273,
+      "latency_ms": 341.6
+    },
+    {
+      "query_id": "Q6",
+      "type": "unanswerable",
+      "expected": null,
+      "scores": [
+        [
+          "D4",
+          0.259
+        ],
+        [
+          "D3",
+          0.2433
+        ],
+        [
+          "D6",
+          0.2432
+        ],
+        [
+          "D5",
+          0.2432
+        ],
+        [
+          "D1",
+          0.2431
+        ],
+        [
+          "D2",
+          0.243
+        ]
+      ],
+      "tokens": 165,
+      "latency_ms": 927.1
+    }
+  ],
+  "dense_results": [
+    {
+      "id": "Q1",
+      "type": "exact_id",
+      "expected": "D1",
+      "top1_id": "D1",
+      "top1_score": 0.7199,
+      "second_id": "D2",
+      "second_score": 0.2954,
+      "hit_at_1": true
+    },
+    {
+      "id": "Q2",
+      "type": "paraphrase",
+      "expected": "D1",
+      "top1_id": "D1",
+      "top1_score": 0.6416,
+      "second_id": "D2",
+      "second_score": 0.2822,
+      "hit_at_1": true
+    },
+    {
+      "id": "Q3",
+      "type": "negation",
+      "expected": "D1",
+      "top1_id": "D1",
+      "top1_score": 0.6445,
+      "second_id": "D2",
+      "second_score": 0.2127,
+      "hit_at_1": true
+    },
+    {
+      "id": "Q4",
+      "type": "hinglish",
+      "expected": "D2",
+      "top1_id": "D2",
+      "top1_score": 0.6252,
+      "second_id": "D1",
+      "second_score": 0.3354,
+      "hit_at_1": true
+    },
+    {
+      "id": "Q5",
+      "type": "hindi",
+      "expected": "D6",
+      "top1_id": "D6",
+      "top1_score": 0.6256,
+      "second_id": "D1",
+      "second_score": 0.188,
+      "hit_at_1": true
+    },
+    {
+      "id": "Q6",
+      "type": "unanswerable",
+      "expected": null,
+      "top1_id": "D4",
+      "top1_score": 0.27,
+      "second_id": "D3",
+      "second_score": 0.1045,
+      "hit_at_1": null
+    }
+  ]
+}
