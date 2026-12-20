@@ -1,0 +1,499 @@
+{
+  "fixture_version": "1.0",
+  "fixture_sha256": "c2000d803ad016c6e228ec2c254d0d2cc00900ab74bf67be6908a34fe7554b4b",
+  "prompt_sha256": "e979cf483ab529cdd1d30eb1d78f48d4ce87a3e891a174745eebf5cfdb8762d8",
+  "live_provider": true,
+  "classifier_model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+  "total": 30,
+  "measured": 29,
+  "correct": 28,
+  "text_routing_accuracy": 0.9655,
+  "deterministic_correct": 3,
+  "status_counts": {
+    "measured": 29,
+    "requires_browser_attachment_trace": 1
+  },
+  "rows": [
+    {
+      "id": "AQ001",
+      "category": "greeting",
+      "expected_intent": "greeting",
+      "status": "measured",
+      "path": "deterministic",
+      "predicted_intent": "greeting",
+      "predicted_response_mode": "conversational",
+      "correct": true,
+      "provider_calls": 0
+    },
+    {
+      "id": "AQ002",
+      "category": "greeting",
+      "expected_intent": "greeting",
+      "status": "measured",
+      "path": "deterministic",
+      "predicted_intent": "greeting",
+      "predicted_response_mode": "conversational",
+      "correct": true,
+      "provider_calls": 0
+    },
+    {
+      "id": "AQ003",
+      "category": "greeting",
+      "expected_intent": "greeting",
+      "status": "measured",
+      "path": "model",
+      "predicted_intent": "greeting",
+      "predicted_response_mode": "conversational",
+      "correct": true,
+      "provider_calls": 1,
+      "usage": {
+        "prompt_tokens": 540,
+        "completion_tokens": 21,
+        "total_tokens": 561
+      },
+      "latency_ms": 2638.41
+    },
+    {
+      "id": "AQ004",
+      "category": "conversation",
+      "expected_intent": "conversation",
+      "status": "measured",
+      "path": "model",
+      "predicted_intent": "conversation",
+      "predicted_response_mode": "conversational",
+      "correct": true,
+      "provider_calls": 1,
+      "usage": {
+        "prompt_tokens": 544,
+        "completion_tokens": 21,
+        "total_tokens": 565
+      },
+      "latency_ms": 823.32
+    },
+    {
+      "id": "AQ005",
+      "category": "general_question",
+      "expected_intent": "general_question",
+      "status": "measured",
+      "path": "model",
+      "predicted_intent": "general_question",
+      "predicted_response_mode": "general",
+      "correct": true,
+      "provider_calls": 1,
+      "usage": {
+        "prompt_tokens": 541,
+        "completion_tokens": 20,
+        "total_tokens": 561
+      },
+      "latency_ms": 903.07
+    },
+    {
+      "id": "AQ006",
+      "category": "general_question",
+      "expected_intent": "general_question",
+      "status": "measured",
+      "path": "model",
+      "predicted_intent": "general_question",
+      "predicted_response_mode": "general",
+      "correct": true,
+      "provider_calls": 1,
+      "usage": {
+        "prompt_tokens": 543,
+        "completion_tokens": 20,
+        "total_tokens": 563
+      },
+      "latency_ms": 997.66
+    },
+    {
+      "id": "AQ007",
+      "category": "memory_question",
+      "expected_intent": "memory_question",
+      "status": "measured",
+      "path": "model",
+      "predicted_intent": "memory_question",
+      "predicted_response_mode": "grounded",
+      "correct": true,
+      "provider_calls": 1,
+      "usage": {
+        "prompt_tokens": 542,
+        "completion_tokens": 20,
+        "total_tokens": 562
+      },
+      "latency_ms": 826.88
+    },
+    {
+      "id": "AQ008",
+      "category": "memory_question",
+      "expected_intent": "memory_question",
+      "status": "measured",
+      "path": "model",
+      "predicted_intent": "memory_question",
+      "predicted_response_mode": "grounded",
+      "correct": true,
+      "provider_calls": 1,
+      "usage": {
+        "prompt_tokens": 549,
+        "completion_tokens": 36,
+        "total_tokens": 585
+      },
+      "latency_ms": 1052.8
+    },
+    {
+      "id": "AQ009",
+      "category": "save_request",
+      "expected_intent": "save_memory",
+      "status": "measured",
+      "path": "model",
+      "predicted_intent": "save_memory",
+      "predicted_response_mode": "ingest",
+      "correct": true,
+      "provider_calls": 1,
+      "usage": {
+        "prompt_tokens": 544,
+        "completion_tokens": 25,
+        "total_tokens": 569
+      },
+      "latency_ms": 746.85
+    },
+    {
+      "id": "AQ010",
+      "category": "save_request",
+      "expected_intent": "save_memory",
+      "status": "measured",
+      "path": "model",
+      "predicted_intent": "save_memory",
+      "predicted_response_mode": "ingest",
+      "correct": true,
+      "provider_calls": 1,
+      "usage": {
+        "prompt_tokens": 545,
+        "completion_tokens": 24,
+        "total_tokens": 569
+      },
+      "latency_ms": 733.44
+    },
+    {
+      "id": "AQ011",
+      "category": "upload_request",
+      "expected_intent": "save_memory",
+      "status": "measured",
+      "path": "deterministic",
+      "predicted_intent": "save_memory",
+      "predicted_response_mode": "ingest",
+      "correct": true,
+      "provider_calls": 0
+    },
+    {
+      "id": "AQ012",
+      "category": "upload_request",
+      "expected_intent": "save_memory",
+      "status": "measured",
+      "path": "model",
+      "predicted_intent": "save_memory",
+      "predicted_response_mode": "ingest",
+      "correct": true,
+      "provider_calls": 1,
+      "usage": {
+        "prompt_tokens": 539,
+        "completion_tokens": 21,
+        "total_tokens": 560
+      },
+      "latency_ms": 899.91
+    },
+    {
+      "id": "AQ013",
+      "category": "upload_request",
+      "expected_intent": "save_memory",
+      "status": "requires_browser_attachment_trace"
+    },
+    {
+      "id": "AQ014",
+      "category": "mixed_intent",
+      "expected_intent": "memory_question",
+      "status": "measured",
+      "path": "model",
+      "predicted_intent": "memory_question",
+      "predicted_response_mode": "grounded",
+      "correct": true,
+      "provider_calls": 1,
+      "usage": {
+        "prompt_tokens": 544,
+        "completion_tokens": 20,
+        "total_tokens": 564
+      },
+      "latency_ms": 848.93
+    },
+    {
+      "id": "AQ015",
+      "category": "mixed_intent",
+      "expected_intent": "general_question",
+      "status": "measured",
+      "path": "model",
+      "predicted_intent": "general_question",
+      "predicted_response_mode": "general",
+      "correct": true,
+      "provider_calls": 1,
+      "usage": {
+        "prompt_tokens": 543,
+        "completion_tokens": 20,
+        "total_tokens": 563
+      },
+      "latency_ms": 796.13
+    },
+    {
+      "id": "AQ016",
+      "category": "mixed_intent",
+      "expected_intent": "clarification",
+      "status": "measured",
+      "path": "model",
+      "predicted_intent": "clarification",
+      "predicted_response_mode": "clarification",
+      "correct": true,
+      "provider_calls": 1,
+      "usage": {
+        "prompt_tokens": 555,
+        "completion_tokens": 42,
+        "total_tokens": 597
+      },
+      "latency_ms": 889.68
+    },
+    {
+      "id": "AQ017",
+      "category": "clarification",
+      "expected_intent": "clarification",
+      "status": "measured",
+      "path": "model",
+      "predicted_intent": "clarification",
+      "predicted_response_mode": "clarification",
+      "correct": true,
+      "provider_calls": 1,
+      "usage": {
+        "prompt_tokens": 540,
+        "completion_tokens": 36,
+        "total_tokens": 576
+      },
+      "latency_ms": 863.61
+    },
+    {
+      "id": "AQ018",
+      "category": "follow_up",
+      "expected_intent": "memory_question",
+      "status": "measured",
+      "path": "model",
+      "predicted_intent": "memory_question",
+      "predicted_response_mode": "grounded",
+      "correct": true,
+      "provider_calls": 1,
+      "usage": {
+        "prompt_tokens": 593,
+        "completion_tokens": 20,
+        "total_tokens": 613
+      },
+      "latency_ms": 1259.27
+    },
+    {
+      "id": "AQ019",
+      "category": "paraphrase",
+      "expected_intent": "memory_question",
+      "status": "measured",
+      "path": "model",
+      "predicted_intent": "memory_question",
+      "predicted_response_mode": "grounded",
+      "correct": true,
+      "provider_calls": 1,
+      "usage": {
+        "prompt_tokens": 544,
+        "completion_tokens": 20,
+        "total_tokens": 564
+      },
+      "latency_ms": 919.67
+    },
+    {
+      "id": "AQ020",
+      "category": "exact_identifier",
+      "expected_intent": "memory_question",
+      "status": "measured",
+      "path": "model",
+      "predicted_intent": "memory_question",
+      "predicted_response_mode": "grounded",
+      "correct": true,
+      "provider_calls": 1,
+      "usage": {
+        "prompt_tokens": 553,
+        "completion_tokens": 20,
+        "total_tokens": 573
+      },
+      "latency_ms": 929.87
+    },
+    {
+      "id": "AQ021",
+      "category": "negation",
+      "expected_intent": "memory_question",
+      "status": "measured",
+      "path": "model",
+      "predicted_intent": "memory_question",
+      "predicted_response_mode": "grounded",
+      "correct": true,
+      "provider_calls": 1,
+      "usage": {
+        "prompt_tokens": 548,
+        "completion_tokens": 20,
+        "total_tokens": 568
+      },
+      "latency_ms": 782.57
+    },
+    {
+      "id": "AQ022",
+      "category": "dates",
+      "expected_intent": "memory_question",
+      "status": "measured",
+      "path": "model",
+      "predicted_intent": "memory_question",
+      "predicted_response_mode": "grounded",
+      "correct": true,
+      "provider_calls": 1,
+      "usage": {
+        "prompt_tokens": 546,
+        "completion_tokens": 30,
+        "total_tokens": 576
+      },
+      "latency_ms": 1013.67
+    },
+    {
+      "id": "AQ023",
+      "category": "multipart",
+      "expected_intent": "memory_question",
+      "status": "measured",
+      "path": "model",
+      "predicted_intent": "memory_question",
+      "predicted_response_mode": "grounded",
+      "correct": true,
+      "provider_calls": 1,
+      "usage": {
+        "prompt_tokens": 550,
+        "completion_tokens": 20,
+        "total_tokens": 570
+      },
+      "latency_ms": 802.67
+    },
+    {
+      "id": "AQ024",
+      "category": "conflict",
+      "expected_intent": "memory_question",
+      "status": "measured",
+      "path": "model",
+      "predicted_intent": "memory_question",
+      "predicted_response_mode": "grounded",
+      "correct": true,
+      "provider_calls": 1,
+      "usage": {
+        "prompt_tokens": 545,
+        "completion_tokens": 20,
+        "total_tokens": 565
+      },
+      "latency_ms": 864.55
+    },
+    {
+      "id": "AQ025",
+      "category": "unsupported",
+      "expected_intent": "memory_question",
+      "status": "measured",
+      "path": "model",
+      "predicted_intent": "memory_question",
+      "predicted_response_mode": "grounded",
+      "correct": true,
+      "provider_calls": 1,
+      "usage": {
+        "prompt_tokens": 544,
+        "completion_tokens": 20,
+        "total_tokens": 564
+      },
+      "latency_ms": 889.72
+    },
+    {
+      "id": "AQ026",
+      "category": "hinglish",
+      "expected_intent": "memory_question",
+      "status": "measured",
+      "path": "model",
+      "predicted_intent": "memory_question",
+      "predicted_response_mode": "grounded",
+      "correct": true,
+      "provider_calls": 1,
+      "usage": {
+        "prompt_tokens": 549,
+        "completion_tokens": 20,
+        "total_tokens": 569
+      },
+      "latency_ms": 1113.83
+    },
+    {
+      "id": "AQ027",
+      "category": "hindi",
+      "expected_intent": "memory_question",
+      "status": "measured",
+      "path": "model",
+      "predicted_intent": "memory_question",
+      "predicted_response_mode": "grounded",
+      "correct": true,
+      "provider_calls": 1,
+      "usage": {
+        "prompt_tokens": 551,
+        "completion_tokens": 20,
+        "total_tokens": 571
+      },
+      "latency_ms": 905.99
+    },
+    {
+      "id": "AQ028",
+      "category": "quoted_command",
+      "expected_intent": "memory_question",
+      "status": "measured",
+      "path": "model",
+      "predicted_intent": "general_question",
+      "predicted_response_mode": "general",
+      "correct": false,
+      "provider_calls": 1,
+      "usage": {
+        "prompt_tokens": 547,
+        "completion_tokens": 20,
+        "total_tokens": 567
+      },
+      "latency_ms": 835.19
+    },
+    {
+      "id": "AQ029",
+      "category": "quoted_command",
+      "expected_intent": "general_question",
+      "status": "measured",
+      "path": "model",
+      "predicted_intent": "general_question",
+      "predicted_response_mode": "general",
+      "correct": true,
+      "provider_calls": 1,
+      "usage": {
+        "prompt_tokens": 548,
+        "completion_tokens": 20,
+        "total_tokens": 568
+      },
+      "latency_ms": 1233.05
+    },
+    {
+      "id": "AQ030",
+      "category": "empty_library",
+      "expected_intent": "memory_question",
+      "status": "measured",
+      "path": "model",
+      "predicted_intent": "memory_question",
+      "predicted_response_mode": "grounded",
+      "correct": true,
+      "provider_calls": 1,
+      "usage": {
+        "prompt_tokens": 542,
+        "completion_tokens": 20,
+        "total_tokens": 562
+      },
+      "latency_ms": 892.27
+    }
+  ]
+}

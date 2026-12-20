@@ -733,3 +733,43 @@ async def test_phase6_invalid_or_binary_uploads_rejected_and_cleaned_up(
     assert resp.status_code == expected_status
     assert resp.json()["code"] == expected_code
     assert list(knowledge_harness.upload_root.rglob("*.*")) == []
+
+
+@pytest.mark.asyncio
+async def test_deterministic_zero_provider_turn_preserves_null_effective_model(
+    client: AsyncClient,
+    seeded_user: dict[str, Any],
+    knowledge_harness: KnowledgeTestHarness,
+) -> None:
+    headers = _auth_headers(knowledge_harness, seeded_user)
+    knowledge_harness.ai_client.chat_events = [
+        {
+            "event": "intent",
+            "data": {
+                "intent": "greeting",
+                "response_mode": "conversational",
+                "show_progress": False,
+            },
+        },
+        {"event": "token", "data": {"token": "Hi! How can I help you today?"}},
+        {
+            "event": "done",
+            "data": {
+                "finish_reason": "stop",
+                "intent": "greeting",
+                "response_mode": "conversational",
+                "effective_model": None,
+            },
+        },
+    ]
+
+    resp = await client.post(
+        "/api/v1/chat",
+        headers=headers,
+        json={"query": "Hi", "temporary": False},
+    )
+    assert resp.status_code == 200
+    events = _parse_sse(resp.text)
+    done_data = [d for ev, d in events if ev == "done"][-1]
+    assert done_data["intent"] == "greeting"
+    assert done_data["effective_model"] is None

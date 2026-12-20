@@ -1,17 +1,26 @@
 # Current Sprint
 
 - **Author/Assignee:** @siddhantdeshwal1
-- **Task:** V1_033 - Cloud Database Migration (Neon PostgreSQL) & Store Governance
-- **Started:** 2026-12-11 10:57:00
+- **Task:** V1_053 - WikiMe Master Execution (merged V1_033, V1_044, V1_046, V1_051)
+- **Started:** 2026-12-19 20:12:27
+- **Plan:** `docs/plans/ongoing/plan_v1_053_master_execution.md`
+- **Merged work:** V1_033 Neon recovery, V1_044 knowledge accuracy gate, V1_046 Neon/Resend live operations, and V1_051 AI quality. Their prior sprint checklists are preserved in Git history; open work and blockers are tracked only in the master plan.
 
-## Sprint Checklist (`V1_033`)
+## Sprint Checklist (`V1_053`)
 
-- [x] Phase 0: Register task, align `/home/opc/services/dataops/PLAN.md`, establish live DB/host inventory, and verify Neon `alpha-home-01-wikime-postgres` (`flat-brook-78326106`) capacity
-- [x] Phase 1: Make deployment, OCI Vault fetcher (`POSTGRES_PROVIDER=local|neon`), Ansible, `wikime-db-migrate`, `wikime_db`, `wikime-backend`, and `wikime-ai` independent of local PostgreSQL (without switching prod yet)
-- [x] Phase 2: Provision `wikime` DB/roles/rehearsal branch in `alpha-home-01-wikime-postgres` (`flat-brook-78326106`, PG 18.7), test `pgcopydb --follow`, and rehearse PG 18 `pg_dump`/`pg_restore` fallback (`0.32s`/`16.11s`)
-- [x] Phase 3: Execute approved production PostgreSQL cutover to Neon (`alpha-home-01-wikime-postgres`, `2026-12-11T12:29:03Z`) with write freeze, 100% parity verification, live probes, and 14-day local volume hold (`2026-12-25`)
-- [ ] Phase 4: Establish independent DataOps encrypted backup & isolated restore verification for WikiMe Neon
-- [ ] Phase 5: Sync architecture/roadmap docs (disposable local Redis, Qdrant Cloud gating, Atlas integration contract) and verify all gates
+- [x] Phase 0: Consolidate plans and sprint records; inventory branch, flags, model roles, and all open blockers.
+- [x] Phase 1: Build labeled AI quality baseline and stage traces.
+  - NOTE: Completed locally with redacted evidence in `v1_053_phase1_baseline.md`, `v1_053_e2e_trace.json` (8 HTTP SSE cases + Playwright Chromium `AQ001`/`AQ017`/`AQ013` PDF upload + PG18/Qdrant/NVIDIA probes), and `v1_053_v2_dev_stage_trace.json`. Live text routing measured `25/29 = 86.2%`. Live NVIDIA `embed-1b` (`400 DEGRADED`) and `rerank-1b` (`ReadTimeout`) are currently failing upstream. Live `wikime.dev` 25-question `obs.md` dry run moved to `## Test todo` at end of master plan.
+  - NOTE: The master plan now includes an unchecked full chat-path dry run using the exact 25 prompts and expected answers in `docs/history/ai-implementation/v1_053_obs_pipeline_25_eval.md`. The current memory-route error is `NVIDIA_UPSTREAM_ERROR: NVIDIA API transport error after 1 attempts: ReadTimeout`; the other 13 prompts received generic uncited answers. The run must cover upload/review/worker publication, scoped PostgreSQL and Qdrant verification, authenticated chat, reranking, SSE, and the visible answer before Phase 1 can close.
+- [x] Phase 2: Correct demonstrated routing and upload failures.
+  - NOTE: Live NVIDIA routing improved `25/29 (86.2%) -> 28/29 (96.55%)` (target `>=95%`, zero greeting retrieval; `AQ028` sole mismatch). Added `is_no_file_upload_request()` guard and fixed backend `effective_model: null` telemetry. Tests: AI `7 passed`, backend `69/69` on PG18. Report: `docs/history/ai-implementation/v1_053_phase2_report.md`.
+- [ ] Phase 3: Improve measured retrieval and evidence gaps.
+- [ ] Phase 4: Resolve abstention failures and pass V1_044 release gates.
+- [ ] Phase 5: Verify guardrails, cost, and model-change regression controls.
+- [ ] Phase 6: Complete V1_033 independent Neon recovery.
+- [ ] Phase 7: Complete V1_046 Neon sleep and Resend live operations.
+- [ ] Phase 8: Reconcile delivery evidence and close merged tasks.
+- [ ] Test todo: Full 25-question `obs.md` chat pipeline dry run on `wikime.dev` (moved to end of master plan; not started).
 
 ---
 
@@ -151,31 +160,6 @@
 ---
 
 - **Author/Assignee:** @siddhantdeshwal1
-- **Task:** V1_044 - Sequential Implementation of WikiMe's Text Knowledge Layer (`docs/plans/ongoing/AI_PLAN.md`)
-- **Started:** 2026-12-14 02:44:30
-
-## Sprint Checklist (`V1_044`)
-
-- [x] Phase 0: Establish an executable baseline (Stage 0.1 inventory & baseline suites; Stage 0.2 300-question benchmark corpus, split, opt-in runner, baseline run & defect reproductions)
-- [x] Phase 1: Shared contracts and provider capabilities (Stage 1.1 typed contracts, manifests & flags; Stage 1.2 `QUERY_MODEL`/`VERIFY_MODEL`, lossless tokenizer & readiness gate)
-- [x] Phase 2: Authoritative source and evidence storage (Stage 2.1 forward-only v2 schema & migrations; Stage 2.2 tenant-safe repositories, revision concurrency, build lifecycle & exact hashing)
-- [x] Phase 3: Lossless parsing, chunking, and context (Stage 3.1 lossless Unicode parsing & structural blocks; Stage 3.2 bounded chunks, overlap & verified contextual prefixes)
-- [x] Phase 4: Assertion extraction and verification (Stage 4.1 versioned prompt execution & span matching; Stage 4.2 deterministic/semantic verification, faithful summaries & checkpointing)
-- [x] Phase 5: Review, corrections, and conflict resolution (Stage 5.1 additive review/correction APIs; Stage 5.2 assertion-level conflict retrieval & comparison; Stage 5.3 explicit decisions, merges & UI inspection)
-- [x] Phase 6: Crash-safe publication and derived indexing (Stage 6.1 build artifacts & Qdrant indexing; Stage 6.2 short advisory-locked activation; Stage 6.3 deletion & correction propagation)
-- [x] Phase 7: Query understanding and clarification (Stage 7.1 `QueryPlanner` & bounded variants; Stage 7.2 SSE `clarification` transport & continuation)
-- [x] Phase 8: Hybrid retrieval, routing, and relevance (Stage 8.1 candidate generation, summary-to-child routing, RRF & PG scope check; Stage 8.2 calibrated reranking & ablations)
-- [x] Phase 9: Evidence assembly and sufficiency (Stage 9.1 source-preserving evidence pack; Stage 9.2 sufficiency assessment, 1-round corrective retrieval & exhaustive scan)
-- [x] Phase 10: Drafting, verification, and approved delivery (Stage 10.1 server-side composer; Stage 10.2 full-prose verification & 1-shot repair; Stage 10.3 pre-release PG check, progressive SSE & persistence)
-- [x] Phase 11: Frontend integration, observability, and reliability (Stage 11.1 chat/evidence/clarification UX; Stage 11.2 token accounting, redacted observability & worker bounds)
-- [ ] Phase 12: Legacy compatibility, backfill, and final acceptance (Stage 12.1 implemented & PG18-verified; Stage 12.2 frozen once-only held-out run executed & release-readiness report published before A1/A2 — `gate_passed: false` blocker on `unanswerable_abstention_rate=3/9` + documented re-evaluation required after A1/A2; `P12.S3.T2` push to `origin/main` awaiting explicit user approval)
-- [x] Add-on A1: Access and tag synchronization (plan: `docs/plans/completed/plan_v1_044_addons_a1_a2.md`)
-- [x] Add-on A2: Embedding compatibility and rebuild (plan: `docs/plans/completed/plan_v1_044_addons_a1_a2.md`)
-- [x] Add-on A3: Explicit retrieval and answer evaluation (done in Phase 12)
-
----
-
-- **Author/Assignee:** @siddhantdeshwal1
 - **Task:** V1_045 - Qdrant Cloud Vector Store & OCI Vault Mapping (`alpha-home-01-wikime-qdrant-01`)
 - **Started:** 2026-12-15 10:21:00
 - **Completed:** 2026-12-15 10:49:00
@@ -186,19 +170,6 @@
 - [x] Phase 2: Update Ansible (`main.yml`, `prod.env.j2`, `bootstrap.yml`) and `deploy.sh` for cloud mode
 - [x] Phase 3: Verify `QdrantVectorStore` / `wikime-backend` / `wikime-db-migrate` cloud compatibility & automated tests
 - [x] Phase 4: Reconcile docs and run full verification gates
-
----
-
-- **Author/Assignee:** @siddhantdeshwal1
-- **Task:** V1_046 - Let Neon Sleep Between Real Work (`docs/plans/pending/plan_v1_046_neon_sleep.md`)
-- **Started:** 2026-12-15 10:26:00
-
-## Sprint Checklist (`V1_046`)
-
-- [x] Phase 1: Pool/worker/`/healthz` audit, `min_size=0` pools, DB-free `/healthz` vs DB `/readyz`, and conditional knowledge worker
-- [x] Phase 2: Post-commit Redis wake signals, local timers, and 03:00 UTC recovery scan (no idle polling)
-- [x] Phase 3: Migration `0010`, signed `POST /api/v1/webhooks/resend`, stop `GET /emails` polling, 24h stale `needs_reconciliation`
-- [x] Phase 4: Reconcile Redis/Vault deployment configs, full verification suites, docs, and local commit *(awaiting push/deploy + post-deploy operational items below)*
 
 ---
 
@@ -284,21 +255,3 @@
 - [x] Phase 2: Move plans into the canonical status directories and repair links.
 - [x] Phase 3: Update governance and current AI documentation.
 - [x] Phase 4: Verify, commit, push, and archive the plan.
-
-## Remaining Operational Steps (Deferred — Do Later)
-
-- [ ] **Ops 1 — Resend Dashboard Closure & Neon Baseline Inspection (`V1_046`):**
-  - Check live Neon endpoint CU size, auto-suspend timeout, and `pg_stat_activity` on Neon Console (live Neon MCP was unauthorized from dev host).
-  - Inspect the 2 pre-existing stuck emails in the Resend dashboard; mark `delivered` only with delivery evidence, otherwise move them to `needs_reconciliation` with an audit entry.
-- [ ] **Ops 2 — Qdrant Cloud Vault Check & Resend Webhook Activation (`V1_045` + `V1_046`):**
-  - After push & image deploy, verify Vault readiness on `alpha-home-01` via `bash scripts/authentication/check-host-secrets.sh` (confirming `alpha-home-01-wikime-qdrant-01`).
-  - Once verified `POST /api/v1/webhooks/resend` is deployed, add `alpha-home-01-wikime-resend-webhook-secret` from laptop only (`oci-secret-add alpha-vault-01 alpha-home-01 wikime-resend-webhook-secret`), map `RESEND_WEBHOOK_SECRET` to `backend` in `infra/config/oci-secrets.json`, set `wikime_resend_webhook_enabled: "true"`, deploy, and activate the Resend webhook subscription (`email.delivered`, `email.delivery_delayed`, `email.bounced`, `email.complained`, `email.failed`).
-  - Observe Neon for 24–48h post-deploy (confirming 0 idle WikiMe sessions 90s after work, compute suspension, flat CU-hours, and end of 401 polling loop) while verifying `wikime-redis` is active and signup/outbox flow works.
-- [x] **Ops 3 — Enable Live Chat & Upload in Production (v1 path):** *(completed via `V1_047`)*
-  - [x] Laptop-only: `alpha-home-01-wikime-nvidia-api-key` and `alpha-home-01-wikime-ai-internal-token` active in `alpha-vault-01`
-  - [x] Mapped `NVIDIA_API_KEY` (`when:AI_ENABLED=true`, `targets: ["ai", "knowledge_worker"]`) and `AI_INTERNAL_TOKEN` (`when:AI_ENABLED=true`, `targets: ["backend", "ai"]`) in `infra/config/oci-secrets.json` + `secret_keys`
-  - [x] Reconciled model names in `infra/ansible/group_vars/all/main.yml` to 2,048-dim `nvidia/nemotron-3.5-super-vl-120b-a12b`, `nvidia/nemotron-3.5-embed-1b`, `nvidia/nemotron-3.5-rerank-1b` (`RERANK_RELEVANCE_THRESHOLD=0.022`), and flipped `wikime_ai_enabled: "true"` + `wikime_knowledge_rag_enabled: "true"` (keeping `KNOWLEDGE_ACCURACY_V2_ENABLED=False`)
-  - [x] Validated `python3 scripts/authentication/validate-oci-secrets-map.py`, pushed to `origin/main`, verified GHCR `:production` images
-  - [x] Synced host config on `alpha-home-01`, verified `fetch-oci-secrets.py --check-only`, confirmed `wikime-redis`, `wikime-db-migrate` (`ensure-qdrant` `wikime_memories_v1_2048`), `wikime-ai`, and `wikime-knowledge-worker` healthy, ran `check_nvidia_readiness.py --require-key` (`all_ok: true`), verified `/readyz` on backend & AI, and smoke-tested live file upload -> confirm (`INDEXED`) -> `/chat` streaming Q&A + negative grounding
-- [ ] **Ops 4 — `V1_044` Knowledge Accuracy v2 Release Gate (`P12.S2.GATE`):**
-  - Address `unanswerable_abstention_rate` blocker (`3/9 < 0.95`) on dev fixtures, run a documented re-evaluation strategy (Protocol item 9 after A1/A2) + opt-in live NVIDIA NIM staging benchmark before ever enabling `KNOWLEDGE_ACCURACY_V2_ENABLED=true`.

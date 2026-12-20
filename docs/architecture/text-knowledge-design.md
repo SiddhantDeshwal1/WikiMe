@@ -251,9 +251,9 @@ Regression scenarios: Unicode round trips; case/indentation distinctions; negati
 
 ## 8. Implementation sequence and migration
 
-The detailed execution checklist is [AI_PLAN](../plans/ongoing/AI_PLAN.md): 13 strictly sequential phases (`V1_044`) with stage gates, typed contracts, test evidence, migration boundaries, and local phased commits on `main` (pushing only upon explicit user approval). Runtime checkboxes there remain unchecked until implemented and verified.
+The [V1_053 master execution plan](../plans/ongoing/plan_v1_053_master_execution.md) carries V1_044's remaining release gates and records its completed implementation lineage. The original 13-phase checklist remains available in Git history. Keep the v2 flag disabled until the documented gates pass.
 
-The following runtime work remains pending; this documentation change does not load a sprint or implement it.
+The remaining runtime and acceptance work is tracked in the active master sprint; this design continues to specify the target behavior.
 
 1. Establish real-model baseline and focused reproductions; reconcile documentation.
 2. Fix Unicode loss, inconsistent hashing, summary-to-first-chunk mapping, and citation fallback.

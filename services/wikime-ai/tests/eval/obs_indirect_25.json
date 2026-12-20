@@ -1,0 +1,105 @@
+{
+  "source": "docs/knowledge_base/obs.md",
+  "questions": [
+    {
+      "id": "OBS01",
+      "question": "Can you tell me my upcoming projects?"
+    },
+    {
+      "id": "OBS02",
+      "question": "Could you write a cold email I could send about a software engineering internship?"
+    },
+    {
+      "id": "OBS03",
+      "question": "If I wanted to run an AI team with tools, what roles and tools have I mapped out?"
+    },
+    {
+      "id": "OBS04",
+      "question": "What kinds of hobbies should a person make time for?"
+    },
+    {
+      "id": "OBS05",
+      "question": "What skills should I build to become an AI engineer?"
+    },
+    {
+      "id": "OBS06",
+      "question": "How does an agentic AI engineer differ from an AI engineer in my notes?"
+    },
+    {
+      "id": "OBS07",
+      "question": "What details about my background should an internship outreach message mention?"
+    },
+    {
+      "id": "OBS08",
+      "question": "Which books have I saved for habits, persuasion, and personal growth?"
+    },
+    {
+      "id": "OBS09",
+      "question": "What should I read to prepare for system design?"
+    },
+    {
+      "id": "OBS10",
+      "question": "How should I structure a useful one-on-one with my manager?"
+    },
+    {
+      "id": "OBS11",
+      "question": "What backend engineering concepts should I learn next?"
+    },
+    {
+      "id": "OBS12",
+      "question": "If I targeted machine learning engineering, what skill stack did I note?"
+    },
+    {
+      "id": "OBS13",
+      "question": "What would I need for a data engineering role?"
+    },
+    {
+      "id": "OBS14",
+      "question": "Which skills did I list for a data scientist?"
+    },
+    {
+      "id": "OBS15",
+      "question": "What did I list for a generative AI engineering role?"
+    },
+    {
+      "id": "OBS16",
+      "question": "What should an MLOps engineer know according to my notes?"
+    },
+    {
+      "id": "OBS17",
+      "question": "What topics should I study for an AI engineering interview?"
+    },
+    {
+      "id": "OBS18",
+      "question": "What sequence did I save for building a personal AI assistant or AI business?"
+    },
+    {
+      "id": "OBS19",
+      "question": "What low-cost services did I collect for a lean startup?"
+    },
+    {
+      "id": "OBS20",
+      "question": "Where can I look for frontend design inspiration?"
+    },
+    {
+      "id": "OBS21",
+      "question": "Which destinations have I saved for future travel?"
+    },
+    {
+      "id": "OBS22",
+      "question": "Which Bengaluru malls and nearby metro stops did I note?"
+    },
+    {
+      "id": "OBS23",
+      "question": "What should be checked before launching a website?"
+    },
+    {
+      "id": "OBS24",
+      "question": "Which open-source or student programs should I consider?"
+    },
+    {
+      "id": "OBS25",
+      "question": "On what exact date is my AI Gmail project due?"
+    }
+  ]
+}

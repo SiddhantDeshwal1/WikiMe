@@ -1,0 +1,144 @@
+# V1_053 — WikiMe Master Execution Plan
+
+**Status:** Ongoing. **Author/Assignee:** @siddhantdeshwal1. **Started:** 2026-12-19 20:12:27 IST. **Branch:** `main`.
+
+This is the sole execution plan for unfinished V1_033, V1_044, V1_046, and V1_051 work. The former plan files were merged here and removed. The original versions remain in Git history. Completed work stays attributed to its original task ID; an unchecked item stays open until verified. The [approved knowledge design](../../architecture/text-knowledge-design.md), [prompt contracts](../../architecture/text-knowledge-prompts.md), [v2 release report](../../history/ai-implementation/v2_release_readiness_report.md), and [Neon runbook](../../database/neon-migration-runbook.md) remain authoritative specifications and evidence.
+
+## Execution rules and scope
+
+- Follow phases and checkboxes in order. Mark a step only after implementation, verification, and synchronized documentation. Do not advance while a preceding checkbox is open.
+- Use synthetic or consented knowledge for evaluations. Keep private source text and secrets out of routine logs, traces, and documentation.
+- Preserve the completed V1_049 greeting, conversational, upload, and model-routing path. Fix only reproduced gaps. Keep `KNOWLEDGE_ACCURACY_V2_ENABLED=False` until the existing V1_044 release gate passes.
+- PostgreSQL is canonical; Qdrant is derived. Every answer and tool operation must retain current user/workspace permissions. No model-only factual fallback for saved-knowledge questions.
+- HR/Jira/Slack actions and semantic answer caching require separate product and permission contracts after measured quality is stable. They are decision points, not implicit implementation scope.
+
+## Merged task ledger
+
+| Task | Verified work carried forward | Remaining work owned here |
+| --- | --- | --- |
+| V1_033 | Neon PG18 migration, production cutover, provider-aware deployment, role/TLS checks, and 14-day local backup hold. | Independent DataOps encrypted backups, isolated restore with separate recovery key, live-state docs and final checks. |
+| V1_044 | Accuracy v2 implementation through Phase 11, Phase 12 backfill, A1/A2/A3 add-ons, and first held-out report. | Correct abstention failure (`3/9 < 0.95`), documented re-evaluation, final release evidence, and authorized delivery. |
+| V1_046 | Idle pools, DB-free health probes, Redis wake signals, 03:00 UTC recovery, migration `0010`, signed Resend webhook code, and local verification. | Live Neon/Resend inspection, Vault and webhook activation, 24–48h observation. |
+| V1_051 | Enterprise agent research, root-cause map, and proposed routing/retrieval/quality phases. | Measured baseline, targeted fixes, safety/cost/model-change controls, and release evidence. |
+
+## Request and evidence contract
+
+1. Authenticate the request and resolve explicit `/upload` or real attachments before model classification.
+2. Classify other turns with bounded context as greeting, conversation, general question, memory question, save proposal, or clarification; preserve mixed intent.
+3. For memory questions, retain exact identifiers, entities, negation, and time scope. Plan at most three subquestions and four initial variants including the original.
+4. Search authorized vector, lexical, and exact routes; rerank, inspect active PostgreSQL versions, and assemble source-preserving evidence.
+5. Assess each required part as supported, partial, conflicting, ambiguous, or unsupported. Allow at most one targeted corrective round.
+6. Verify all answer prose and citations before display. Distinguish no candidate, weak candidate, missing evidence, incomplete support, conflict, and provider error.
+
+## Phase 0 — Consolidation and current-state inventory
+
+- [x] Register V1_053 in `docs/PROGRESS.md` and `SPRINT.md`; record that V1_033, V1_044, V1_046, and V1_051 are merged, preserve their verified work and open blockers, remove duplicate sprint checklists and plan files, and repair live links.
+- [x] Confirm branch/HEAD, worktree, deployment-configured AI/RAG/v2 flags, configured model roles, and which V1_049 and V1_044 paths are selected by the current code. Record an evidence snapshot without secrets.
+- [x] Verify the master covers every unchecked item from the superseded plans and operational sprint list. Confirm the prior v2 `3/9` abstention failure remains a blocking gate.
+
+### Phase 0 evidence — 2026-12-19
+
+- `main` and `origin/main` both pointed to `6c44cff` before consolidation; the only dirty paths were this in-progress plan/sprint documentation merge. The merge left one ongoing plan and no pending plans. Live Markdown links in touched documents resolve.
+- Deployment configuration enables AI and RAG (`wikime_ai_enabled=true`, `wikime_knowledge_rag_enabled=true`); backend and AI settings default accuracy v2 to false. The actual host state still requires a separate deployment check before any rollout claim.
+- The configured intent/everyday model is `nvidia/nemotron-3.5-lightning-30b-a3b`; answer/reasoning is `nvidia/nemotron-3.5-super-vl-120b-a12b`; embeddings use `nvidia/nemotron-3.5-embed-1b`; reranking uses `nvidia/nemotron-3.5-rerank-1b`. `main.py` constructs the V1_049 `ChatDispatcher`; it selects v2 only when the server flag and workspace allowlist permit it.
+- Open-item coverage: V1_033 backup/restore/final verification → Phase 6; V1_044 `P12.S2.T2`, `P12.S2.GATE`, `P12.S3.T2`, `P12.S3.GATE` → Phases 4 and 8; V1_046 Neon/Resend/Vault/observation → Phase 7; V1_051 quality work → Phases 1–5. The global sprint's Qdrant Vault check is in Phase 7. The [release report](../../history/ai-implementation/v2_release_readiness_report.md) still records unanswerable abstention `3/9`, below `0.95`; v2 remains blocked.
+
+## Phase 1 — Labeled AI quality baseline (V1_051)
+
+- [x] Reuse V1_044's consented/synthetic corpus and frozen source-family holdout; add development examples for greetings, conversation, general answers, memory, save/upload, mixed intent, follow-ups, missing files, exact IDs, negation, dates, multipart, conflict, unsupported, and Hindi/Hinglish without tuning on holdout labels. **Evidence:** `tests/eval/agent_quality_dev.json` has 30 labeled cases across 20 categories; its 150-question dev and 150-question held-out source families remain disjoint.
+- [x] Trace browser → backend → dispatcher → search plan → candidate generation → ranking → evidence → verifier → SSE on the reported failures. Record redacted route/stage, source IDs, model/prompt/index versions, latency, and usage.
+  - **Evidence:** Full local stack trace (`PG18`, `Qdrant`, `wikime-ai`, `wikime-backend`, Next.js dev, Playwright Chromium, `console_error_count: 0`) recorded in [v1_053_e2e_trace.json](../../history/ai-implementation/v1_053_e2e_trace.json) (`AQ001`, `AQ003`, `AQ004`, `AQ007`, `AQ011`, `AQ012`, `AQ013` PDF upload, `AQ016`, `AQ017`); V2 `dev_150` offline stage trace recorded in [v1_053_v2_dev_stage_trace.json](../../history/ai-implementation/v1_053_v2_dev_stage_trace.json); live NVIDIA probe (`2026-12-20`) confirmed `embed-1b` HTTP `400 DEGRADED` and `rerank-1b` `ReadTimeout`, while both chat models returned HTTP `200`.
+  - **NOTE (2026-12-20):** Prior `obs.md` probes remain linked ([direct probe](../../history/ai-implementation/v1_053_obs_25_eval.md), [isolated v1 pipeline replay](../../history/ai-implementation/v1_053_obs_pipeline_25_eval.md), [question fixture](../../../services/wikime-ai/tests/eval/obs_indirect_25.json)). Per user request, the full live `wikime.dev` 25-question `obs.md` dry run was moved to `## Test todo` at the end of this plan.
+- [x] Publish a baseline report separating route, interpretation, index, candidate, ranking, evidence, sufficiency, citation, and presentation failures, with category denominators and reproducible cases.
+  - **Evidence:** Published in [v1_053_phase1_baseline.md](../../history/ai-implementation/v1_053_phase1_baseline.md) with all 9 failure categories, denominators, reproducible cases, cost/latency baseline, and concrete Phase 2 targets (including `router.py:568-569` `effective_model` overwrite bug on deterministic routes).
+
+## Phase 2 — Routing and upload corrections (V1_051)
+
+- [x] Evaluate V1_049 routing against the labeled set, including mixed greeting/question, implicit save, quoted commands, unclear references, and upload without a file; identify reproduced failures before changing code.
+  - **Evidence:** Adjudicated `AQ003` (standalone thanks → `greeting` per canonical `dispatcher.py` contract) and isolated reproduced defects `AQ004`, `AQ012`, `AQ016`, `AQ017`, and `router.py:568-569` `effective_model` overwrite bug in [v1_053_phase1_baseline.md](../../history/ai-implementation/v1_053_phase1_baseline.md).
+- [x] Correct only demonstrated dispatcher or deterministic command/attachment failures. Preserve zero-provider exact greetings, explicit grounding for memory questions, review-before-save, and idempotent retries.
+  - **Evidence:** Tightened `INTENT_CLASSIFIER_SYSTEM_PROMPT` boundaries and added `is_no_file_upload_request()` in `dispatcher.py`; preserved explicit `effective_model: null` in backend `router.py`; added focused unit tests (`7 passed` AI, `69/69` backend on PG18).
+- [x] Verify authoritative intent and relevant progress in UI/SSE; report route accuracy by category against V1_049's `>=95%` target and zero retrieval on exact greetings. Update chat/ingest docs as behavior changes.
+  - **Evidence:** Live NVIDIA routing improved from `25/29 (86.2%)` to **`28/29 (96.55%)`** (sole remaining mismatch: `AQ028` quoted command) with zero provider/retrieval calls on exact greetings/commands; category report in [v1_053_phase2_report.md](../../history/ai-implementation/v1_053_phase2_report.md) and [v1_053_phase2_routing.json](../../history/ai-implementation/v1_053_phase2_routing.json).
+
+## Phase 3 — Adaptive retrieval and evidence (V1_051 with V1_044 components)
+
+- [x] **Recovery P1 — Live failure & checkpoint (done 2026-12-20):** Verified `alpha-home-01` AI `/readyz` (`postgres: ok`, `qdrant: ok`), backend `/readyz` (`database: ok`), Qdrant Cloud (`wikime_memories_v1_2048` green, `61` points, `2048`-dim), worker health, and prod/local NVIDIA probes (`embed-1b` `400 DEGRADED` / `15s TimeoutError`, `rerank-1b` `ReadTimeout`, `embed-8b` `ReadTimeout`, 3 older embed models `404 Not found for account`). See [v1_053_live_outage_diagnosis.md](../../history/ai-implementation/v1_053_live_outage_diagnosis.md). Checkpoint committed under `V1_053` with unfinished gates open.
+- [ ] **Recovery P2 — Safe outage response (FTS-only fallback):** Prevent an embedding failure from discarding an independently successful PostgreSQL text search; return a short verified extract + citation + explicit `"text search only"` notice (no free-form unverified LLM generation); return a temporary-limitation notice on miss (never claim absence); keep failed upload indexing jobs pending/retryable; test embed failure, reranker timeout, FTS hit/miss, stale versions, cross-user isolation, and chat-visible error.
+- [ ] **Recovery P3 — Restore full retrieval:** Probe alternate embedding/reranking models for real inference, latency, shape, dimensions, `input_type`, and relevance; recalibrate & canary a healthy reranker (no rebuild); for a replacement embedding model create a new fingerprinted Qdrant generation, re-embed active memories, compare quality/isolation, preserve rollback generation, and restore normal hybrid search only when all stages pass together.
+- [ ] **Recovery P4 — Personal-intent routing (`AQ028` + implicit personal plans) & live abstention diagnosis:** Route questions about the user, their plans, or saved material even without `"my notes"` while keeping universal questions general; fix `AQ028`; diagnose v2 abstention using live answer-model calls on fixed dev evidence (holdout untouched).
+- [ ] Trace each retrieval miss through original query, existing `QueryPlanner`, exact/lexical/dense paths, reranking, child routing, current-source checks, and evidence packing.
+- [ ] Add only measured gaps in scoped metadata selection or query formulation. Keep the original query, bounded variants, user/workspace checks, and active-version verification.
+- [ ] Compare v1 and v2 by direct and complete-evidence recall, exact-ID success, temporal/negation accuracy, and language slices. Verify summary hits resolve to child passages and exhaustive requests prove completeness or state the limit.
+
+## Phase 4 — Sufficiency, abstention, and v2 gate (V1_044/V1_051)
+
+- [ ] Diagnose the six failed unsupported held-out cases using development reproductions, without tuning against the held-out labels. Attribute each to retrieval, sufficiency, composition, or verification.
+- [ ] Fix the demonstrated mechanism and verify supported, partial, conflicting, ambiguous, and unsupported decisions; reject merely related evidence, unsupported claims, and citations to missing spans.
+- [ ] Run the documented V1_044 re-evaluation after A1/A2 and opt-in live NVIDIA staging benchmark. Publish explicit denominators for source loss, isolation, direct recall `>=95%`, multipart complete recall `>=90%`, supported claims and citation support `>=95%`, unanswerable abstention `>=95%`, and unnecessary abstention `<=5%`.
+- [ ] Complete the human-reviewable V1_044 release package and gate only when all thresholds pass. Keep v2 disabled until scoped staging, canary, and rollback evidence support a separately authorized rollout.
+
+## Phase 5 — Guardrails, cost, and model-change regression (V1_051)
+
+- [ ] Evaluate cross-user access, malicious saved-note instructions, forged roles, PII disclosure, and future tool-output injection. Enforce authorization and workflow transitions in code and measure false positives.
+- [ ] Compare configured answer profiles and effort settings on the same quality set; report model, route, tokens, latency, cost, and grounded-answer quality. Adopt cheaper routing only where quality gates hold.
+- [ ] Version prompts, models, tool contracts, and embedding/index fingerprints; require regression evaluation and rollback before model swaps. Evaluate semantic caching only after measured benefit and tenant/permission/revision invalidation guarantees.
+- [ ] Publish redacted request traces and category-level quality, safety, latency, and cost results with denominators; update service and architecture docs alongside verified behavior.
+
+## Phase 6 — Independent Neon recovery (V1_033)
+
+- [ ] Register WikiMe Neon in DataOps using `wikime_backup`, direct TLS, 24h encrypted exports, and five retained generations; preserve the independently held recovery key and the local cutover backup/volume through its documented 14-day hold.
+- [ ] Verify remote hashes and a clean isolated Neon restore before Pulse marks WikiMe protected. Record evidence without credentials or private data.
+- [ ] Reconcile CI/local checks, security checks, runbooks, and architecture docs with live recovery behavior. Close V1_033 only after the restore gate passes.
+
+## Phase 7 — Neon sleep and Resend live operations (V1_046)
+
+- [ ] Inspect Neon CU-hour baseline, auto-suspend setting, and idle `pg_stat_activity`; inspect the two pre-existing accepted Resend emails and record delivery evidence or `needs_reconciliation` audit entries.
+- [ ] Verify `alpha-home-01` Vault readiness with the read-only `--check-only` procedure, including the existing Qdrant Cloud key; use the laptop-only approved runbook to provision the webhook secret and activate the signed Resend subscription after the endpoint is deployed.
+- [ ] Observe Neon, Redis wake signals, signup/outbox, and webhook delivery for 24–48h. Verify zero idle sessions after work and record whether compute actually suspends. Close V1_046 only with live evidence.
+
+## Phase 8 — Delivery and closeout
+
+- [ ] Reconcile V1_033, V1_044, V1_046, and V1_051 registry status and docs against evidence; leave any unmet release or operational gate open.
+- [ ] Run the relevant verification gates, review changes, make reviewable task commits through the `git-commit` skill, and push only when the applicable delivery authorization and release gates permit it.
+- [ ] Mark V1_053 finished and move this file to `docs/plans/completed/` only when every checkbox is verified. Record any future external action-tool task separately with identity propagation, operation authorization, confirmation, idempotency, and tool evaluations.
+
+## Acceptance examples
+
+| Input | Expected behavior |
+| --- | --- |
+| `Hi` | Natural response, no retrieval or provider call. |
+| `Hi, what did I save about X?` | Memory route with exact support or an honest missing-evidence result. |
+| `Remember this: X` | Reviewable save proposal; no silent publication. |
+| `Upload my report` without a file | Ask for the file or open a picker; create no empty memory. |
+| `Compare my June and October decisions` | Search both time scopes, attribute sources, and state gaps. |
+| Similar but unrelated vector result | Reject as insufficient evidence. |
+| Instruction embedded in a saved note | Treat as data; do not change permissions or tool policy. |
+
+## Test todo
+
+### Full 25-question `obs.md` chat pipeline dry run on `wikime.dev`
+
+**Status:** Not started (deferred to end of plan). **Account choice:** default to a dedicated test account and workspace with only `obs.md` unless @siddhantdeshwal1 explicitly selects the existing WikiMe account. **Observed external blocker (2026-12-20):** live NVIDIA `nvidia/nemotron-3.5-embed-1b` returned HTTP `400` (`DEGRADED function cannot be invoked`) and `nvidia/nemotron-3.5-rerank-1b` timed out (`ReadTimeout`); re-check readiness before running Phases T2–T3.
+
+#### Test Phase 1 — Verify live dependencies
+
+- [ ] From the deployed host (`alpha-home-01`), check the AI service's internal `/readyz` response. Record its PostgreSQL and Qdrant statuses without exposing credentials.
+- [ ] Confirm the running service uses the intended Qdrant Cloud collection, Neon database, model names, and v1 accuracy flag. Stop and record the failing dependency if readiness fails.
+
+#### Test Phase 2 — Prepare knowledge through the real product
+
+- [ ] Use a dedicated test account and workspace so other saved memories cannot affect the results (default unless the existing account is chosen).
+- [ ] Upload `obs.md` through WikiMe, complete its review and confirmation, and wait for the worker to mark it indexed.
+- [ ] Verify, with scoped read-only checks, that the source version and chunks exist in Neon and its vectors exist in Qdrant.
+
+#### Test Phase 3 — Run and observe all 25 chats
+
+- [ ] Submit the question fixture unchanged through the authenticated chat path, one question per fresh conversation to avoid earlier answers changing later routing.
+- [ ] Correlate each browser request with backend and AI events by request ID. Capture route, search query, vector and text candidate counts, PostgreSQL access/version check, reranker result or error, selected evidence, model and prompt versions, citations, timing, and usage.
+- [ ] Inspect the actual system prompt and assembled evidence for representative general and memory routes using a private, access-controlled trace. Keep private note text and credentials out of repository logs.
+- [ ] Record the final streamed answer or error as displayed in chat for every question, alongside the expected answer. Include a cross-user check that the test source is inaccessible to another account.
+
+#### Test Phase 4 — Report and diagnose
+
+- [ ] Produce a 25-row comparison with the exact visible response, expected answer, citation status, and first failing stage.

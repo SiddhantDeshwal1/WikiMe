@@ -1,6 +1,6 @@
 # Plan: `V1_044` Add-Ons A1 (Access & Tag Sync) and A2 (Embedding Compatibility & Rebuild)
 
-Canonical spec: [`docs/plans/ongoing/AI_PLAN.md`](../ongoing/AI_PLAN.md) → "Additions to complete before final acceptance". A3 is already done (Phase 12). BM25, quantization, and prompt-prefix caching stay deferred measured experiments (no evidence yet); semantic answer caching stays out of scope.
+Current execution plan: [V1_053 master](../ongoing/plan_v1_053_master_execution.md). The original V1_044 checklist and its "Additions to complete before final acceptance" remain in Git history. A3 is already done (Phase 12). BM25, quantization, and prompt-prefix caching stay deferred measured experiments (no evidence yet); semantic answer caching stays out of scope.
 
 **Execution rules:** local commits on `main` only, no push; `KNOWLEDGE_ACCURACY_V2_ENABLED=False` untouched; PG 18 + Qdrant ephemeral containers only; forward-only migrations `0008` (A1) and `0009` (A2).
 
@@ -27,5 +27,5 @@ Canonical spec: [`docs/plans/ongoing/AI_PLAN.md`](../ongoing/AI_PLAN.md) → "Ad
 
 ## Phase A9 — Close-out
 - [x] A9.1 Full DB/backend/AI/web suites, ruff, compileall, secrets-map check, `AGENTS.md`==`GEMINI.md`.
-- [x] A9.2 Update `docs/plans/ongoing/AI_PLAN.md` (A1/A2), service ARCHITECTURE docs, `docs/PROGRESS.md`, `SPRINT.md`, `docs/history/GIT_V1_044_ADDONS.md`, `docs/history/ai-implementation/addons_a1_a2.md`; note re-evaluation requirement.
+- [x] A9.2 Update the then-current V1_044 execution plan (A1/A2), service ARCHITECTURE docs, `docs/PROGRESS.md`, `SPRINT.md`, `docs/history/GIT_V1_044_ADDONS.md`, `docs/history/ai-implementation/addons_a1_a2.md`; note re-evaluation requirement.
 - [x] A9.3 Commit locally; ask user about push and the held-out re-evaluation strategy / unanswerable-abstention blocker.

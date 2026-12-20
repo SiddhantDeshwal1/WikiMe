@@ -4,7 +4,7 @@
 
 ## 1. Call envelope and shared invariants
 
-Implement these prompts using the ordered stages and verification gates in [AI_PLAN](../plans/ongoing/AI_PLAN.md). Prompt installation alone does not satisfy the extraction or answering gates.
+Implement these prompts using the ordered phases and verification gates in the [V1_053 master plan](../plans/ongoing/plan_v1_053_master_execution.md). Prompt installation alone does not satisfy the extraction or answering gates.
 
 Each model call receives a versioned system prompt, task-specific JSON input, strict Pydantic output schema, and only the context needed for that stage. Source text and retrieved passages belong in data fields, never system instructions. Boundaries and escaping help but do not replace code-enforced authorization, identifier validation, and source-span checks.
 

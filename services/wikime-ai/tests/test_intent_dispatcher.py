@@ -22,6 +22,7 @@ for _p in (_SERVICE_ROOT, _TESTS_DIR):
 from app.config import Settings  # noqa: E402
 from app.main import create_app  # noqa: E402
 from app.nvidia.schemas import NvidiaRateLimitError, StructuredOutputError  # noqa: E402
+from app.rag.dispatcher import is_no_file_upload_request  # noqa: E402
 from app.rag import (  # noqa: E402
     ChatDispatcher,
     HybridRetriever,
@@ -551,3 +552,37 @@ async def test_fastapi_rag_stream_normalizes_effort_and_workspace_v2_allowlist()
         parsed_v2 = _parse_sse(resp_v2.text)
         assert parsed_v2[0][0] == "intent"
         assert parsed_v2[-1][1]["effort"] == "medium"
+
+
+@pytest.mark.asyncio
+async def test_no_file_upload_request_asks_for_file_without_save_proposal() -> None:
+    assert is_no_file_upload_request("Upload my report") is True
+    assert is_no_file_upload_request("Please upload this PDF!") is True
+    assert is_no_file_upload_request("Remember this: upload my report on Friday") is False
+    assert is_no_file_upload_request('What does "upload my report" mean?') is False
+    assert is_no_file_upload_request("Upload my report and check conflicts") is False
+
+    provider = FakeModelProvider()
+    provider.structured_handlers["IntentClassificationOutput"] = lambda _msgs, _m: {
+        "intent": "save_memory",
+        "clarification_question": None,
+        "proposed_save_text": "Upload my report",
+    }
+    dispatcher = ChatDispatcher(
+        chat_model=provider,
+        cfg=Settings(_env_file=None, POSTGRES_URL=""),
+    )
+    events = [
+        ev
+        async for ev in dispatcher.stream(
+            workspace_id=uuid.uuid4(),
+            user_id=uuid.uuid4(),
+            query="Upload my report",
+        )
+    ]
+    assert events[0].event == "intent"
+    assert events[0].data["intent"] == "save_memory"
+    assert all(ev.event != "save_proposal" for ev in events)
+    assert any(ev.event == "token" and "attach" in ev.data["token"].lower() for ev in events)
+    assert events[-1].event == "done"
+    assert events[-1].data["finish_reason"] == "stop"

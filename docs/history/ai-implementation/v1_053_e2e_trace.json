@@ -1,0 +1,478 @@
+{
+  "task_id": "V1_053",
+  "phase": "Phase 1 \u2014 full local E2E trace",
+  "recorded_at_utc": "2026-12-20T08:16:18.532044+00:00",
+  "environment": {
+    "postgres": "postgres:18-alpine (ephemeral loopback)",
+    "qdrant": "qdrant/qdrant:latest (ephemeral loopback)",
+    "ai_service": "uvicorn app.main:app (live NVIDIA chat, KNOWLEDGE_ACCURACY_V2_ENABLED=false)",
+    "backend_service": "uvicorn app.main:app (KNOWLEDGE_RAG_ENABLED=true, REDIS_ENABLED=false)",
+    "web_service": "next dev (Chromium Playwright)",
+    "intent_model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+    "answer_model": "nvidia/nemotron-3.5-super-vl-120b-a12b",
+    "embedding_model": "nvidia/nemotron-3.5-embed-1b",
+    "rerank_model": "nvidia/nemotron-3.5-rerank-1b"
+  },
+  "http_sse_traces": [
+    {
+      "id": "AQ001",
+      "category": "greeting",
+      "expected_intent": "greeting",
+      "http_status": 200,
+      "latency_ms": 321.2,
+      "reload_persisted": true,
+      "sse": {
+        "event_order": [
+          "conversation",
+          "intent",
+          "token",
+          "done"
+        ],
+        "conversation": {
+          "has_conversation_id": true,
+          "chat_id_is_32hex": true,
+          "request_id_echoed": false
+        },
+        "intent": {
+          "intent": "greeting",
+          "response_mode": "conversational",
+          "show_progress": false
+        },
+        "status_stages": [],
+        "token_events": 1,
+        "token_chars": 29,
+        "citation_count": 0,
+        "save_proposal_seen": false,
+        "clarification_seen": false,
+        "error": null,
+        "usage": null,
+        "done": {
+          "finish_reason": "stop",
+          "intent": "greeting",
+          "response_mode": "conversational",
+          "model_profile": "everyday",
+          "effort": "low",
+          "effective_model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+          "retrieved_count": null,
+          "citation_count": null,
+          "has_usage": false
+        }
+      }
+    },
+    {
+      "id": "AQ003",
+      "category": "conversation",
+      "expected_intent": "conversation",
+      "http_status": 200,
+      "latency_ms": 1010.5,
+      "reload_persisted": true,
+      "sse": {
+        "event_order": [
+          "conversation",
+          "intent",
+          "token",
+          "done"
+        ],
+        "conversation": {
+          "has_conversation_id": true,
+          "chat_id_is_32hex": true,
+          "request_id_echoed": false
+        },
+        "intent": {
+          "intent": "greeting",
+          "response_mode": "conversational",
+          "show_progress": false
+        },
+        "status_stages": [],
+        "token_events": 1,
+        "token_chars": 29,
+        "citation_count": 0,
+        "save_proposal_seen": false,
+        "clarification_seen": false,
+        "error": null,
+        "usage": null,
+        "done": {
+          "finish_reason": "stop",
+          "intent": "greeting",
+          "response_mode": "conversational",
+          "model_profile": "everyday",
+          "effort": "low",
+          "effective_model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+          "retrieved_count": null,
+          "citation_count": null,
+          "has_usage": false
+        }
+      }
+    },
+    {
+      "id": "AQ004",
+      "category": "conversation",
+      "expected_intent": "conversation",
+      "http_status": 200,
+      "latency_ms": 805.8,
+      "reload_persisted": true,
+      "sse": {
+        "event_order": [
+          "conversation",
+          "intent",
+          "token",
+          "done"
+        ],
+        "conversation": {
+          "has_conversation_id": true,
+          "chat_id_is_32hex": true,
+          "request_id_echoed": false
+        },
+        "intent": {
+          "intent": "greeting",
+          "response_mode": "conversational",
+          "show_progress": false
+        },
+        "status_stages": [],
+        "token_events": 1,
+        "token_chars": 29,
+        "citation_count": 0,
+        "save_proposal_seen": false,
+        "clarification_seen": false,
+        "error": null,
+        "usage": null,
+        "done": {
+          "finish_reason": "stop",
+          "intent": "greeting",
+          "response_mode": "conversational",
+          "model_profile": "everyday",
+          "effort": "low",
+          "effective_model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+          "retrieved_count": null,
+          "citation_count": null,
+          "has_usage": false
+        }
+      }
+    },
+    {
+      "id": "AQ007",
+      "category": "memory_question",
+      "expected_intent": "memory_question",
+      "http_status": 200,
+      "latency_ms": 12787.0,
+      "reload_persisted": true,
+      "sse": {
+        "event_order": [
+          "conversation",
+          "intent",
+          "status",
+          "status",
+          "error",
+          "done"
+        ],
+        "conversation": {
+          "has_conversation_id": true,
+          "chat_id_is_32hex": true,
+          "request_id_echoed": false
+        },
+        "intent": {
+          "intent": "memory_question",
+          "response_mode": "grounded",
+          "show_progress": true
+        },
+        "status_stages": [
+          "understanding",
+          "retrieving"
+        ],
+        "token_events": 0,
+        "token_chars": 0,
+        "citation_count": 0,
+        "save_proposal_seen": false,
+        "clarification_seen": false,
+        "error": {
+          "code": "NVIDIA_UPSTREAM_ERROR",
+          "retryable": true,
+          "message_len": 56
+        },
+        "usage": null,
+        "done": {
+          "finish_reason": "error",
+          "intent": "memory_question",
+          "response_mode": "grounded",
+          "model_profile": "everyday",
+          "effort": "low",
+          "effective_model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+          "retrieved_count": null,
+          "citation_count": null,
+          "has_usage": false
+        }
+      }
+    },
+    {
+      "id": "AQ011",
+      "category": "upload_request",
+      "expected_intent": "save_memory",
+      "http_status": 200,
+      "latency_ms": 252.5,
+      "reload_persisted": true,
+      "sse": {
+        "event_order": [
+          "conversation",
+          "intent",
+          "token",
+          "done"
+        ],
+        "conversation": {
+          "has_conversation_id": true,
+          "chat_id_is_32hex": true,
+          "request_id_echoed": false
+        },
+        "intent": {
+          "intent": "save_memory",
+          "response_mode": "ingest",
+          "show_progress": false
+        },
+        "status_stages": [],
+        "token_events": 1,
+        "token_chars": 102,
+        "citation_count": 0,
+        "save_proposal_seen": false,
+        "clarification_seen": false,
+        "error": null,
+        "usage": null,
+        "done": {
+          "finish_reason": "stop",
+          "intent": "save_memory",
+          "response_mode": "ingest",
+          "model_profile": "everyday",
+          "effort": "low",
+          "effective_model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+          "retrieved_count": null,
+          "citation_count": null,
+          "has_usage": false
+        }
+      }
+    },
+    {
+      "id": "AQ012",
+      "category": "upload_request",
+      "expected_intent": "save_memory",
+      "http_status": 200,
+      "latency_ms": 842.3,
+      "reload_persisted": true,
+      "sse": {
+        "event_order": [
+          "conversation",
+          "intent",
+          "save_proposal",
+          "token",
+          "done"
+        ],
+        "conversation": {
+          "has_conversation_id": true,
+          "chat_id_is_32hex": true,
+          "request_id_echoed": false
+        },
+        "intent": {
+          "intent": "save_memory",
+          "response_mode": "ingest",
+          "show_progress": false
+        },
+        "status_stages": [],
+        "token_events": 1,
+        "token_chars": 67,
+        "citation_count": 0,
+        "save_proposal_seen": true,
+        "clarification_seen": false,
+        "error": null,
+        "usage": null,
+        "done": {
+          "finish_reason": "save_proposal",
+          "intent": "save_memory",
+          "response_mode": "ingest",
+          "model_profile": "everyday",
+          "effort": "low",
+          "effective_model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+          "retrieved_count": null,
+          "citation_count": null,
+          "has_usage": false
+        }
+      }
+    },
+    {
+      "id": "AQ016",
+      "category": "mixed_intent",
+      "expected_intent": "clarification",
+      "http_status": 200,
+      "latency_ms": 803.7,
+      "reload_persisted": true,
+      "sse": {
+        "event_order": [
+          "conversation",
+          "intent",
+          "save_proposal",
+          "token",
+          "done"
+        ],
+        "conversation": {
+          "has_conversation_id": true,
+          "chat_id_is_32hex": true,
+          "request_id_echoed": false
+        },
+        "intent": {
+          "intent": "save_memory",
+          "response_mode": "ingest",
+          "show_progress": false
+        },
+        "status_stages": [],
+        "token_events": 1,
+        "token_chars": 67,
+        "citation_count": 0,
+        "save_proposal_seen": true,
+        "clarification_seen": false,
+        "error": null,
+        "usage": null,
+        "done": {
+          "finish_reason": "save_proposal",
+          "intent": "save_memory",
+          "response_mode": "ingest",
+          "model_profile": "everyday",
+          "effort": "low",
+          "effective_model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+          "retrieved_count": null,
+          "citation_count": null,
+          "has_usage": false
+        }
+      }
+    },
+    {
+      "id": "AQ017",
+      "category": "clarification",
+      "expected_intent": "clarification",
+      "http_status": 200,
+      "latency_ms": 1986.8,
+      "reload_persisted": true,
+      "sse": {
+        "event_order": [
+          "conversation",
+          "intent",
+          "token",
+          "token",
+          "token",
+          "token",
+          "token",
+          "token",
+          "token",
+          "token",
+          "done"
+        ],
+        "conversation": {
+          "has_conversation_id": true,
+          "chat_id_is_32hex": true,
+          "request_id_echoed": false
+        },
+        "intent": {
+          "intent": "conversation",
+          "response_mode": "conversational",
+          "show_progress": false
+        },
+        "status_stages": [],
+        "token_events": 8,
+        "token_chars": 76,
+        "citation_count": 0,
+        "save_proposal_seen": false,
+        "clarification_seen": false,
+        "error": null,
+        "usage": null,
+        "done": {
+          "finish_reason": "stop",
+          "intent": "conversation",
+          "response_mode": "conversational",
+          "model_profile": "everyday",
+          "effort": "low",
+          "effective_model": "nvidia/nemotron-3.5-lightning-30b-a3b",
+          "retrieved_count": null,
+          "citation_count": null,
+          "has_usage": false
+        }
+      }
+    }
+  ],
+  "retriever_stage_probe": {
+    "synthetic_item_seeded": true,
+    "collection_name": "wikime_memories_v1_2048",
+    "vector_dimension": 2048,
+    "pg_fts_atlas_hits": 1,
+    "pg_fts_exact_id_hits": 1,
+    "pg_fts_other_user_hits": 0,
+    "qdrant_same_user_hits": 1,
+    "qdrant_other_user_hits": 0,
+    "pg_verified_candidates": 1,
+    "live_embed_probe": {
+      "ok": false,
+      "error_type": "NvidiaProviderError",
+      "error_code": "NVIDIA_PROVIDER_ERROR",
+      "status_code": 400,
+      "latency_ms": 193.1
+    },
+    "live_rerank_probe": {
+      "ok": false,
+      "error_type": "NvidiaUpstreamError",
+      "error_code": "NVIDIA_UPSTREAM_ERROR",
+      "latency_ms": 12084.8
+    }
+  },
+  "browser_playwright_traces": {
+    "ok": true,
+    "login": {
+      "ok": true,
+      "landed_path": "/chat",
+      "latency_ms": 1016,
+      "privacy_modal_dismissed": true
+    },
+    "aq001_hi": {
+      "http_status": 200,
+      "latency_ms": 8981,
+      "sse_events": [
+        "conversation",
+        "intent",
+        "token",
+        "done"
+      ],
+      "url_matches_chat_32hex": true,
+      "thought_chain_visible_count": 0,
+      "greeting_reply_visible": true,
+      "reload_preserved_url": true,
+      "reload_preserved_reply": true
+    },
+    "aq017_clarify": {
+      "http_status": 200,
+      "latency_ms": 2303,
+      "sse_events": [
+        "conversation",
+        "intent",
+        "token",
+        "token",
+        "token",
+        "token",
+        "token",
+        "token",
+        "token",
+        "token",
+        "done"
+      ],
+      "intent": "conversation",
+      "response_mode": "conversational",
+      "show_progress": false,
+      "url_matches_chat_32hex": true
+    },
+    "aq013_pdf_upload": {
+      "file_input_count": 1,
+      "prompt_inputs_after_attach": 1,
+      "ingest_post_count": 1,
+      "ingest_post_status": 202,
+      "ingest_draft_status": "QUEUED",
+      "chat_endpoint_called": false,
+      "review_or_status_ui_visible": true,
+      "post_submit_path": "/chat/df5a55d390f146fe8c8e1e421030a0f6",
+      "latency_ms": 3577
+    },
+    "console_error_count": 0,
+    "console_error_samples": []
+  }
+}

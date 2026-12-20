@@ -8,13 +8,20 @@ The [approved text knowledge design](architecture/text-knowledge-design.md) and 
 
 **Accuracy v2 release blocked:** V1_044 implemented lossless source handling, verified assertions, child retrieval, query planning, evidence sufficiency, and pre-display verification. Its held-out unanswerable abstention was `3/9`, below the required `0.95`; documented re-evaluation after A1/A2 and live-provider staging evidence remain outstanding. Keep `KNOWLEDGE_ACCURACY_V2_ENABLED=False` until the existing gate passes.
 
-**Deferred:** reels/scraping, graph retrieval, fine-tuning, semantic answer caching, synthetic question indexing, and HyDE experiments. PostgreSQL remains canonical; Qdrant is derived. LiteLLM and Jev are not requirements of the approved design. The [pending V1_051 plan](plans/pending/plan_v1_051_ai_agent_quality.md) coordinates measured chat and retrieval quality work without reopening completed V1_049 steps.
+**Deferred:** reels/scraping, graph retrieval, fine-tuning, semantic answer caching, synthetic question indexing, and HyDE experiments. PostgreSQL remains canonical; Qdrant is derived. LiteLLM and Jev are not requirements of the approved design. The [active V1_053 master plan](plans/ongoing/plan_v1_053_master_execution.md) tracks all remaining V1_033, V1_044, V1_046, and V1_051 work without reopening completed V1_049 steps.
 
 The former multimodal blueprint, high-level specifications, and PHASE/STEP checklists are preserved in [historical architecture](history/architecture_before_text_accuracy_design.md). Operational topology remains in [the platform overview](architecture/overview.md), [database hub](database/README.md), and [deployment hub](deployment/README.md). Existing task IDs and completion history below remain intact.
 
 # Roadmap & Tasks
 
-- [ ] **V1_051: AI Agent Quality, Adaptive Retrieval & Release Gates** ([pending plan](plans/pending/plan_v1_051_ai_agent_quality.md))
+- [ ] **V1_053: WikiMe Master Execution — AI Quality, Accuracy Release, and Neon Operations** ([active plan](plans/ongoing/plan_v1_053_master_execution.md))
+  - [x] Consolidate open V1_033, V1_044, V1_046, and V1_051 work into one phased execution plan and sprint entry.
+  - [ ] Establish the labeled AI baseline, correct demonstrated quality gaps, and pass the existing v2 release gate.
+  - [ ] Complete independent Neon recovery and live Neon/Resend operational closure.
+  - [ ] Reconcile documentation, delivery evidence, and original task statuses.
+
+- [ ] **V1_051: AI Agent Quality, Adaptive Retrieval & Release Gates** ([merged into V1_053](plans/ongoing/plan_v1_053_master_execution.md))
+  - NOTE: Verified work and remaining gates are merged into V1_053 because the user requested one master plan and sprint checklist. See the active master plan for completion evidence; this original task remains open until its gates pass.
   - [x] Merge the intent, enterprise-checkpoint, and agentic-retrieval research drafts into one pending plan based on the latest V1_049 implementation.
   - [ ] Measure routing, upload, search, evidence, answer, safety, cost, and model-change failures by stage without duplicating completed V1_049 work.
   - [ ] Resolve V1_044's failed abstention gate through its documented re-evaluation and live-provider staging procedure before enabling v2.
@@ -262,6 +269,7 @@ The former multimodal blueprint, high-level specifications, and PHASE/STEP check
   - [x] Register `NVIDIA_API_KEY`, `AI_INTERNAL_TOKEN`, and `QDRANT_API_KEY` in `oci-secrets.json`, update `fetch-oci-secrets.py` / `pull-deploy.sh` / `deploy.sh` / `healthcheck.sh` + tests, and configure feature-flagged rollout (`KNOWLEDGE_RAG_ENABLED`)
 
 - [ ] **V1_033: Cloud Database Migration (Neon PostgreSQL) & Store Governance**
+  - NOTE: Verified work and remaining gates are merged into V1_053 because the user requested one master plan and sprint checklist. See the active master plan for completion evidence; this original task remains open until its gates pass.
   - [x] Phase 0: Register task, align `dataops/PLAN.md`, establish live DB/host inventory, and verify Neon `alpha-home-01-wikime-postgres` (`flat-brook-78326106`) capacity
   - [x] Phase 1: Make deployment, Vault secret fetcher (`POSTGRES_PROVIDER=local|neon`), Ansible, `wikime-db-migrate`, `wikime_db`, `wikime-backend`, and `wikime-ai` independent of local PostgreSQL (with TLS `verify-full` and least-privilege role grants)
   - [x] Phase 2: Provision `wikime` DB/roles/rehearsal branch in dedicated `alpha-home-01-wikime-postgres` (`flat-brook-78326106`, PG 18.7), test `pgcopydb --follow` (per Step 2.5 boundary), and pass write-paused PG 18 `pg_dump`/`pg_restore` rehearsal (`0.32s`/`16.11s`) + parity & TLS checks
@@ -338,7 +346,8 @@ The former multimodal blueprint, high-level specifications, and PHASE/STEP check
   - [x] Phase 3 (`ProfileView`, `UserAvatar`, `SettingsSidebarShell` & Chat `Sidebar`): Remove `"Open settings"` from `ProfileView` & add 5h/weekly `RateLimitMeter`s; replace `"My Invoice"` in `UserAvatar` with display-only Weekly Limit bar+`Gauge`; make Settings sidebar non-collapsible with top transparent curvy `"Back to app"`, live search bar, and zero `"Back to chat"` buttons; add Chat `Sidebar` footer `Gauge` submenu, bigger/thicker/curvier icons, remove `"Expand sidebar"` button, and smooth 60fps `motion.aside` expand/collapse
   - [x] Phase 4 (Docs, Tests, Screenshots, Push & CI): Update `FRONTEND_DESIGN.md`, update & expand Vitest + Playwright E2E tests, verify all checks & screenshots, commit in feature-grouped commits (`GENAI=YES`), push to `origin/main`, and monitor GitHub Actions until passing
 
-- [ ] **V1_044: Sequential Implementation of WikiMe's Text Knowledge Layer ([`AI_PLAN.md`](plans/ongoing/AI_PLAN.md))**
+- [ ] **V1_044: Sequential Implementation of WikiMe's Text Knowledge Layer ([merged into V1_053](plans/ongoing/plan_v1_053_master_execution.md))**
+  - NOTE: Verified work and remaining gates are merged into V1_053 because the user requested one master plan and sprint checklist. See the active master plan for completion evidence; this original task remains open until its gates pass.
   - [x] Phase 0: Establish an executable baseline (repository/code/migration/test-resource inventory, 300-question benchmark corpus & 150/150 split, opt-in live-provider runner, baseline development run & defect reproductions)
   - [x] Phase 1: Shared contracts and provider capabilities (`EvidenceRef`, `Assertion`, `QueryPlan`, `AnswerDraft`/`AnswerVerification`, manifests, `KNOWLEDGE_ACCURACY_V2_ENABLED`, `QUERY_MODEL`/`VERIFY_MODEL`, lossless tokenizer & readiness gate)
   - [x] Phase 2: Authoritative source and evidence storage (forward-only v2 schema & migrations, tenant-safe repositories, revision-aware workflows, build lifecycle, shared exact hashing)
@@ -363,6 +372,7 @@ The former multimodal blueprint, high-level specifications, and PHASE/STEP check
   - [x] Phase 4: Reconcile `infra/README.md`, `docs/database/README.md`, `docs/authentication/vault.md`, and run local validation/deploy suites (`validate-oci-secrets-map.py`, `test_deploy_oci_vault.sh`, `test_pull_deploy.sh`)
 
 - [ ] **V1_046: Let Neon Sleep Between Real Work (Zero Idle Pools, Redis Wake Signals, 03:00 UTC Scan & Signed Resend Webhooks)** *(code, DB migration `0010`, infra & tests implemented & verified locally; live Neon 24–48h observation, 2-email Resend dashboard closure, & post-deploy `oci-secret-add` activation remain operational post-deploy steps)*
+  - NOTE: Verified work and remaining gates are merged into V1_053 because the user requested one master plan and sprint checklist. See the active master plan for completion evidence; this original task remains open until its gates pass.
   - [x] Phase 1: Repository pool/worker/`/healthz` baseline audit + `min_size=0`/`max_inactive_connection_lifetime=60` pools, DB-free `/healthz` vs DB `/readyz`, and skip starting `wikime-knowledge-worker` when AI/RAG is disabled
   - [x] Phase 2: Post-commit disposable Redis wake signals, local retry/lease timers, Redis reconnect without PG queries, and single 03:00 UTC daily recovery scan
   - [x] Phase 3: Migration `0010` (`email_webhook_inbox` + `email_outbox` reconciliation columns), `POST /api/v1/webhooks/resend` with pre-DB Svix HMAC verification & provider-time ordering, stop `GET /emails` polling & 24h stale `needs_reconciliation`

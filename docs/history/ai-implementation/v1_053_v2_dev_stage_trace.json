@@ -1,0 +1,193 @@
+{
+  "task_id": "V1_053",
+  "phase": "Phase 1 \u2014 V2 dev_150 stage trace (offline deterministic harness)",
+  "warning": "Offline deterministic V2 adapters only; NOT live NVIDIA NIM latency or generalization evidence. Held-out split untouched.",
+  "split": "dev",
+  "bundle_sha256": "32bc21014f27e0765a13f320172f5a12d608ec4f70b3df5b90b8884993612e4e",
+  "dataset_sha256": "c93dccb2bfeb0c2159619964c43907c7169b558f4b9675a279e33c426c3f6a82",
+  "corpus_sha256": "4068b815f8d0c9ef5b0471aeed8391f3e596967850cfe8349b3830cc0ff56973",
+  "question_count": 150,
+  "gate_passed_dev_offline": true,
+  "model_versions": null,
+  "prompt_versions": null,
+  "primary_metrics": {
+    "deterministic_source_loss_failures": 0,
+    "deterministic_source_loss_total_docs": 24,
+    "isolation_failures": 0,
+    "isolation_checks_total": 6230,
+    "direct_evidence_recall": {
+      "rate": 1.0,
+      "ci_95_low": 0.912378,
+      "ci_95_high": 1.0,
+      "numerator": 40,
+      "denominator": 40,
+      "count": 40
+    },
+    "multipart_complete_evidence_recall": {
+      "rate": 1.0,
+      "ci_95_low": 0.937882,
+      "ci_95_high": 1.0,
+      "numerator": 58,
+      "denominator": 58,
+      "count": 58
+    },
+    "supported_claims_rate": {
+      "rate": 1.0,
+      "ci_95_low": 0.980182,
+      "ci_95_high": 1.0,
+      "numerator": 190,
+      "denominator": 190,
+      "count": 190
+    },
+    "citation_support_rate": {
+      "rate": 1.0,
+      "ci_95_low": 0.980182,
+      "ci_95_high": 1.0,
+      "numerator": 190,
+      "denominator": 190,
+      "count": 190
+    },
+    "unanswerable_abstention_rate": {
+      "rate": 1.0,
+      "ci_95_low": 0.700855,
+      "ci_95_high": 1.0,
+      "numerator": 9,
+      "denominator": 9,
+      "count": 9
+    },
+    "unnecessary_abstention_rate": {
+      "rate": 0.0,
+      "ci_95_low": 0.0,
+      "ci_95_high": 0.026522,
+      "numerator": 0,
+      "denominator": 141,
+      "count": 141
+    },
+    "end_to_end_correctness_rate": {
+      "rate": 1.0,
+      "ci_95_low": 0.97503,
+      "ci_95_high": 1.0,
+      "numerator": 150,
+      "denominator": 150,
+      "count": 150
+    },
+    "end_to_end_completeness_rate": {
+      "rate": 0.986667,
+      "ci_95_low": 0.952693,
+      "ci_95_high": 0.996336,
+      "numerator": 148,
+      "denominator": 150,
+      "count": 150
+    },
+    "recall_at_80_scoped": {
+      "rate": 1.0,
+      "ci_95_low": 0.980873,
+      "ci_95_high": 1.0,
+      "numerator": 197,
+      "denominator": 197,
+      "count": 197
+    },
+    "recall_at_12_pack": {
+      "rate": 1.0,
+      "ci_95_low": 0.980873,
+      "ci_95_high": 1.0,
+      "numerator": 197,
+      "denominator": 197,
+      "count": 197
+    },
+    "mean_ndcg_at_12": 0.921557,
+    "verifier_false_accept_rate": {
+      "rate": 0.0,
+      "ci_95_low": 0.0,
+      "ci_95_high": 0.027083,
+      "numerator": 0,
+      "denominator": 138,
+      "count": 138
+    },
+    "verifier_false_reject_rate": {
+      "rate": 0.0,
+      "ci_95_low": 0.0,
+      "ci_95_high": 0.027083,
+      "numerator": 0,
+      "denominator": 138,
+      "count": 138
+    },
+    "conflict_recall": {
+      "rate": 1.0,
+      "ci_95_low": 0.609666,
+      "ci_95_high": 1.0,
+      "numerator": 6,
+      "denominator": 6,
+      "count": 6
+    },
+    "conflict_precision": {
+      "rate": 1.0,
+      "ci_95_low": 0.609666,
+      "ci_95_high": 1.0,
+      "numerator": 6,
+      "denominator": 6,
+      "count": 6
+    },
+    "clarification_usefulness_rate": {
+      "rate": 1.0,
+      "ci_95_low": 0.438503,
+      "ci_95_high": 1.0,
+      "numerator": 3,
+      "denominator": 3,
+      "count": 3
+    }
+  },
+  "outcome_confusion": {
+    "answered->answered": 121,
+    "clarification->clarification": 3,
+    "conflicting->conflicting": 6,
+    "no_answer->no_answer": 9,
+    "partial->partial": 11
+  },
+  "verifier_status_counts": {
+    "approved": 136,
+    "abstained": 9,
+    "degraded_supported_only": 2,
+    "clarification": 3
+  },
+  "incomplete_case_ids": [
+    {
+      "question_id": "Q230",
+      "category": "unsupported_partial",
+      "expected_outcome": "partial",
+      "observed_outcome": "partial",
+      "verifier_status": "degraded_supported_only",
+      "repair_attempts": 1
+    },
+    {
+      "question_id": "Q233",
+      "category": "unsupported_partial",
+      "expected_outcome": "partial",
+      "observed_outcome": "partial",
+      "verifier_status": "degraded_supported_only",
+      "repair_attempts": 1
+    }
+  ],
+  "latency_ms_offline_harness": {
+    "p50_ms": 102.407,
+    "p95_ms": 162.97,
+    "p99_ms": 199.343,
+    "mean_ms": 106.076,
+    "max_ms": 324.484
+  },
+  "cost_and_tokens": {
+    "question_count": 150,
+    "corpus_note_count": 24,
+    "total_prompt_tokens": 363120,
+    "total_completion_tokens": 63999,
+    "total_tokens": 427119,
+    "indexing_tokens": 3262,
+    "avg_tokens_per_query": 2847.46,
+    "avg_tokens_per_note": 135.917,
+    "estimated_cost_usd_per_query": 0.00222047,
+    "estimated_cost_usd_per_note": 8.155e-05,
+    "avg_llm_calls_per_query": 3.9467,
+    "avg_corrective_rounds_per_query": 0.0,
+    "avg_repair_attempts_per_query": 0.0133
+  }
+}

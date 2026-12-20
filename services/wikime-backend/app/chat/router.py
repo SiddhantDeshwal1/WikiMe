@@ -545,6 +545,9 @@ def _sanitize_clarification_history_metadata(
     return sanitized
 
 
+_UNSET_EFFECTIVE_MODEL: Any = object()
+
+
 def _build_done_payload(
     *,
     conversation_id: uuid.UUID | None,
@@ -552,12 +555,17 @@ def _build_done_payload(
     finish_reason: str,
     model_profile: str = "everyday",
     effort: str = "low",
-    effective_model: str | None = None,
+    effective_model: str | None = _UNSET_EFFECTIVE_MODEL,
     intent: str | None = None,
     response_mode: str | None = None,
     error_code: str | None = None,
     snapshot_disclaimer: str | None = None,
 ) -> dict[str, Any]:
+    resolved_effective_model = (
+        _MODEL_BY_PROFILE.get(model_profile, _MODEL_BY_PROFILE["everyday"])
+        if effective_model is _UNSET_EFFECTIVE_MODEL
+        else effective_model
+    )
     payload: dict[str, Any] = {
         "conversation_id": str(conversation_id) if conversation_id else None,
         "chat_id": conversation_id.hex if conversation_id else None,
@@ -565,8 +573,7 @@ def _build_done_payload(
         "finish_reason": finish_reason,
         "model_profile": model_profile,
         "effort": effort,
-        "effective_model": effective_model
-        or _MODEL_BY_PROFILE.get(model_profile, _MODEL_BY_PROFILE["everyday"]),
+        "effective_model": resolved_effective_model,
         "intent": intent,
         "response_mode": response_mode,
     }
@@ -720,10 +727,13 @@ async def _replay_existing_response_sse(
     effort_val = str(meta_mapping.get("effort") or "low").strip().lower()
     if effort_val not in {"low", "medium", "high"}:
         effort_val = "low"
-    effective_model_val = (
-        _clean_short_telemetry_str(meta_mapping.get("effective_model"), max_len=160)
-        or _MODEL_BY_PROFILE[model_profile_val]
-    )
+    if "effective_model" in meta_mapping and meta_mapping.get("effective_model") is None:
+        effective_model_val: str | None = None
+    else:
+        effective_model_val = (
+            _clean_short_telemetry_str(meta_mapping.get("effective_model"), max_len=160)
+            or _MODEL_BY_PROFILE[model_profile_val]
+        )
 
     if intent_val is not None or response_mode_val is not None:
         show_progress_val = bool(
@@ -1296,7 +1306,7 @@ async def stream_chat(
         intent_value: str | None = None
         response_mode_value: str | None = None
         show_progress_value: bool | None = None
-        effective_model_value: str = default_effective_model
+        effective_model_value: str | None = default_effective_model
         done_emitted = False
 
         if conv_id is not None:
@@ -1514,13 +1524,16 @@ async def stream_chat(
                     else:
                         retrieval_metadata.pop("snapshot_disclaimer", None)
 
-                    done_effective_model = _clean_short_telemetry_str(
-                        evt_data.get("effective_model")
-                        or retrieval_metadata.get("effective_model"),
-                        max_len=160,
-                    )
-                    if done_effective_model is not None:
-                        effective_model_value = done_effective_model
+                    if "effective_model" in evt_data and evt_data.get("effective_model") is None:
+                        effective_model_value = None
+                    else:
+                        done_effective_model = _clean_short_telemetry_str(
+                            evt_data.get("effective_model")
+                            or retrieval_metadata.get("effective_model"),
+                            max_len=160,
+                        )
+                        if done_effective_model is not None:
+                            effective_model_value = done_effective_model
                     if intent_value is None:
                         intent_value = _clean_short_telemetry_str(
                             evt_data.get("intent") or retrieval_metadata.get("intent"),
