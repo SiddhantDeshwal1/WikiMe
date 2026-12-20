@@ -831,6 +831,62 @@
             mode: "0640"
           notify: Restart wikime-auto-deploy timer
 
+        - name: Ensure DataOps backup directory exists
+          ansible.builtin.file:
+            path: "{{ wikime_backup_dir }}"
+            state: directory
+            owner: "{{ wikime_deploy_user }}"
+            group: "{{ wikime_deploy_group }}"
+            mode: "0750"
+          when:
+            - wikime_backup_enabled | bool
+            - wikime_postgres_provider == 'neon'
+
+        - name: Deploy DataOps Neon backup script
+          ansible.builtin.copy:
+            src: "{{ playbook_dir }}/../../scripts/neon-backup-dataops.py"
+            dest: "{{ wikime_backup_dir }}/neon-backup-dataops.py"
+            owner: "{{ wikime_deploy_user }}"
+            group: "{{ wikime_deploy_group }}"
+            mode: "0750"
+          when:
+            - wikime_backup_enabled | bool
+            - wikime_postgres_provider == 'neon'
+
+        - name: Deploy DataOps backup public GPG key when supplied
+          ansible.builtin.copy:
+            src: "{{ wikime_backup_public_key_src }}"
+            dest: "{{ wikime_backup_dir }}/wikime-backup-public.asc"
+            owner: "{{ wikime_deploy_user }}"
+            group: "{{ wikime_deploy_group }}"
+            mode: "0644"
+          when:
+            - wikime_backup_enabled | bool
+            - wikime_postgres_provider == 'neon'
+            - (wikime_backup_public_key_src | default('') | trim) | length > 0
+
+        - name: Deploy DataOps Neon backup systemd user service
+          ansible.builtin.template:
+            src: templates/wikime-neon-backup.service.j2
+            dest: "/home/{{ wikime_deploy_user }}/.config/systemd/user/wikime-neon-backup.service"
+            owner: "{{ wikime_deploy_user }}"
+            group: "{{ wikime_deploy_group }}"
+            mode: "0640"
+          when:
+            - wikime_backup_enabled | bool
+            - wikime_postgres_provider == 'neon'
+
+        - name: Deploy DataOps Neon backup systemd user timer
+          ansible.builtin.template:
+            src: templates/wikime-neon-backup.timer.j2
+            dest: "/home/{{ wikime_deploy_user }}/.config/systemd/user/wikime-neon-backup.timer"
+            owner: "{{ wikime_deploy_user }}"
+            group: "{{ wikime_deploy_group }}"
+            mode: "0640"
+          when:
+            - wikime_backup_enabled | bool
+            - wikime_postgres_provider == 'neon'
+
         - name: Reload systemd user daemon to generate Quadlet units
           ansible.builtin.systemd:
             daemon_reload: true
@@ -881,6 +937,16 @@
             scope: user
             enabled: "{{ wikime_auto_deploy_enabled | bool }}"
             state: "{{ 'started' if (wikime_auto_deploy_enabled | bool) else 'stopped' }}"
+
+        - name: Enable and start wikime-neon-backup user timer
+          ansible.builtin.systemd:
+            name: wikime-neon-backup.timer
+            scope: user
+            enabled: true
+            state: started
+          when:
+            - wikime_backup_enabled | bool
+            - wikime_postgres_provider == 'neon'
 
         - name: Write WikiMe bootstrap version marker
           ansible.builtin.copy:

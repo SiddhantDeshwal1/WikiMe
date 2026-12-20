@@ -10,17 +10,17 @@ This document details the internal architecture, NVIDIA NIM model adapters, over
 
 ## 1. System Overview & Dual-Pipeline Lifecycle
 
-`wikime-ai` is an internal HTTP/SSE microservice (`:8080`, authenticated via `X-Internal-Service-Token`) that shares `wikime_db` with `wikime-backend` and `wikime-knowledge-worker`. It executes two core v1 pipelines using a direct pooled `httpx.AsyncClient` NVIDIA NIM HTTP adapter:
+`wikime-ai` is an internal HTTP/SSE microservice (`:8080`, authenticated via `X-Internal-Service-Token`) that shares `wikime_db` with `wikime-backend` and `wikime-knowledge-worker`. It executes two core v1 pipelines via `build_model_provider()` (`CompositeModelProvider`): NVIDIA NIM handles chat/reasoning/omni (`STRUCTURE_MODEL`, `CONFLICT_MODEL`, `ANSWER_MODEL`, `EVERYDAY_MODEL`, `REASONING_MODEL`, `INTENT_CLASSIFIER_MODEL`, `ASR_MODEL`), while production retrieval uses **Cloudflare Workers AI** (`EMBEDDING_PROVIDER=cloudflare`, `@cf/baai/bge-m3` 1,024-dim; `RERANK_PROVIDER=cloudflare`, `@cf/baai/bge-reranker-base` strict probability validation). The NVIDIA NIM retrieval adapters remain supported as fallback/rollback configuration:
 
-1. **Ingestion Structuring, Overlap & Conflict Pipeline**: Map-reduce summarization (for long documents), structured metadata/claim extraction (`STRUCTURE_MODEL`), 2,048-dim embedding (`EMBEDDING_MODEL`), deterministic threshold rule evaluation (`OverlapRuleEngine`), claim comparison (`CONFLICT_MODEL`), pre-publish recheck (`/internal/v1/ingest/recheck`), and merge-draft synthesis (`/internal/v1/conflicts/merge-draft`).
-2. **Hybrid RAG Recall & Grounded Streaming Pipeline (`/internal/v1/rag/stream`)**: Optional multi-turn query condensation, parallel Qdrant dense search (`limit=20`) + PostgreSQL FTS (`limit=20`), Reciprocal Rank Fusion (RRF), NVIDIA reranking (`RERANK_MODEL`), authoritative PostgreSQL verification, bounded context assembly (up to 8 passages / 8,000 tokens with adjacent chunk expansion), and strictly grounded streaming synthesis (`ANSWER_MODEL`).
+1. **Ingestion Structuring, Overlap & Conflict Pipeline**: Map-reduce summarization (for long documents), structured metadata/claim extraction (`STRUCTURE_MODEL`), 1,024-dim embedding (`EMBEDDING_MODEL`), deterministic threshold rule evaluation (`OverlapRuleEngine`), claim comparison (`CONFLICT_MODEL`), pre-publish recheck (`/internal/v1/ingest/recheck`), and merge-draft synthesis (`/internal/v1/conflicts/merge-draft`).
+2. **Hybrid RAG Recall & Grounded Streaming Pipeline (`/internal/v1/rag/stream`)**: Optional multi-turn query condensation, parallel Qdrant dense search (`limit=20`) + PostgreSQL FTS (`limit=20`), Reciprocal Rank Fusion (RRF), reranking (`RERANK_MODEL`), authoritative PostgreSQL verification, bounded context assembly (up to 8 passages / 8,000 tokens with adjacent chunk expansion), and strictly grounded streaming synthesis (`ANSWER_MODEL`).
 
 ```mermaid
 flowchart TD
     subgraph Ingestion["Pipeline 1: Structuring, Overlap & Conflict Evaluation"]
         Extracted["Extracted Text (<= 200k chars)"] --> MapReduce["Map-Reduce Summarizer\n(STRUCTURE_MODEL, enable_thinking=False)"]
         MapReduce --> StructJSON["Title, Summary, Topics, Entities, Claims\n(+ 1 JSON Repair Attempt)"]
-        StructJSON --> EmbedSummary["Embed Summary (2048-dim, input_type=passage)\nnvidia/nemotron-3.5-embed-1b"]
+        StructJSON --> EmbedSummary["Embed Summary (1024-dim)\n@cf/baai/bge-m3"]
         EmbedSummary --> RuleEngine["OverlapRuleEngine"]
         RuleEngine -- "Normalized Hash Match" --> ExactDup["EXACT_HASH_DUPLICATE (Mandatory)"]
         RuleEngine -- "< 0.80" --> Clean["No Overlap Warning"]
@@ -32,13 +32,13 @@ flowchart TD
         Query["Query + History"] --> Condense["Optional Multi-Turn Condenser"]
         Condense --> ParallelSearch
         subgraph ParallelSearch["Parallel Retrieval"]
-            QdrantSearch["Qdrant 2048-dim Dense Search (limit=20)\nwikime_memories_v1_2048"]
+            QdrantSearch["Qdrant 1024-dim Dense Search (limit=20)\nwikime_memories_cf_bge_m3_1024"]
             PGFTS["PostgreSQL FTS (limit=20)\nweighted simple + english tsvector"]
         end
         QdrantSearch --> RRF["Reciprocal Rank Fusion (RRF)"]
         PGFTS --> RRF
         RRF --> PGVerify["Authoritative PG Check\n(workspace_id, user_id, current_version_id, INDEXED)"]
-        PGVerify --> Rerank["NVIDIA Reranker\nnvidia/nemotron-3.5-rerank-1b"]
+        PGVerify --> Rerank["Cloudflare Reranker\n@cf/baai/bge-reranker-base"]
         Rerank --> Budget["Up to 8 Passages / 8,000-Token Budget\n(+ Adjacent Chunk Expansion)"]
         Budget -- "No Grounded Evidence" --> NoAnswer["SSE no_answer:\n'Nothing found in your saved knowledge.'"]
         Budget -- "Grounded Passages" --> AnswerLLM["ANSWER_MODEL SSE Stream\n(status, token, citation, done)"]
@@ -62,8 +62,8 @@ Rather than running LiteLLM Proxy or gRPC, `wikime-ai` uses a direct pooled `htt
   | `REASONING_MODEL` | `nvidia/nemotron-3.5-super-vl-120b-a12b` | Deep reasoning profile |
   | `QUERY_MODEL` | inherits `ANSWER_MODEL` | Target v2 query planning & bounded retrieval variants (`V1_044` Phase 1) |
   | `VERIFY_MODEL` | inherits `ANSWER_MODEL` | Target v2 assertion/evidence/answer verification (`V1_044` Phase 1) |
-  | `EMBEDDING_MODEL` | `nvidia/nemotron-3.5-embed-1b` | `2048`-dim embeddings with explicit `input_type="passage"` or `input_type="query"` |
-  | `RERANK_MODEL` | `nvidia/nemotron-3.5-rerank-1b` | Cross-encoder passage reranking with `RERANK_SCORE_FORMAT` (`logit`/`probability`/`auto`) normalization |
+  | `EMBEDDING_PROVIDER` / `EMBEDDING_MODEL` | `cloudflare` / `@cf/baai/bge-m3` (prod; code default `nvidia-nim`) | `1024`-dim embeddings in prod (`wikime_memories_cf_bge_m3_1024`); `2048`-dim `nvidia/nemotron-3.5-embed-1b` kept for rollback |
+  | `RERANK_PROVIDER` / `RERANK_MODEL` | `cloudflare` / `@cf/baai/bge-reranker-base` (prod; code default `nvidia-nim`) | Passage reranking with strict unique-ID, completeness, and `[0.0, 1.0]` probability validation (no clamping); `nvidia/nemotron-3.5-rerank-1b` kept for rollback |
   *(Nemotron 3 Nano hosted inference reached end of life and is not used. `KNOWLEDGE_ACCURACY_V2_ENABLED` defaults to `false`; tokenizer asset `tiktoken-0.14.0:cl100k_base` is SHA-256 pinned in `Dockerfile`.)*
 
 - **Resilience & Reliability Controls**:
@@ -91,12 +91,12 @@ Rather than running LiteLLM Proxy or gRPC, `wikime-ai` uses a direct pooled `htt
 ## 4. Hybrid RAG Recall, Authoritative Verification & Grounding
 
 1. **Parallel Hybrid Retrieval**:
-   - **Qdrant (`limit=20`)**: Embeds query with `input_type="query"` (`nvidia/nemotron-3.5-embed-1b`, 2,048-dim) and searches `wikime_memories_v1_2048` pre-filtered by `workspace_id`, `user_id`, and `status = "INDEXED"`.
+   - **Qdrant (`limit=20`)**: Embeds query (`@cf/baai/bge-m3`, 1,024-dim in prod via `EMBEDDING_PROVIDER=cloudflare`) and searches `wikime_memories_cf_bge_m3_1024` pre-filtered by `workspace_id`, `user_id`, and `status = "INDEXED"`.
    - **PostgreSQL FTS (`limit=20`)**: Queries `memory_chunks.tsv` (weighted `'simple'` + `'english'` `tsvector`) joined to active `items` (`lifecycle_status = 'INDEXED'`, `deleted_at IS NULL`, `current_version_id`).
 2. **Reciprocal Rank Fusion (RRF) & Authoritative Verification**:
    - Combine dense and lexical hit rankings via RRF, then verify candidate chunks in PostgreSQL before reranking (`items.workspace_id`, `items.user_id`, `items.lifecycle_status = 'INDEXED'`, `items.deleted_at IS NULL`, `memory_chunks.item_version_id = items.current_version_id`).
 3. **Reranking**:
-   - Rerank verified candidates with `nvidia/nemotron-3.5-rerank-1b`. The adapter maps raw scores through sigmoid into `[0.0, 1.0]`; these values are not calibrated factual confidence.
+   - Rerank verified candidates with `@cf/baai/bge-reranker-base` (`score_format="probability"`, strict ID/coverage/range checks; threshold `0.02` pending broader `dev_150` calibration). Scores are not calibrated factual confidence.
 4. **Context Budget & Adjacent Chunk Expansion**:
    - Selects up to **8 passages** within an **8,000-token budget**, expanding adjacent chunks (`chunk_index - 1`, `chunk_index + 1`) when budget allows so citations retain surrounding context.
 5. **Strict Negative Grounding & Gap Reporting**:

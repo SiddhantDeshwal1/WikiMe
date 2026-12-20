@@ -194,3 +194,43 @@ def test_build_model_provider_requires_cloudflare_credentials() -> None:
     )
     with pytest.raises(ValueError, match="CLOUDFLARE_ACCOUNT_ID"):
         build_model_provider(cfg)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("entries", "expected_code"),
+    [
+        ([{"id": "abc", "score": 0.5}], "CLOUDFLARE_RERANK_INVALID_ID"),
+        ([{"id": True, "score": 0.5}], "CLOUDFLARE_RERANK_INVALID_ID"),
+        ([{"id": 1.5, "score": 0.5}], "CLOUDFLARE_RERANK_INVALID_ID"),
+        ([{"id": -1, "score": 0.5}], "CLOUDFLARE_RERANK_INDEX_OUT_OF_RANGE"),
+        ([{"id": 9, "score": 0.5}], "CLOUDFLARE_RERANK_INDEX_OUT_OF_RANGE"),
+        (
+            [{"id": 0, "score": 0.2}, {"id": 0, "score": 0.8}, {"id": 1, "score": 0.3}],
+            "CLOUDFLARE_RERANK_DUPLICATE_ID",
+        ),
+        (
+            [{"id": 0, "score": 0.2}, {"id": 2, "score": 0.8}],
+            "CLOUDFLARE_RERANK_INCOMPLETE_RESPONSE",
+        ),
+        (
+            [{"id": 0, "score": -0.01}, {"id": 1, "score": 0.5}, {"id": 2, "score": 0.6}],
+            "RERANK_SCORE_OUT_OF_RANGE",
+        ),
+        (
+            [{"id": 0, "score": 1.05}, {"id": 1, "score": 0.5}, {"id": 2, "score": 0.6}],
+            "RERANK_SCORE_OUT_OF_RANGE",
+        ),
+    ],
+)
+async def test_cloudflare_rerank_rejects_malformed_responses(
+    entries: list[dict[str, Any]],
+    expected_code: str,
+) -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"success": True, "result": {"response": entries}})
+
+    adapter = CloudflareRerankAdapter(_make_mock_client(handler))
+    with pytest.raises(NvidiaUpstreamError) as exc_info:
+        await adapter.rerank_passages("q", ["p0", "p1", "p2"])
+    assert exc_info.value.code == expected_code

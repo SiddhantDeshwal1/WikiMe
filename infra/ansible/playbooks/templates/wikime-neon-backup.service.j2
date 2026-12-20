@@ -1,0 +1,16 @@
+[Unit]
+Description=WikiMe independent encrypted Neon PG18 backup to OCI Object Storage (V1_033)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 {{ wikime_backup_dir }}/neon-backup-dataops.py \
+  --bucket {{ wikime_backup_bucket }} \
+  --prefix {{ wikime_backup_prefix }} \
+  --base-env {{ wikime_base_dir }}/env/prod.env \
+  --vault-env {{ wikime_base_dir }}/env/oci-vault.env \
+  --gpg-pubkey {{ wikime_backup_dir }}/wikime-backup-public.asc \
+  --gpg-recipient {{ wikime_backup_gpg_recipient }} \
+  --gpg-fingerprint {{ wikime_backup_gpg_fingerprint }} \
+  --retain {{ wikime_backup_retain }} \
+  --status-file {{ wikime_backup_dir }}/status.json

@@ -121,6 +121,16 @@ wikime_openbao_ca_cert_src: ""
 wikime_caddy_log_dir: "/var/log/caddy"
 wikime_caddy_access_log: "/var/log/caddy/wikime-access.log"
 
+# Independent DataOps encrypted Neon backup timer (V1_033; private key held off-host only)
+wikime_backup_enabled: "true"
+wikime_backup_dir: "/opt/wikime-backup"
+wikime_backup_bucket: "alpha-database-backups"
+wikime_backup_prefix: "wikime/neon"
+wikime_backup_retain: 5
+wikime_backup_gpg_recipient: "wikime-backup-recovery@local.invalid"
+wikime_backup_gpg_fingerprint: "F5173D3D314EBBC4E68A5A5B7D5F21303476C573"
+wikime_backup_public_key_src: ""
+
 # Container registry & pull-based auto-deploy
 wikime_ghcr_registry: "ghcr.io"
 wikime_ghcr_owner: "siddhantdeshwal1"

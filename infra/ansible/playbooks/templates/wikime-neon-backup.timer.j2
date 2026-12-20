@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily encrypted Neon PG18 backup timer (03:30 UTC, {{ wikime_backup_retain }} retained generations)
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 UTC
+Persistent=true
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

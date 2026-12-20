@@ -224,6 +224,32 @@ class CloudflareEmbeddingAdapter:
         return all_vectors
 
 
+def _parse_passage_index(raw_id: object, passage_count: int) -> int:
+    if isinstance(raw_id, bool):
+        raise NvidiaUpstreamError(
+            "Cloudflare rerank passage id must be an integer, not boolean.",
+            retryable=True,
+            code="CLOUDFLARE_RERANK_INVALID_ID",
+        )
+    if isinstance(raw_id, int):
+        idx = raw_id
+    elif isinstance(raw_id, str) and raw_id.isascii() and raw_id.isdigit():
+        idx = int(raw_id)
+    else:
+        raise NvidiaUpstreamError(
+            f"Cloudflare rerank passage id is not a valid non-negative integer: {raw_id!r}.",
+            retryable=True,
+            code="CLOUDFLARE_RERANK_INVALID_ID",
+        )
+    if idx < 0 or idx >= passage_count:
+        raise NvidiaUpstreamError(
+            f"Cloudflare rerank returned out-of-range passage index {idx}.",
+            retryable=True,
+            code="CLOUDFLARE_RERANK_INDEX_OUT_OF_RANGE",
+        )
+    return idx
+
+
 class CloudflareRerankAdapter:
     """RerankModel adapter for Cloudflare Workers AI (@cf/baai/bge-reranker-base)."""
 
@@ -267,6 +293,7 @@ class CloudflareRerankAdapter:
             )
 
         ranked: list[RerankResult] = []
+        seen_ids: set[int] = set()
         for item in entries:
             if not isinstance(item, dict) or "id" not in item or "score" not in item:
                 raise NvidiaUpstreamError(
@@ -274,27 +301,40 @@ class CloudflareRerankAdapter:
                     retryable=True,
                     code="CLOUDFLARE_RERANK_INVALID_ENTRY",
                 )
-            idx = int(item["id"])
-            if idx < 0 or idx >= len(passages):
+            idx = _parse_passage_index(item["id"], len(passages))
+            if idx in seen_ids:
                 raise NvidiaUpstreamError(
-                    f"Cloudflare rerank returned out-of-range passage index {idx}.",
+                    f"Cloudflare rerank returned duplicate passage id {idx}.",
                     retryable=True,
-                    code="CLOUDFLARE_RERANK_INDEX_OUT_OF_RANGE",
+                    code="CLOUDFLARE_RERANK_DUPLICATE_ID",
                 )
+            seen_ids.add(idx)
             raw_score = _parse_finite_float(
                 item["score"],
                 label="rerank score",
                 code="RERANK_INVALID_SCORE",
             )
-            clamped = min(max(raw_score, 0.0), 1.0)
+            if not (0.0 <= raw_score <= 1.0):
+                raise NvidiaUpstreamError(
+                    f"Cloudflare rerank score {raw_score} outside expected [0.0, 1.0] probability range.",
+                    retryable=True,
+                    code="RERANK_SCORE_OUT_OF_RANGE",
+                )
             ranked.append(
                 RerankResult(
                     index=idx,
                     text=passages[idx],
                     raw_score=raw_score,
-                    score=clamped,
+                    score=raw_score,
                     raw_score_kind="probability",
                 )
+            )
+
+        if len(seen_ids) != len(passages):
+            raise NvidiaUpstreamError(
+                f"Cloudflare rerank returned {len(seen_ids)} unique ids for {len(passages)} passages.",
+                retryable=True,
+                code="CLOUDFLARE_RERANK_INCOMPLETE_RESPONSE",
             )
 
         ranked.sort(key=lambda r: (-r.score, r.index))
