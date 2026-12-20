@@ -31,3 +31,6 @@ test-results/
 .DS_Store
 Thumbs.db
 *.log
+
+# Local personal knowledge base source (never commit)
+/docs/knowledge_base/obs.md

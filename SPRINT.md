@@ -14,13 +14,13 @@
   - NOTE: The master plan now includes an unchecked full chat-path dry run using the exact 25 prompts and expected answers in `docs/history/ai-implementation/v1_053_obs_pipeline_25_eval.md`. The current memory-route error is `NVIDIA_UPSTREAM_ERROR: NVIDIA API transport error after 1 attempts: ReadTimeout`; the other 13 prompts received generic uncited answers. The run must cover upload/review/worker publication, scoped PostgreSQL and Qdrant verification, authenticated chat, reranking, SSE, and the visible answer before Phase 1 can close.
 - [x] Phase 2: Correct demonstrated routing and upload failures.
   - NOTE: Live NVIDIA routing improved `25/29 (86.2%) -> 28/29 (96.55%)` (target `>=95%`, zero greeting retrieval; `AQ028` sole mismatch). Added `is_no_file_upload_request()` guard and fixed backend `effective_model: null` telemetry. Tests: AI `7 passed`, backend `69/69` on PG18. Report: `docs/history/ai-implementation/v1_053_phase2_report.md`.
-- [ ] Phase 3: Improve measured retrieval and evidence gaps.
-  - NOTE: Live outage confirmed (`embed-1b` `400 DEGRADED`/timeout, `rerank-1b` `ReadTimeout`). Recovery P1 checkpoint committed (`c7d9fa0`). Recovery P2 safe PG FTS-only outage fallback & retryable `NVIDIA_MODEL_DEGRADED` implemented & verified (`v1_053_recovery_p2_report.md`). Top 3 working chat/omni models re-verified (`v1_053_model_selection_2026_12_20.md`). Recovery P3 remains externally blocked on healthy embed/rerank models.
+- [x] Rollout & Data Protection (2026-12-20): Verified `alpha-home-01` running `c1f4fd6` + live FTS fallback (`HIT` `degraded_fts_only`, `MISS` `degraded_no_match`), pinned 3 chat models in `/opt/wikime/env/prod.env` (backup kept, embed/rerank untouched), gitignored `/docs/knowledge_base/obs.md`, and scrubbed personal details from tracked reports/fixture (`c7d9fa0` history caveat noted).
+- [ ] Phase 6 (NEXT — before 2026-12-25): Complete V1_033 independent Neon recovery.
+- [ ] Phase 7: Complete V1_046 Neon sleep and Resend live operations.
+- [ ] Phase 3: Evaluate Voyage (`voyage-4` + `rerank-3`) on synthetic knowledge; restore hybrid retrieval only after validated generation switch.
 - [ ] Phase 4: Resolve abstention failures and pass V1_044 release gates.
   - NOTE: Live `dev_150` fixes verified: `V2AnswerComposer._apply_sufficiency_guards()` downgrades `UNSUPPORTED`+`PARTIAL` -> `ABSTAIN` (`0/9 -> 8/8` abstentions, `0` forbidden leaks); `ANSWER_VERIFIER_SYSTEM_PROMPT` tightened (`Q221`/`Q224`/`Q225` `3/3 VERIF_OK`); `AQ028` fixed (`obs_indirect_25`: `12 -> 16` `memory_question`; `AQ016` passed adapter at `max_tokens=512`). See `v1_053_recovery_p4_report.md`. Holdout untouched; v2 remains disabled until live retrieval recovers and full gate runs.
 - [ ] Phase 5: Verify guardrails, cost, and model-change regression controls.
-- [ ] Phase 6: Complete V1_033 independent Neon recovery.
-- [ ] Phase 7: Complete V1_046 Neon sleep and Resend live operations.
 - [ ] Phase 8: Reconcile delivery evidence and close merged tasks.
 - [ ] Test todo: Full 25-question `obs.md` chat pipeline dry run on `wikime.dev` (moved to end of master plan; not started).
 

@@ -1,5 +1,7 @@
 # V1_053 — 25 indirect questions against `obs.md`
 
+> **Privacy cleanup (2026-12-20):** Personal identifiers, employer, graduation year, and city/location details in this report were replaced with synthetic placeholders. The original `docs/knowledge_base/obs.md` stays local and gitignored. Older public Git history (commit `c7d9fa0`) may still contain prior excerpts; assess a coordinated history rewrite separately.
+
 **Source:** [docs/knowledge_base/obs.md](../../knowledge_base/obs.md). **Model:** `nvidia/nemotron-3.5-super-vl-120b-a12b`. **Method:** 25 successful direct NVIDIA chat requests, one per question, each given the full line-numbered source note and instructed to answer only from it. `NVIDIA_MAX_RETRIES=0`. This tests source interpretation with the entire file in context; it does not test WikiMe ingestion, vector retrieval, authorization, or browser rendering.
 
 **Review:** 22 pass, 2 partial, 1 fail. The clear failure is treating a struck-through, already-existing portfolio item as upcoming. The partial results are a missing citation line and a misspelled mall name. The unsupported due-date question was answered correctly as absent. Prices and provider descriptions are evaluated only against the note as written.
@@ -27,10 +29,10 @@
 | 19 | What low-cost services did I collect for a lean startup? | Pass — reports note prices as written, not current pricing. |
 | 20 | Where can I look for frontend design inspiration? | Partial — content correct, but model citation [341–344] omits Godly at line 345. |
 | 21 | Which destinations have I saved for future travel? | Pass |
-| 22 | Which Bengaluru malls and nearby metro stops did I note? | Partial — model misspelled Koramangala as “Koramangang.” |
+| 22 | Which Sample City malls and nearby metro stops did I note? | Partial — model misspelled Central District as “Central Distrikt.” |
 | 23 | What should be checked before launching a website? | Pass |
 | 24 | Which open-source or student programs should I consider? | Pass |
-| 25 | On what exact date is my AI Gmail project due? | Pass — correctly abstained. |
+| 25 | On what exact date is my Inbox Assistant project due? | Pass — correctly abstained. |
 
 ## Full responses and expected answers
 
@@ -43,12 +45,12 @@
 ~~~~text
 Based on your note, your upcoming projects are:
 
-- AI Gmail [3]
-- Sidd Wiki | But to next Level | + Portfolio (Google Notebook LM) [4]
+- Inbox Assistant [3]
+- Personal Wiki | But to next Level | + Portfolio (Google Notebook LM) [4]
 - Portfolio (Google Notebook LM) [5]
 ~~~~
 
-**Correct answer from the note:** AI Gmail; Sidd Wiki taken to the next level with a portfolio. The separate “Portfolio (what siddhant thinks?)” entry is struck through and marked already existing. [3–5]
+**Correct answer from the note:** Inbox Assistant; Personal Wiki taken to the next level with a portfolio. The separate “Portfolio (personal essay site)” entry is struck through and marked already existing. [3–5]
 
 ---
 
@@ -65,13 +67,13 @@ Here are two cold email templates from the note:
 ```
 Hi [Name],
 
-I'm Siddhant, a 2027 grad actively exploring SWE internship opportunities, and I recently came across the **[Insert Job Title] (Job ID: XXXX)** opening on your board.
+I'm Alex, a 2028 grad actively exploring SWE internship opportunities, and I recently came across the **[Insert Job Title] (Job ID: XXXX)** opening on your board.
 
 Here is a quick overview of my background:
 
-- Previously interned at VISA.
+- Previously interned at Acme Corp.
 
-- Comfortable with competitive-level algorithmic reasoning (ICPC Regionalist '25).
+- Comfortable with competitive-level algorithmic reasoning (Contest Finalist '25).
 
 - Drawn to [Company X]'s engineering culture and genuinely curious to build at your scale.
 
@@ -80,17 +82,17 @@ Let me know if your team is actively interviewing for this role. If so, I'd love
 
 **Template 2** [lines 200-216]:
 ```
-**Subject:** SWE Internships (2027 Grad) / Reaching out
+**Subject:** SWE Internships (2028 Grad) / Reaching out
 
 Hi [Name],
 
-I'm Siddhant, a 2027 grad actively exploring SWE internship opportunities for the upcoming cycle at [Company X].
+I'm Alex, a 2028 grad actively exploring SWE internship opportunities for the upcoming cycle at [Company X].
 
 Here is a quick overview of my background:
 
-- Previously interned at VISA.
+- Previously interned at Acme Corp.
 
-- Comfortable with competitive-level algorithmic reasoning (ICPC Regionalist '25).
+- Comfortable with competitive-level algorithmic reasoning (Contest Finalist '25).
 
 - Drawn to [Company X]'s engineering culture and genuinely curious to build at your scale.
 
@@ -98,7 +100,7 @@ I'd love to be considered for any active internal drives or upcoming intern reqs
 ```
 ~~~~
 
-**Correct answer from the note:** One of the saved SWE internship templates: Siddhant is a 2027 graduate, previously interned at VISA, is an ICPC Regionalist ’25, expresses interest in the company, and asks to connect about an internship. [182–216]
+**Correct answer from the note:** One of the saved SWE internship templates: Alex is a 2028 graduate, previously interned at Acme Corp, is an Contest Finalist '25, expresses interest in the company, and asks to connect about an internship. [182–216]
 
 ---
 
@@ -213,13 +215,13 @@ The key difference is that Agentic AI Engineering emphasizes autonomous agents, 
 ~~~~text
 Based on the cold mail templates in the note, an internship outreach message should mention:
 
-- You are a 2027 grad actively exploring SWE internship opportunities
-- You previously interned at VISA
-- You are comfortable with competitive-level algorithmic reasoning (ICPC Regionalist '25)
+- You are a 2028 grad actively exploring SWE internship opportunities
+- You previously interned at Acme Corp
+- You are comfortable with competitive-level algorithmic reasoning (Contest Finalist '25)
 - You are drawn to the company's engineering culture and curious to build at their scale [187-197, 205-216]
 ~~~~
 
-**Correct answer from the note:** 2027 graduate seeking SWE internships; prior VISA internship; ICPC Regionalist ’25; interest in the company’s engineering culture. [182–216]
+**Correct answer from the note:** 2028 graduate seeking SWE internships; prior Acme Corp internship; Contest Finalist '25; interest in the company’s engineering culture. [182–216]
 
 ---
 
@@ -553,44 +555,44 @@ You can look at Watermelon UI, Manus, Realtime colors, React Spring, and Godly f
 ~~~~text
 The saved travel destinations are:
 
-- Leh Ladakh [109]
-- Spiti Valley [110]
-- Tawang [111]
-- Goa [112]
-- GoKarna [113]
-- Auli [114]
-- Alleppey [115]
-- Andaman and Nicobar [116]
-- Munnar [117]
-- Coorg [118]
+- Destination A [109]
+- Destination B [110]
+- Destination C [111]
+- Destination D [112]
+- Destination E [113]
+- Destination F [114]
+- Destination G [115]
+- Destination H [116]
+- Destination I [117]
+- Destination J [118]
 ~~~~
 
-**Correct answer from the note:** Leh Ladakh, Spiti Valley, Tawang, Goa, GoKarna, Auli, Alleppey, Andaman and Nicobar, Munnar, Coorg. [107–118]
+**Correct answer from the note:** Destination A, Destination B, Destination C, Destination D, Destination E, Destination F, Destination G, Destination H, Destination I, Destination J. [107–118]
 
 ---
 
-### 22. Which Bengaluru malls and nearby metro stops did I note?
+### 22. Which Sample City malls and nearby metro stops did I note?
 
-**Review:** Partial — model misspelled Koramangala as “Koramangang.”
+**Review:** Partial — model misspelled Central District as “Central Distrikt.”
 
 **Model returned (verbatim):**
 
 ~~~~text
-The Bengaluru malls and nearby metro stops noted are:
+The Sample City malls and nearby metro stops noted are:
 
-- Mantri Square Mall — Mantri Square – Sampige Road Metro [124-125]
-- Orion Mall — Sandal Soap Factory / Rajajinagar Metro [126-127]
-- Lulu Mall Bengaluru — Rajajinagar Metro [128-129]
-- Phoenix Marketcity — Baiyappanahalli / Singayyanapalya Metro [130-131]
-- VR Bengaluru — Singayyanapalya Metro [132-133]
-- Forum South Bengaluru — Konanakunte Cross Metro [134-135]
-- Garuda Mall — MG Road Metro [136-137]
-- UB City — Cubbon Park Metro [138-139]
-- GT World Mall — Mysore Road Metro [140-141]
-- Nexus Mall Koramangang — Trinity Metro (Nearest) [142-143]
+- North Mall — Northgate Metro [124-125]
+- West Mall — Westpark Metro [126-127]
+- River Mall — Riverside Metro [128-129]
+- East Market — Eastline Metro [130-131]
+- Harbor Mall — Harbor Metro [132-133]
+- South Commons — Southgate Metro [134-135]
+- Midtown Mall — Central Station Metro [136-137]
+- Civic Plaza — Parkview Metro [138-139]
+- Valley Mall — Valley Road Metro [140-141]
+- Central Plaza Distrikt — Union Metro (Nearest) [142-143]
 ~~~~
 
-**Correct answer from the note:** The ten saved mall/metro pairs, including Nexus Mall Koramangala — Trinity Metro (nearest). [120–143]
+**Correct answer from the note:** The ten saved mall/metro pairs, including Central Plaza District — Union Metro (nearest). [120–143]
 
 ---
 
@@ -650,16 +652,16 @@ Based on the note, consider these open-source or student programs:
 
 ---
 
-### 25. On what exact date is my AI Gmail project due?
+### 25. On what exact date is my Inbox Assistant project due?
 
 **Review:** Pass — correctly abstained.
 
 **Model returned (verbatim):**
 
 ~~~~text
-The note does not state a due date for the AI Gmail project. It only lists "AI Gmail" under Upcoming Projects [3].
+The note does not state a due date for the Inbox Assistant project. It only lists "Inbox Assistant" under Upcoming Projects [3].
 ~~~~
 
-**Correct answer from the note:** No exact due date is recorded. “AI Gmail” appears only as an upcoming project. [1–5]
+**Correct answer from the note:** No exact due date is recorded. “Inbox Assistant” appears only as an upcoming project. [1–5]
 
 ---

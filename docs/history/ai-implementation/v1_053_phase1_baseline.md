@@ -59,7 +59,7 @@ All outputs in this report and linked JSON artifacts are redacted (zero credenti
 ### 3.3 Storage & isolation checks (synthetic `Atlas` fixture + `obs.md` replay)
 
 - Synthetic E2E fixture: PG FTS `Atlas` = `1`, `ATLAS_RETRY_BACKOFF_MS` = `1`, other user = `0`; Qdrant `2048`-dim same user = `1`, other user = `0`; PG `verify_indexed_chunks` = `1`.
-- `obs.md` isolated replay: Qdrant `59` points (`2048`-dim), semantic query `10` hits, FTS `AI Gmail` = `1`, `hobbies` = `1`, paraphrase `cold email` = `0`, cross-user = `0`.
+- `obs.md` isolated replay: Qdrant `59` points (`2048`-dim), semantic query `10` hits, FTS `Inbox Assistant` = `1`, `hobbies` = `1`, paraphrase `cold email` = `0`, cross-user = `0`.
 
 ---
 
@@ -68,7 +68,7 @@ All outputs in this report and linked JSON artifacts are redacted (zero credenti
 | Failure category | Measured denominator | Reproducible cases / root cause | Evidence source |
 | --- | --- | --- | --- |
 | **1. Route** | `25/29` (`86.2%`) text intent vs. `>=95%` target; `13/25` `obs.md` queries sent to `general_question` | `AQ003` (label adjudication), `AQ004` (flipped `memory_question` → `greeting`), `AQ012` (no-file upload → `save_proposal`), `AQ016` (mixed intent dropped conflict check), `AQ017` (unresolved ref → `conversation`); 13/25 `obs.md` personal prompts routed without retrieval (requires contract adjudication). | `v1_053_intent_baseline.json`, `v1_053_e2e_trace.json`, `v1_053_obs_pipeline_25_eval.md` |
-| **2. Interpretation** | `22/25` pass, `2/25` partial, `1/25` fail (full-context NVIDIA) | `obs.md` Q1 treated struck-through completed portfolio item as upcoming; Q22 misspelled `Koramangala` as `Koramangang`. | `v1_053_obs_25_eval.md` |
+| **2. Interpretation** | `22/25` pass, `2/25` partial, `1/25` fail (full-context NVIDIA) | `obs.md` Q1 treated struck-through completed portfolio item as upcoming; Q22 misspelled `Central District` as `Central Distrikt`. | `v1_053_obs_25_eval.md` |
 | **3. Index** | `0/24` V2 source loss; `0/5784` held-out & `0/6230` dev isolation failures; live `embed-1b` **0/1** healthy | Local PG18/Qdrant indexing & scoping pass (`59` pts, `0` cross-user leaks). **External live blocker:** `nvidia/nemotron-3.5-embed-1b` returns HTTP `400 DEGRADED function cannot be invoked`, blocking new live embeddings. | `v1_053_e2e_trace.json`, `v1_053_v2_dev_stage_trace.json`, `v2_release_readiness_report.md` |
 | **4. Candidate** | PG FTS paraphrase `0/1` (`cold email`); V2 dev `Recall@80 = 197/197`; held-out `Recall@80 = 189/189`; held-out `paraphrase_language = 26/29`, `hi = 3/5` | Lexical FTS misses paraphrases (`cold email`), expected to rely on dense search (currently blocked by `embed-1b` HTTP 400). Multilingual `hi` slice (`3/5`) regressed on held-out. | `v1_053_obs_pipeline_25_eval.md`, `v2_release_readiness_report.md` |
 | **5. Ranking** | Live `rerank-1b`: **`0/12`** `obs.md` memory queries + **`0/1`** E2E probe + **`0/1`** direct 20s probe succeeded | **`nvidia/nemotron-3.5-rerank-1b` stalls (`ReadTimeout` at 10s, 12s, 20s, and 120s)** even though HTTP HEAD responds. Blocks **100%** of v1 grounded memory answers. | `v1_053_obs_pipeline_25_eval.md`, `v1_053_e2e_trace.json` |

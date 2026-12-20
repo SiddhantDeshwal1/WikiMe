@@ -1,5 +1,5 @@
 {
-  "source": "docs/knowledge_base/obs.md",
+  "source": "synthetic evaluation copy (original docs/knowledge_base/obs.md kept local and gitignored)",
   "questions": [
     {
       "id": "OBS01",
@@ -87,7 +87,7 @@
     },
     {
       "id": "OBS22",
-      "question": "Which Bengaluru malls and nearby metro stops did I note?"
+      "question": "Which Sample City malls and nearby metro stops did I note?"
     },
     {
       "id": "OBS23",
@@ -99,7 +99,7 @@
     },
     {
       "id": "OBS25",
-      "question": "On what exact date is my AI Gmail project due?"
+      "question": "On what exact date is my Inbox Assistant project due?"
     }
   ]
 }

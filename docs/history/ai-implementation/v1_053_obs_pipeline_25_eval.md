@@ -1,5 +1,7 @@
 # V1_053 — `obs.md` through WikiMe v1 AI pipeline
 
+> **Privacy cleanup (2026-12-20):** Personal identifiers, employer, graduation year, and city/location details in this report were replaced with synthetic placeholders. The original `docs/knowledge_base/obs.md` stays local and gitignored. Older public Git history (commit `c7d9fa0`) may still contain prior excerpts; assess a coordinated history rewrite separately.
+
 **Date:** 2026-12-20. **Source:** [obs.md](../../knowledge_base/obs.md). **Questions:** same 25 as the [full-context NVIDIA probe](v1_053_obs_25_eval.md). **Environment:** disposable PostgreSQL 18 and Qdrant on loopback, isolated tenant, live NVIDIA models. Accuracy v2 was disabled, matching the deployment configuration.
 
 ## Scope and method
@@ -9,7 +11,7 @@ This replay used the real `TextMarkdownExtractor` and `TokenAwareChunker`, publi
 ## Results
 
 - **25/25 questions executed; 0/25 grounded answers.** The classifier sent 13 to `general_question` (zero retrieval, generic model answers) and 12 to `memory_question` (one retrieval attempt each, then `NVIDIA_UPSTREAM_ERROR` due to a reranker `ReadTimeout`). No citation events were emitted.
-- **Index and scope checks passed independently:** Qdrant collection green with 59 points at 2,048 dimensions; semantic query returned 10 tenant-scoped hits. PostgreSQL FTS found 1 hit for `AI Gmail` and 1 for `hobbies`; the paraphrase `cold email` found 0 lexical hits. A different user ID returned 0 Qdrant and 0 FTS hits. Query embedding worked.
+- **Index and scope checks passed independently:** Qdrant collection green with 59 points at 2,048 dimensions; semantic query returned 10 tenant-scoped hits. PostgreSQL FTS found 1 hit for `Inbox Assistant` and 1 for `hobbies`; the paraphrase `cold email` found 0 lexical hits. A different user ID returned 0 Qdrant and 0 FTS hits. Query embedding worked.
 - **Reranker is the blocking provider stage:** the configured `nvidia/nemotron-3.5-rerank-1b` endpoint returned `ReadTimeout` with both 10-second and 120-second probes, including a two-passage probe. The URL responds to an HTTP HEAD request, so reachability alone does not establish inference readiness. This explains the 12 memory-route failures; candidate counts inside those failed retrieval calls were not captured.
 - Median duration: 8.9 seconds for the 13 general answers; 61.2 seconds for the 12 failed memory requests. These are local run measurements, not production latency.
 - The 13 general routes are a **knowledge-use failure in this scenario**, but some prompts are ambiguous in isolation. They should be adjudicated against the intended personal-memory contract before all are called classifier defects.
@@ -37,10 +39,10 @@ This replay used the real `TextMarkdownExtractor` and `TokenAwareChunker`, publi
 | 19 | What low-cost services did I collect for a lean startup? | `memory_question` | 1 | Reranker timeout; no answer |
 | 20 | Where can I look for frontend design inspiration? | `general_question` | 0 | Generic answer; no source citation |
 | 21 | Which destinations have I saved for future travel? | `memory_question` | 1 | Reranker timeout; no answer |
-| 22 | Which Bengaluru malls and nearby metro stops did I note? | `memory_question` | 1 | Reranker timeout; no answer |
+| 22 | Which Sample City malls and nearby metro stops did I note? | `memory_question` | 1 | Reranker timeout; no answer |
 | 23 | What should be checked before launching a website? | `general_question` | 0 | Generic answer; no source citation |
 | 24 | Which open-source or student programs should I consider? | `general_question` | 0 | Generic answer; no source citation |
-| 25 | On what exact date is my AI Gmail project due? | `memory_question` | 1 | Reranker timeout; no answer |
+| 25 | On what exact date is my Inbox Assistant project due? | `memory_question` | 1 | Reranker timeout; no answer |
 
 ## Exact pipeline replies and expected answers
 
@@ -54,7 +56,7 @@ This replay used the real `TextMarkdownExtractor` and `TokenAwareChunker`, publi
 NVIDIA_UPSTREAM_ERROR: NVIDIA API transport error after 1 attempts: ReadTimeout
 ~~~~
 
-**Correct answer from the file:** AI Gmail; Sidd Wiki taken to the next level with a portfolio. The separate “Portfolio (what siddhant thinks?)” entry is struck through and marked already existing. [3–5]
+**Correct answer from the file:** Inbox Assistant; Personal Wiki taken to the next level with a portfolio. The separate “Portfolio (personal essay site)” entry is struck through and marked already existing. [3–5]
 
 ---
 
@@ -106,7 +108,7 @@ Thank you for your time and consideration. I look forward to the possibility of 
 3.  **Follow Up:** If you don't hear back in 1-2 weeks, a brief, polite follow-up email is acceptable.
 ~~~~
 
-**Correct answer from the file:** One of the saved SWE internship templates: Siddhant is a 2027 graduate, previously interned at VISA, is an ICPC Regionalist ’25, expresses interest in the company, and asks to connect about an internship. [182–216]
+**Correct answer from the file:** One of the saved SWE internship templates: Alex is a 2028 graduate, previously interned at Acme Corp, is an Contest Finalist '25, expresses interest in the company, and asks to connect about an internship. [182–216]
 
 ---
 
@@ -170,7 +172,7 @@ An effective AI team typically covers the lifecycle from data collection to mode
 
 ### Summary Table
 
-| Role | Primary Goal | Core Tool Category |
+| Role | Primary Destination Dl | Core Tool Category |
 | :--- | :--- | :--- |
 | **Data Engineer** | Data Pipeline | Airflow, SQL, Kafka |
 | **ML Engineer** | Model Production | PyTorch, Docker, MLflow |
@@ -365,7 +367,7 @@ Regardless of your background, always include these three things:
 *   **Attach the resume as a PDF**, not a .docx, unless specified otherwise.
 ~~~~
 
-**Correct answer from the file:** 2027 graduate seeking SWE internships; prior VISA internship; ICPC Regionalist ’25; interest in the company’s engineering culture. [182–216]
+**Correct answer from the file:** 2028 graduate seeking SWE internships; prior Acme Corp internship; Contest Finalist '25; interest in the company’s engineering culture. [182–216]
 
 ---
 
@@ -824,11 +826,11 @@ This helps you move from "copying" to "learning" and applying those patterns to 
 NVIDIA_UPSTREAM_ERROR: NVIDIA API transport error after 1 attempts: ReadTimeout
 ~~~~
 
-**Correct answer from the file:** Leh Ladakh, Spiti Valley, Tawang, Goa, GoKarna, Auli, Alleppey, Andaman and Nicobar, Munnar, Coorg. [107–118]
+**Correct answer from the file:** Destination A, Destination B, Destination C, Destination D, Destination E, Destination F, Destination G, Destination H, Destination I, Destination J. [107–118]
 
 ---
 
-### 22. Which Bengaluru malls and nearby metro stops did I note?
+### 22. Which Sample City malls and nearby metro stops did I note?
 
 **Route:** `memory_question`; retrieval calls: 1; citations: 0; finish: `error`; duration: 61159.83 ms.
 
@@ -838,7 +840,7 @@ NVIDIA_UPSTREAM_ERROR: NVIDIA API transport error after 1 attempts: ReadTimeout
 NVIDIA_UPSTREAM_ERROR: NVIDIA API transport error after 1 attempts: ReadTimeout
 ~~~~
 
-**Correct answer from the file:** The ten saved mall/metro pairs, including Nexus Mall Koramangala — Trinity Metro (nearest). [120–143]
+**Correct answer from the file:** The ten saved mall/metro pairs, including Central Plaza District — Union Metro (nearest). [120–143]
 
 ---
 
@@ -927,7 +929,7 @@ These organizations actively recruit contributors year-round, not just during sp
 
 ---
 
-### 25. On what exact date is my AI Gmail project due?
+### 25. On what exact date is my Inbox Assistant project due?
 
 **Route:** `memory_question`; retrieval calls: 1; citations: 0; finish: `error`; duration: 61177.66 ms.
 
@@ -937,6 +939,6 @@ These organizations actively recruit contributors year-round, not just during sp
 NVIDIA_UPSTREAM_ERROR: NVIDIA API transport error after 1 attempts: ReadTimeout
 ~~~~
 
-**Correct answer from the file:** No exact due date is recorded. “AI Gmail” appears only as an upcoming project. [1–5]
+**Correct answer from the file:** No exact due date is recorded. “Inbox Assistant” appears only as an upcoming project. [1–5]
 
 ---
