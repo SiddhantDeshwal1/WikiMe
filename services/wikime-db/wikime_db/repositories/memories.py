@@ -339,9 +339,15 @@ class MemoryRepository:
         limit: int = 20,
         conn: asyncpg.Connection | None = None,
     ) -> list[dict[str, Any]]:
-        """Execute weighted simple+english full-text search across active indexed chunks."""
+        """Execute weighted simple+english full-text search (strict AND + relaxed OR) on active chunks."""
         cleaned = (query_text or "").strip()
         if not cleaned:
+            return []
+
+        from wikime_db.repositories.evidence import _build_relaxed_or_query_text
+
+        relaxed_or = _build_relaxed_or_query_text(cleaned)
+        if not relaxed_or:
             return []
 
         ws_id = as_uuid(workspace_id)
@@ -351,10 +357,15 @@ class MemoryRepository:
             rows = await db.fetch(
                 """
                 WITH q AS (
-                    SELECT (
-                        websearch_to_tsquery('simple', $3)
-                        || websearch_to_tsquery('english', $3)
-                    ) AS query
+                    SELECT
+                        (
+                            websearch_to_tsquery('simple', $3::text)
+                            || websearch_to_tsquery('english', $3::text)
+                        ) AS strict_query,
+                        (
+                            websearch_to_tsquery('simple', $4::text)
+                            || websearch_to_tsquery('english', $4::text)
+                        ) AS relaxed_query
                 )
                 SELECT
                     mc.id,
@@ -378,7 +389,12 @@ class MemoryRepository:
                     i.summary AS item_summary,
                     i.source_kind,
                     iv.version_number,
-                    ts_rank_cd(mc.tsv, q.query) AS fts_score
+                    (
+                        (CASE WHEN q.strict_query <> ''::tsquery AND mc.tsv @@ q.strict_query
+                              THEN ts_rank_cd(mc.tsv, q.strict_query) * 2.0 ELSE 0.0 END)
+                        + (CASE WHEN q.relaxed_query <> ''::tsquery AND mc.tsv @@ q.relaxed_query
+                                THEN ts_rank_cd(mc.tsv, q.relaxed_query) ELSE 0.0 END)
+                    )::float8 AS fts_score
                 FROM memory_chunks mc
                 CROSS JOIN q
                 JOIN items i ON i.id = mc.item_id
@@ -389,14 +405,17 @@ class MemoryRepository:
                   AND i.lifecycle_status = 'INDEXED'
                   AND i.current_version_id = iv.id
                   AND iv.status = 'INDEXED'
-                  AND q.query <> ''::tsquery
-                  AND mc.tsv @@ q.query
+                  AND (
+                      (q.strict_query <> ''::tsquery AND mc.tsv @@ q.strict_query)
+                      OR (q.relaxed_query <> ''::tsquery AND mc.tsv @@ q.relaxed_query)
+                  )
                 ORDER BY fts_score DESC, mc.chunk_index ASC
-                LIMIT $4;
+                LIMIT $5;
                 """,
                 ws_id,
                 uid,
                 cleaned,
+                relaxed_or,
                 max(1, int(limit)),
             )
             return [dict(r) for r in rows]

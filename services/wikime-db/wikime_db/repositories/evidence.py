@@ -4097,6 +4097,253 @@ class KnowledgeEvidenceRepository:
                 results.append(item)
             return results
 
+    async def list_active_section_headings(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        limit: int = 500,
+        conn: asyncpg.Connection | None = None,
+    ) -> list[dict[str, Any]]:
+        """Return distinct active section heading paths and source revisions for a tenant."""
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        clamped_limit = max(1, min(int(limit), 2000))
+
+        sql = f"""
+            SELECT DISTINCT ON (kc.build_id, kc.source_revision_id, kc.section_heading_path)
+                kc.build_id,
+                kc.item_id,
+                kc.item_version_id,
+                kc.source_revision_id,
+                kc.section_heading_path,
+                kc.contextual_prefix,
+                kc.chunk_index AS first_chunk_index,
+                i.title AS item_title,
+                {_V2_SOURCE_FILENAME_SQL} AS source_filename,
+                {_V2_SOURCE_URL_SQL} AS source_url
+            {_V2_ACTIVE_CHUNK_JOINS}
+            WHERE {_V2_ACTIVE_CHUNK_WHERE}
+            ORDER BY kc.build_id, kc.source_revision_id, kc.section_heading_path, kc.chunk_index ASC
+            LIMIT $3;
+        """
+
+        async with borrow_conn(self._pool, conn) as db:
+            rows = await db.fetch(sql, ws_id, uid, clamped_limit)
+            results: list[dict[str, Any]] = []
+            for row in rows:
+                item = dict(row)
+                item["section_heading_path"] = decode_jsonb(
+                    item.get("section_heading_path"), default=[]
+                )
+                results.append(item)
+            return results
+
+    async def search_active_sections_by_heading(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        query_terms: Sequence[str],
+        limit: int = 30,
+        conn: asyncpg.Connection | None = None,
+    ) -> list[dict[str, Any]]:
+        """Search active v2 chunks whose heading path or contextual prefix matches query terms."""
+        cleaned_terms = list(
+            dict.fromkeys(
+                t.strip() for t in query_terms if isinstance(t, str) and len(t.strip()) >= 2
+            )
+        )[:16]
+        if not cleaned_terms:
+            return []
+
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        clamped_limit = max(1, min(int(limit), 200))
+        patterns = [f"%{_escape_ilike(t)}%" for t in cleaned_terms]
+
+        sql = f"""
+            SELECT
+                kc.*,
+                i.title AS item_title,
+                {_V2_SOURCE_FILENAME_SQL} AS source_filename,
+                i.source_kind,
+                {_V2_SOURCE_URL_SQL} AS source_url,
+                (
+                    SELECT COUNT(*)::int
+                    FROM unnest($3::text[]) AS pat
+                    WHERE kc.section_heading_path::text ILIKE pat ESCAPE '\\'
+                       OR kc.contextual_prefix ILIKE pat ESCAPE '\\'
+                ) AS heading_match_count
+            {_V2_ACTIVE_CHUNK_JOINS}
+            WHERE {_V2_ACTIVE_CHUNK_WHERE}
+              AND (
+                  kc.section_heading_path::text ILIKE ANY($3::text[]) ESCAPE '\\'
+                  OR kc.contextual_prefix ILIKE ANY($3::text[]) ESCAPE '\\'
+              )
+            ORDER BY heading_match_count DESC, kc.chunk_index ASC, kc.id ASC
+            LIMIT $4;
+        """
+
+        async with borrow_conn(self._pool, conn) as db:
+            rows = await db.fetch(sql, ws_id, uid, patterns, clamped_limit)
+            results: list[dict[str, Any]] = []
+            for row in rows:
+                item = _row_to_chunk(row)
+                item["heading_match_count"] = int(item.get("heading_match_count") or 0)
+                results.append(item)
+            return results
+
+    async def fetch_section_blocks_and_chunks(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        build_id: uuid.UUID | str,
+        source_revision_id: uuid.UUID | str,
+        heading_path_prefix: Sequence[str] = (),
+        conn: asyncpg.Connection | None = None,
+    ) -> dict[str, Any]:
+        """Fetch ALL ordered blocks and chunks under a verified active section prefix."""
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        bid = as_uuid(build_id)
+        srid = as_uuid(source_revision_id)
+        prefix = [str(p).strip() for p in heading_path_prefix if isinstance(p, str) and p.strip()]
+        prefix_len = len(prefix)
+
+        chunks_sql = f"""
+            SELECT
+                kc.*,
+                i.title AS item_title,
+                {_V2_SOURCE_FILENAME_SQL} AS source_filename,
+                i.source_kind,
+                {_V2_SOURCE_URL_SQL} AS source_url
+            {_V2_ACTIVE_CHUNK_JOINS}
+            WHERE {_V2_ACTIVE_CHUNK_WHERE}
+              AND kc.build_id = $3
+              AND kc.source_revision_id = $4
+            ORDER BY kc.chunk_index ASC, kc.id ASC;
+        """
+
+        blocks_sql = """
+            SELECT kb.*
+            FROM knowledge_blocks kb
+            JOIN knowledge_source_revisions ksr
+              ON ksr.id = kb.source_revision_id
+             AND ksr.workspace_id = kb.workspace_id
+             AND ksr.user_id = kb.user_id
+            WHERE kb.workspace_id = $1
+              AND kb.user_id = $2
+              AND kb.source_revision_id = $3
+              AND ksr.deleted_at IS NULL
+              AND EXISTS (
+                  SELECT 1
+                  FROM workspace_members wm
+                  WHERE wm.workspace_id = kb.workspace_id
+                    AND wm.user_id = kb.user_id
+              )
+            ORDER BY kb.block_order ASC;
+        """
+
+        async with borrow_conn(self._pool, conn) as db:
+            chunk_rows = await db.fetch(chunks_sql, ws_id, uid, bid, srid)
+            if not chunk_rows:
+                return {"blocks": [], "chunks": []}
+            block_rows = await db.fetch(blocks_sql, ws_id, uid, srid)
+
+        all_chunks = [_row_to_chunk(r) for r in chunk_rows]
+        all_blocks = [_row_to_block(r) for r in block_rows]
+
+        if prefix_len == 0:
+            return {"blocks": all_blocks, "chunks": all_chunks}
+
+        prefix_lower = [p.casefold() for p in prefix]
+
+        def _matches_prefix(hp: Sequence[str]) -> bool:
+            if len(hp) < prefix_len:
+                return False
+            return [str(seg).strip().casefold() for seg in hp[:prefix_len]] == prefix_lower
+
+        matched_blocks = [b for b in all_blocks if _matches_prefix(b.get("heading_path") or [])]
+        matched_chunks = [c for c in all_chunks if _matches_prefix(c.get("section_heading_path") or [])]
+        if not matched_chunks and matched_blocks:
+            min_start = min(int(b["char_start"]) for b in matched_blocks)
+            max_end = max(int(b["char_end"]) for b in matched_blocks)
+            for c in all_chunks:
+                spans = c.get("source_spans") or []
+                if any(
+                    isinstance(sp, Mapping)
+                    and int(sp.get("end", 0)) > min_start
+                    and int(sp.get("start", 0)) < max_end
+                    for sp in spans
+                ):
+                    matched_chunks.append(c)
+
+        return {"blocks": matched_blocks, "chunks": matched_chunks}
+
+    async def fetch_active_source_revision_text(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        source_revision_id: uuid.UUID | str,
+        conn: asyncpg.Connection | None = None,
+    ) -> dict[str, Any] | None:
+        """Fetch immutable exact_text and active build metadata for a tenant-owned source revision."""
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        srid = as_uuid(source_revision_id)
+
+        sql = f"""
+            SELECT DISTINCT
+                ksr.id AS source_revision_id,
+                ksr.exact_text,
+                ksr.exact_sha256,
+                ksr.metadata,
+                i.id AS item_id,
+                i.current_version_id AS item_version_id,
+                i.active_knowledge_build_id AS build_id,
+                i.title AS item_title,
+                {_V2_SOURCE_FILENAME_SQL} AS source_filename,
+                {_V2_SOURCE_URL_SQL} AS source_url
+            FROM knowledge_source_revisions ksr
+            JOIN memory_version_sources mvs
+              ON mvs.source_revision_id = ksr.id
+             AND mvs.workspace_id = ksr.workspace_id
+             AND mvs.user_id = ksr.user_id
+            JOIN items i
+              ON i.current_version_id = mvs.item_version_id
+             AND i.workspace_id = ksr.workspace_id
+             AND i.user_id = ksr.user_id
+            JOIN knowledge_index_builds b
+              ON b.id = i.active_knowledge_build_id
+             AND b.workspace_id = i.workspace_id
+             AND b.user_id = i.user_id
+            WHERE ksr.workspace_id = $1
+              AND ksr.user_id = $2
+              AND ksr.id = $3
+              AND ksr.deleted_at IS NULL
+              AND i.deleted_at IS NULL
+              AND i.lifecycle_status = 'INDEXED'
+              AND b.state = 'ACTIVE'
+              AND EXISTS (
+                  SELECT 1
+                  FROM workspace_members wm
+                  WHERE wm.workspace_id = ksr.workspace_id
+                    AND wm.user_id = ksr.user_id
+              )
+            LIMIT 1;
+        """
+
+        async with borrow_conn(self._pool, conn) as db:
+            row = await db.fetchrow(sql, ws_id, uid, srid)
+            if row is None:
+                return None
+            out = dict(row)
+            out["metadata"] = decode_jsonb(out.get("metadata"), default={})
+            return out
+
     async def search_exact_identifiers(
         self,
         *,
