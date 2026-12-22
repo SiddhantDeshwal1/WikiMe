@@ -95,6 +95,7 @@ class AiClientProtocol(Protocol):
         think_mode: bool = False,
         model_profile: str = "everyday",
         effort: str | None = None,
+        allow_general_knowledge: bool = False,
         request_id: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]: ...
 
@@ -359,6 +360,7 @@ class HttpAiServiceClient:
         think_mode: bool = False,
         model_profile: str = "everyday",
         effort: str | None = None,
+        allow_general_knowledge: bool = False,
         request_id: str | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         payload: dict[str, Any] = {
@@ -370,6 +372,8 @@ class HttpAiServiceClient:
             "think_mode": bool(think_mode),
             "model_profile": model_profile,
             "effort": effort,
+            "allow_general_knowledge": bool(allow_general_knowledge),
+            "request_id": request_id,
         }
         headers = self._build_headers(
             request_id=request_id,

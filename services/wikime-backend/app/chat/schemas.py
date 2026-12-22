@@ -61,6 +61,7 @@ class ChatRequest(BaseModel):
     think_mode: bool = False
     model_profile: ModelProfileLiteral = "everyday"
     effort: EffortLiteral | None = None
+    allow_general_knowledge: bool = False
     history: list[ChatHistoryTurnDTO] = Field(default_factory=list, max_length=20)
 
     @field_validator("conversation_id", mode="before")

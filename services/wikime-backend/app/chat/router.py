@@ -558,6 +558,9 @@ def _build_done_payload(
     effective_model: str | None = _UNSET_EFFECTIVE_MODEL,
     intent: str | None = None,
     response_mode: str | None = None,
+    knowledge_status: str | None = None,
+    outside_notes: bool | None = None,
+    request_id: str | None = None,
     error_code: str | None = None,
     snapshot_disclaimer: str | None = None,
 ) -> dict[str, Any]:
@@ -570,6 +573,7 @@ def _build_done_payload(
         "conversation_id": str(conversation_id) if conversation_id else None,
         "chat_id": conversation_id.hex if conversation_id else None,
         "message_id": str(message_id) if message_id else None,
+        "request_id": request_id,
         "finish_reason": finish_reason,
         "model_profile": model_profile,
         "effort": effort,
@@ -577,6 +581,10 @@ def _build_done_payload(
         "intent": intent,
         "response_mode": response_mode,
     }
+    if knowledge_status is not None:
+        payload["knowledge_status"] = knowledge_status
+    if outside_notes is not None:
+        payload["outside_notes"] = bool(outside_notes)
     if error_code is not None:
         payload["error_code"] = error_code
     if snapshot_disclaimer:
@@ -687,6 +695,14 @@ _VERIFIED_DELIVERY_METADATA_KEYS = (
     "claim_evidence_map",
     "outcome",
     "prompt_versions",
+    "knowledge_status",
+    "outside_notes",
+    "outside_notes_label",
+    "can_offer_general_fallback",
+    "missing_information",
+    "route_counts",
+    "degraded",
+    "degraded_reason",
 )
 
 
@@ -819,6 +835,7 @@ async def _replay_existing_response_sse(
         "conversation_id": str(conversation_id),
         "chat_id": conversation_id.hex,
         "message_id": str(assistant_msg["id"]),
+        "request_id": request_id,
         "finish_reason": finish_reason,
         "model_profile": model_profile_val,
         "effort": effort_val,
@@ -827,6 +844,10 @@ async def _replay_existing_response_sse(
         "response_mode": response_mode_val,
         "replayed": True,
     }
+    if isinstance(meta_mapping.get("knowledge_status"), str):
+        done_payload["knowledge_status"] = str(meta_mapping["knowledge_status"])
+    if isinstance(meta_mapping.get("outside_notes"), bool):
+        done_payload["outside_notes"] = bool(meta_mapping["outside_notes"])
     if msg_status == "failed" and replay_error_code is not None:
         done_payload["error_code"] = replay_error_code
     if not is_clarification and meta_mapping:
@@ -905,7 +926,12 @@ async def stream_chat(
             detail="Query must not be empty.",
         )
 
-    request_id = request.headers.get("x-request-id")
+    request_id = (
+        (request.headers.get("x-request-id") or "").strip()
+        or (payload.client_request_id or "").strip()
+        or (request.headers.get("idempotency-key") or "").strip()
+        or str(uuid.uuid4())
+    )[:128]
     resolved_effort: str = (
         payload.effort
         if payload.effort is not None
@@ -935,6 +961,7 @@ async def stream_chat(
                         "query": query,
                         "model_profile": payload.model_profile,
                         "effort": resolved_effort,
+                        "allow_general_knowledge": bool(payload.allow_general_knowledge),
                     }
                 )
                 now = datetime.now(UTC)
@@ -1289,9 +1316,11 @@ async def stream_chat(
         tokens: list[str] = []
         citations: list[dict[str, Any]] = []
         retrieval_metadata: dict[str, Any] = {
+            "request_id": request_id,
             "model_profile": payload.model_profile,
             "effort": resolved_effort,
             "effective_model": default_effective_model,
+            "allow_general_knowledge": bool(payload.allow_general_knowledge),
         }
         captured_usage: dict[str, Any] | None = None
         final_status = "completed"
@@ -1305,6 +1334,8 @@ async def stream_chat(
         save_proposal_text = ""
         intent_value: str | None = None
         response_mode_value: str | None = None
+        knowledge_status_value: str | None = None
+        outside_notes_value: bool | None = None
         show_progress_value: bool | None = None
         effective_model_value: str | None = default_effective_model
         done_emitted = False
@@ -1319,17 +1350,29 @@ async def stream_chat(
                 },
             )
 
-        ai_stream = ai_client.stream_rag_chat(
-            workspace_id=str(auth.workspace_id),
-            user_id=str(auth.user_id),
-            conversation_id=str(conv_id) if conv_id else None,
-            query=query,
-            history=history,
-            think_mode=payload.think_mode,
-            model_profile=payload.model_profile,
-            effort=resolved_effort,
-            request_id=request_id,
-        )
+        import inspect as _inspect
+
+        _stream_kwargs: dict[str, Any] = {
+            "workspace_id": str(auth.workspace_id),
+            "user_id": str(auth.user_id),
+            "conversation_id": str(conv_id) if conv_id else None,
+            "query": query,
+            "history": history,
+            "think_mode": payload.think_mode,
+            "model_profile": payload.model_profile,
+            "effort": resolved_effort,
+            "request_id": request_id,
+        }
+        try:
+            _sig = _inspect.signature(ai_client.stream_rag_chat)
+            if "allow_general_knowledge" in _sig.parameters or any(
+                p.kind == _inspect.Parameter.VAR_KEYWORD for p in _sig.parameters.values()
+            ):
+                _stream_kwargs["allow_general_knowledge"] = bool(payload.allow_general_knowledge)
+        except (TypeError, ValueError):
+            pass
+
+        ai_stream = ai_client.stream_rag_chat(**_stream_kwargs)
 
         try:
             async for evt in ai_stream:
@@ -1546,6 +1589,7 @@ async def stream_chat(
                             max_len=64,
                         )
 
+                    retrieval_metadata["request_id"] = request_id
                     retrieval_metadata["model_profile"] = payload.model_profile
                     retrieval_metadata["effort"] = resolved_effort
                     retrieval_metadata["effective_model"] = effective_model_value
@@ -1555,6 +1599,19 @@ async def stream_chat(
                         retrieval_metadata["response_mode"] = response_mode_value
                     if show_progress_value is not None:
                         retrieval_metadata["show_progress"] = show_progress_value
+
+                    raw_ks = evt_data.get("knowledge_status") or retrieval_metadata.get(
+                        "knowledge_status"
+                    )
+                    if isinstance(raw_ks, str) and raw_ks.strip():
+                        knowledge_status_value = raw_ks.strip()
+                        retrieval_metadata["knowledge_status"] = knowledge_status_value
+                    raw_outside = evt_data.get("outside_notes")
+                    if isinstance(raw_outside, bool):
+                        outside_notes_value = raw_outside
+                        retrieval_metadata["outside_notes"] = raw_outside
+                        if raw_outside:
+                            citations.clear()
 
                     if clarification_payload is not None:
                         retrieval_metadata["interaction_kind"] = "clarification"
@@ -1584,6 +1641,9 @@ async def stream_chat(
                             effective_model=effective_model_value,
                             intent=intent_value,
                             response_mode=response_mode_value,
+                            knowledge_status=knowledge_status_value,
+                            outside_notes=outside_notes_value,
+                            request_id=request_id,
                             error_code=error_code,
                             snapshot_disclaimer=(
                                 cleaned_disclaimer
@@ -1607,6 +1667,9 @@ async def stream_chat(
                         effective_model=effective_model_value,
                         intent=intent_value,
                         response_mode=response_mode_value,
+                        knowledge_status=knowledge_status_value,
+                        outside_notes=outside_notes_value,
+                        request_id=request_id,
                         error_code=error_code,
                     ),
                 )
@@ -1775,6 +1838,7 @@ async def stream_chat(
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",
             "X-Accel-Buffering": "no",
+            "X-Request-Id": request_id,
         },
     )
 
