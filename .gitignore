@@ -36,3 +36,7 @@ Thumbs.db
 /docs/knowledge_base/obs.md
 /docs/knowledge_base/obs_live_25_results.json
 /docs/knowledge_base/obs_source_matched_25.json
+/docs/knowledge_base/obs_knowledge_first_25_frozen.json
+/docs/knowledge_base/obs_negative_controls_8_frozen.json
+/docs/knowledge_base/obs_knowledge_first_25_baseline.json
+/docs/knowledge_base/obs_knowledge_first_25_live_run.json
