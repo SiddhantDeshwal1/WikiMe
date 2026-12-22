@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
+import json
 import logging
 import re
 import uuid
@@ -353,6 +355,28 @@ class RagPipeline:
             )
             yield RagEvent("error", _error_payload_from_exception(exc))
             return
+
+        logger.info(
+            "retrieval_stage_trace %s",
+            json.dumps(
+                {
+                    "request_ref": (
+                        hashlib.sha256(str(request_id).encode()).hexdigest()[:16]
+                        if request_id is not None
+                        else None
+                    ),
+                    "dense_hits": retrieval.dense_hits,
+                    "fts_hits": retrieval.fts_hits,
+                    "fused_candidates": retrieval.fused_candidates,
+                    "verified_candidates": retrieval.verified_candidates,
+                    "reranked_survivors": retrieval.reranked_survivors,
+                    "selected_passages": len(retrieval.passages),
+                    "degraded_reason": retrieval.degraded_reason,
+                    **retrieval.stage_diagnostics,
+                },
+                separators=(",", ":"),
+            ),
+        )
 
         if retrieval.fts_fallback_used:
             zero_usage = {

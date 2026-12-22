@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+import logging
 import sys
 import uuid
 from pathlib import Path
@@ -16,6 +19,13 @@ for _p in (_SERVICE_ROOT, _TESTS_DIR):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
 
+from conftest import (
+    FakeModelProvider,
+    FakeVectorIndex,
+    InMemoryKnowledgeStore,
+    make_unit_vector,
+)
+
 from app.nvidia.client import NvidiaHttpClient
 from app.nvidia.schemas import NvidiaProviderError, NvidiaUpstreamError
 from app.rag.condenser import QueryCondenser
@@ -26,12 +36,6 @@ from app.rag.prompts import (
     SEARCH_LIMITED_NOTICE,
 )
 from app.rag.retriever import HybridRetriever
-from conftest import (
-    FakeModelProvider,
-    FakeVectorIndex,
-    InMemoryKnowledgeStore,
-    make_unit_vector,
-)
 
 
 async def _seed_item(
@@ -211,6 +215,61 @@ async def test_embedding_outage_fts_miss_reports_limited_not_absent() -> None:
     assert events[-1].data["finish_reason"] == "degraded_no_match"
     assert events[-1].data["degraded_reason"] == "embedding_unavailable"
     assert len(provider.stream_calls) == 0
+
+
+@pytest.mark.asyncio
+async def test_retrieval_trace_exposes_threshold_miss_without_note_text(caplog: pytest.LogCaptureFixture) -> None:
+    ws_id, uid = uuid.uuid4(), uuid.uuid4()
+    store, vec_index = InMemoryKnowledgeStore(), FakeVectorIndex()
+    pub = await _seed_item(
+        store,
+        vec_index,
+        workspace_id=ws_id,
+        user_id=uid,
+        title="Private test note",
+        text="Unique private phrase for the threshold test.",
+    )
+    provider = FakeModelProvider()
+    pipeline = RagPipeline(
+        condenser=QueryCondenser(provider),
+        retriever=HybridRetriever(
+            embedding_model=provider,
+            rerank_model=provider,
+            vector_index=vec_index,
+            memory_store=store,
+            relevance_threshold=0.95,
+        ),
+        chat_model=provider,
+    )
+    request_id = str(uuid.uuid4())
+    with caplog.at_level(logging.INFO, logger="app.rag.pipeline"):
+        events = [
+            ev
+            async for ev in pipeline.stream(
+                workspace_id=ws_id,
+                user_id=uid,
+                query="threshold test",
+                request_id=request_id,
+            )
+        ]
+
+    assert any(ev.event == "no_answer" for ev in events)
+    trace_line = next(record.message for record in caplog.records if "retrieval_stage_trace " in record.message)
+    trace = json.loads(trace_line.split("retrieval_stage_trace ", 1)[1])
+    assert trace["request_ref"] == hashlib.sha256(request_id.encode()).hexdigest()[:16]
+    assert trace["verified_candidates"] >= 1
+    assert trace["dense_candidates"]
+    assert trace["fused_candidates"] >= 1
+    assert trace["fused_candidate_trace"]
+    assert all("chunk_text" not in candidate for candidate in trace["dense_candidates"])
+    assert all("chunk_text" not in candidate for candidate in trace["fts_candidates"])
+    assert trace["reranked_survivors"] == 0
+    assert trace["selected_chunk_ids"] == []
+    assert str(pub["chunks"][0]["id"]) in trace["verified_chunk_ids"]
+    assert trace["rerank_scores"][0]["score"] == 0.9
+    assert trace["relevance_threshold"] == 0.95
+    assert "Unique private phrase" not in trace_line
+    assert "threshold test" not in trace_line
 
 
 @pytest.mark.asyncio

@@ -34,3 +34,5 @@ Thumbs.db
 
 # Local personal knowledge base source (never commit)
 /docs/knowledge_base/obs.md
+/docs/knowledge_base/obs_live_25_results.json
+/docs/knowledge_base/obs_source_matched_25.json

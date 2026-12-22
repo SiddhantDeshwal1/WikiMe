@@ -131,6 +131,7 @@ class RetrievalResult:
     total_tokens: int = 0
     degraded_reason: str | None = None
     fts_fallback_used: bool = False
+    stage_diagnostics: dict[str, Any] = field(default_factory=dict)
 
 
 def _build_source_url(item_id: str, upload_source_id: Any, canonical_url: Any = None) -> str | None:
@@ -460,14 +461,38 @@ class HybridRetriever:
                 degraded_reason="embedding_unavailable",
             )
         dense_hits: list[VectorSearchHit] = dense_outcome
+        source_diagnostics = {
+            "dense_candidates": [
+                {
+                    "point_id": hit.point_id,
+                    "chunk_id": str((hit.payload or {}).get("chunk_id") or ""),
+                    "score": round(float(hit.score), 6),
+                }
+                for hit in dense_hits
+            ],
+            "fts_candidates": [
+                {"chunk_id": str(row["id"]), "score": round(float(row["fts_score"]), 6)}
+                for row in fts_hits
+            ],
+        }
 
         # 2. Deduplicate & fuse via RRF (top 20)
         fused = self._fuse_rrf(dense_hits, fts_hits, top_n=self._rerank_top_n)
+        source_diagnostics["fused_candidate_trace"] = [
+            {
+                "chunk_id": cand.chunk_id,
+                "version_id": cand.item_version_id,
+                "chunk_index": cand.chunk_index,
+                "score": round(cand.rrf_score, 6),
+            }
+            for cand in fused
+        ]
         if not fused:
             return RetrievalResult(
                 dense_hits=len(dense_hits),
                 fts_hits=len(fts_hits),
                 fused_candidates=0,
+                stage_diagnostics=source_diagnostics,
             )
 
         # 3. Authoritative PostgreSQL verification (ownership, workspace, current_version_id, INDEXED)
@@ -495,6 +520,7 @@ class HybridRetriever:
                 fts_hits=len(fts_hits),
                 fused_candidates=len(fused),
                 verified_candidates=0,
+                stage_diagnostics=source_diagnostics,
             )
 
         by_chunk_id: dict[str, dict[str, Any]] = {}
@@ -538,7 +564,10 @@ class HybridRetriever:
                 fts_hits=len(fts_hits),
                 fused_candidates=len(fused),
                 verified_candidates=0,
+                stage_diagnostics=source_diagnostics,
             )
+
+        candidate_ids = [str(row["id"]) for _, row in verified_candidates]
 
         # 4. Rerank verified passages via RERANK_MODEL (fall back to PG FTS-only on outage)
         rerank_texts = [str(row.get("chunk_text") or "") for _, row in verified_candidates]
@@ -566,6 +595,11 @@ class HybridRetriever:
             )
 
         # 5. Filter by RERANK_RELEVANCE_THRESHOLD
+        rerank_scores = [
+            {"chunk_id": candidate_ids[res.index], "score": round(float(res.score), 6)}
+            for res in rerank_results
+            if 0 <= res.index < len(candidate_ids)
+        ]
         surviving: list[RetrievedPassage] = []
         for res in rerank_results:
             if res.index < 0 or res.index >= len(verified_candidates):
@@ -591,6 +625,13 @@ class HybridRetriever:
                 fused_candidates=len(fused),
                 verified_candidates=len(verified_candidates),
                 reranked_survivors=0,
+                stage_diagnostics={
+                    **source_diagnostics,
+                    "verified_chunk_ids": candidate_ids,
+                    "rerank_scores": rerank_scores,
+                    "selected_chunk_ids": [],
+                    "relevance_threshold": self._relevance_threshold,
+                },
             )
 
         # 6. Select primary anchors within <= max_passages & <= max_context_tokens
@@ -664,4 +705,11 @@ class HybridRetriever:
             verified_candidates=len(verified_candidates),
             reranked_survivors=len(surviving),
             total_tokens=used_tokens,
+            stage_diagnostics={
+                **source_diagnostics,
+                "verified_chunk_ids": candidate_ids,
+                "rerank_scores": rerank_scores,
+                "selected_chunk_ids": [p.chunk_id for p in final_passages],
+                "relevance_threshold": self._relevance_threshold,
+            },
         )
