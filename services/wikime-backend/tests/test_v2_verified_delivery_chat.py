@@ -600,10 +600,12 @@ async def test_temporary_mode_forwards_verified_delivery_and_errors_without_pers
     assert [name for name, _ in ok_events] == ["token", "citation", "done"]
     assert ok_events[0][1] == {"token": "Temporary verified reply."}
     assert ok_events[1][1] == citation_payload
+    assert ok_resp.headers.get("x-request-id")
     assert ok_events[2][1] == {
         "conversation_id": None,
         "chat_id": None,
         "message_id": None,
+        "request_id": ok_resp.headers["x-request-id"],
         "finish_reason": "stop",
         "model_profile": "everyday",
         "effort": "low",
@@ -631,10 +633,12 @@ async def test_temporary_mode_forwards_verified_delivery_and_errors_without_pers
     )
     assert blank_disc_resp.status_code == 200
     blank_events = _parse_sse(blank_disc_resp.text)
+    assert blank_disc_resp.headers.get("x-request-id")
     assert blank_events[-1][1] == {
         "conversation_id": None,
         "chat_id": None,
         "message_id": None,
+        "request_id": blank_disc_resp.headers["x-request-id"],
         "finish_reason": "stop",
         "model_profile": "everyday",
         "effort": "low",
@@ -669,10 +673,12 @@ async def test_temporary_mode_forwards_verified_delivery_and_errors_without_pers
         "retryable": True,
         "stale_reasons": ["memory_corrected"],
     }
+    assert err_resp.headers.get("x-request-id")
     assert err_events[1][1] == {
         "conversation_id": None,
         "chat_id": None,
         "message_id": None,
+        "request_id": err_resp.headers["x-request-id"],
         "finish_reason": "error",
         "model_profile": "everyday",
         "effort": "low",

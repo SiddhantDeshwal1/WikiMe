@@ -137,6 +137,7 @@ async def test_persistent_clarification_forwarding_persistence_replay_and_contin
         "conversation_id": conv_id,
         "chat_id": uuid.UUID(conv_id).hex,
         "message_id": msg_id,
+        "request_id": "clar-turn-1",
         "finish_reason": "clarification",
         "model_profile": "everyday",
         "effort": "low",
@@ -249,6 +250,7 @@ async def test_temporary_clarification_emits_events_writes_nothing_and_accepts_s
         "conversation_id": None,
         "chat_id": None,
         "message_id": None,
+        "request_id": "xreq-temp-clar-1",
         "finish_reason": "clarification",
         "model_profile": "everyday",
         "effort": "low",
@@ -303,10 +305,12 @@ async def test_temporary_clarification_emits_events_writes_nothing_and_accepts_s
     events_2 = _parse_sse(temp_resp_2.text)
     assert [name for name, _ in events_2] == ["token", "done"]
     assert events_2[0][1] == {"token": "Alpha roadmap launches Q3."}
+    assert temp_resp_2.headers.get("x-request-id")
     assert events_2[1][1] == {
         "conversation_id": None,
         "chat_id": None,
         "message_id": None,
+        "request_id": temp_resp_2.headers["x-request-id"],
         "finish_reason": "stop",
         "model_profile": "everyday",
         "effort": "low",
@@ -412,6 +416,7 @@ async def test_clarification_replay_reconstructs_when_nested_clarification_metad
         "conversation_id": str(conv_id),
         "chat_id": conv_id.hex,
         "message_id": str(assistant_msg_id),
+        "request_id": "legacy-req-1",
         "finish_reason": "clarification",
         "model_profile": "everyday",
         "effort": "low",
