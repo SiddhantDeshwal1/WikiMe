@@ -27,6 +27,7 @@ export interface ChatComposerSubmitPayload {
   modelProfile: ModelProfileId;
   effort: EffortLevel;
   attachments: File[];
+  allowGeneralKnowledge?: boolean;
 }
 
 export interface ChatComposerProps {
@@ -54,6 +55,7 @@ export function ChatComposer({
 }: ChatComposerProps) {
   const [query, setQuery] = useState('');
   const [isVoiceActive, setIsVoiceActive] = useState(false);
+  const [allowGeneralKnowledge, setAllowGeneralKnowledge] = useState(false);
 
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const userId = useAuthStore((s) => s.userId);
@@ -200,21 +202,25 @@ export function ChatComposer({
         return false;
       }
 
+      const useGeneralForThisMessage = allowGeneralKnowledge;
       const result = await Promise.resolve(
         onSubmit?.({
           text: parsed.text,
           modelProfile: data.modelProfile,
           effort: data.effortValue,
           attachments: data.attachments,
+          ...(useGeneralForThisMessage ? { allowGeneralKnowledge: true } : {}),
         }),
       );
       if (result === false) {
         return false;
       }
       setQuery('');
+      // Per-message permission never carries over to the next turn.
+      setAllowGeneralKnowledge(false);
       return true;
     },
-    [isUploadEntry, onEnterUploadEntry, onSubmit, submitIngest],
+    [allowGeneralKnowledge, isUploadEntry, onEnterUploadEntry, onSubmit, submitIngest],
   );
 
   const handleVoiceTranscript = useCallback((transcript: string) => {
@@ -237,7 +243,7 @@ export function ChatComposer({
   const maxAttachments = capabilities.upload?.max_files ?? 5;
 
   return (
-    <div className={cn('flex w-full justify-center', className)}>
+    <div className={cn('flex w-full flex-col items-center gap-2', className)}>
       <PromptInput
         value={query}
         onChange={setQuery}
@@ -272,6 +278,19 @@ export function ChatComposer({
           />
         }
       />
+      {!isUploadEntry && (
+        <label className="inline-flex items-center gap-2 text-[12px] text-[var(--text-muted)] select-none cursor-pointer">
+          <input
+            type="checkbox"
+            checked={allowGeneralKnowledge}
+            onChange={(e) => setAllowGeneralKnowledge(e.target.checked)}
+            disabled={isStreaming}
+            aria-label="Allow general knowledge for this message if nothing is in my notes"
+            className="h-3.5 w-3.5 rounded border border-[var(--border-hairline)] accent-[var(--accent,#6e9ef8)] cursor-pointer"
+          />
+          <span>Allow general knowledge for this message if not in notes</span>
+        </label>
+      )}
     </div>
   );
 }

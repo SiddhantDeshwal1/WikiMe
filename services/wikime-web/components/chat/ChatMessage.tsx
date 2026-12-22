@@ -206,6 +206,12 @@ export function ChatMessage({
     typeof meta?.outcome === 'string' && meta.outcome.trim()
       ? meta.outcome.trim().toLowerCase()
       : null;
+  const knowledgeStatus =
+    typeof meta?.knowledge_status === 'string' && meta.knowledge_status.trim()
+      ? meta.knowledge_status.trim().toLowerCase()
+      : null;
+  const isOutsideNotes = meta?.outside_notes === true || knowledgeStatus === 'general_fallback';
+  const isSearchDegraded = knowledgeStatus === 'search_degraded';
   const missingInformation = extractStringList(meta?.missing_information);
   const conflicts = extractStringList(meta?.conflicts);
   const snapshotDisclaimer =
@@ -413,9 +419,29 @@ export function ChatMessage({
           </div>
         ) : (
           <div className="space-y-2.5">
-            {(outcome === 'partial' || outcome === 'conflicting') && (
+            {(isOutsideNotes ||
+              isSearchDegraded ||
+              outcome === 'partial' ||
+              knowledgeStatus === 'partial' ||
+              outcome === 'conflicting') && (
               <div className="flex flex-wrap items-center gap-2">
-                {outcome === 'partial' && (
+                {isOutsideNotes && (
+                  <span
+                    data-testid="outside-notes-badge"
+                    className="inline-flex items-center gap-1 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]"
+                  >
+                    Outside your notes
+                  </span>
+                )}
+                {isSearchDegraded && (
+                  <span
+                    data-testid="search-degraded-badge"
+                    className="inline-flex items-center gap-1 rounded-full border border-[rgba(245,166,35,0.35)] bg-[rgba(245,166,35,0.1)] px-2.5 py-0.5 text-[11px] font-medium text-[#f5a623]"
+                  >
+                    Limited search
+                  </span>
+                )}
+                {(outcome === 'partial' || knowledgeStatus === 'partial') && (
                   <span className="inline-flex items-center gap-1 rounded-full border border-[rgba(245,166,35,0.35)] bg-[rgba(245,166,35,0.1)] px-2.5 py-0.5 text-[11px] font-medium text-[#f5a623]">
                     Partial answer
                   </span>
@@ -484,8 +510,8 @@ export function ChatMessage({
           </div>
         )}
 
-        {/* Citations Tray */}
-        {message.citations && message.citations.length > 0 && (
+        {/* Citations Tray (suppressed for Outside your notes responses) */}
+        {!isOutsideNotes && message.citations && message.citations.length > 0 && (
           <CitationCardsTray citations={message.citations} />
         )}
       </div>

@@ -333,6 +333,7 @@ export function ChatWorkspace({ routeChatId: propRouteChatId }: ChatWorkspacePro
       void sendMessage(payload.text, {
         modelProfile: payload.modelProfile,
         effort: payload.effort,
+        ...(payload.allowGeneralKnowledge ? { allowGeneralKnowledge: true } : {}),
       });
       return true;
     },

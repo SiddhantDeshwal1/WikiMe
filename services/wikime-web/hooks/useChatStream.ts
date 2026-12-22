@@ -208,6 +208,7 @@ function resolveStatusStage(parsed: Record<string, unknown> | null): ThinkingSta
 export interface SendMessageOptions {
   modelProfile?: ModelProfileId;
   effort?: EffortLevel;
+  allowGeneralKnowledge?: boolean;
 }
 
 export interface UseChatStreamResult {
@@ -495,6 +496,7 @@ export function useChatStream(): UseChatStreamResult {
         think_mode: effort === 'high',
         model_profile: modelProfile,
         effort,
+        allow_general_knowledge: Boolean(options?.allowGeneralKnowledge),
         ...(!isIncognitoMode && conversationId ? { conversation_id: conversationId } : {}),
         ...(temporaryHistory && temporaryHistory.length > 0 ? { history: temporaryHistory } : {}),
       };
@@ -746,9 +748,22 @@ export function useChatStream(): UseChatStreamResult {
               typeof parsed?.delivery_status === 'string' && parsed.delivery_status.trim()
                 ? parsed.delivery_status.trim()
                 : undefined;
+            const knowledgeStatus =
+              typeof parsed?.knowledge_status === 'string' && parsed.knowledge_status.trim()
+                ? parsed.knowledge_status.trim()
+                : undefined;
+            const outsideNotes =
+              typeof parsed?.outside_notes === 'boolean' ? parsed.outside_notes : undefined;
 
             let mergedMetadata: Record<string, unknown> | undefined;
-            if (rawMeta || disclaimer || doneErrorCode || deliveryStatus) {
+            if (
+              rawMeta ||
+              disclaimer ||
+              doneErrorCode ||
+              deliveryStatus ||
+              knowledgeStatus ||
+              outsideNotes !== undefined
+            ) {
               mergedMetadata = {
                 ...(rawMeta ?? {}),
                 ...(disclaimer && !rawMeta?.snapshot_disclaimer
@@ -757,6 +772,12 @@ export function useChatStream(): UseChatStreamResult {
                 ...(doneErrorCode && !rawMeta?.error_code ? { error_code: doneErrorCode } : {}),
                 ...(deliveryStatus && !rawMeta?.delivery_status
                   ? { delivery_status: deliveryStatus }
+                  : {}),
+                ...(knowledgeStatus && !rawMeta?.knowledge_status
+                  ? { knowledge_status: knowledgeStatus }
+                  : {}),
+                ...(outsideNotes !== undefined && rawMeta?.outside_notes === undefined
+                  ? { outside_notes: outsideNotes }
                   : {}),
               };
             }
@@ -781,6 +802,7 @@ export function useChatStream(): UseChatStreamResult {
             'Content-Type': 'application/json',
             Accept: 'text/event-stream',
             'Idempotency-Key': requestId,
+            'X-Request-Id': requestId,
           },
           body: JSON.stringify(requestBody),
           signal: controller.signal,

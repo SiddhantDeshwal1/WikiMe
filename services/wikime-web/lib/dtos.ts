@@ -69,6 +69,9 @@ export interface SaveProposalDTO {
   text: string;
 }
 
+export type KnowledgeStatus =
+  'supported' | 'partial' | 'none' | 'search_degraded' | 'general_fallback' | 'not_applicable';
+
 export interface ChatRequestDTO {
   conversation_id?: string;
   query: string;
@@ -77,6 +80,7 @@ export interface ChatRequestDTO {
   think_mode?: boolean;
   model_profile?: ModelProfileId;
   effort?: EffortLevel;
+  allow_general_knowledge?: boolean;
   history?: ChatRequestHistoryTurnDTO[];
 }
 
