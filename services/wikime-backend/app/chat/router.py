@@ -859,14 +859,14 @@ async def get_chat_capabilities(
         model_profiles={
             "everyday": ModelProfileCapabilityDTO(
                 id="everyday",
-                label="Everyday — Nemotron Lightning",
+                label="Nemotron 3.5 Lightning 30B",
                 default_effort="low",
                 supported_efforts=["low", "medium", "high"],
                 enabled=True,
             ),
             "reasoning": ModelProfileCapabilityDTO(
                 id="reasoning",
-                label="Deep reasoning — Nemotron Super",
+                label="Nemotron 3.5 Super VL 120B",
                 default_effort="high",
                 supported_efforts=["low", "medium", "high"],
                 enabled=True,

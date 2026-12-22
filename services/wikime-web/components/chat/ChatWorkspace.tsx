@@ -326,14 +326,15 @@ export function ChatWorkspace({ routeChatId: propRouteChatId }: ChatWorkspacePro
   }, []);
 
   const handleSubmit = useCallback(
-    async (payload: ChatComposerSubmitPayload) => {
-      if (!payload.text.trim()) return;
+    (payload: ChatComposerSubmitPayload) => {
+      if (!payload.text.trim() || useChatStore.getState().isStreaming) return false;
       setHasSentFirstPrompt(true);
       setUploadEntryActive(false);
-      await sendMessage(payload.text, {
+      void sendMessage(payload.text, {
         modelProfile: payload.modelProfile,
         effort: payload.effort,
       });
+      return true;
     },
     [sendMessage],
   );

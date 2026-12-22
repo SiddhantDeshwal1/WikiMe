@@ -2,16 +2,15 @@
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import Image from 'next/image';
 import * as Tooltip from '@radix-ui/react-tooltip';
 import {
-  BrainCircuit,
   Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   FileText,
   Paperclip,
-  Sparkles,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -31,7 +30,7 @@ import type {
 } from '@/lib/dtos';
 import { cn } from '@/lib/utils';
 
-export type ModelName = 'Everyday — Nemotron Lightning' | 'Deep reasoning — Nemotron Super';
+export type ModelName = (typeof MODEL_PROFILES)[keyof typeof MODEL_PROFILES]['label'];
 
 export type EffortLevel = 'Low' | 'Medium' | 'High';
 
@@ -337,20 +336,14 @@ function DynamicBarsIcon({
   );
 }
 
-function ModelIcon({ model, className }: { model: ModelName; className?: string }) {
-  if (model === MODEL_PROFILES.reasoning.label) {
-    return (
-      <BrainCircuit
-        className={cn('h-3.5 w-3.5 shrink-0 text-[#f4f4f4]/80', className)}
-        strokeWidth={2}
-        aria-hidden="true"
-      />
-    );
-  }
+function ModelIcon({ className }: { className?: string }) {
   return (
-    <Sparkles
-      className={cn('h-3.5 w-3.5 shrink-0 text-[#f4f4f4]/80', className)}
-      strokeWidth={2}
+    <Image
+      src="/brands/nvidia.svg"
+      alt=""
+      width={16}
+      height={16}
+      className={cn('h-4 w-4 shrink-0', className)}
       aria-hidden="true"
     />
   );
@@ -1336,8 +1329,9 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
     }));
   }, [availableModels]);
 
-  const handleSelectModel = (nextModel: ModelName, enabled = true) => {
+  const handleSelectModel = (nextProfile: ModelProfileId, enabled = true) => {
     if (!enabled) return;
+    const nextModel = profileIdToModelLabel(nextProfile);
     if (!isModelControlled) {
       setInternalModel(nextModel);
     }
@@ -1921,7 +1915,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
                     }}
                     className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-[#f4f4f4]/80 transition-colors duration-150 hover:bg-[#f4f4f4]/10 hover:text-[#f4f4f4] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#f4f4f4]/35 disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    <ModelIcon model={currentModel} />
+                    <ModelIcon />
                     <MorphingText text={currentModel} prefersReducedMotion={prefersReducedMotion} />
                     <ChevronDown
                       className={cn(
@@ -1960,7 +1954,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
                           className="pointer-events-none absolute inset-x-0 rounded-xl bg-[#f4f4f4]/10"
                         />
                         {modelOptions.map((option) => {
-                          const selected = option.label === currentModel;
+                          const selected = option.id === modelLabelToProfileId(currentModel);
                           const updateHighlight = (el: HTMLButtonElement) => {
                             if (!option.enabled) return;
                             setHoverStyle({
@@ -1985,7 +1979,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
                               }
                               onMouseEnter={(event) => updateHighlight(event.currentTarget)}
                               onFocus={(event) => updateHighlight(event.currentTarget)}
-                              onClick={() => handleSelectModel(option.label, option.enabled)}
+                              onClick={() => handleSelectModel(option.id, option.enabled)}
                               className={cn(
                                 'relative z-10 flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs transition-colors duration-150 focus:outline-none',
                                 option.enabled ? 'cursor-pointer' : 'cursor-not-allowed opacity-45',
@@ -1994,7 +1988,7 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
                             >
                               <span className="flex min-w-0 flex-col">
                                 <span className="flex items-center gap-2">
-                                  <ModelIcon model={option.label} />
+                                  <ModelIcon />
                                   <span className="truncate">{option.label}</span>
                                 </span>
                                 {!option.enabled && (

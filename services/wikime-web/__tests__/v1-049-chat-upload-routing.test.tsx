@@ -130,6 +130,39 @@ describe('V1_049 ChatWorkspace /upload lifecycle & /chat/[chatId] routing', () =
     vi.unstubAllGlobals();
   });
 
+  it('clears an accepted chat query before the response finishes', async () => {
+    const user = userEvent.setup();
+    const { wrapper } = createWrapper();
+    let finishChat: ((response: Response) => void) | undefined;
+    const pendingChat = new Promise<Response>((resolve) => {
+      finishChat = resolve;
+    });
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url === '/api/v1/chat') return pendingChat;
+      if (url === '/api/v1/chat/capabilities') {
+        return Promise.resolve(new Response(JSON.stringify({ models: [] }), { status: 200 }));
+      }
+      if (url.startsWith('/api/v1/ingest?status=active')) {
+        return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
+      }
+      return Promise.resolve(new Response('{}', { status: 404 }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<ChatWorkspace />, { wrapper });
+    const input = screen.getByRole('textbox', { name: 'Prompt' });
+    await user.type(input, 'What did I save?{Enter}');
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/v1/chat', expect.anything()));
+    expect(input).toHaveValue('');
+    await act(async () => {
+      finishChat?.(
+        new Response('event: done\ndata: {"finish_reason":"stop"}\n\n', { status: 200 }),
+      );
+    });
+  });
+
   it('transitions /upload cleanly from idle to upload_entry, unmounts Hero, keeps single composer, and cancels back to idle without DB call', async () => {
     const user = userEvent.setup();
     const { wrapper } = createWrapper();
@@ -141,8 +174,8 @@ describe('V1_049 ChatWorkspace /upload lifecycle & /chat/[chatId] routing', () =
             default_model_profile: 'everyday',
             default_effort: 'low',
             models: [
-              { id: 'everyday', label: 'Everyday — Nemotron Lightning', available: true },
-              { id: 'reasoning', label: 'Deep reasoning — Nemotron Super', available: true },
+              { id: 'everyday', label: 'Nemotron 3.5 Lightning 30B', available: true },
+              { id: 'reasoning', label: 'Nemotron 3.5 Super VL 120B', available: true },
             ],
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },

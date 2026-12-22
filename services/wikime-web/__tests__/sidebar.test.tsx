@@ -1,6 +1,6 @@
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Sidebar } from '@/components/layout/Sidebar';
@@ -167,6 +167,19 @@ describe('Sidebar', () => {
     expect(screen.queryByText('3')).not.toBeInTheDocument();
   });
 
+  it('reveals the nav scrollbar only during scrolling', async () => {
+    mockSidebarEndpoints();
+    renderWithQuery(<Sidebar />);
+    const nav = screen.getByRole('navigation', { name: 'Primary' });
+    expect(nav).toHaveClass('sidebar-scroll-area');
+    expect(nav).toHaveAttribute('data-scrolling', 'false');
+    fireEvent.scroll(nav);
+    expect(nav).toHaveAttribute('data-scrolling', 'true');
+    await waitFor(() => expect(nav).toHaveAttribute('data-scrolling', 'false'), {
+      timeout: 1500,
+    });
+  });
+
   it('displays live conflict and dead-report counts from backend queries', async () => {
     mockSidebarEndpoints({
       conflicts: [
@@ -305,7 +318,7 @@ describe('Sidebar', () => {
     renderWithQuery(<Sidebar />);
 
     const aside = screen.getByRole('complementary', { name: 'Navigation sidebar' });
-    const usageButton = screen.getByRole('button', { name: 'Usage limits' });
+    const usageButton = screen.getByRole('button', { name: /Usage limits, \d+% used this week/ });
     const avatarButton = screen.getByRole('button', { name: 'User profile menu' });
 
     // Usage button appears above UserAvatar in DOM order
@@ -313,6 +326,10 @@ describe('Sidebar', () => {
       usageButton.compareDocumentPosition(avatarButton) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(usageButton.querySelector('[data-slot="gauge"] svg')).not.toBeNull();
+    await waitFor(() => {
+      expect(usageButton).toHaveAccessibleName('Usage limits, 1% used this week');
+      expect(usageButton.querySelector('[data-slot="gauge"]')).toHaveTextContent('1%');
+    });
 
     await user.click(usageButton);
 

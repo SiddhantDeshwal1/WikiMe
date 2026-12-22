@@ -25,7 +25,23 @@
   - NOTE: Live `dev_150` fixes verified: `V2AnswerComposer._apply_sufficiency_guards()` downgrades `UNSUPPORTED`+`PARTIAL` -> `ABSTAIN` (`0/9 -> 8/8` abstentions, `0` forbidden leaks); `ANSWER_VERIFIER_SYSTEM_PROMPT` tightened (`Q221`/`Q224`/`Q225` `3/3 VERIF_OK`); `AQ028` fixed (`obs_indirect_25`: `12 -> 16` `memory_question`; `AQ016` passed adapter at `max_tokens=512`). See `v1_053_recovery_p4_report.md`. Holdout untouched; v2 remains disabled until live retrieval recovers and full gate runs.
 - [ ] Phase 5: Verify guardrails, cost, and model-change regression controls.
 - [ ] Phase 8: Reconcile delivery evidence and close merged tasks.
-- [ ] Test todo: Full 25-question `obs.md` chat pipeline dry run on `wikime.dev` (moved to end of master plan; not started).
+- [ ] Test todo: Full 25-question `obs.md` chat pipeline dry run on `wikime.dev` (backend API pass completed 2026-12-20; original-request trace correlation and browser rendering remain open). Dedicated API-only test account, all 25 exact responses, cross-user checks, results, and first failing stages are documented in `docs/history/ai-implementation/v1_053_live_obs_25_dry_run.md`; private source and responses stay gitignored.
+
+---
+
+- **Author/Assignee:** @siddhantdeshwal1
+- **Task:** V1_054 - Chat Composer, Sidebar, Model Menu, and Usage Gauge Polish
+- **Started:** 2026-12-21 15:40:30
+- **Finished:** 2026-12-21 15:55:29
+- **Plan:** `docs/plans/completed/plan_v1_054_chat_ui_polish.md`
+
+## Sprint Checklist (`V1_054`)
+
+- [x] Phase 1: Clear an accepted chat query immediately and verify rejected submissions preserve the draft.
+- [x] Phase 2: Hide sidebar scrollbar except during scrolling, without arrows, and verify keyboard and pointer scrolling.
+- [x] Phase 3: Update model menu names and provider logos to match current capabilities.
+- [x] Phase 4: Show actual usage inside the usage gauge; run frontend checks and update UI documentation.
+  - NOTE (2026-12-22): Full local verification passed: web unit `250`, Chromium E2E `37`, format check, lint (one existing warning), typecheck, production build; database `166`, backend `250`, AI `646` with `3` expected xfails, plus infrastructure checks. V1_053 retrieval accuracy gates remain open.
 
 ---
 

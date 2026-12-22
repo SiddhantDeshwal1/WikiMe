@@ -20,6 +20,12 @@ The former multimodal blueprint, high-level specifications, and PHASE/STEP check
   - [ ] Complete independent Neon recovery and live Neon/Resend operational closure.
   - [ ] Reconcile documentation, delivery evidence, and original task statuses.
 
+- [x] **V1_054: Chat Composer, Sidebar, Model Menu, and Usage Gauge Polish** ([completed plan](plans/completed/plan_v1_054_chat_ui_polish.md))
+  - [x] Clear the chat composer as soon as a query is accepted for submission.
+  - [x] Hide the sidebar scrollbar and arrows except while scrolling.
+  - [x] Update the model menu to the current model list with original provider logos.
+  - [x] Show actual usage inside the usage limit circle and verify the frontend changes.
+
 - [ ] **V1_051: AI Agent Quality, Adaptive Retrieval & Release Gates** ([merged into V1_053](plans/ongoing/plan_v1_053_master_execution.md))
   - NOTE: Verified work and remaining gates are merged into V1_053 because the user requested one master plan and sprint checklist. See the active master plan for completion evidence; this original task remains open until its gates pass.
   - [x] Merge the intent, enterprise-checkpoint, and agentic-retrieval research drafts into one pending plan based on the latest V1_049 implementation.

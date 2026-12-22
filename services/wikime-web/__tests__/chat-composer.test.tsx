@@ -7,6 +7,7 @@ import { toast } from 'sonner';
 import { ChatComposer } from '@/components/chat/ChatComposer';
 import { QuickCaptureBar } from '@/components/capture/QuickCaptureBar';
 import { DocumentAttachmentTile } from '@/components/ui/ai-chat-input';
+import { DEFAULT_CHAT_CAPABILITIES } from '@/lib/apiClient';
 import { COMPOSER_COMMAND_HELP, parseComposerCommand } from '@/lib/commands';
 import { INGEST_LIMITS } from '@/lib/constants';
 import { useAuthStore } from '@/stores/authStore';
@@ -205,26 +206,28 @@ describe('ChatComposer', () => {
     expect(input).toHaveValue('');
   });
 
-  it('opens model dropdown listbox, selects Deep reasoning — Nemotron Super with per-profile effort memory, and closes on selection or Escape', async () => {
+  it('opens model dropdown listbox, selects Nemotron 3.5 Super VL 120B with per-profile effort memory, and closes on selection or Escape', async () => {
     const user = userEvent.setup();
     renderComposer();
 
     await user.click(screen.getByRole('textbox', { name: 'Prompt' }));
 
     const trigger = screen.getByRole('button', {
-      name: 'Select model (Everyday — Nemotron Lightning)',
+      name: 'Select model (Nemotron 3.5 Lightning 30B)',
     });
     expect(trigger).toHaveAttribute('aria-expanded', 'false');
 
     await user.click(trigger);
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByRole('listbox', { name: 'Select model' })).toBeInTheDocument();
+    const modelList = screen.getByRole('listbox', { name: 'Select model' });
+    expect(modelList).toBeInTheDocument();
+    expect(modelList.querySelectorAll('img[src*="brands/nvidia.svg"]')).toHaveLength(2);
 
     // Selecting Deep reasoning for the first time defaults effort to High
-    await user.click(screen.getByRole('option', { name: 'Deep reasoning — Nemotron Super' }));
+    await user.click(screen.getByRole('option', { name: 'Nemotron 3.5 Super VL 120B' }));
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
     expect(
-      screen.getByRole('button', { name: 'Select model (Deep reasoning — Nemotron Super)' }),
+      screen.getByRole('button', { name: 'Select model (Nemotron 3.5 Super VL 120B)' }),
     ).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getByRole('button', { name: 'Cycle effort level (High)' })).toBeInTheDocument();
 
@@ -234,26 +237,49 @@ describe('ChatComposer', () => {
     expect(screen.getByRole('button', { name: 'Cycle effort level (Medium)' })).toBeInTheDocument();
 
     await user.click(
-      screen.getByRole('button', { name: 'Select model (Deep reasoning — Nemotron Super)' }),
+      screen.getByRole('button', { name: 'Select model (Nemotron 3.5 Super VL 120B)' }),
     );
-    await user.click(screen.getByRole('option', { name: 'Everyday — Nemotron Lightning' }));
+    await user.click(screen.getByRole('option', { name: 'Nemotron 3.5 Lightning 30B' }));
     expect(screen.getByRole('button', { name: 'Cycle effort level (Low)' })).toBeInTheDocument();
 
     await user.click(
-      screen.getByRole('button', { name: 'Select model (Everyday — Nemotron Lightning)' }),
+      screen.getByRole('button', { name: 'Select model (Nemotron 3.5 Lightning 30B)' }),
     );
-    await user.click(screen.getByRole('option', { name: 'Deep reasoning — Nemotron Super' }));
+    await user.click(screen.getByRole('option', { name: 'Nemotron 3.5 Super VL 120B' }));
     expect(screen.getByRole('button', { name: 'Cycle effort level (Medium)' })).toBeInTheDocument();
 
     await user.click(
-      screen.getByRole('button', { name: 'Select model (Deep reasoning — Nemotron Super)' }),
+      screen.getByRole('button', { name: 'Select model (Nemotron 3.5 Super VL 120B)' }),
     );
     expect(screen.getByRole('listbox', { name: 'Select model' })).toBeInTheDocument();
     await user.keyboard('{Escape}');
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
     expect(
-      screen.getByRole('button', { name: 'Select model (Deep reasoning — Nemotron Super)' }),
+      screen.getByRole('button', { name: 'Select model (Nemotron 3.5 Super VL 120B)' }),
     ).toBeInTheDocument();
+  });
+
+  it('keeps an unavailable model disabled in the updated menu', async () => {
+    const user = userEvent.setup();
+    renderComposer({
+      capabilities: {
+        ...DEFAULT_CHAT_CAPABILITIES,
+        models: DEFAULT_CHAT_CAPABILITIES.models.map((model) =>
+          model.id === 'reasoning'
+            ? { ...model, enabled: false, unavailable_reason: 'Temporarily unavailable' }
+            : model,
+        ),
+      },
+    });
+    await user.click(screen.getByRole('textbox', { name: 'Prompt' }));
+    await user.click(
+      screen.getByRole('button', { name: 'Select model (Nemotron 3.5 Lightning 30B)' }),
+    );
+    const unavailable = screen.getByRole('option', {
+      name: /Nemotron 3.5 Super VL 120B.*Temporarily unavailable/,
+    });
+    expect(unavailable).toBeDisabled();
+    expect(unavailable).toHaveAttribute('aria-disabled', 'true');
   });
 
   it('cycles effort level Low -> Medium -> High -> Low and shows effort tooltip text', async () => {

@@ -119,12 +119,12 @@ export const INGEST_LIMITS = {
 export const MODEL_PROFILES = {
   everyday: {
     id: 'everyday',
-    label: 'Everyday — Nemotron Lightning',
+    label: 'Nemotron 3.5 Lightning 30B',
     defaultEffort: 'low',
   },
   reasoning: {
     id: 'reasoning',
-    label: 'Deep reasoning — Nemotron Super',
+    label: 'Nemotron 3.5 Super VL 120B',
     defaultEffort: 'high',
   },
 } as const;

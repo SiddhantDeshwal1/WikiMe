@@ -64,14 +64,14 @@ async def test_chat_capabilities_endpoint(
     assert body["model_profiles"] == {
         "everyday": {
             "id": "everyday",
-            "label": "Everyday — Nemotron Lightning",
+            "label": "Nemotron 3.5 Lightning 30B",
             "default_effort": "low",
             "supported_efforts": ["low", "medium", "high"],
             "enabled": True,
         },
         "reasoning": {
             "id": "reasoning",
-            "label": "Deep reasoning — Nemotron Super",
+            "label": "Nemotron 3.5 Super VL 120B",
             "default_effort": "high",
             "supported_efforts": ["low", "medium", "high"],
             "enabled": True,

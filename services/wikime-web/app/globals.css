@@ -309,6 +309,29 @@ body {
 .wm-sidebar-content {
   animation: wm-fade-in var(--motion-enter) var(--motion-ease);
 }
+.sidebar-scroll-area {
+  scrollbar-width: thin;
+  scrollbar-color: transparent transparent;
+}
+.sidebar-scroll-area[data-scrolling='true'] {
+  scrollbar-color: rgba(255, 255, 255, 0.35) transparent;
+}
+.sidebar-scroll-area::-webkit-scrollbar {
+  width: 4px;
+}
+.sidebar-scroll-area::-webkit-scrollbar-track,
+.sidebar-scroll-area::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+.sidebar-scroll-area[data-scrolling='true']::-webkit-scrollbar-thumb {
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.35);
+}
+.sidebar-scroll-area::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
 .wm-spin-750 {
   animation: wm-spin-750 750ms linear infinite;
 }

@@ -108,6 +108,21 @@ export function Sidebar({
   const [isFilterOpen, setIsFilterOpen] = useState(false);
   const [filterText, setFilterText] = useState('');
   const [loadingConversationId, setLoadingConversationId] = useState<string | null>(null);
+  const [isNavScrolling, setIsNavScrolling] = useState(false);
+  const scrollIdleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const handleNavScroll = () => {
+    setIsNavScrolling(true);
+    if (scrollIdleTimerRef.current) clearTimeout(scrollIdleTimerRef.current);
+    scrollIdleTimerRef.current = setTimeout(() => setIsNavScrolling(false), 700);
+  };
+
+  useEffect(
+    () => () => {
+      if (scrollIdleTimerRef.current) clearTimeout(scrollIdleTimerRef.current);
+    },
+    [],
+  );
 
   const filterInputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
@@ -152,6 +167,7 @@ export function Sidebar({
   );
   const fiveHourColor = getUsageLimitColor(fiveHour.percentRemaining);
   const weeklyColor = getUsageLimitColor(weekly.percentRemaining);
+  const weeklyUsedPercent = Math.round(weekly.percentUsed);
 
   const conversations = useMemo(() => conversationsQuery.data ?? [], [conversationsQuery.data]);
 
@@ -406,7 +422,12 @@ export function Sidebar({
 
   const renderNav = (expanded: boolean) =>
     expanded ? (
-      <nav aria-label="Primary" className="flex-1 min-h-0 overflow-y-auto px-3 pt-3 pb-4">
+      <nav
+        aria-label="Primary"
+        className="sidebar-scroll-area flex-1 min-h-0 overflow-y-auto px-3 pt-3 pb-4"
+        data-scrolling={isNavScrolling}
+        onScroll={handleNavScroll}
+      >
         <div className="flex flex-col gap-0.5">
           {primaryNavItems
             .filter((item) => !item.railOnly)
@@ -593,7 +614,9 @@ export function Sidebar({
     ) : (
       <nav
         aria-label="Primary"
-        className="flex-1 min-h-0 flex flex-col items-center gap-3 pt-5 overflow-y-auto"
+        className="sidebar-scroll-area flex-1 min-h-0 flex flex-col items-center gap-3 pt-5 overflow-y-auto"
+        data-scrolling={isNavScrolling}
+        onScroll={handleNavScroll}
       >
         {primaryNavItems.map((item) => {
           const Icon = item.icon;
@@ -660,7 +683,7 @@ export function Sidebar({
             onClick={(event) => {
               event.stopPropagation();
             }}
-            aria-label="Usage limits"
+            aria-label={`Usage limits, ${weeklyUsedPercent}% used this week`}
             title="Usage limits"
             className={cn(
               'flex items-center rounded-xl cursor-pointer select-none transition-[color,background-color] duration-150 motion-reduce:transition-none hover:bg-[var(--gx-active-row)]/70',
@@ -671,10 +694,10 @@ export function Sidebar({
             <Gauge
               size={32}
               strokeWidth={11}
-              value={weekly.percentRemaining}
+              value={weeklyUsedPercent}
               primary={weeklyColor}
               secondary="rgba(255,255,255,0.16)"
-              showValue={false}
+              showValue
               aria-hidden="true"
             />
             {expanded && (
@@ -739,12 +762,12 @@ export function Sidebar({
               </p>
             </div>
             <Gauge
-              size={28}
+              size={32}
               strokeWidth={11}
-              value={weekly.percentRemaining}
+              value={weeklyUsedPercent}
               primary={weeklyColor}
               secondary="rgba(255,255,255,0.16)"
-              showValue={false}
+              showValue
               aria-hidden="true"
             />
           </div>

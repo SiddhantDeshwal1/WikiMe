@@ -92,8 +92,8 @@ test.describe('WikiMe Knowledge Loop E2E (Mocked)', () => {
           default_model_profile: 'everyday',
           default_effort: 'low',
           models: [
-            { id: 'everyday', label: 'Everyday — Nemotron Lightning', available: true },
-            { id: 'reasoning', label: 'Deep reasoning — Nemotron Super', available: true },
+            { id: 'everyday', label: 'Nemotron 3.5 Lightning 30B', available: true },
+            { id: 'reasoning', label: 'Nemotron 3.5 Super VL 120B', available: true },
           ],
         },
       });
@@ -257,9 +257,9 @@ test.describe('WikiMe Knowledge Loop E2E (Mocked)', () => {
 
     await page.getByRole('button', { name: /Select model/i }).click();
     await expect(page.getByRole('listbox', { name: 'Select model' })).toBeVisible();
-    await page.getByRole('option', { name: 'Deep reasoning — Nemotron Super' }).click();
+    await page.getByRole('option', { name: 'Nemotron 3.5 Super VL 120B' }).click();
     await expect(
-      page.getByRole('button', { name: 'Select model (Deep reasoning — Nemotron Super)' }),
+      page.getByRole('button', { name: 'Select model (Nemotron 3.5 Super VL 120B)' }),
     ).toBeVisible();
 
     await promptInput.fill('How does PgBouncer share server sockets?');
@@ -348,8 +348,8 @@ test.describe('WikiMe Knowledge Loop E2E (Mocked)', () => {
           default_model_profile: 'everyday',
           default_effort: 'low',
           models: [
-            { id: 'everyday', label: 'Everyday — Nemotron Lightning', available: true },
-            { id: 'reasoning', label: 'Deep reasoning — Nemotron Super', available: true },
+            { id: 'everyday', label: 'Nemotron 3.5 Lightning 30B', available: true },
+            { id: 'reasoning', label: 'Nemotron 3.5 Super VL 120B', available: true },
           ],
         },
       });
@@ -558,8 +558,8 @@ test.describe('WikiMe Knowledge Loop E2E (Mocked)', () => {
           default_model_profile: 'everyday',
           default_effort: 'low',
           models: [
-            { id: 'everyday', label: 'Everyday — Nemotron Lightning', available: true },
-            { id: 'reasoning', label: 'Deep reasoning — Nemotron Super', available: true },
+            { id: 'everyday', label: 'Nemotron 3.5 Lightning 30B', available: true },
+            { id: 'reasoning', label: 'Nemotron 3.5 Super VL 120B', available: true },
           ],
         },
       });

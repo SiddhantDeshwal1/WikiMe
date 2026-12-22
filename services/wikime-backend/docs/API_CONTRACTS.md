@@ -160,7 +160,7 @@ Confirms review and resolves any mandatory conflicts (`>= 0.90` similarity or de
 
 ### 1.6 V1_049 Chat Capabilities, Model Preferences, Canonical Chat IDs & Public Ingest Projection
 
-- **`GET /api/v1/chat/capabilities`** (authenticated): Returns enabled NVIDIA model profiles (`everyday`: `"Everyday — Nemotron Nano"`, `reasoning`: `"Deep reasoning — Nemotron Super"`), effort levels (`low`, `medium`, `high`), and upload limits/allowed extensions (`47` text/code/document extensions + `Dockerfile`, `Makefile`).
+- **`GET /api/v1/chat/capabilities`** (authenticated): Returns enabled NVIDIA model profiles (`everyday`: `"Nemotron 3.5 Lightning 30B"`, `reasoning`: `"Nemotron 3.5 Super VL 120B"`), effort levels (`low`, `medium`, `high`), and upload limits/allowed extensions (`47` text/code/document extensions + `Dockerfile`, `Makefile`).
 - **`PATCH /api/v1/auth/preferences`** & `UserSummary`: Persists `preferred_model_profile`, `preferred_effort_everyday`, and `preferred_effort_reasoning` per user.
 - **`POST /api/v1/chat`**: Accepts optional `model_profile` (`everyday | reasoning`), `effort` (`low | medium | high`, falling back to `think_mode` when omitted), and either UUID or 32-char lowercase hex `conversation_id`. Uses `IdempotencyRepository` (`scope="chat_start"`) for first-request conversation creation safety, emits `conversation` immediately (`{conversation_id, chat_id, request_id}`), emits `intent` (`{intent, response_mode, show_progress}`), supports `save_proposal` (`{request_id, text}`), and includes effective `model_profile`/`effort`/`effective_model` in `done`.
 - **`POST /api/v1/ingest` & `GET /api/v1/ingest` / `GET /api/v1/conversations/{chat_ref}`**:
