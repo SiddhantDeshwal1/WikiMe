@@ -41,10 +41,20 @@ def parse_structured_paragraphs(
     initial_heading: str | None = None,
     start_paragraph_index: int = 0,
     start_char_offset: int = 0,
+    preserve_lossless: bool = False,
 ) -> tuple[list[ExtractedBlock], str | None, int, str]:
     """Split normalized text into heading-aware blocks with exact char and line offsets."""
     normalized = text.replace("\r\n", "\n").replace("\r", "\n")
     lines = normalized.split("\n")
+
+    line_starts: list[int] = []
+    line_ends: list[int] = []
+    pos = 0
+    for ln in lines:
+        line_starts.append(pos)
+        pos += len(ln)
+        line_ends.append(pos)
+        pos += 1  # '\n'
 
     raw_items: list[tuple[str, bool, str | None, int, int]] = []
     current_para_lines: list[str] = []
@@ -136,6 +146,27 @@ def parse_structured_paragraphs(
     cursor = start_char_offset
     para_idx = start_paragraph_index
 
+    if preserve_lossless:
+        for _item_text, is_heading, section_heading, line_start, line_end in raw_items:
+            raw_start = line_starts[line_start - 1]
+            raw_end = line_ends[line_end - 1]
+            exact_slice = normalized[raw_start:raw_end]
+            blocks.append(
+                ExtractedBlock(
+                    text=exact_slice,
+                    page_number=page_number,
+                    section_heading=section_heading,
+                    paragraph_index=para_idx,
+                    char_start=start_char_offset + raw_start,
+                    char_end=start_char_offset + raw_end,
+                    line_start=line_start,
+                    line_end=line_end,
+                    is_heading=is_heading,
+                )
+            )
+            para_idx += 1
+        return blocks, current_heading, para_idx, normalized
+
     for item_text, is_heading, section_heading, line_start, line_end in raw_items:
         if assembled_parts:
             cursor += 2  # "\n\n" separator
@@ -204,7 +235,10 @@ class TextMarkdownExtractor:
                 details={"max_chars": max_chars, "char_count": len(decoded)},
             )
 
-        blocks, _, _, assembled_text = parse_structured_paragraphs(decoded)
+        blocks, _, _, assembled_text = parse_structured_paragraphs(
+            decoded,
+            preserve_lossless=True,
+        )
         char_count = len(assembled_text)
         if char_count > max_chars:
             raise ExtractionError(
@@ -224,5 +258,9 @@ class TextMarkdownExtractor:
             blocks=blocks,
             page_count=None,
             char_count=char_count,
-            metadata={"filename": filename, "block_count": len(blocks)},
+            metadata={
+                "filename": filename,
+                "block_count": len(blocks),
+                "preserve_whitespace": True,
+            },
         )

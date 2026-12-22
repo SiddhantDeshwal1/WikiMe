@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
+import json
 import logging
 import os
 import signal
@@ -32,15 +34,23 @@ from wikime_db.repositories import (
     ConflictRepository,
     IngestRepository,
     JobRepository,
+    KnowledgeEvidenceRepository,
     MemoryRepository,
 )
 
 from app.chunking.chunker import TextChunk, TokenAwareChunker
+from app.chunking.contextualizer import ChunkContextualizer
 from app.chunking.summarizer import MapReduceSummarizer
-from app.config import Settings, get_settings
+from app.chunking.v2_chunker import V2BoundedChunker
+from app.config import Settings, embedding_fingerprint_from_settings, get_settings
 from app.conflicts.evaluator import ConflictEvaluator
 from app.conflicts.rules import compute_normalized_content_hash
 from app.extraction.code_text import build_code_blocks
+from app.extraction.deterministic_ingest import (
+    build_deterministic_overlap_result,
+    build_deterministic_review_summary,
+)
+from app.extraction.lossless_parser import parse_lossless_blocks
 from app.extraction.protocols import ExtractionError, ExtractionResult, ExtractionRunner
 from app.extraction.runner import (
     SubprocessExtractionRunner,
@@ -51,6 +61,7 @@ from app.nvidia.client import NvidiaHttpClient
 from app.nvidia.protocols import ModelProvider
 from app.nvidia.schemas import NvidiaProviderError
 from app.providers import build_model_provider
+from app.publication.v2_builder import extract_chunk_identifiers, make_v2_point_id
 from app.rag.v2_telemetry import (
     ProviderLaneLimiter,
     RedactedDiagnosticEvent,
@@ -346,6 +357,7 @@ class KnowledgeWorkerRunner:
         self._job_repo = job_repo or JobRepository(pool)
         self._ingest_repo = ingest_repo or IngestRepository(pool)
         self._memory_repo = memory_repo or MemoryRepository(pool)
+        self._evidence_repo = KnowledgeEvidenceRepository(pool) if pool is not None else None
         self._conflict_repo = conflict_repo or ConflictRepository(pool)
         self._audit_repo = audit_repo or AuditRepository(pool)
 
@@ -571,7 +583,10 @@ class KnowledgeWorkerRunner:
         raw_text = (draft.get("raw_text_input") or "").strip()
         if raw_text:
             text_parts.append(raw_text)
-            blocks, _, _, assembled = parse_structured_paragraphs(raw_text)
+            blocks, _, _, assembled = parse_structured_paragraphs(
+                raw_text,
+                preserve_lossless=True,
+            )
             all_blocks.extend(blocks)
             extraction_results.append(
                 ExtractionResult(
@@ -739,24 +754,59 @@ class KnowledgeWorkerRunner:
 
         try:
             t_sum_start = time.perf_counter()
-            structured = await self._summarizer.summarize_blocks(
-                all_blocks,
-                full_text=combined_text,
-                filename=first_filename,
-            )
-            summarization_ms = round(max(0.0, (time.perf_counter() - t_sum_start) * 1000.0), 3)
             content_hash = compute_normalized_content_hash(combined_text)
-            t_conf_start = time.perf_counter()
-            conflict_eval = await self._conflict_evaluator.evaluate_candidate(
-                workspace_id=workspace_id,
-                user_id=user_id,
-                title=structured.title,
-                summary=structured.summary,
-                claims=structured.claims,
-                normalized_content_hash=content_hash,
-                exclude_item_ids=[draft["item_id"]] if draft.get("item_id") else (),
-            )
-            conflict_eval_ms = round(max(0.0, (time.perf_counter() - t_conf_start) * 1000.0), 3)
+            if self._cfg.KNOWLEDGE_DETERMINISTIC_INGEST_ENABLED:
+                first_ext = Path(first_filename).suffix.lstrip(".") if first_filename else None
+                parsed_doc = parse_lossless_blocks(
+                    combined_text,
+                    document_title=first_filename or None,
+                    file_extension=first_ext,
+                )
+                det_summary = build_deterministic_review_summary(
+                    combined_text,
+                    filename=first_filename,
+                    file_extension=first_ext,
+                    parsed_doc=parsed_doc,
+                )
+                structured = det_summary
+                summarization_ms = round(max(0.0, (time.perf_counter() - t_sum_start) * 1000.0), 3)
+
+                t_conf_start = time.perf_counter()
+                exact_matches: list[dict[str, Any]] = []
+                if hasattr(self._memory_repo, "find_items_by_content_hash"):
+                    exact_matches = await self._memory_repo.find_items_by_content_hash(
+                        workspace_id=workspace_id,
+                        user_id=user_id,
+                        normalized_content_hash=content_hash,
+                    )
+                excluded = {str(draft["item_id"])} if draft.get("item_id") else set()
+                exact_matches = [m for m in exact_matches if str(m.get("id")) not in excluded]
+                overlap_dict = build_deterministic_overlap_result(
+                    exact_matches=exact_matches,
+                )
+                conflict_eval_warnings = overlap_dict["warnings"]
+                conflict_eval_conflicts = overlap_dict["conflicts"]
+                conflict_eval_ms = round(max(0.0, (time.perf_counter() - t_conf_start) * 1000.0), 3)
+            else:
+                structured = await self._summarizer.summarize_blocks(
+                    all_blocks,
+                    full_text=combined_text,
+                    filename=first_filename,
+                )
+                summarization_ms = round(max(0.0, (time.perf_counter() - t_sum_start) * 1000.0), 3)
+                t_conf_start = time.perf_counter()
+                conflict_eval = await self._conflict_evaluator.evaluate_candidate(
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    title=structured.title,
+                    summary=structured.summary,
+                    claims=structured.claims,
+                    normalized_content_hash=content_hash,
+                    exclude_item_ids=[draft["item_id"]] if draft.get("item_id") else (),
+                )
+                conflict_eval_warnings = conflict_eval.warnings
+                conflict_eval_conflicts = conflict_eval.conflicts
+                conflict_eval_ms = round(max(0.0, (time.perf_counter() - t_conf_start) * 1000.0), 3)
         except Exception as exc:
             retryable = bool(getattr(exc, "retryable", True))
             code = getattr(exc, "code", exc.__class__.__name__.upper())
@@ -776,7 +826,7 @@ class KnowledgeWorkerRunner:
                 retryable=retryable,
             ) from exc
 
-        for conflict in conflict_eval.conflicts:
+        for conflict in conflict_eval_conflicts:
             await self._conflict_repo.create_conflict(
                 ingest_id=ingest_id,
                 workspace_id=workspace_id,
@@ -799,7 +849,7 @@ class KnowledgeWorkerRunner:
             proposed_topics=structured.topics,
             proposed_entities=structured.entities,
             proposed_claims=structured.claims,
-            warnings=conflict_eval.warnings,
+            warnings=conflict_eval_warnings,
             now=self._now_fn(),
         )
         logger.info(
@@ -1122,6 +1172,29 @@ class KnowledgeWorkerRunner:
                     conn=conn,
                 )
 
+        vector_publish_ms = round(max(0.0, (time.perf_counter() - t_vec_pub_start) * 1000.0), 3)
+
+        # Deterministic lossless v2 structural blocks, heading-path chunks, identifiers, and active build.
+        # Runs BEFORE mark_indexed so callers polling status='INDEXED' observe both v1 and v2 parity.
+        if self._evidence_repo is not None and self._pool is not None and combined_text.strip():
+            await self._publish_deterministic_v2_build(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                ingest_id=ingest_id,
+                item_id=published_item_id,
+                item_version_id=published_version_id,
+                title=title,
+                summary=summary,
+                combined_text=combined_text,
+                exact_source_sha256=exact_source_sha256,
+                source_kind=source_kind or "file",
+                draft=draft,
+                now=now,
+            )
+
+        async with self._transaction() as conn:
+            if conn is not None:
+                await acquire_workspace_lock(conn, workspace_id, user_id)
             await self._ingest_repo.mark_indexed(
                 ingest_id=ingest_id,
                 item_id=published_item_id,
@@ -1146,7 +1219,6 @@ class KnowledgeWorkerRunner:
                 conn=conn,
             )
 
-        vector_publish_ms = round(max(0.0, (time.perf_counter() - t_vec_pub_start) * 1000.0), 3)
         logger.info(
             "worker.publish_memory.stages ingest_id=%s embedding_ms=%.3f vector_publish_ms=%.3f chunk_count=%d",
             ingest_id,
@@ -1191,6 +1263,262 @@ class KnowledgeWorkerRunner:
             )
 
         return "INDEXED"
+
+    async def _publish_deterministic_v2_build(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        ingest_id: uuid.UUID | str,
+        item_id: uuid.UUID | str,
+        item_version_id: uuid.UUID | str,
+        title: str,
+        summary: str,
+        combined_text: str,
+        exact_source_sha256: str,
+        source_kind: str,
+        draft: Mapping[str, Any],
+        now: datetime,
+    ) -> None:
+        """Persist lossless v2 source revision, blocks, heading-path chunks, identifiers, and active build (0 LLM calls)."""
+        assert self._evidence_repo is not None and self._pool is not None
+        from wikime_db.contracts import CONTRACT_SCHEMA_VERSION, ProcessingManifest
+
+        sources = draft.get("sources") or []
+        first_filename = next(
+            (s.get("original_filename") or "" for s in sources if s.get("original_filename")),
+            "",
+        )
+        file_ext = Path(first_filename).suffix.lstrip(".") if first_filename else None
+        parsed_doc = parse_lossless_blocks(
+            combined_text,
+            document_title=title or first_filename or None,
+            file_extension=file_ext,
+        )
+        v2_chunker = V2BoundedChunker(
+            target_tokens=self._cfg.CHUNK_TARGET_TOKENS,
+            hard_max_tokens=self._cfg.CHUNK_HARD_MAX_TOKENS,
+            overlap_tokens=self._cfg.CHUNK_OVERLAP_TOKENS,
+        )
+        chunking_res = v2_chunker.chunk_document(parsed_doc)
+        fp = embedding_fingerprint_from_settings(self._cfg)
+
+        # 1. Create immutable source revision & structural blocks first so manifest references its ID
+        src_rev = await self._evidence_repo.create_source_revision(
+            workspace_id=workspace_id,
+            user_id=user_id,
+            source_kind="file" if source_kind == "file" else "pasted_text",
+            exact_text=combined_text,
+            exact_sha256=exact_source_sha256,
+            ingest_id=ingest_id,
+            provenance_quality="extracted_file" if source_kind == "file" else "exact_original",
+            metadata={"original_filename": first_filename} if first_filename else {},
+            ingested_at=now,
+        )
+        source_revision_id = src_rev["id"]
+        await self._evidence_repo.record_memory_version_sources(
+            item_version_id=item_version_id,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            sources=[{"source_revision_id": source_revision_id, "source_role": "primary"}],
+            now=now,
+        )
+
+        block_dicts = [
+            {
+                "block_order": b.block_index,
+                "block_type": b.block_type,
+                "heading_path": list(b.heading_path),
+                "char_start": b.start,
+                "char_end": b.end,
+                "block_text": b.text,
+            }
+            for b in parsed_doc.blocks
+        ]
+        if block_dicts:
+            await self._evidence_repo.insert_blocks(
+                source_revision_id=source_revision_id,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                blocks=block_dicts,
+                now=now,
+            )
+
+        config_payload = json.dumps(
+            {
+                "chunk_target_tokens": self._cfg.CHUNK_TARGET_TOKENS,
+                "chunk_hard_max_tokens": self._cfg.CHUNK_HARD_MAX_TOKENS,
+                "chunk_overlap_tokens": self._cfg.CHUNK_OVERLAP_TOKENS,
+                "embedding": fp.to_manifest_dict(),
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        config_checksum = hashlib.sha256(config_payload.encode("utf-8")).hexdigest()
+        manifest = ProcessingManifest(
+            schema_version=CONTRACT_SCHEMA_VERSION,
+            parser_version="lossless_v2_kf1",
+            tokenizer_version="pinned_cl100k_or_regex_v1",
+            chunker_version="v2_bounded_kf1",
+            prompt_versions={"contextualizer": "deterministic_heading_path_v1"},
+            model_versions={"embedding": self._cfg.EMBEDDING_MODEL},
+            embedding_dimension=self._cfg.EMBEDDING_DIMENSION,
+            source_revision_id=str(source_revision_id),
+            source_sha256=exact_source_sha256,
+            config_checksum=config_checksum,
+            embedding_generation=fp.generation_fingerprint,
+        )
+        manifest_fp = manifest.manifest_fingerprint
+
+        # 2. Deterministic heading-path contextualization (ZERO LLM calls)
+        contextualizer = ChunkContextualizer()
+        artifacts = await contextualizer.contextualize_chunks(
+            parsed_doc,
+            chunking_res.chunks,
+            manifest=manifest,
+            document_title=title or first_filename or None,
+            chat_model=None,
+            enable_llm_contextualization=False,
+        )
+        identifiers = extract_chunk_identifiers(artifacts)
+
+        # 3. Embed retrieval_text (heading path + exact text) using configured non-generative embedder
+        retrieval_texts = [art.retrieval_text for art in artifacts]
+        v2_chunk_vectors = await self._embed_batched(retrieval_texts) if retrieval_texts else []
+        if len(v2_chunk_vectors) != len(artifacts):
+            raise RuntimeError(
+                f"v2 embedding count mismatch: got {len(v2_chunk_vectors)} for {len(artifacts)} chunks."
+            )
+
+        # 4. Stage build, insert chunks/identifiers, upsert Qdrant points, validate parity, and activate
+        build_row = await self._evidence_repo.create_index_build(
+            item_id=item_id,
+            item_version_id=item_version_id,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            manifest_fingerprint=manifest_fp,
+            manifest_json={
+                **manifest.model_dump(mode="json"),
+                "embedding_fingerprint": fp.generation_fingerprint,
+                "embedding": fp.to_manifest_dict(),
+            },
+            expected_summary_count=0,
+            expected_chunk_count=len(artifacts),
+            expected_identifier_count=len(identifiers),
+            embedding_fingerprint=fp.generation_fingerprint,
+            now=now,
+        )
+        build_id = build_row["id"]
+        await self._evidence_repo.transition_build_state(
+            build_id=build_id,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            to_state="BUILDING",
+            now=now,
+        )
+
+        chunk_payloads: list[dict[str, Any]] = []
+        v2_points: list[VectorPoint] = []
+        for art, vec in zip(artifacts, v2_chunk_vectors):
+            pid = make_v2_point_id(build_id, "chunk", source_revision_id, art.chunk_index)
+            chunk_payloads.append(
+                {
+                    "item_id": item_id,
+                    "item_version_id": item_version_id,
+                    "source_revision_id": source_revision_id,
+                    "chunk_index": art.chunk_index,
+                    "section_heading_path": list(art.heading_path),
+                    "exact_text": art.exact_text,
+                    "contextual_prefix": art.contextual_prefix,
+                    "retrieval_text": art.retrieval_text,
+                    "exact_token_count": art.exact_token_count,
+                    "retrieval_token_count": art.retrieval_token_count,
+                    "source_spans": [sp.model_dump(mode="json") for sp in art.source_spans],
+                    "qdrant_point_id": pid,
+                }
+            )
+            v2_points.append(
+                VectorPoint(
+                    item_id=item_id,
+                    item_version_id=item_version_id,
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    vector_role="chunk",
+                    chunk_index=art.chunk_index,
+                    vector=vec,
+                    status="INDEXED",
+                    point_id=pid,
+                    payload={
+                        "build_id": str(build_id),
+                        "source_revision_id": str(source_revision_id),
+                        "section_heading_path": list(art.heading_path),
+                        "title": title,
+                    },
+                )
+            )
+
+        inserted_v2_chunks = await self._evidence_repo.insert_build_chunks(
+            build_id=build_id,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            chunks=chunk_payloads,
+            now=now,
+        )
+        chunk_id_by_idx = {int(r["chunk_index"]): r["id"] for r in inserted_v2_chunks}
+        for pt in v2_points:
+            if pt.chunk_index is not None and pt.chunk_index in chunk_id_by_idx:
+                pt.payload["chunk_id"] = str(chunk_id_by_idx[pt.chunk_index])
+
+        ident_rows = [
+            {
+                "chunk_id": chunk_id_by_idx[ident.chunk_index],
+                "source_revision_id": source_revision_id,
+                "exact_identifier": ident.exact_identifier,
+                "folded_identifier": ident.folded_identifier,
+                "char_start": ident.char_start,
+                "char_end": ident.char_end,
+            }
+            for ident in identifiers
+            if ident.chunk_index in chunk_id_by_idx
+        ]
+        if ident_rows:
+            await self._evidence_repo.insert_chunk_identifiers(
+                build_id=build_id,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                identifiers=ident_rows,
+                now=now,
+            )
+
+        # Verify PG chunk count & span parity before Qdrant upsert & activation
+        if len(inserted_v2_chunks) != len(artifacts):
+            await self._evidence_repo.transition_build_state(
+                build_id=build_id,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                to_state="FAILED",
+                failure_code="PARITY_MISMATCH",
+                failure_message="Inserted v2 chunk count did not match expected artifact count.",
+                now=now,
+            )
+            raise RuntimeError("v2 chunk count parity check failed.")
+
+        if v2_points:
+            await self._vector_store.upsert_version_points(points=v2_points)
+
+        await self._evidence_repo.transition_build_state(
+            build_id=build_id,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            to_state="VALIDATED",
+            now=now,
+        )
+        await self._evidence_repo.activate_build(
+            build_id=build_id,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            now=now,
+        )
 
     async def _handle_rebuild_vectors(
         self,

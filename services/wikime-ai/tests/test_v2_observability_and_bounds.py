@@ -79,6 +79,7 @@ def _make_worker(
         _env_file=None,
         UPLOAD_STORAGE_ROOT=str(uploads_dir),
         POSTGRES_URL="",
+        KNOWLEDGE_DETERMINISTIC_INGEST_ENABLED=False,
     )
     clock = (lambda: now_ref[0]) if now_ref is not None else (lambda: datetime.now(UTC))
     return KnowledgeWorkerRunner(

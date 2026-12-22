@@ -40,10 +40,16 @@ _FENCE_CLOSE_RE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})[ \t]*$")
 _THEMATIC_BREAK_RE = re.compile(
     r"^[ \t]{0,3}(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$"
 )
-_UNORDERED_LIST_RE = re.compile(r"^([ \t]*)([-*+])([ \t]+)(.+)$")
-_ORDERED_LIST_RE = re.compile(r"^([ \t]*)(\d{1,9})([.)])([ \t]+)(.+)$")
+_UNORDERED_LIST_RE = re.compile(r"^([ \t]*)([-*+])(?:([ \t]+)(.*)|[ \t]*)$")
+_ORDERED_LIST_RE = re.compile(r"^([ \t]*)(\d{1,9})([.)])(?:([ \t]+)(.*)|[ \t]*)$")
 _BLOCKQUOTE_RE = re.compile(r"^[ \t]{0,3}>")
 _TABLE_CELL_DELIM_RE = re.compile(r"^:?-{1,}:?$")
+_MD_LINK_RE = re.compile(r"\[([^\]]*)\]\((https?://[^)\s]+)\)")
+_BARE_URL_RE = re.compile(r"(?<!\()(https?://[^\s<>)\]]+)")
+_STRIKETHROUGH_RE = re.compile(r"~~(.+?)~~")
+_INLINE_EMPH_HEADER_RE = re.compile(
+    r"^\s*(?:(?:\*\*|\*)([^*\n]{3,120})(?:\*\*|\*)\s*:?|\*\*([^*\n]{2,40}:?)\*\*\s+([^\n]{3,160}))\s*$"
+)
 
 _STRUCTURAL_MARKDOWN_TYPES: frozenset[str] = frozenset(
     {"heading", "list", "code", "table"}
@@ -136,6 +142,149 @@ def _is_fence_close(content: str, fence_char: str, fence_len: int) -> bool:
         return False
     marker = match.group(1)
     return marker[0] == fence_char and len(marker) >= fence_len
+
+
+def _extract_links(text: str, base_offset: int = 0) -> list[dict[str, Any]]:
+    """Extract markdown and bare HTTP(S) links with exact source offsets."""
+    links: list[dict[str, Any]] = []
+    occupied: list[tuple[int, int]] = []
+    for match in _MD_LINK_RE.finditer(text):
+        s, e = match.span()
+        occupied.append((s, e))
+        links.append(
+            {
+                "label": match.group(1).strip() or None,
+                "url": match.group(2).strip(),
+                "start": base_offset + s,
+                "end": base_offset + e,
+            }
+        )
+    for match in _BARE_URL_RE.finditer(text):
+        s, e = match.span()
+        if any(os_ <= s and e <= oe for os_, oe in occupied):
+            continue
+        url = match.group(1).rstrip(".,;:!?")
+        links.append(
+            {
+                "label": None,
+                "url": url,
+                "start": base_offset + s,
+                "end": base_offset + s + len(url),
+            }
+        )
+    links.sort(key=lambda item: item["start"])
+    return links
+
+
+def _extract_strikethroughs(text: str, base_offset: int = 0) -> list[dict[str, Any]]:
+    """Extract verbatim ~~strikethrough~~ spans with offsets and inner text."""
+    spans: list[dict[str, Any]] = []
+    for match in _STRIKETHROUGH_RE.finditer(text):
+        s, e = match.span()
+        spans.append(
+            {
+                "text": match.group(0),
+                "inner_text": match.group(1).strip(),
+                "start": base_offset + s,
+                "end": base_offset + e,
+            }
+        )
+    return spans
+
+
+def _is_link_only_text(text: str, links: list[dict[str, Any]]) -> bool:
+    """Return True when non-whitespace text consists solely of links and list markers."""
+    if not links:
+        return False
+    stripped = _MD_LINK_RE.sub("", text)
+    stripped = _BARE_URL_RE.sub("", stripped)
+    stripped = re.sub(r"(?m)^\s*(?:[-*+]|\d{1,9}[.)])\s*", "", stripped)
+    stripped = re.sub(r"[\s\-:|()\[\]]+", "", stripped)
+    return stripped == ""
+
+
+def _extract_list_items_metadata(block_text: str, base_offset: int) -> list[dict[str, Any]]:
+    """Parse list items losslessly, distinguishing filled, empty slots, links, and strikethroughs."""
+    items: list[dict[str, Any]] = []
+    cursor = 0
+    for raw_line in block_text.splitlines(keepends=True):
+        line_start = base_offset + cursor
+        cursor += len(raw_line)
+        content = raw_line.rstrip("\r\n")
+        m_unord = _UNORDERED_LIST_RE.match(content)
+        m_ord = _ORDERED_LIST_RE.match(content) if not m_unord else None
+        if m_unord:
+            marker = m_unord.group(2)
+            body = (m_unord.group(4) or "").strip()
+            ordered = False
+        elif m_ord:
+            marker = m_ord.group(2)
+            body = (m_ord.group(5) or "").strip()
+            ordered = True
+        else:
+            if items and content.strip():
+                prev = items[-1]
+                prev["raw_text"] = (prev["raw_text"] + "\n" + content.strip()).strip()
+                prev["clean_text"] = prev["raw_text"].replace("~~", "").strip()
+                prev["is_empty"] = prev["clean_text"] == ""
+            continue
+        strikes = _extract_strikethroughs(body, line_start)
+        links = _extract_links(body, line_start)
+        items.append(
+            {
+                "marker": marker,
+                "ordered": ordered,
+                "raw_text": body,
+                "clean_text": body.replace("~~", "").strip(),
+                "is_empty": body == "",
+                "is_struck_through": bool(strikes),
+                "links": links,
+                "start": line_start,
+                "end": base_offset + cursor,
+            }
+        )
+    return items
+
+
+def _enrich_block_metadata(
+    block_type: LosslessBlockType,
+    block_text: str,
+    start: int,
+    metadata: dict[str, Any],
+) -> dict[str, Any]:
+    """Attach deterministic source-derived structural metadata without mutating text."""
+    enriched = dict(metadata)
+    links = _extract_links(block_text, start)
+    if links:
+        enriched["links"] = links
+        if _is_link_only_text(block_text, links):
+            enriched["is_link_only"] = True
+    strikes = _extract_strikethroughs(block_text, start)
+    if strikes:
+        enriched["strikethrough_spans"] = strikes
+    if block_type == "list":
+        list_items = _extract_list_items_metadata(block_text, start)
+        if list_items:
+            enriched["list_items"] = list_items
+            empty_markers = [it["marker"] for it in list_items if it["is_empty"]]
+            if empty_markers:
+                enriched["empty_slot_markers"] = empty_markers
+            if any(it["is_struck_through"] for it in list_items):
+                enriched["has_struck_through_items"] = True
+    elif block_type == "paragraph" and "\n" not in block_text.strip():
+        m_hdr = _INLINE_EMPH_HEADER_RE.match(block_text.strip())
+        if m_hdr:
+            if m_hdr.group(1):
+                title_val = m_hdr.group(1).strip()
+            else:
+                label = (m_hdr.group(2) or "").strip().rstrip(":").casefold()
+                rest = (m_hdr.group(3) or "").strip()
+                # Treat labeled title lines ('**Title:** ...', '**Section:** ...') as inline subheaders
+                title_val = rest if label in {"title", "section", "topic", "subject", "heading"} else ""
+            if title_val:
+                enriched["is_inline_subheader"] = True
+                enriched["inline_subheader_title"] = title_val
+    return enriched
 
 
 def _parse_list_marker(content: str) -> tuple[bool, int] | None:
@@ -331,6 +480,8 @@ def parse_lossless_blocks(
     lines = _scan_raw_lines(source_text)
     heading_stack: list[_HeadingEntry] = []
     blocks: list[LosslessBlock] = []
+    pending_empty_sibling_heading: tuple[int, str] | None = None
+    active_sibling_context_headings: list[str] = []
 
     def _emit_block(
         block_type: LosslessBlockType,
@@ -341,11 +492,24 @@ def parse_lossless_blocks(
         heading_level: int | None = None,
         heading_title: str | None = None,
     ) -> None:
+        nonlocal pending_empty_sibling_heading, active_sibling_context_headings
         block_index = len(blocks)
         block_id = _make_block_id(block_index, start, end)
+        block_text = source_text[start:end]
+        enriched_meta = _enrich_block_metadata(block_type, block_text, start, metadata)
 
         if block_type == "heading":
             assert heading_level is not None and heading_title is not None
+            if (
+                pending_empty_sibling_heading is not None
+                and pending_empty_sibling_heading[0] == heading_level
+                and pending_empty_sibling_heading[1] != heading_title
+            ):
+                active_sibling_context_headings = [pending_empty_sibling_heading[1]]
+                enriched_meta["preceding_empty_sibling_heading"] = pending_empty_sibling_heading[1]
+            else:
+                active_sibling_context_headings = []
+            pending_empty_sibling_heading = (heading_level, heading_title)
             while heading_stack and heading_stack[-1].level >= heading_level:
                 heading_stack.pop()
             parent_block_id = heading_stack[-1].block_id if heading_stack else None
@@ -354,8 +518,13 @@ def parse_lossless_blocks(
             )
             heading_path = [entry.title for entry in heading_stack]
         else:
+            pending_empty_sibling_heading = None
             parent_block_id = heading_stack[-1].block_id if heading_stack else None
             heading_path = [entry.title for entry in heading_stack]
+            if active_sibling_context_headings:
+                enriched_meta["preceding_empty_sibling_headings"] = list(
+                    active_sibling_context_headings
+                )
 
         blocks.append(
             LosslessBlock(
@@ -366,8 +535,8 @@ def parse_lossless_blocks(
                 parent_block_id=parent_block_id,
                 start=start,
                 end=end,
-                text=source_text[start:end],
-                metadata=metadata,
+                text=block_text,
+                metadata=enriched_meta,
             )
         )
 

@@ -200,6 +200,39 @@ def _build_structural_metadata(blocks: list[LosslessBlock]) -> dict[str, Any]:
         metadata["table_headers"] = table_headers
     if code_languages:
         metadata["code_languages"] = code_languages
+
+    sibling_headings: list[str] = []
+    inline_subheaders: list[str] = []
+    has_links = False
+    has_struck = False
+    has_empty_slots = False
+    for block in blocks:
+        for h in block.metadata.get("preceding_empty_sibling_headings") or ():
+            if isinstance(h, str) and h.strip() and h.strip() not in sibling_headings:
+                sibling_headings.append(h.strip())
+        single_sib = block.metadata.get("preceding_empty_sibling_heading")
+        if isinstance(single_sib, str) and single_sib.strip() and single_sib.strip() not in sibling_headings:
+            sibling_headings.append(single_sib.strip())
+        inline_hdr = block.metadata.get("inline_subheader_title")
+        if isinstance(inline_hdr, str) and inline_hdr.strip() and inline_hdr.strip() not in inline_subheaders:
+            inline_subheaders.append(inline_hdr.strip())
+        if block.metadata.get("links"):
+            has_links = True
+        if block.metadata.get("strikethrough_spans") or block.metadata.get("has_struck_through_items"):
+            has_struck = True
+        if block.metadata.get("empty_slot_markers"):
+            has_empty_slots = True
+
+    if sibling_headings:
+        metadata["preceding_empty_sibling_headings"] = sibling_headings
+    if inline_subheaders:
+        metadata["inline_subheaders"] = inline_subheaders
+    if has_links:
+        metadata["has_links"] = True
+    if has_struck:
+        metadata["has_strikethrough"] = True
+    if has_empty_slots:
+        metadata["has_empty_list_slots"] = True
     return metadata
 
 

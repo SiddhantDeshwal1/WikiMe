@@ -101,6 +101,8 @@ class Settings(BaseSettings):
     # Knowledge Accuracy v2 feature gating & budgets (server-controlled only)
     KNOWLEDGE_ACCURACY_V2_ENABLED: bool = False
     KNOWLEDGE_ACCURACY_V2_ALLOWED_WORKSPACES: str = ""
+    KNOWLEDGE_FIRST_ENABLED: bool = True
+    KNOWLEDGE_DETERMINISTIC_INGEST_ENABLED: bool = True
     V2_TELEMETRY_ENABLED: bool = True
     V2_DIAGNOSTIC_LOGGING_ENABLED: bool = True
 

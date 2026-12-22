@@ -225,6 +225,18 @@ def _extract_structural_labels(structural_metadata: Mapping[str, Any] | None) ->
         suffix = ", ..." if len(columns) > _MAX_STRUCTURAL_COLUMNS else ""
         labels.append(f"table columns: {', '.join(displayed)}{suffix}")
 
+    sibling_headings = _dedupe_clean_strings(
+        structural_metadata.get("preceding_empty_sibling_headings") or ()
+    )
+    if sibling_headings:
+        labels.append(f"related section: {', '.join(sibling_headings)}")
+
+    inline_subheaders = _dedupe_clean_strings(
+        structural_metadata.get("inline_subheaders") or ()
+    )
+    if inline_subheaders:
+        labels.append(f"subsection: {', '.join(inline_subheaders[:3])}")
+
     return labels
 
 

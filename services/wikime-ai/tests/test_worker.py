@@ -37,6 +37,7 @@ def _make_worker(
     provider: FakeModelProvider,
     claim_owner: str = "worker-1",
     now_ref: list[datetime] | None = None,
+    deterministic_ingest: bool = True,
 ) -> KnowledgeWorkerRunner:
     uploads_dir = tmp_path / "uploads"
     uploads_dir.mkdir(parents=True, exist_ok=True)
@@ -45,6 +46,7 @@ def _make_worker(
         _env_file=None,
         UPLOAD_STORAGE_ROOT=str(uploads_dir),
         POSTGRES_URL="",
+        KNOWLEDGE_DETERMINISTIC_INGEST_ENABLED=deterministic_ingest,
     )
     clock = (lambda: now_ref[0]) if now_ref is not None else (lambda: datetime.now(UTC))
     return KnowledgeWorkerRunner(
@@ -122,9 +124,11 @@ async def test_process_upload_and_publish_memory_full_lifecycle(tmp_path: Path) 
     updated_draft = await store.get_draft(ingest_id=draft["id"], workspace_id=ws_id, user_id=uid)
     assert updated_draft is not None
     assert updated_draft["status"] == "AWAITING_REVIEW"
-    assert updated_draft["proposed_title"] == "Extracted Memory"
+    assert updated_draft["proposed_title"] == "notes"
     assert updated_draft["sources"][0]["extraction_status"] == "EXTRACTED"
     assert store.jobs[job["id"]]["status"] == "completed"
+    # Zero generation-model calls during deterministic ingestion
+    assert not provider.structured_calls
 
     # Confirm draft -> INDEXING and enqueue PUBLISH_MEMORY
     await store.transition_status(ingest_id=draft["id"], to_status="INDEXING", now=now)
@@ -252,6 +256,7 @@ async def test_analyzing_rate_limit_retries_with_backoff_and_succeeds(tmp_path: 
         vec_index=vec_index,
         provider=provider,
         now_ref=now_ref,
+        deterministic_ingest=False,
     )
 
     draft = await store.create_draft(
