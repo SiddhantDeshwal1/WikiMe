@@ -85,7 +85,7 @@ def _resolve_citations(
     answer_text: str,
     passages: Sequence[RetrievedPassage],
 ) -> list[dict[str, Any]]:
-    """Resolve inline [E1]..[Ek] citations strictly to verified PG passages."""
+    """Resolve inline [E1]..[Ek] citations strictly to verified PG passages (zero fallback)."""
     if not passages:
         return []
 
@@ -97,15 +97,7 @@ def _resolve_citations(
             seen_indices.add(idx)
             citations.append(passages[idx - 1].to_citation_dict(f"E{idx}"))
 
-    if citations:
-        return citations
-
-    # Fallback when model answered from context without emitting literal [E#] tags
-    return [
-        passage.to_citation_dict(f"E{idx}")
-        for idx, passage in enumerate(passages, start=1)
-        if not passage.is_adjacent
-    ] or [passages[0].to_citation_dict("E1")]
+    return citations
 
 
 def _estimate_messages_tokens(

@@ -90,10 +90,6 @@ def test_repro_summary_hit_maps_to_chunk_zero() -> None:
     assert fused[0].chunk_index != 0
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="P00.S2.T5 reproduction: _resolve_citations attaches fallback passages when [E#] tags are absent",
-)
 def test_repro_citation_fallback_attaches_uncited_passages() -> None:
     passage = RetrievedPassage(
         chunk_id=str(uuid.uuid4()),

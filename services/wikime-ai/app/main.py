@@ -73,6 +73,7 @@ class RagStreamRequest(BaseModel):
     think_mode: bool = False
     model_profile: Literal["everyday", "reasoning"] = "everyday"
     effort: Literal["low", "medium", "high"] | None = None
+    allow_general_knowledge: bool = False
     request_id: str | None = None
     conversation_id: str | None = None
 
@@ -285,11 +286,28 @@ def _build_runtime_components(
         if vector_store is not None
         else None
     )
+    from app.rag.knowledge_first_retriever import KnowledgeFirstRetriever
+
+    knowledge_first_retriever = (
+        KnowledgeFirstRetriever(
+            embedding_model=model_provider,
+            rerank_model=model_provider,
+            vector_index=vector_store,
+            memory_store=memory_repo,
+            evidence_store=evidence_repo,
+            embedding_model_name=cfg.EMBEDDING_MODEL,
+            rerank_model_name=cfg.RERANK_MODEL,
+            relevance_threshold=cfg.RERANK_RELEVANCE_THRESHOLD,
+        )
+        if (memory_repo is not None or evidence_repo is not None)
+        else None
+    )
     return {
         "memory_repo": memory_repo,
         "evidence_repo": evidence_repo,
         "rag_pipeline": rag_pipeline,
         "v2_pipeline": v2_pipeline,
+        "knowledge_first_retriever": knowledge_first_retriever,
         "conflict_evaluator": conflict_evaluator,
     }
 
@@ -349,6 +367,8 @@ def _create_lifespan(cfg_override: Settings | None = None):
             fastapi_app.state.rag_pipeline = components["rag_pipeline"]
         if getattr(fastapi_app.state, "v2_pipeline", None) is None:
             fastapi_app.state.v2_pipeline = components["v2_pipeline"]
+        if getattr(fastapi_app.state, "knowledge_first_retriever", None) is None:
+            fastapi_app.state.knowledge_first_retriever = components["knowledge_first_retriever"]
         if getattr(fastapi_app.state, "conflict_evaluator", None) is None:
             fastapi_app.state.conflict_evaluator = components["conflict_evaluator"]
 
@@ -558,7 +578,11 @@ def create_app(
             )
 
         history_dicts = [t.model_dump() for t in body.history]
-        resolved_request_id = body.request_id or request.headers.get("x-request-id")
+        resolved_request_id = (
+            (body.request_id or "").strip()
+            or (request.headers.get("x-request-id") or "").strip()
+            or str(uuid.uuid4())
+        )
         normalized_effort = normalize_effort(body.effort, body.think_mode)
         resolved_model_profile = normalize_model_profile(body.model_profile)
         if active_cfg.KNOWLEDGE_ACCURACY_V2_ENABLED:
@@ -572,10 +596,12 @@ def create_app(
                 else False
             )
 
+        kf_retriever = getattr(request.app.state, "knowledge_first_retriever", None)
         dispatcher = ChatDispatcher(
             chat_model=chat_model,
             rag_pipeline=pipeline,
             v2_pipeline=v2_pipeline,
+            knowledge_first_retriever=kf_retriever,
             cfg=active_cfg,
         )
 
@@ -590,6 +616,7 @@ def create_app(
                 effort=normalized_effort,
                 request_id=resolved_request_id,
                 v2_enabled=v2_enabled_for_req,
+                allow_general_knowledge=body.allow_general_knowledge,
             )
             try:
                 async for event in stream_iter:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import logging
 import re
@@ -19,11 +20,15 @@ from app.chunking.chunker import OfflineTiktokenOrFallback, TokenCounter
 from app.config import Settings, get_settings
 from app.nvidia.protocols import ChatModel
 from app.nvidia.schemas import NvidiaProviderError, StructuredOutputError
+from app.rag.buffered_grounded_synthesizer import BufferedGroundedSynthesizer
 from app.rag.clarification import (
     CLARIFICATION_FINISH_REASON,
     CLARIFICATION_INTERACTION_KIND,
     generate_clarification_request_id,
 )
+from app.rag.deterministic_evidence import assess_and_extract
+from app.rag.knowledge_first_retriever import KnowledgeFirstRetriever
+from app.rag.knowledge_query_analyzer import analyze_query
 from app.rag.model_routing import (
     invoke_stream_chat_with_routing,
     normalize_effort,
@@ -34,6 +39,10 @@ from app.rag.pipeline import RagEvent, RagPipeline
 from app.rag.prompts import (
     CONVERSATIONAL_SYSTEM_PROMPT,
     GENERAL_ANSWER_SYSTEM_PROMPT,
+    NO_ANSWER_MESSAGE,
+    OUTSIDE_NOTES_LABEL,
+    OUTSIDE_NOTES_SYSTEM_PROMPT,
+    SEARCH_LIMITED_MISS_MESSAGE,
     escape_evidence_tags,
 )
 from app.rag.v2_pipeline import (
@@ -482,6 +491,7 @@ class ChatDispatcher:
         chat_model: ChatModel | None,
         rag_pipeline: RagPipeline | None = None,
         v2_pipeline: V2RagPipeline | None = None,
+        knowledge_first_retriever: KnowledgeFirstRetriever | None = None,
         cfg: Settings | None = None,
         token_counter: TokenCounter | None = None,
         classifier_timeout_seconds: float | None = None,
@@ -489,6 +499,7 @@ class ChatDispatcher:
         self._chat_model = chat_model
         self._rag_pipeline = rag_pipeline
         self._v2_pipeline = v2_pipeline
+        self._knowledge_first_retriever = knowledge_first_retriever
         self._cfg = cfg or get_settings()
         self._token_counter: TokenCounter = token_counter or OfflineTiktokenOrFallback()
         self._classifier_model = (
@@ -503,6 +514,510 @@ class ChatDispatcher:
             ),
         )
 
+    async def _stream_knowledge_first(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        raw_query: str,
+        history: Sequence[Mapping[str, Any]],
+        think_mode: bool,
+        resolved_profile: str,
+        resolved_effort: str,
+        effective_model: str,
+        chat_kwargs: Mapping[str, Any],
+        request_id: str | None,
+        allow_general_knowledge: bool,
+    ) -> AsyncIterator[RagEvent]:
+        """Deterministic knowledge-first path: 0 pre-answer LLMs, verified spans, strict fallback."""
+        assert self._knowledge_first_retriever is not None
+        t_start = time.perf_counter()
+        resolved_req_id = (request_id or "").strip() or str(uuid.uuid4())
+        breakdown = TokenUsageBreakdown(
+            user_id=str(user_id),
+            workspace_id=str(workspace_id),
+        )
+
+        analyzed = analyze_query(
+            raw_query,
+            history=history,
+            allow_general_knowledge=allow_general_knowledge,
+        )
+
+        # 1. Direct deterministic non-retrieval intents (greetings, upload, save proposal, clarification)
+        if analyzed.direct_intent == "greeting":
+            yield RagEvent(
+                "intent",
+                {
+                    "intent": IntentType.GREETING.value,
+                    "response_mode": ResponseMode.CONVERSATIONAL.value,
+                    "show_progress": False,
+                },
+            )
+            yield RagEvent("token", {"token": analyzed.direct_reply or "Hi! How can I help you today?"})
+            usage_payload = breakdown.to_usage_dict()
+            yield RagEvent("usage", usage_payload)
+            yield RagEvent(
+                "done",
+                {
+                    "finish_reason": "stop",
+                    "request_id": resolved_req_id,
+                    "intent": IntentType.GREETING.value,
+                    "response_mode": ResponseMode.CONVERSATIONAL.value,
+                    "knowledge_status": "not_applicable",
+                    "model_profile": resolved_profile,
+                    "effort": resolved_effort,
+                    "effective_model": None,
+                    "retrieved_count": 0,
+                    "citation_count": 0,
+                    "usage": usage_payload,
+                },
+            )
+            return
+
+        if analyzed.direct_intent == "upload_guidance":
+            yield RagEvent(
+                "intent",
+                {
+                    "intent": IntentType.SAVE_MEMORY.value,
+                    "response_mode": ResponseMode.INGEST.value,
+                    "show_progress": False,
+                },
+            )
+            yield RagEvent("token", {"token": analyzed.direct_reply or _UPLOAD_FILE_REQUEST_REPLY})
+            usage_payload = breakdown.to_usage_dict()
+            yield RagEvent("usage", usage_payload)
+            yield RagEvent(
+                "done",
+                {
+                    "finish_reason": "stop",
+                    "request_id": resolved_req_id,
+                    "intent": IntentType.SAVE_MEMORY.value,
+                    "response_mode": ResponseMode.INGEST.value,
+                    "knowledge_status": "not_applicable",
+                    "model_profile": resolved_profile,
+                    "effort": resolved_effort,
+                    "effective_model": None,
+                    "retrieved_count": 0,
+                    "citation_count": 0,
+                    "usage": usage_payload,
+                },
+            )
+            return
+
+        if analyzed.direct_intent == "save_proposal":
+            yield RagEvent(
+                "intent",
+                {
+                    "intent": IntentType.SAVE_MEMORY.value,
+                    "response_mode": ResponseMode.INGEST.value,
+                    "show_progress": False,
+                },
+            )
+            clar_req_id = generate_clarification_request_id(resolved_req_id)
+            yield RagEvent(
+                "save_proposal",
+                {
+                    "request_id": clar_req_id,
+                    "text": (analyzed.proposed_save_text or raw_query)[:MAX_SAVE_PROPOSAL_CHARS],
+                },
+            )
+            yield RagEvent(
+                "token",
+                {"token": "I've prepared this note for your review before saving it to memory."},
+            )
+            usage_payload = breakdown.to_usage_dict()
+            yield RagEvent("usage", usage_payload)
+            yield RagEvent(
+                "done",
+                {
+                    "finish_reason": "save_proposal",
+                    "request_id": resolved_req_id,
+                    "intent": IntentType.SAVE_MEMORY.value,
+                    "response_mode": ResponseMode.INGEST.value,
+                    "knowledge_status": "not_applicable",
+                    "model_profile": resolved_profile,
+                    "effort": resolved_effort,
+                    "effective_model": None,
+                    "retrieved_count": 0,
+                    "citation_count": 0,
+                    "usage": usage_payload,
+                },
+            )
+            return
+
+        if analyzed.direct_intent == "clarification":
+            yield RagEvent(
+                "intent",
+                {
+                    "intent": IntentType.CLARIFICATION.value,
+                    "response_mode": ResponseMode.CLARIFICATION.value,
+                    "show_progress": False,
+                },
+            )
+            clar_req_id = generate_clarification_request_id(resolved_req_id)
+            yield RagEvent(
+                "clarification",
+                {
+                    "request_id": clar_req_id,
+                    "question": analyzed.clarification_question
+                    or "Could you clarify what you would like me to search or save?",
+                },
+            )
+            usage_payload = breakdown.to_usage_dict()
+            yield RagEvent("usage", usage_payload)
+            yield RagEvent(
+                "done",
+                {
+                    "finish_reason": CLARIFICATION_FINISH_REASON,
+                    "request_id": resolved_req_id,
+                    "intent": IntentType.CLARIFICATION.value,
+                    "response_mode": ResponseMode.CLARIFICATION.value,
+                    "knowledge_status": "not_applicable",
+                    "model_profile": resolved_profile,
+                    "effort": resolved_effort,
+                    "effective_model": None,
+                    "retrieved_count": 0,
+                    "citation_count": 0,
+                    "retrieval_metadata": {
+                        "interaction_kind": CLARIFICATION_INTERACTION_KIND,
+                        "request_id": clar_req_id,
+                    },
+                    "usage": usage_payload,
+                },
+            )
+            return
+
+        # 2. Substantive turn -> ALWAYS search saved knowledge first
+        yield RagEvent(
+            "intent",
+            {
+                "intent": IntentType.MEMORY_QUESTION.value,
+                "response_mode": ResponseMode.GROUNDED.value,
+                "show_progress": True,
+            },
+        )
+        yield RagEvent(
+            "status",
+            {"stage": "retrieving", "message": "Searching your saved knowledge"},
+        )
+
+        t_ret = time.perf_counter()
+        retrieval = await self._knowledge_first_retriever.retrieve(
+            workspace_id=workspace_id,
+            user_id=user_id,
+            analyzed=analyzed,
+        )
+        ret_ms = round((time.perf_counter() - t_ret) * 1000.0, 2)
+        decision = assess_and_extract(analyzed, retrieval)
+
+        logger.info(
+            "knowledge_first_trace %s",
+            json.dumps(
+                {
+                    "request_ref": hashlib.sha256(resolved_req_id.encode()).hexdigest()[:16],
+                    "operation": analyzed.operation,
+                    "is_personal": analyzed.is_personal_question,
+                    "gk_permitted": analyzed.general_knowledge_permitted,
+                    "knowledge_status": decision.knowledge_status,
+                    "route_counts": retrieval.route_counts,
+                    "degraded_reason": retrieval.degraded_reason,
+                    "retrieval_ms": ret_ms,
+                    **retrieval.stage_diagnostics,
+                },
+                separators=(",", ":"),
+            ),
+        )
+
+        # Case A: Degraded search (never claim absence!)
+        if decision.knowledge_status == "search_degraded":
+            usage_payload = breakdown.to_usage_dict()
+            if decision.direct_answer and decision.cited_sections:
+                yield RagEvent("token", {"token": decision.direct_answer})
+                citations = [sec.to_citation_dict() for sec in decision.cited_sections]
+                for cit in citations:
+                    yield RagEvent("citation", cit)
+                yield RagEvent("usage", usage_payload)
+                yield RagEvent(
+                    "done",
+                    {
+                        "finish_reason": "degraded_fts_only",
+                        "request_id": resolved_req_id,
+                        "intent": IntentType.MEMORY_QUESTION.value,
+                        "response_mode": ResponseMode.GROUNDED.value,
+                        "knowledge_status": "search_degraded",
+                        "degraded": True,
+                        "degraded_reason": retrieval.degraded_reason,
+                        "model_profile": resolved_profile,
+                        "effort": resolved_effort,
+                        "effective_model": None,
+                        "retrieved_count": len(decision.cited_sections),
+                        "citation_count": len(citations),
+                        "route_counts": retrieval.route_counts,
+                        "usage": usage_payload,
+                    },
+                )
+                return
+
+            yield RagEvent("token", {"token": SEARCH_LIMITED_MISS_MESSAGE})
+            yield RagEvent("usage", usage_payload)
+            yield RagEvent(
+                "done",
+                {
+                    "finish_reason": "degraded_no_match",
+                    "request_id": resolved_req_id,
+                    "intent": IntentType.MEMORY_QUESTION.value,
+                    "response_mode": ResponseMode.GROUNDED.value,
+                    "knowledge_status": "search_degraded",
+                    "degraded": True,
+                    "degraded_reason": retrieval.degraded_reason,
+                    "model_profile": resolved_profile,
+                    "effort": resolved_effort,
+                    "effective_model": None,
+                    "retrieved_count": 0,
+                    "citation_count": 0,
+                    "route_counts": retrieval.route_counts,
+                    "usage": usage_payload,
+                },
+            )
+            return
+
+        # Case B: Supported / Partial with direct deterministic source extraction
+        if decision.knowledge_status in {"supported", "partial"} and decision.direct_answer is not None:
+            text_out = decision.direct_answer
+            for idx in range(0, len(text_out), 96):
+                yield RagEvent("token", {"token": text_out[idx : idx + 96]})
+            # Only emit citations explicitly referenced in the answer text
+            cited_eids = {f"E{m.group(1)}" for m in re.finditer(r"\[E(\d+)\]", text_out)}
+            citations = [
+                sec.to_citation_dict()
+                for sec in decision.cited_sections
+                if sec.evidence_id in cited_eids
+            ]
+            for cit in citations:
+                yield RagEvent("citation", cit)
+            usage_payload = breakdown.to_usage_dict()
+            yield RagEvent("usage", usage_payload)
+            yield RagEvent(
+                "done",
+                {
+                    "finish_reason": "stop",
+                    "request_id": resolved_req_id,
+                    "intent": IntentType.MEMORY_QUESTION.value,
+                    "response_mode": ResponseMode.GROUNDED.value,
+                    "knowledge_status": decision.knowledge_status,
+                    "missing_information": decision.missing_subquestions,
+                    "model_profile": resolved_profile,
+                    "effort": resolved_effort,
+                    "effective_model": None,
+                    "retrieved_count": len(decision.cited_sections),
+                    "citation_count": len(citations),
+                    "route_counts": retrieval.route_counts,
+                    "total_ms": round((time.perf_counter() - t_start) * 1000.0, 2),
+                    "usage": usage_payload,
+                },
+            )
+            return
+
+        # Case C: Supported / Partial requiring prose synthesis -> buffer + verify BEFORE display
+        if decision.knowledge_status in {"supported", "partial"} and decision.cited_sections:
+            yield RagEvent(
+                "status",
+                {"stage": "generating", "message": "Drafting grounded answer"},
+            )
+            yield RagEvent(
+                "status",
+                {"stage": "verifying", "message": "Verifying claims against your notes"},
+            )
+            synthesizer = BufferedGroundedSynthesizer(
+                chat_model=self._chat_model,
+                token_counter=self._token_counter,
+                max_repairs=1,
+            )
+            verified_res = await synthesizer.synthesize_and_verify(
+                query=analyzed.search_query,
+                sections=decision.cited_sections,
+                model=effective_model,
+                chat_kwargs=chat_kwargs,
+                missing_subquestions=decision.missing_subquestions,
+            )
+            if verified_res.usage and verified_res.usage.get("total_tokens", 0) > 0:
+                breakdown.record_call(
+                    "answer",
+                    prompt_tokens=verified_res.usage.get("prompt_tokens", 0),
+                    completion_tokens=verified_res.usage.get("completion_tokens", 0),
+                    total_tokens=verified_res.usage.get("total_tokens", 0),
+                    usage_source="provider",
+                    model=effective_model,
+                )
+
+            approved = verified_res.approved_text
+            for idx in range(0, len(approved), 96):
+                yield RagEvent("token", {"token": approved[idx : idx + 96]})
+
+            citations = [sec.to_citation_dict() for sec in verified_res.cited_sections]
+            for cit in citations:
+                yield RagEvent("citation", cit)
+            usage_payload = breakdown.to_usage_dict()
+            yield RagEvent("usage", usage_payload)
+            yield RagEvent(
+                "done",
+                {
+                    "finish_reason": "stop",
+                    "request_id": resolved_req_id,
+                    "intent": IntentType.MEMORY_QUESTION.value,
+                    "response_mode": ResponseMode.GROUNDED.value,
+                    "knowledge_status": decision.knowledge_status,
+                    "missing_information": decision.missing_subquestions,
+                    "verification_status": (
+                        "safe_extract_fallback"
+                        if verified_res.used_safe_extract_fallback
+                        else "verified"
+                    ),
+                    "model_profile": resolved_profile,
+                    "effort": resolved_effort,
+                    "effective_model": (
+                        None if verified_res.used_safe_extract_fallback else effective_model
+                    ),
+                    "retrieved_count": len(decision.cited_sections),
+                    "citation_count": len(citations),
+                    "route_counts": retrieval.route_counts,
+                    "total_ms": round((time.perf_counter() - t_start) * 1000.0, 2),
+                    "usage": usage_payload,
+                },
+            )
+            return
+
+        # Case D: knowledge_status == "none" -> check strict 4-part general-knowledge fallback
+        if analyzed.general_knowledge_permitted and self._chat_model is not None:
+            yield RagEvent(
+                "status",
+                {"stage": "generating", "message": "Answering from general knowledge (outside your notes)"},
+            )
+            prefix = f"**{OUTSIDE_NOTES_LABEL}**\n\n"
+            yield RagEvent("token", {"token": prefix})
+
+            answer_messages = [
+                {"role": "system", "content": OUTSIDE_NOTES_SYSTEM_PROMPT},
+                {"role": "user", "content": escape_evidence_tags(analyzed.search_query)},
+            ]
+            token_parts: list[str] = [prefix]
+            stream_iter = invoke_stream_chat_with_routing(
+                self._chat_model,
+                messages=answer_messages,
+                model=effective_model,
+                temperature=0.2,
+                chat_kwargs=chat_kwargs,
+            )
+            try:
+                async for delta in stream_iter:
+                    if delta:
+                        token_parts.append(delta)
+                        yield RagEvent("token", {"token": delta})
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("General-knowledge fallback failed (%s).", exc.__class__.__name__)
+                yield RagEvent(
+                    "error",
+                    {
+                        "code": getattr(exc, "code", "PROVIDER_UNAVAILABLE"),
+                        "message": str(exc) or "Answer generation failed.",
+                        "retryable": bool(getattr(exc, "retryable", True)),
+                    },
+                )
+                yield RagEvent(
+                    "done",
+                    {
+                        "finish_reason": "error",
+                        "request_id": resolved_req_id,
+                        "intent": IntentType.GENERAL_QUESTION.value,
+                        "response_mode": ResponseMode.GENERAL.value,
+                        "knowledge_status": "none",
+                        "outside_notes": False,
+                        "model_profile": resolved_profile,
+                        "effort": resolved_effort,
+                        "effective_model": effective_model,
+                        "retrieved_count": 0,
+                        "citation_count": 0,
+                        "usage": breakdown.to_usage_dict(),
+                    },
+                )
+                return
+            finally:
+                aclose = getattr(stream_iter, "aclose", None)
+                if callable(aclose):
+                    with contextlib.suppress(Exception):
+                        await aclose()
+
+            full_text = "".join(token_parts)
+            upstream_usage = getattr(stream_iter, "usage", None)
+            if isinstance(upstream_usage, Mapping) and int(upstream_usage.get("total_tokens") or 0) > 0:
+                breakdown.record_call(
+                    "general",
+                    prompt_tokens=int(upstream_usage.get("prompt_tokens") or 0),
+                    completion_tokens=int(upstream_usage.get("completion_tokens") or 0),
+                    total_tokens=int(upstream_usage.get("total_tokens") or 0),
+                    usage_source="provider",
+                    model=effective_model,
+                )
+            else:
+                p_est = sum(self._token_counter.count_tokens(m["content"]) for m in answer_messages)
+                c_est = self._token_counter.count_tokens(full_text)
+                breakdown.record_call(
+                    "general",
+                    prompt_tokens=max(1, p_est),
+                    completion_tokens=c_est,
+                    usage_source="estimated",
+                    model=effective_model,
+                )
+            usage_payload = breakdown.to_usage_dict()
+            yield RagEvent("usage", usage_payload)
+            yield RagEvent(
+                "done",
+                {
+                    "finish_reason": "stop",
+                    "request_id": resolved_req_id,
+                    "intent": IntentType.GENERAL_QUESTION.value,
+                    "response_mode": ResponseMode.GENERAL.value,
+                    "knowledge_status": "general_fallback",
+                    "outside_notes": True,
+                    "outside_notes_label": OUTSIDE_NOTES_LABEL,
+                    "model_profile": resolved_profile,
+                    "effort": resolved_effort,
+                    "effective_model": effective_model,
+                    "retrieved_count": 0,
+                    "citation_count": 0,
+                    "route_counts": retrieval.route_counts,
+                    "usage": usage_payload,
+                },
+            )
+            return
+
+        # Default when knowledge_status == "none" and fallback is not permitted
+        yield RagEvent("no_answer", {"message": NO_ANSWER_MESSAGE})
+        usage_payload = breakdown.to_usage_dict()
+        yield RagEvent("usage", usage_payload)
+        yield RagEvent(
+            "done",
+            {
+                "finish_reason": "no_answer",
+                "request_id": resolved_req_id,
+                "intent": IntentType.MEMORY_QUESTION.value,
+                "response_mode": ResponseMode.GROUNDED.value,
+                "knowledge_status": "none",
+                "is_personal_question": analyzed.is_personal_question,
+                "can_offer_general_fallback": not analyzed.is_personal_question,
+                "model_profile": resolved_profile,
+                "effort": resolved_effort,
+                "effective_model": None,
+                "retrieved_count": 0,
+                "citation_count": 0,
+                "route_counts": retrieval.route_counts,
+                "usage": usage_payload,
+            },
+        )
+
     async def stream(
         self,
         *,
@@ -515,8 +1030,9 @@ class ChatDispatcher:
         effort: str | None = None,
         request_id: str | None = None,
         v2_enabled: bool | None = None,
+        allow_general_knowledge: bool = False,
     ) -> AsyncIterator[RagEvent]:
-        """Classify intent first, emit `event: intent`, and dispatch cleanly."""
+        """Dispatch chat turn using knowledge-first path when enabled, else legacy fallback."""
         raw_query = (query or "").strip()
         if not raw_query:
             yield RagEvent(
@@ -531,6 +1047,7 @@ class ChatDispatcher:
                 "done",
                 {
                     "finish_reason": "error",
+                    "knowledge_status": "not_applicable",
                     "retrieved_count": 0,
                     "citation_count": 0,
                     "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
@@ -547,6 +1064,26 @@ class ChatDispatcher:
             everyday_model=getattr(self._cfg, "EVERYDAY_MODEL", None),
             reasoning_model=getattr(self._cfg, "REASONING_MODEL", None),
         )
+
+        if (
+            getattr(self._cfg, "KNOWLEDGE_FIRST_ENABLED", True)
+            and self._knowledge_first_retriever is not None
+        ):
+            async for ev in self._stream_knowledge_first(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                raw_query=raw_query,
+                history=history,
+                think_mode=think_mode,
+                resolved_profile=resolved_profile,
+                resolved_effort=resolved_effort,
+                effective_model=effective_model,
+                chat_kwargs=chat_kwargs,
+                request_id=request_id,
+                allow_general_knowledge=allow_general_knowledge,
+            ):
+                yield ev
+            return
 
         breakdown = TokenUsageBreakdown(
             user_id=str(user_id),
