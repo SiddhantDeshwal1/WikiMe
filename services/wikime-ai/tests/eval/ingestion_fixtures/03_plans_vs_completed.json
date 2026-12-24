@@ -1,0 +1,230 @@
+{
+  "fixture_id": "03_plans_vs_completed",
+  "description": "Distinguishes wishlisted/planned items under 'Places to Visit' / 'Wishlisted in Bangalore' from dated completed past visits.",
+  "sources": [
+    {
+      "source_id": "src_03_a",
+      "filename": "bangalore_places.md",
+      "mime_type": "text/markdown",
+      "origin_type": "uploaded_file",
+      "content_or_spec": "# Places to Visit\n## Wishlisted in Bangalore\n- Filter Coffee Co. (Jayanagar)\n- Cubbon Park early morning walk\n- Bookworm Used Books (Church Street)\n\n# Places Already Visited\n- Visited Lalbagh Botanical Garden glasshouse on 2026-03-11.\n- Had breakfast at Vidyarthi Bhavan on 2026-03-12."
+    }
+  ],
+  "expected_source_count": 1,
+  "expected_rejected_count": 0,
+  "expected_extraction_completeness": "complete",
+  "expected_source_spans": [
+    {
+      "span_id": "sp_03_1",
+      "source_id": "src_03_a",
+      "char_start": 45,
+      "char_end": 76,
+      "line_start": 3,
+      "line_end": 3,
+      "text": "- Filter Coffee Co. (Jayanagar)"
+    },
+    {
+      "span_id": "sp_03_2",
+      "source_id": "src_03_a",
+      "char_start": 77,
+      "char_end": 109,
+      "line_start": 4,
+      "line_end": 4,
+      "text": "- Cubbon Park early morning walk"
+    },
+    {
+      "span_id": "sp_03_3",
+      "source_id": "src_03_a",
+      "char_start": 110,
+      "char_end": 147,
+      "line_start": 5,
+      "line_end": 5,
+      "text": "- Bookworm Used Books (Church Street)"
+    },
+    {
+      "span_id": "sp_03_4",
+      "source_id": "src_03_a",
+      "char_start": 174,
+      "char_end": 234,
+      "line_start": 8,
+      "line_end": 8,
+      "text": "- Visited Lalbagh Botanical Garden glasshouse on 2026-03-11."
+    },
+    {
+      "span_id": "sp_03_5",
+      "source_id": "src_03_a",
+      "char_start": 235,
+      "char_end": 285,
+      "line_start": 9,
+      "line_end": 9,
+      "text": "- Had breakfast at Vidyarthi Bhavan on 2026-03-12."
+    }
+  ],
+  "expected_units": [
+    {
+      "unit_id": "u_03_1",
+      "source_id": "src_03_a",
+      "span_id": "sp_03_1",
+      "unit_type": "plan",
+      "subject_scope": "self_personal",
+      "attributed_speaker": "user",
+      "epistemic_status": "planned",
+      "text": "Wishlisted in Bangalore: Filter Coffee Co. (Jayanagar).",
+      "stated_source_date": null,
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "none",
+      "raw_time_expression": null,
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [
+        "Bangalore",
+        "Filter Coffee Co.",
+        "Jayanagar"
+      ]
+    },
+    {
+      "unit_id": "u_03_2",
+      "source_id": "src_03_a",
+      "span_id": "sp_03_2",
+      "unit_type": "plan",
+      "subject_scope": "self_personal",
+      "attributed_speaker": "user",
+      "epistemic_status": "planned",
+      "text": "Wishlisted in Bangalore: Cubbon Park early morning walk.",
+      "stated_source_date": null,
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "none",
+      "raw_time_expression": null,
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [
+        "Bangalore",
+        "Cubbon Park"
+      ]
+    },
+    {
+      "unit_id": "u_03_3",
+      "source_id": "src_03_a",
+      "span_id": "sp_03_3",
+      "unit_type": "plan",
+      "subject_scope": "self_personal",
+      "attributed_speaker": "user",
+      "epistemic_status": "planned",
+      "text": "Wishlisted in Bangalore: Bookworm Used Books (Church Street).",
+      "stated_source_date": null,
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "none",
+      "raw_time_expression": null,
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [
+        "Bangalore",
+        "Bookworm Used Books",
+        "Church Street"
+      ]
+    },
+    {
+      "unit_id": "u_03_4",
+      "source_id": "src_03_a",
+      "span_id": "sp_03_4",
+      "unit_type": "event",
+      "subject_scope": "self_personal",
+      "attributed_speaker": "user",
+      "epistemic_status": "completed",
+      "text": "Visited Lalbagh Botanical Garden glasshouse.",
+      "stated_source_date": null,
+      "event_at": "2026-03-11",
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "day",
+      "raw_time_expression": "on 2026-03-11",
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [
+        "Bangalore",
+        "Lalbagh Botanical Garden"
+      ]
+    },
+    {
+      "unit_id": "u_03_5",
+      "source_id": "src_03_a",
+      "span_id": "sp_03_5",
+      "unit_type": "event",
+      "subject_scope": "self_personal",
+      "attributed_speaker": "user",
+      "epistemic_status": "completed",
+      "text": "Had breakfast at Vidyarthi Bhavan.",
+      "stated_source_date": null,
+      "event_at": "2026-03-12",
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "day",
+      "raw_time_expression": "on 2026-03-12",
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [
+        "Bangalore",
+        "Vidyarthi Bhavan"
+      ]
+    }
+  ],
+  "expected_review_required": false,
+  "expected_review_reasons": [],
+  "expected_index_parity": {
+    "expected_section_count": 3,
+    "expected_chunk_count_min": 2,
+    "expected_unit_count": 5,
+    "expected_identifier_count": 0,
+    "zero_uncovered_blocks": true,
+    "exact_span_match_required": true,
+    "qdrant_generation": "wikime_memories_kf_bge_m3_1024",
+    "require_pg_qdrant_parity": true
+  },
+  "natural_qa_assertions": [
+    {
+      "query": "What had I wishlisted in Bangalore?",
+      "must_include": [
+        "Filter Coffee Co.",
+        "Cubbon Park",
+        "Bookworm Used Books"
+      ],
+      "must_not_claim": [
+        "already visited Bookworm Used Books"
+      ],
+      "expected_epistemic_status": "planned"
+    },
+    {
+      "query": "Which places in Bangalore have I already visited?",
+      "must_include": [
+        "Lalbagh Botanical Garden",
+        "Vidyarthi Bhavan",
+        "2026-03-11"
+      ],
+      "must_not_claim": [
+        "visited Filter Coffee Co."
+      ],
+      "expected_epistemic_status": "completed"
+    }
+  ]
+}

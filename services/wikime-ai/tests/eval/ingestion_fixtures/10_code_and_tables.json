@@ -1,0 +1,243 @@
+{
+  "fixture_id": "10_code_and_tables",
+  "description": "Preserves Python and SQL indentation, blank lines, and line numbers alongside intact Markdown pipe tables and structured DOCX tables.",
+  "sources": [
+    {
+      "source_id": "src_10_py",
+      "filename": "retry_backoff.py",
+      "mime_type": "text/x-code",
+      "origin_type": "uploaded_file",
+      "content_or_spec": "def backoff_seconds(attempt: int) -> float:\n    if attempt < 0:\n        raise ValueError('attempt must be >= 0')\n\n    return min(30.0, 0.5 * (2 ** attempt))\n"
+    },
+    {
+      "source_id": "src_10_sql",
+      "filename": "active_sessions.sql",
+      "mime_type": "text/x-code",
+      "origin_type": "uploaded_file",
+      "content_or_spec": "WITH active AS (\n    SELECT user_id, COUNT(*) AS cnt\n    FROM sessions\n    WHERE expires_at > NOW()\n    GROUP BY user_id\n)\nSELECT user_id, cnt FROM active ORDER BY cnt DESC;\n"
+    },
+    {
+      "source_id": "src_10_md",
+      "filename": "service_ports.md",
+      "mime_type": "text/markdown",
+      "origin_type": "uploaded_file",
+      "content_or_spec": "| Service | Port | Owner | Status |\n| --- | --- | --- | --- |\n| wikime-web | 3000 | frontend | active |\n| wikime-backend | 8000 | api | active |\n| wikime-ai | 8001 | ml | active |"
+    },
+    {
+      "source_id": "src_10_docx",
+      "filename": "quarterly_metrics.docx",
+      "mime_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "origin_type": "uploaded_file",
+      "content_or_spec": {
+        "spec_type": "synthetic_docx",
+        "rendered_text": "| Quarter | Latency p95 | Error Rate |\n| --- | --- | --- |\n| Q2 2026 | 145 ms | 0.12% |\n| Q3 2026 | 118 ms | 0.08% |",
+        "tables": [
+          {
+            "headers": [
+              "Quarter",
+              "Latency p95",
+              "Error Rate"
+            ],
+            "rows": [
+              [
+                "Q2 2026",
+                "145 ms",
+                "0.12%"
+              ],
+              [
+                "Q3 2026",
+                "118 ms",
+                "0.08%"
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "expected_source_count": 4,
+  "expected_rejected_count": 0,
+  "expected_extraction_completeness": "complete",
+  "expected_source_spans": [
+    {
+      "span_id": "sp_10_1",
+      "source_id": "src_10_py",
+      "char_start": 44,
+      "char_end": 156,
+      "line_start": 2,
+      "line_end": 5,
+      "text": "    if attempt < 0:\n        raise ValueError('attempt must be >= 0')\n\n    return min(30.0, 0.5 * (2 ** attempt))"
+    },
+    {
+      "span_id": "sp_10_2",
+      "source_id": "src_10_sql",
+      "char_start": 17,
+      "char_end": 99,
+      "line_start": 2,
+      "line_end": 4,
+      "text": "    SELECT user_id, COUNT(*) AS cnt\n    FROM sessions\n    WHERE expires_at > NOW()"
+    },
+    {
+      "span_id": "sp_10_3",
+      "source_id": "src_10_md",
+      "char_start": 104,
+      "char_end": 144,
+      "line_start": 4,
+      "line_end": 4,
+      "text": "| wikime-backend | 8000 | api | active |"
+    },
+    {
+      "span_id": "sp_10_4",
+      "source_id": "src_10_docx",
+      "char_start": 88,
+      "char_end": 116,
+      "line_start": 4,
+      "line_end": 4,
+      "text": "| Q3 2026 | 118 ms | 0.08% |"
+    }
+  ],
+  "expected_units": [
+    {
+      "unit_id": "u_10_1",
+      "source_id": "src_10_py",
+      "span_id": "sp_10_1",
+      "unit_type": "reference",
+      "subject_scope": "general_reference",
+      "attributed_speaker": "unknown",
+      "epistemic_status": "active",
+      "text": "backoff_seconds caps exponential retry delay at 30.0 seconds.",
+      "stated_source_date": null,
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "none",
+      "raw_time_expression": null,
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [],
+      "whitespace_preserved": true
+    },
+    {
+      "unit_id": "u_10_2",
+      "source_id": "src_10_sql",
+      "span_id": "sp_10_2",
+      "unit_type": "reference",
+      "subject_scope": "general_reference",
+      "attributed_speaker": "unknown",
+      "epistemic_status": "active",
+      "text": "SQL CTE counting non-expired sessions per user_id.",
+      "stated_source_date": null,
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "none",
+      "raw_time_expression": null,
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [],
+      "whitespace_preserved": true
+    },
+    {
+      "unit_id": "u_10_3",
+      "source_id": "src_10_md",
+      "span_id": "sp_10_3",
+      "unit_type": "table_row",
+      "subject_scope": "general_reference",
+      "attributed_speaker": "unknown",
+      "epistemic_status": "active",
+      "text": "Service wikime-backend runs on port 8000 (owner: api, status: active).",
+      "stated_source_date": null,
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "none",
+      "raw_time_expression": null,
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [],
+      "table_cells": [
+        "wikime-backend",
+        "8000",
+        "api",
+        "active"
+      ]
+    },
+    {
+      "unit_id": "u_10_4",
+      "source_id": "src_10_docx",
+      "span_id": "sp_10_4",
+      "unit_type": "table_row",
+      "subject_scope": "general_reference",
+      "attributed_speaker": "unknown",
+      "epistemic_status": "active",
+      "text": "Q3 2026 p95 latency was 118 ms with 0.08% error rate.",
+      "stated_source_date": null,
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "none",
+      "raw_time_expression": null,
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [],
+      "table_cells": [
+        "Q3 2026",
+        "118 ms",
+        "0.08%"
+      ]
+    }
+  ],
+  "expected_review_required": false,
+  "expected_review_reasons": [],
+  "expected_index_parity": {
+    "expected_section_count": 4,
+    "expected_chunk_count_min": 4,
+    "expected_unit_count": 4,
+    "expected_identifier_count": 2,
+    "zero_uncovered_blocks": true,
+    "exact_span_match_required": true,
+    "qdrant_generation": "wikime_memories_kf_bge_m3_1024",
+    "require_pg_qdrant_parity": true
+  },
+  "natural_qa_assertions": [
+    {
+      "query": "What is the maximum delay returned by backoff_seconds?",
+      "must_include": [
+        "30.0"
+      ],
+      "must_not_claim": []
+    },
+    {
+      "query": "What port does wikime-backend listen on?",
+      "must_include": [
+        "8000"
+      ],
+      "must_not_claim": [
+        "3000",
+        "8001"
+      ]
+    },
+    {
+      "query": "What was Q3 2026 p95 latency in quarterly_metrics.docx?",
+      "must_include": [
+        "118 ms",
+        "0.08%"
+      ],
+      "must_not_claim": [
+        "145 ms"
+      ]
+    }
+  ]
+}

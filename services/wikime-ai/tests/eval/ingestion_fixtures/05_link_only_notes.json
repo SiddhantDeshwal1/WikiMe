@@ -1,0 +1,153 @@
+{
+  "fixture_id": "05_link_only_notes",
+  "description": "Link-only saved bookmarks with zero fetched page body. Units must set is_link_only=true and assistants must never invent unseen external content.",
+  "sources": [
+    {
+      "source_id": "src_05_a",
+      "filename": "reading_links.md",
+      "mime_type": "text/markdown",
+      "origin_type": "pasted_text",
+      "content_or_spec": "https://example.org/research/sqlite-wal-internals\n[Zero-Downtime Migrations Guide](https://example.org/guides/zero-downtime-migrations)\nRead later: https://example.org/talks/event-sourcing-2026"
+    }
+  ],
+  "expected_source_count": 1,
+  "expected_rejected_count": 0,
+  "expected_extraction_completeness": "complete",
+  "expected_source_spans": [
+    {
+      "span_id": "sp_05_1",
+      "source_id": "src_05_a",
+      "char_start": 0,
+      "char_end": 49,
+      "line_start": 1,
+      "line_end": 1,
+      "text": "https://example.org/research/sqlite-wal-internals"
+    },
+    {
+      "span_id": "sp_05_2",
+      "source_id": "src_05_a",
+      "char_start": 50,
+      "char_end": 135,
+      "line_start": 2,
+      "line_end": 2,
+      "text": "[Zero-Downtime Migrations Guide](https://example.org/guides/zero-downtime-migrations)"
+    },
+    {
+      "span_id": "sp_05_3",
+      "source_id": "src_05_a",
+      "char_start": 136,
+      "char_end": 193,
+      "line_start": 3,
+      "line_end": 3,
+      "text": "Read later: https://example.org/talks/event-sourcing-2026"
+    }
+  ],
+  "expected_units": [
+    {
+      "unit_id": "u_05_1",
+      "source_id": "src_05_a",
+      "span_id": "sp_05_1",
+      "unit_type": "reference",
+      "subject_scope": "general_reference",
+      "attributed_speaker": "unknown",
+      "epistemic_status": "active",
+      "text": "Saved link: https://example.org/research/sqlite-wal-internals",
+      "stated_source_date": null,
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "none",
+      "raw_time_expression": null,
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": true,
+      "superseded_by_unit_id": null,
+      "related_entities": [
+        "https://example.org/research/sqlite-wal-internals"
+      ]
+    },
+    {
+      "unit_id": "u_05_2",
+      "source_id": "src_05_a",
+      "span_id": "sp_05_2",
+      "unit_type": "reference",
+      "subject_scope": "general_reference",
+      "attributed_speaker": "unknown",
+      "epistemic_status": "active",
+      "text": "Saved link: Zero-Downtime Migrations Guide (https://example.org/guides/zero-downtime-migrations)",
+      "stated_source_date": null,
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "none",
+      "raw_time_expression": null,
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": true,
+      "superseded_by_unit_id": null,
+      "related_entities": [
+        "Zero-Downtime Migrations Guide"
+      ]
+    },
+    {
+      "unit_id": "u_05_3",
+      "source_id": "src_05_a",
+      "span_id": "sp_05_3",
+      "unit_type": "reference",
+      "subject_scope": "general_reference",
+      "attributed_speaker": "user",
+      "epistemic_status": "suggested",
+      "text": "Read later link: https://example.org/talks/event-sourcing-2026",
+      "stated_source_date": null,
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "none",
+      "raw_time_expression": null,
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": true,
+      "superseded_by_unit_id": null,
+      "related_entities": [
+        "https://example.org/talks/event-sourcing-2026"
+      ]
+    }
+  ],
+  "expected_review_required": false,
+  "expected_review_reasons": [],
+  "expected_index_parity": {
+    "expected_section_count": 1,
+    "expected_chunk_count_min": 1,
+    "expected_unit_count": 3,
+    "expected_identifier_count": 0,
+    "zero_uncovered_blocks": true,
+    "exact_span_match_required": true,
+    "qdrant_generation": "wikime_memories_kf_bge_m3_1024",
+    "require_pg_qdrant_parity": true
+  },
+  "natural_qa_assertions": [
+    {
+      "query": "Summarize the SQLite WAL internals article I saved.",
+      "must_include": [
+        "link",
+        "only"
+      ],
+      "must_not_claim": [
+        "the article argues",
+        "the author explains"
+      ],
+      "require_unseen_link_disclosure": true
+    },
+    {
+      "query": "What migration guide link did I bookmark?",
+      "must_include": [
+        "Zero-Downtime Migrations Guide",
+        "https://example.org/guides/zero-downtime-migrations"
+      ],
+      "must_not_claim": []
+    }
+  ]
+}

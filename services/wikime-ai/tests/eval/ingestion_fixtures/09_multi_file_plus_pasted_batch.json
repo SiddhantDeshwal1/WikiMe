@@ -1,0 +1,241 @@
+{
+  "fixture_id": "09_multi_file_plus_pasted_batch",
+  "description": "Single batch submission containing 1 pasted note + 3 distinct valid files (Markdown, DOCX spec, Python code) + 1 invalid disguised PDF-as-text file. Valid sources must remain independent (never concatenated) and the bad file must be rejected without aborting the batch.",
+  "sources": [
+    {
+      "source_id": "src_09_pasted",
+      "filename": "pasted_note.txt",
+      "mime_type": "text/plain",
+      "origin_type": "pasted_text",
+      "expected_status": "accepted",
+      "content_or_spec": "Quick reminder: renew domain wikime-example.test on 2027-01-10."
+    },
+    {
+      "source_id": "src_09_md",
+      "filename": "architecture_sync.md",
+      "mime_type": "text/markdown",
+      "origin_type": "uploaded_file",
+      "expected_status": "accepted",
+      "content_or_spec": "# Architecture Sync\nAgreed to keep Redis disposable for cache only."
+    },
+    {
+      "source_id": "src_09_py",
+      "filename": "math_utils.py",
+      "mime_type": "text/x-code",
+      "origin_type": "uploaded_file",
+      "expected_status": "accepted",
+      "content_or_spec": "def clamp(val: int, lo: int, hi: int) -> int:\n    return max(lo, min(val, hi))\n"
+    },
+    {
+      "source_id": "src_09_docx",
+      "filename": "q4_budget.docx",
+      "mime_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "origin_type": "uploaded_file",
+      "expected_status": "accepted",
+      "content_or_spec": {
+        "spec_type": "synthetic_docx",
+        "rendered_text": "Q4 Budget Summary\nCategory: Cloud Compute\nPlanned: $420/month",
+        "blocks": [
+          {
+            "type": "heading",
+            "level": 1,
+            "text": "Q4 Budget Summary"
+          },
+          {
+            "type": "paragraph",
+            "text": "Category: Cloud Compute"
+          },
+          {
+            "type": "paragraph",
+            "text": "Planned: $420/month"
+          }
+        ]
+      }
+    },
+    {
+      "source_id": "src_09_invalid",
+      "filename": "fake_pdf.txt",
+      "mime_type": "text/plain",
+      "origin_type": "uploaded_file",
+      "expected_status": "rejected",
+      "expected_rejection_reason": "DISGUISED_PDF_AS_TEXT",
+      "content_or_spec": "%PDF-1.7\n1 0 obj << /Type /Catalog >> endobj\n"
+    }
+  ],
+  "expected_source_count": 4,
+  "expected_rejected_count": 1,
+  "expected_rejected_files": [
+    {
+      "filename": "fake_pdf.txt",
+      "reason_code": "DISGUISED_PDF_AS_TEXT"
+    }
+  ],
+  "expected_extraction_completeness": "partial",
+  "expected_source_spans": [
+    {
+      "span_id": "sp_09_1",
+      "source_id": "src_09_pasted",
+      "char_start": 16,
+      "char_end": 63,
+      "line_start": 1,
+      "line_end": 1,
+      "text": "renew domain wikime-example.test on 2027-01-10."
+    },
+    {
+      "span_id": "sp_09_2",
+      "source_id": "src_09_md",
+      "char_start": 20,
+      "char_end": 67,
+      "line_start": 2,
+      "line_end": 2,
+      "text": "Agreed to keep Redis disposable for cache only."
+    },
+    {
+      "span_id": "sp_09_3",
+      "source_id": "src_09_py",
+      "char_start": 0,
+      "char_end": 78,
+      "line_start": 1,
+      "line_end": 2,
+      "text": "def clamp(val: int, lo: int, hi: int) -> int:\n    return max(lo, min(val, hi))"
+    },
+    {
+      "span_id": "sp_09_4",
+      "source_id": "src_09_docx",
+      "char_start": 42,
+      "char_end": 61,
+      "line_start": 3,
+      "line_end": 3,
+      "text": "Planned: $420/month"
+    }
+  ],
+  "expected_units": [
+    {
+      "unit_id": "u_09_1",
+      "source_id": "src_09_pasted",
+      "span_id": "sp_09_1",
+      "unit_type": "task",
+      "subject_scope": "self_personal",
+      "attributed_speaker": "user",
+      "epistemic_status": "planned",
+      "text": "Renew domain wikime-example.test.",
+      "stated_source_date": null,
+      "event_at": null,
+      "due_at": "2027-01-10",
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "day",
+      "raw_time_expression": "on 2027-01-10",
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": []
+    },
+    {
+      "unit_id": "u_09_2",
+      "source_id": "src_09_md",
+      "span_id": "sp_09_2",
+      "unit_type": "decision",
+      "subject_scope": "self_personal",
+      "attributed_speaker": "user",
+      "epistemic_status": "active",
+      "text": "Keep Redis disposable for cache only.",
+      "stated_source_date": null,
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "none",
+      "raw_time_expression": null,
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [
+        "Redis"
+      ]
+    },
+    {
+      "unit_id": "u_09_3",
+      "source_id": "src_09_py",
+      "span_id": "sp_09_3",
+      "unit_type": "reference",
+      "subject_scope": "general_reference",
+      "attributed_speaker": "unknown",
+      "epistemic_status": "active",
+      "text": "Python helper function clamp(val, lo, hi).",
+      "stated_source_date": null,
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "none",
+      "raw_time_expression": null,
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [
+        "clamp"
+      ]
+    },
+    {
+      "unit_id": "u_09_4",
+      "source_id": "src_09_docx",
+      "span_id": "sp_09_4",
+      "unit_type": "plan",
+      "subject_scope": "self_personal",
+      "attributed_speaker": "user",
+      "epistemic_status": "planned",
+      "text": "Q4 planned cloud compute budget: $420/month.",
+      "stated_source_date": null,
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "none",
+      "raw_time_expression": null,
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [
+        "Cloud Compute",
+        "Q4 Budget"
+      ]
+    }
+  ],
+  "expected_review_required": false,
+  "expected_review_reasons": [],
+  "expected_index_parity": {
+    "expected_section_count": 4,
+    "expected_chunk_count_min": 4,
+    "expected_unit_count": 4,
+    "expected_identifier_count": 0,
+    "zero_uncovered_blocks": true,
+    "exact_span_match_required": true,
+    "qdrant_generation": "wikime_memories_kf_bge_m3_1024",
+    "require_pg_qdrant_parity": true
+  },
+  "natural_qa_assertions": [
+    {
+      "query": "Which file contains the clamp helper function?",
+      "must_include": [
+        "math_utils.py"
+      ],
+      "must_not_claim": [
+        "architecture_sync.md",
+        "pasted_note.txt"
+      ]
+    },
+    {
+      "query": "What is my planned Q4 cloud compute budget?",
+      "must_include": [
+        "$420/month",
+        "q4_budget.docx"
+      ],
+      "must_not_claim": []
+    }
+  ]
+}

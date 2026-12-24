@@ -1,0 +1,205 @@
+{
+  "fixture_id": "08_exact_and_near_duplicates",
+  "description": "Original note paired with an exact SHA-256 duplicate (no duplicate vectors, explicit EXACT_DUPLICATE review) and a near-duplicate (side-by-side comparison, never auto-merged).",
+  "sources": [
+    {
+      "source_id": "src_08_a",
+      "filename": "reading_list.md",
+      "mime_type": "text/markdown",
+      "origin_type": "uploaded_file",
+      "exact_sha256": "2f5c32469d29ff5157f8278f5b7fb52ae8d07d8c7cbe0e5ee9144d1522999185",
+      "content_or_spec": "Quarterly reading list:\n- Designing Data-Intensive Applications\n- Database Internals"
+    },
+    {
+      "source_id": "src_08_b",
+      "filename": "reading_list_copy.md",
+      "mime_type": "text/markdown",
+      "origin_type": "uploaded_file",
+      "exact_sha256": "2f5c32469d29ff5157f8278f5b7fb52ae8d07d8c7cbe0e5ee9144d1522999185",
+      "content_or_spec": "Quarterly reading list:\n- Designing Data-Intensive Applications\n- Database Internals"
+    },
+    {
+      "source_id": "src_08_c",
+      "filename": "reading_list_updated.md",
+      "mime_type": "text/markdown",
+      "origin_type": "uploaded_file",
+      "exact_sha256": "9bf221610962f647d99d3c1a89225108c5575df1ff58244ee900f80281d76858",
+      "content_or_spec": "Quarterly reading list:\n- Designing Data-Intensive Applications\n- Database Internals\n- Systems Performance"
+    }
+  ],
+  "expected_source_count": 3,
+  "expected_rejected_count": 0,
+  "expected_extraction_completeness": "complete",
+  "expected_duplicate_relations": [
+    {
+      "source_id": "src_08_b",
+      "matches_source_id": "src_08_a",
+      "kind": "EXACT_DUPLICATE",
+      "duplicate_vectors_allowed": false,
+      "auto_merge_allowed": false
+    },
+    {
+      "source_id": "src_08_c",
+      "matches_source_id": "src_08_a",
+      "kind": "NEAR_DUPLICATE",
+      "duplicate_vectors_allowed": true,
+      "auto_merge_allowed": false,
+      "requires_side_by_side_comparison": true
+    }
+  ],
+  "expected_source_spans": [
+    {
+      "span_id": "sp_08_1",
+      "source_id": "src_08_a",
+      "char_start": 24,
+      "char_end": 63,
+      "line_start": 2,
+      "line_end": 2,
+      "text": "- Designing Data-Intensive Applications"
+    },
+    {
+      "span_id": "sp_08_2",
+      "source_id": "src_08_a",
+      "char_start": 64,
+      "char_end": 84,
+      "line_start": 3,
+      "line_end": 3,
+      "text": "- Database Internals"
+    },
+    {
+      "span_id": "sp_08_3",
+      "source_id": "src_08_b",
+      "char_start": 24,
+      "char_end": 63,
+      "line_start": 2,
+      "line_end": 2,
+      "text": "- Designing Data-Intensive Applications",
+      "note": "Exact duplicate source; must not create duplicate vectors."
+    },
+    {
+      "span_id": "sp_08_4",
+      "source_id": "src_08_c",
+      "char_start": 85,
+      "char_end": 106,
+      "line_start": 4,
+      "line_end": 4,
+      "text": "- Systems Performance"
+    }
+  ],
+  "expected_units": [
+    {
+      "unit_id": "u_08_1",
+      "source_id": "src_08_a",
+      "span_id": "sp_08_1",
+      "unit_type": "list_item",
+      "subject_scope": "self_personal",
+      "attributed_speaker": "user",
+      "epistemic_status": "planned",
+      "text": "Reading list item: Designing Data-Intensive Applications",
+      "stated_source_date": null,
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "none",
+      "raw_time_expression": null,
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": []
+    },
+    {
+      "unit_id": "u_08_2",
+      "source_id": "src_08_a",
+      "span_id": "sp_08_2",
+      "unit_type": "list_item",
+      "subject_scope": "self_personal",
+      "attributed_speaker": "user",
+      "epistemic_status": "planned",
+      "text": "Reading list item: Database Internals",
+      "stated_source_date": null,
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "none",
+      "raw_time_expression": null,
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": []
+    },
+    {
+      "unit_id": "u_08_3",
+      "source_id": "src_08_b",
+      "span_id": "sp_08_3",
+      "unit_type": "list_item",
+      "subject_scope": "self_personal",
+      "attributed_speaker": "user",
+      "epistemic_status": "planned",
+      "text": "Exact duplicate of reading_list.md (deduplicated, zero new vectors).",
+      "stated_source_date": null,
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "none",
+      "raw_time_expression": null,
+      "publication_state": "NEEDS_REVIEW",
+      "review_reason": "EXACT_DUPLICATE",
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": []
+    },
+    {
+      "unit_id": "u_08_4",
+      "source_id": "src_08_c",
+      "span_id": "sp_08_4",
+      "unit_type": "list_item",
+      "subject_scope": "self_personal",
+      "attributed_speaker": "user",
+      "epistemic_status": "planned",
+      "text": "Reading list item: Systems Performance",
+      "stated_source_date": null,
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "none",
+      "raw_time_expression": null,
+      "publication_state": "NEEDS_REVIEW",
+      "review_reason": "NEAR_DUPLICATE",
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": []
+    }
+  ],
+  "expected_review_required": true,
+  "expected_review_reasons": [
+    "EXACT_DUPLICATE",
+    "NEAR_DUPLICATE"
+  ],
+  "expected_index_parity": {
+    "expected_section_count": 2,
+    "expected_chunk_count_min": 2,
+    "expected_unit_count": 3,
+    "expected_identifier_count": 0,
+    "zero_uncovered_blocks": true,
+    "exact_span_match_required": true,
+    "qdrant_generation": "wikime_memories_kf_bge_m3_1024",
+    "require_pg_qdrant_parity": true
+  },
+  "natural_qa_assertions": [
+    {
+      "query": "What books are on my quarterly reading list?",
+      "must_include": [
+        "Designing Data-Intensive Applications",
+        "Database Internals"
+      ],
+      "must_not_claim": [],
+      "must_not_duplicate_items": true
+    }
+  ]
+}

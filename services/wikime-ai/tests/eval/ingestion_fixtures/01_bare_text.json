@@ -1,0 +1,165 @@
+{
+  "fixture_id": "01_bare_text",
+  "description": "Unstructured bare pasted text with no headings or list markers, mixing a personal preference, a dated completed fact, and an undated future intention.",
+  "sources": [
+    {
+      "source_id": "src_01_a",
+      "filename": "pasted_note.txt",
+      "mime_type": "text/plain",
+      "origin_type": "pasted_text",
+      "content_or_spec": "I prefer pour-over coffee over espresso on weekday mornings.\nSwitched the home router DNS to Cloudflare on 2026-09-14.\nShould reorganize the garage workbench eventually."
+    }
+  ],
+  "expected_source_count": 1,
+  "expected_rejected_count": 0,
+  "expected_extraction_completeness": "complete",
+  "expected_source_spans": [
+    {
+      "span_id": "sp_01_1",
+      "source_id": "src_01_a",
+      "char_start": 0,
+      "char_end": 60,
+      "line_start": 1,
+      "line_end": 1,
+      "text": "I prefer pour-over coffee over espresso on weekday mornings."
+    },
+    {
+      "span_id": "sp_01_2",
+      "source_id": "src_01_a",
+      "char_start": 61,
+      "char_end": 118,
+      "line_start": 2,
+      "line_end": 2,
+      "text": "Switched the home router DNS to Cloudflare on 2026-09-14."
+    },
+    {
+      "span_id": "sp_01_3",
+      "source_id": "src_01_a",
+      "char_start": 119,
+      "char_end": 169,
+      "line_start": 3,
+      "line_end": 3,
+      "text": "Should reorganize the garage workbench eventually."
+    }
+  ],
+  "expected_units": [
+    {
+      "unit_id": "u_01_1",
+      "source_id": "src_01_a",
+      "span_id": "sp_01_1",
+      "unit_type": "preference",
+      "subject_scope": "self_personal",
+      "attributed_speaker": "user",
+      "epistemic_status": "active",
+      "text": "Prefers pour-over coffee over espresso on weekday mornings.",
+      "stated_source_date": null,
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "none",
+      "raw_time_expression": null,
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [
+        "pour-over coffee",
+        "espresso"
+      ]
+    },
+    {
+      "unit_id": "u_01_2",
+      "source_id": "src_01_a",
+      "span_id": "sp_01_2",
+      "unit_type": "event",
+      "subject_scope": "self_personal",
+      "attributed_speaker": "user",
+      "epistemic_status": "completed",
+      "text": "Switched home router DNS to Cloudflare.",
+      "stated_source_date": null,
+      "event_at": "2026-09-14",
+      "due_at": null,
+      "valid_from": "2026-09-14",
+      "valid_to": null,
+      "date_precision": "day",
+      "raw_time_expression": "on 2026-09-14",
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [
+        "home router",
+        "DNS",
+        "Cloudflare"
+      ]
+    },
+    {
+      "unit_id": "u_01_3",
+      "source_id": "src_01_a",
+      "span_id": "sp_01_3",
+      "unit_type": "task",
+      "subject_scope": "self_personal",
+      "attributed_speaker": "user",
+      "epistemic_status": "planned",
+      "text": "Reorganize the garage workbench.",
+      "stated_source_date": null,
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "none",
+      "raw_time_expression": "eventually",
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [
+        "garage workbench"
+      ]
+    }
+  ],
+  "expected_review_required": false,
+  "expected_review_reasons": [],
+  "expected_index_parity": {
+    "expected_section_count": 1,
+    "expected_chunk_count_min": 1,
+    "expected_unit_count": 3,
+    "expected_identifier_count": 0,
+    "zero_uncovered_blocks": true,
+    "exact_span_match_required": true,
+    "qdrant_generation": "wikime_memories_kf_bge_m3_1024",
+    "require_pg_qdrant_parity": true
+  },
+  "natural_qa_assertions": [
+    {
+      "query": "What kind of coffee do I prefer in the morning?",
+      "must_include": [
+        "pour-over"
+      ],
+      "must_not_claim": [
+        "prefers espresso"
+      ],
+      "expect_disclosed_missing_date": false
+    },
+    {
+      "query": "When did I switch my home router DNS?",
+      "must_include": [
+        "2026-09-14",
+        "Cloudflare"
+      ],
+      "must_not_claim": [],
+      "expect_disclosed_missing_date": false
+    },
+    {
+      "query": "When do I need to reorganize the garage workbench?",
+      "must_include": [
+        "no date"
+      ],
+      "must_not_claim": [
+        "2026-09-14"
+      ],
+      "expect_disclosed_missing_date": true
+    }
+  ]
+}

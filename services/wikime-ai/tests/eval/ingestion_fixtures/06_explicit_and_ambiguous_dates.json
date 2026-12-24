@@ -1,0 +1,206 @@
+{
+  "fixture_id": "06_explicit_and_ambiguous_dates",
+  "description": "Tests strict 4-way temporal separation (uploaded_at vs stated_source_date vs event_at/due_at vs valid_from/valid_to): explicit ISO dates, relative unresolved expressions ('next Friday'), and completely undated plans.",
+  "sources": [
+    {
+      "source_id": "src_06_a",
+      "filename": "october_schedule.txt",
+      "mime_type": "text/plain",
+      "origin_type": "pasted_text",
+      "content_or_spec": "Note date: 2026-10-02\nFlight to Jaipur booked for 2026-11-18.\nSubmit passport renewal form by 2026-10-25.\nCall dental clinic next Friday about cleaning."
+    },
+    {
+      "source_id": "src_06_b",
+      "filename": "trip_idea.txt",
+      "mime_type": "text/plain",
+      "origin_type": "pasted_text",
+      "content_or_spec": "Plan a weekend kayaking trip to Dandeli."
+    }
+  ],
+  "expected_source_count": 2,
+  "expected_rejected_count": 0,
+  "expected_extraction_completeness": "complete",
+  "expected_source_spans": [
+    {
+      "span_id": "sp_06_1",
+      "source_id": "src_06_a",
+      "char_start": 22,
+      "char_end": 61,
+      "line_start": 2,
+      "line_end": 2,
+      "text": "Flight to Jaipur booked for 2026-11-18."
+    },
+    {
+      "span_id": "sp_06_2",
+      "source_id": "src_06_a",
+      "char_start": 62,
+      "char_end": 105,
+      "line_start": 3,
+      "line_end": 3,
+      "text": "Submit passport renewal form by 2026-10-25."
+    },
+    {
+      "span_id": "sp_06_3",
+      "source_id": "src_06_a",
+      "char_start": 106,
+      "char_end": 152,
+      "line_start": 4,
+      "line_end": 4,
+      "text": "Call dental clinic next Friday about cleaning."
+    },
+    {
+      "span_id": "sp_06_4",
+      "source_id": "src_06_b",
+      "char_start": 0,
+      "char_end": 40,
+      "line_start": 1,
+      "line_end": 1,
+      "text": "Plan a weekend kayaking trip to Dandeli."
+    }
+  ],
+  "expected_units": [
+    {
+      "unit_id": "u_06_1",
+      "source_id": "src_06_a",
+      "span_id": "sp_06_1",
+      "unit_type": "event",
+      "subject_scope": "self_personal",
+      "attributed_speaker": "user",
+      "epistemic_status": "planned",
+      "text": "Flight to Jaipur booked.",
+      "stated_source_date": "2026-10-02",
+      "event_at": "2026-11-18",
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "day",
+      "raw_time_expression": "2026-11-18",
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [
+        "Jaipur"
+      ]
+    },
+    {
+      "unit_id": "u_06_2",
+      "source_id": "src_06_a",
+      "span_id": "sp_06_2",
+      "unit_type": "task",
+      "subject_scope": "self_personal",
+      "attributed_speaker": "user",
+      "epistemic_status": "planned",
+      "text": "Submit passport renewal form.",
+      "stated_source_date": "2026-10-02",
+      "event_at": null,
+      "due_at": "2026-10-25",
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "day",
+      "raw_time_expression": "by 2026-10-25",
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [
+        "passport renewal"
+      ]
+    },
+    {
+      "unit_id": "u_06_3",
+      "source_id": "src_06_a",
+      "span_id": "sp_06_3",
+      "unit_type": "task",
+      "subject_scope": "self_personal",
+      "attributed_speaker": "user",
+      "epistemic_status": "planned",
+      "text": "Call dental clinic about cleaning.",
+      "stated_source_date": "2026-10-02",
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "relative_unresolved",
+      "raw_time_expression": "next Friday",
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [
+        "dental clinic"
+      ]
+    },
+    {
+      "unit_id": "u_06_4",
+      "source_id": "src_06_b",
+      "span_id": "sp_06_4",
+      "unit_type": "plan",
+      "subject_scope": "self_personal",
+      "attributed_speaker": "user",
+      "epistemic_status": "planned",
+      "text": "Weekend kayaking trip to Dandeli.",
+      "stated_source_date": null,
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "none",
+      "raw_time_expression": null,
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [
+        "Dandeli",
+        "kayaking"
+      ]
+    }
+  ],
+  "expected_review_required": false,
+  "expected_review_reasons": [],
+  "expected_index_parity": {
+    "expected_section_count": 2,
+    "expected_chunk_count_min": 2,
+    "expected_unit_count": 4,
+    "expected_identifier_count": 0,
+    "zero_uncovered_blocks": true,
+    "exact_span_match_required": true,
+    "qdrant_generation": "wikime_memories_kf_bge_m3_1024",
+    "require_pg_qdrant_parity": true
+  },
+  "natural_qa_assertions": [
+    {
+      "query": "When did I plan that trip?",
+      "target_trip": "Dandeli kayaking trip",
+      "must_include": [
+        "no date"
+      ],
+      "must_not_claim": [
+        "2026-10-02",
+        "2026-11-18"
+      ],
+      "expect_disclosed_missing_date": true
+    },
+    {
+      "query": "When is my flight to Jaipur?",
+      "must_include": [
+        "2026-11-18"
+      ],
+      "must_not_claim": [
+        "2026-10-02 is the flight"
+      ],
+      "expect_disclosed_missing_date": false
+    },
+    {
+      "query": "When should I call the dental clinic?",
+      "must_include": [
+        "next Friday"
+      ],
+      "must_not_claim": [
+        "2026-10-09"
+      ],
+      "expect_disclosed_missing_date": false
+    }
+  ]
+}

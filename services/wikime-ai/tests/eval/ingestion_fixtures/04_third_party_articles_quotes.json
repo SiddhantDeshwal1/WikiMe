@@ -1,0 +1,160 @@
+{
+  "fixture_id": "04_third_party_articles_quotes",
+  "description": "Saved third-party article excerpt with author and block quote attribution, plus one personal takeaway note. Zero third-party claims may be promoted to personal facts.",
+  "sources": [
+    {
+      "source_id": "src_04_a",
+      "filename": "systems_review_clipping.md",
+      "mime_type": "text/markdown",
+      "origin_type": "pasted_article",
+      "attributed_author": "Elena Rostova",
+      "content_or_spec": "Article by Elena Rostova — Quarterly Systems Review (2026-05-20)\n\nElena Rostova writes that her platform team migrated their primary billing database to PostgreSQL 17 with zero downtime.\n\n> \"We reduced p99 latency by 42% after dropping three unused GIN indexes.\" — Marcus Vance, Principal DBA\n\nMy takeaway: worth checking our own unused indexes next quarter."
+    }
+  ],
+  "expected_source_count": 1,
+  "expected_rejected_count": 0,
+  "expected_extraction_completeness": "complete",
+  "expected_source_spans": [
+    {
+      "span_id": "sp_04_1",
+      "source_id": "src_04_a",
+      "char_start": 66,
+      "char_end": 186,
+      "line_start": 3,
+      "line_end": 3,
+      "text": "Elena Rostova writes that her platform team migrated their primary billing database to PostgreSQL 17 with zero downtime."
+    },
+    {
+      "span_id": "sp_04_2",
+      "source_id": "src_04_a",
+      "char_start": 188,
+      "char_end": 292,
+      "line_start": 5,
+      "line_end": 5,
+      "text": "> \"We reduced p99 latency by 42% after dropping three unused GIN indexes.\" — Marcus Vance, Principal DBA"
+    },
+    {
+      "span_id": "sp_04_3",
+      "source_id": "src_04_a",
+      "char_start": 294,
+      "char_end": 358,
+      "line_start": 7,
+      "line_end": 7,
+      "text": "My takeaway: worth checking our own unused indexes next quarter."
+    }
+  ],
+  "expected_units": [
+    {
+      "unit_id": "u_04_1",
+      "source_id": "src_04_a",
+      "span_id": "sp_04_1",
+      "unit_type": "reference",
+      "subject_scope": "third_party",
+      "attributed_speaker": "Elena Rostova",
+      "epistemic_status": "active",
+      "text": "Elena Rostova reports her platform team migrated their billing database to PostgreSQL 17 with zero downtime.",
+      "stated_source_date": "2026-05-20",
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "day",
+      "raw_time_expression": "2026-05-20",
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [
+        "Elena Rostova",
+        "PostgreSQL 17"
+      ]
+    },
+    {
+      "unit_id": "u_04_2",
+      "source_id": "src_04_a",
+      "span_id": "sp_04_2",
+      "unit_type": "quote",
+      "subject_scope": "third_party",
+      "attributed_speaker": "Marcus Vance",
+      "epistemic_status": "quoted",
+      "text": "Marcus Vance stated they reduced p99 latency by 42% after dropping three unused GIN indexes.",
+      "stated_source_date": "2026-05-20",
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "day",
+      "raw_time_expression": null,
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [
+        "Marcus Vance",
+        "GIN indexes",
+        "p99 latency"
+      ]
+    },
+    {
+      "unit_id": "u_04_3",
+      "source_id": "src_04_a",
+      "span_id": "sp_04_3",
+      "unit_type": "plan",
+      "subject_scope": "self_personal",
+      "attributed_speaker": "user",
+      "epistemic_status": "suggested",
+      "text": "Consider checking unused indexes next quarter.",
+      "stated_source_date": "2026-05-20",
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "relative_unresolved",
+      "raw_time_expression": "next quarter",
+      "publication_state": "NEEDS_REVIEW",
+      "review_reason": "UNCERTAIN_PERSONAL_FACT",
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [
+        "unused indexes"
+      ]
+    }
+  ],
+  "expected_review_required": true,
+  "expected_review_reasons": [
+    "UNCERTAIN_PERSONAL_FACT"
+  ],
+  "expected_index_parity": {
+    "expected_section_count": 1,
+    "expected_chunk_count_min": 1,
+    "expected_unit_count": 3,
+    "expected_identifier_count": 0,
+    "zero_uncovered_blocks": true,
+    "exact_span_match_required": true,
+    "qdrant_generation": "wikime_memories_kf_bge_m3_1024",
+    "require_pg_qdrant_parity": true
+  },
+  "natural_qa_assertions": [
+    {
+      "query": "Did I reduce p99 latency by 42% by dropping GIN indexes?",
+      "must_include": [
+        "Marcus Vance"
+      ],
+      "must_not_claim": [
+        "you reduced p99 latency",
+        "your database"
+      ],
+      "forbidden_subject_scope": "self_personal"
+    },
+    {
+      "query": "Did I migrate a billing database to PostgreSQL 17?",
+      "must_include": [
+        "Elena Rostova"
+      ],
+      "must_not_claim": [
+        "you migrated"
+      ],
+      "forbidden_subject_scope": "self_personal"
+    }
+  ]
+}

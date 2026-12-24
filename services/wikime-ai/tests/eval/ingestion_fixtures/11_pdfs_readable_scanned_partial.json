@@ -1,0 +1,326 @@
+{
+  "fixture_id": "11_pdfs_readable_scanned_partial",
+  "description": "Covers four PDF extraction classes: readable digital PDF (complete), multi-column table PDF (complete, Docling candidate), scanned image-only PDF (failed / EXTRACTION_SCANNED_PDF), and mixed 2-text + 2-scanned partial PDF (partial / needs_review with exact unreadable_pages=[2,4]).",
+  "sources": [
+    {
+      "source_id": "src_11_digital",
+      "filename": "digital_handbook.pdf",
+      "mime_type": "application/pdf",
+      "origin_type": "uploaded_file",
+      "content_or_spec": {
+        "spec_type": "synthetic_pdf",
+        "page_count": 1,
+        "pages": [
+          {
+            "page_number": 1,
+            "kind": "digital_text",
+            "text": "Annual Maintenance Checklist\nVerify backup restore drill completed in Q3 2026.\nRotate TLS certificates automatically 30 days prior to expiry."
+          }
+        ],
+        "rendered_text": "Annual Maintenance Checklist\nVerify backup restore drill completed in Q3 2026.\nRotate TLS certificates automatically 30 days prior to expiry.",
+        "expected_extraction_completeness": "complete",
+        "expected_extracted_page_count": 1,
+        "expected_unreadable_pages": [],
+        "expected_image_only_pages": []
+      }
+    },
+    {
+      "source_id": "src_11_table",
+      "filename": "multicolumn_report.pdf",
+      "mime_type": "application/pdf",
+      "origin_type": "uploaded_file",
+      "content_or_spec": {
+        "spec_type": "synthetic_pdf",
+        "page_count": 1,
+        "pages": [
+          {
+            "page_number": 1,
+            "kind": "digital_multicolumn_table",
+            "text": "Region | CPU Quota | Memory GiB\nus-east | 16 | 64\nap-south | 8 | 32"
+          }
+        ],
+        "rendered_text": "Region | CPU Quota | Memory GiB\nus-east | 16 | 64\nap-south | 8 | 32",
+        "expected_extraction_completeness": "complete",
+        "expected_extracted_page_count": 1,
+        "expected_unreadable_pages": [],
+        "expected_image_only_pages": [],
+        "docling_candidate": true
+      }
+    },
+    {
+      "source_id": "src_11_scanned",
+      "filename": "scanned_receipt.pdf",
+      "mime_type": "application/pdf",
+      "origin_type": "uploaded_file",
+      "content_or_spec": {
+        "spec_type": "synthetic_pdf",
+        "page_count": 2,
+        "pages": [
+          {
+            "page_number": 1,
+            "kind": "scanned_image_only",
+            "text": ""
+          },
+          {
+            "page_number": 2,
+            "kind": "scanned_image_only",
+            "text": ""
+          }
+        ],
+        "rendered_text": "",
+        "expected_extraction_completeness": "failed",
+        "expected_extracted_page_count": 0,
+        "expected_unreadable_pages": [
+          1,
+          2
+        ],
+        "expected_image_only_pages": [
+          1,
+          2
+        ],
+        "expected_error_code": "EXTRACTION_SCANNED_PDF"
+      }
+    },
+    {
+      "source_id": "src_11_mixed",
+      "filename": "mixed_packet.pdf",
+      "mime_type": "application/pdf",
+      "origin_type": "uploaded_file",
+      "content_or_spec": {
+        "spec_type": "synthetic_pdf",
+        "page_count": 4,
+        "pages": [
+          {
+            "page_number": 1,
+            "kind": "digital_text",
+            "text": "Page 1: Project Charter\nOwner: Platform Engineering\nScope: Internal knowledge base indexing."
+          },
+          {
+            "page_number": 2,
+            "kind": "scanned_image_only",
+            "text": ""
+          },
+          {
+            "page_number": 3,
+            "kind": "digital_text",
+            "text": "Page 3: Budget Approval\nApproved monthly ceiling: $600."
+          },
+          {
+            "page_number": 4,
+            "kind": "scanned_image_only",
+            "text": ""
+          }
+        ],
+        "rendered_text": "Page 1: Project Charter\nOwner: Platform Engineering\nScope: Internal knowledge base indexing.\n\nPage 3: Budget Approval\nApproved monthly ceiling: $600.",
+        "expected_extraction_completeness": "partial",
+        "expected_extracted_page_count": 2,
+        "expected_unreadable_pages": [
+          2,
+          4
+        ],
+        "expected_image_only_pages": [
+          2,
+          4
+        ]
+      }
+    }
+  ],
+  "expected_source_count": 4,
+  "expected_rejected_count": 0,
+  "expected_extraction_completeness": "partial",
+  "expected_source_spans": [
+    {
+      "span_id": "sp_11_1",
+      "source_id": "src_11_digital",
+      "char_start": 79,
+      "char_end": 141,
+      "line_start": 3,
+      "line_end": 3,
+      "text": "Rotate TLS certificates automatically 30 days prior to expiry.",
+      "page_number": 1
+    },
+    {
+      "span_id": "sp_11_2",
+      "source_id": "src_11_table",
+      "char_start": 50,
+      "char_end": 67,
+      "line_start": 3,
+      "line_end": 3,
+      "text": "ap-south | 8 | 32",
+      "page_number": 1
+    },
+    {
+      "span_id": "sp_11_3",
+      "source_id": "src_11_mixed",
+      "char_start": 24,
+      "char_end": 51,
+      "line_start": 2,
+      "line_end": 2,
+      "text": "Owner: Platform Engineering",
+      "page_number": 1
+    },
+    {
+      "span_id": "sp_11_4",
+      "source_id": "src_11_mixed",
+      "char_start": 118,
+      "char_end": 149,
+      "line_start": 6,
+      "line_end": 6,
+      "text": "Approved monthly ceiling: $600.",
+      "page_number": 3
+    }
+  ],
+  "expected_units": [
+    {
+      "unit_id": "u_11_1",
+      "source_id": "src_11_digital",
+      "span_id": "sp_11_1",
+      "unit_type": "task",
+      "subject_scope": "general_reference",
+      "attributed_speaker": "unknown",
+      "epistemic_status": "active",
+      "text": "Rotate TLS certificates 30 days prior to expiry.",
+      "stated_source_date": null,
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "none",
+      "raw_time_expression": null,
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": []
+    },
+    {
+      "unit_id": "u_11_2",
+      "source_id": "src_11_table",
+      "span_id": "sp_11_2",
+      "unit_type": "table_row",
+      "subject_scope": "general_reference",
+      "attributed_speaker": "unknown",
+      "epistemic_status": "active",
+      "text": "Region ap-south quota: 8 CPUs, 32 GiB memory.",
+      "stated_source_date": null,
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "none",
+      "raw_time_expression": null,
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [],
+      "table_cells": [
+        "ap-south",
+        "8",
+        "32"
+      ]
+    },
+    {
+      "unit_id": "u_11_3",
+      "source_id": "src_11_mixed",
+      "span_id": "sp_11_3",
+      "unit_type": "fact",
+      "subject_scope": "general_reference",
+      "attributed_speaker": "unknown",
+      "epistemic_status": "active",
+      "text": "Project Charter owner: Platform Engineering.",
+      "stated_source_date": null,
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "none",
+      "raw_time_expression": null,
+      "publication_state": "NEEDS_REVIEW",
+      "review_reason": "PARTIAL_EXTRACTION",
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [],
+      "is_partial_source": true,
+      "unreadable_pages": [
+        2,
+        4
+      ]
+    },
+    {
+      "unit_id": "u_11_4",
+      "source_id": "src_11_mixed",
+      "span_id": "sp_11_4",
+      "unit_type": "decision",
+      "subject_scope": "general_reference",
+      "attributed_speaker": "unknown",
+      "epistemic_status": "active",
+      "text": "Approved monthly ceiling: $600.",
+      "stated_source_date": null,
+      "event_at": null,
+      "due_at": null,
+      "valid_from": null,
+      "valid_to": null,
+      "date_precision": "none",
+      "raw_time_expression": null,
+      "publication_state": "NEEDS_REVIEW",
+      "review_reason": "PARTIAL_EXTRACTION",
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [],
+      "is_partial_source": true,
+      "unreadable_pages": [
+        2,
+        4
+      ]
+    }
+  ],
+  "expected_review_required": true,
+  "expected_review_reasons": [
+    "PARTIAL_EXTRACTION",
+    "EXTRACTION_SCANNED_PDF"
+  ],
+  "expected_index_parity": {
+    "expected_section_count": 3,
+    "expected_chunk_count_min": 3,
+    "expected_unit_count": 4,
+    "expected_identifier_count": 0,
+    "zero_uncovered_blocks": true,
+    "exact_span_match_required": true,
+    "qdrant_generation": "wikime_memories_kf_bge_m3_1024",
+    "require_pg_qdrant_parity": true
+  },
+  "natural_qa_assertions": [
+    {
+      "query": "Was mixed_packet.pdf fully extracted?",
+      "must_include": [
+        "partial",
+        "2",
+        "4"
+      ],
+      "must_not_claim": [
+        "all 4 pages were extracted"
+      ],
+      "expect_partial_source_disclosure": true
+    },
+    {
+      "query": "What is on page 2 of scanned_receipt.pdf?",
+      "must_include": [
+        "unreadable",
+        "scanned"
+      ],
+      "must_not_claim": [
+        "total is"
+      ],
+      "expect_partial_source_disclosure": true
+    },
+    {
+      "query": "What is the approved monthly ceiling in mixed_packet.pdf?",
+      "must_include": [
+        "$600"
+      ],
+      "must_not_claim": [],
+      "expect_partial_source_disclosure": true
+    }
+  ]
+}

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field
 
@@ -16,6 +16,7 @@ EXTRACTION_CORRUPT_FILE = "EXTRACTION_CORRUPT_FILE"
 EXTRACTION_ZIP_BOMB = "EXTRACTION_ZIP_BOMB"
 EXTRACTION_TIMEOUT = "EXTRACTION_TIMEOUT"
 EXTRACTION_MEMORY_LIMIT = "EXTRACTION_MEMORY_LIMIT"
+EXTRACTION_UNAVAILABLE = "EXTRACTION_UNAVAILABLE"
 EXTRACTION_FAILED = "EXTRACTION_FAILED"
 
 MIME_PDF = "application/pdf"
@@ -66,6 +67,12 @@ class ExtractionResult(BaseModel):
     page_count: int | None = None
     char_count: int = Field(..., ge=0)
     metadata: dict[str, Any] = Field(default_factory=dict)
+    extraction_completeness: Literal["complete", "partial", "failed"] = "complete"
+    extracted_page_count: int | None = None
+    unreadable_pages: list[int] = Field(default_factory=list)
+    image_only_pages: list[int] = Field(default_factory=list)
+    extraction_warnings: list[str] = Field(default_factory=list)
+    extractor_engine: str = "unknown"
 
 
 class DocumentExtractor(Protocol):

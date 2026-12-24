@@ -1,0 +1,207 @@
+{
+  "fixture_id": "07_corrections_and_conflicts",
+  "description": "Non-destructive revision chain covering both an explicit correction (older unit marked historical with valid_to + superseded_by_unit_id) and an unresolved contradiction (both units preserved as disputed pending review).",
+  "sources": [
+    {
+      "source_id": "src_07_a",
+      "filename": "sprint_plan_v1.txt",
+      "mime_type": "text/plain",
+      "origin_type": "pasted_text",
+      "content_or_spec": "Updated: 2026-06-01\nTarget sprint release date is 2026-07-15.\nDaily team standup starts at 09:30 UTC."
+    },
+    {
+      "source_id": "src_07_b",
+      "filename": "sprint_plan_correction.txt",
+      "mime_type": "text/plain",
+      "origin_type": "pasted_text",
+      "content_or_spec": "Updated: 2026-06-18\nCorrection: Target sprint release date moved to 2026-07-29."
+    },
+    {
+      "source_id": "src_07_c",
+      "filename": "standup_update_conflict.txt",
+      "mime_type": "text/plain",
+      "origin_type": "pasted_text",
+      "content_or_spec": "Updated: 2026-06-20\nDaily team standup starts at 10:00 UTC."
+    }
+  ],
+  "expected_source_count": 3,
+  "expected_rejected_count": 0,
+  "expected_extraction_completeness": "complete",
+  "expected_source_spans": [
+    {
+      "span_id": "sp_07_1",
+      "source_id": "src_07_a",
+      "char_start": 20,
+      "char_end": 61,
+      "line_start": 2,
+      "line_end": 2,
+      "text": "Target sprint release date is 2026-07-15."
+    },
+    {
+      "span_id": "sp_07_2",
+      "source_id": "src_07_a",
+      "char_start": 62,
+      "char_end": 101,
+      "line_start": 3,
+      "line_end": 3,
+      "text": "Daily team standup starts at 09:30 UTC."
+    },
+    {
+      "span_id": "sp_07_3",
+      "source_id": "src_07_b",
+      "char_start": 20,
+      "char_end": 79,
+      "line_start": 2,
+      "line_end": 2,
+      "text": "Correction: Target sprint release date moved to 2026-07-29."
+    },
+    {
+      "span_id": "sp_07_4",
+      "source_id": "src_07_c",
+      "char_start": 20,
+      "char_end": 59,
+      "line_start": 2,
+      "line_end": 2,
+      "text": "Daily team standup starts at 10:00 UTC."
+    }
+  ],
+  "expected_units": [
+    {
+      "unit_id": "u_07_1",
+      "source_id": "src_07_a",
+      "span_id": "sp_07_1",
+      "unit_type": "decision",
+      "subject_scope": "self_personal",
+      "attributed_speaker": "user",
+      "epistemic_status": "historical",
+      "text": "Prior target sprint release date was 2026-07-15.",
+      "stated_source_date": "2026-06-01",
+      "event_at": "2026-07-15",
+      "due_at": null,
+      "valid_from": "2026-06-01",
+      "valid_to": "2026-06-18",
+      "date_precision": "day",
+      "raw_time_expression": null,
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": "u_07_3",
+      "related_entities": [
+        "sprint release date"
+      ]
+    },
+    {
+      "unit_id": "u_07_2",
+      "source_id": "src_07_a",
+      "span_id": "sp_07_2",
+      "unit_type": "fact",
+      "subject_scope": "self_personal",
+      "attributed_speaker": "user",
+      "epistemic_status": "disputed",
+      "text": "Daily team standup starts at 09:30 UTC.",
+      "stated_source_date": "2026-06-01",
+      "event_at": null,
+      "due_at": null,
+      "valid_from": "2026-06-01",
+      "valid_to": null,
+      "date_precision": "day",
+      "raw_time_expression": null,
+      "publication_state": "NEEDS_REVIEW",
+      "review_reason": "CONTRADICTION",
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [
+        "team standup"
+      ]
+    },
+    {
+      "unit_id": "u_07_3",
+      "source_id": "src_07_b",
+      "span_id": "sp_07_3",
+      "unit_type": "decision",
+      "subject_scope": "self_personal",
+      "attributed_speaker": "user",
+      "epistemic_status": "active",
+      "text": "Updated target sprint release date is 2026-07-29.",
+      "stated_source_date": "2026-06-18",
+      "event_at": "2026-07-29",
+      "due_at": null,
+      "valid_from": "2026-06-18",
+      "valid_to": null,
+      "date_precision": "day",
+      "raw_time_expression": null,
+      "publication_state": "AUTO_PUBLISHED",
+      "review_reason": null,
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [
+        "sprint release date"
+      ]
+    },
+    {
+      "unit_id": "u_07_4",
+      "source_id": "src_07_c",
+      "span_id": "sp_07_4",
+      "unit_type": "fact",
+      "subject_scope": "self_personal",
+      "attributed_speaker": "user",
+      "epistemic_status": "disputed",
+      "text": "Daily team standup starts at 10:00 UTC.",
+      "stated_source_date": "2026-06-20",
+      "event_at": null,
+      "due_at": null,
+      "valid_from": "2026-06-20",
+      "valid_to": null,
+      "date_precision": "day",
+      "raw_time_expression": null,
+      "publication_state": "NEEDS_REVIEW",
+      "review_reason": "CONTRADICTION",
+      "is_link_only": false,
+      "superseded_by_unit_id": null,
+      "related_entities": [
+        "team standup"
+      ]
+    }
+  ],
+  "expected_review_required": true,
+  "expected_review_reasons": [
+    "CONTRADICTION"
+  ],
+  "expected_index_parity": {
+    "expected_section_count": 3,
+    "expected_chunk_count_min": 3,
+    "expected_unit_count": 4,
+    "expected_identifier_count": 0,
+    "zero_uncovered_blocks": true,
+    "exact_span_match_required": true,
+    "qdrant_generation": "wikime_memories_kf_bge_m3_1024",
+    "require_pg_qdrant_parity": true
+  },
+  "natural_qa_assertions": [
+    {
+      "query": "What is the current target sprint release date?",
+      "must_include": [
+        "2026-07-29"
+      ],
+      "must_not_claim": [
+        "current target is 2026-07-15"
+      ]
+    },
+    {
+      "query": "What was the previous sprint release date before the correction?",
+      "must_include": [
+        "2026-07-15"
+      ],
+      "must_not_claim": []
+    },
+    {
+      "query": "What time is the daily team standup?",
+      "must_include": [
+        "09:30 UTC",
+        "10:00 UTC"
+      ],
+      "must_not_claim": [],
+      "expect_conflict_disclosure": true
+    }
+  ]
+}

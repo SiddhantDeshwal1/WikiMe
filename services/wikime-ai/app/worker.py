@@ -1613,6 +1613,9 @@ class KnowledgeWorkerRunner:
 
         storage_keys: list[str] = []
         for draft in expired:
+            for key in draft.get("storage_keys") or []:
+                if key:
+                    storage_keys.append(str(key))
             for src in draft.get("sources") or []:
                 if src.get("storage_key"):
                     storage_keys.append(str(src["storage_key"]))
