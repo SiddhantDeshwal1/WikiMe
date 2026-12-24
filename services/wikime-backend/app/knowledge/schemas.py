@@ -20,8 +20,42 @@ def project_ingest_display(
     status: str,
     failure_message: str | None = None,
     retryable: bool = False,
+    source_state: str | None = None,
+    enrichment_status: str | None = None,
 ) -> tuple[str, str, bool, bool]:
-    """Project internal ingest lifecycle status into public display fields."""
+    """Project internal ingest lifecycle status or 5-state source_state into display fields."""
+    if source_state is not None:
+        normalized_state = str(source_state).strip().lower()
+        normalized_enrich = str(enrichment_status or "").strip().lower()
+        if normalized_state == "received":
+            return ("Received", "Upload received \u2014 preparing search", False, False)
+        if normalized_state == "source_searchable":
+            if normalized_enrich in {"degraded_unknown", "failed"}:
+                return (
+                    "Searchable",
+                    "Searchable from source text \u2014 structured organization incomplete",
+                    False,
+                    False,
+                )
+            return (
+                "Searchable",
+                "Saved and searchable from source text",
+                False,
+                False,
+            )
+        if normalized_state == "organizing":
+            return (
+                "Organizing",
+                "Organizing details while source remains searchable",
+                False,
+                False,
+            )
+        if normalized_state == "needs_review":
+            return ("Needs review", "Ready for your review", True, False)
+        if normalized_state == "failed":
+            msg = (failure_message or "").strip() or "Could not finish processing this upload."
+            return ("Could not finish", msg, False, bool(retryable))
+
     normalized = str(status or "").strip().upper()
     if normalized in {"QUEUED", "EXTRACTING", "ANALYZING"}:
         return ("Parsing", "Preparing your review", False, False)
@@ -44,6 +78,12 @@ def project_ingest_display(
     return (normalized or "Parsing", "Preparing your review", False, False)
 
 
+class RejectedFileDTO(BaseModel):
+    filename: str
+    code: str
+    message: str
+
+
 class IngestSubmitResponse(BaseModel):
     ingest_id: uuid.UUID
     job_id: uuid.UUID
@@ -56,6 +96,73 @@ class IngestSubmitResponse(BaseModel):
     can_retry: bool = False
     conversation_id: uuid.UUID | None = None
     chat_id: str | None = None
+
+
+class IngestBatchSubmitResponse(BaseModel):
+    batch_id: uuid.UUID | None = None
+    items: list[IngestSubmitResponse] = Field(default_factory=list)
+    rejected_files: list[RejectedFileDTO] = Field(default_factory=list)
+
+
+UnitDecisionActionLiteral = Literal[
+    "confirm",
+    "reject",
+    "mark_not_personal",
+    "edit_correction",
+]
+
+
+class KnowledgeUnitDTO(BaseModel):
+    id: uuid.UUID
+    build_id: uuid.UUID | None = None
+    item_id: uuid.UUID | None = None
+    item_version_id: uuid.UUID | None = None
+    source_revision_id: uuid.UUID | None = None
+    section_id: uuid.UUID | None = None
+    extraction_origin: str = "bounded_ai"
+    unit_type: str
+    subject: str = ""
+    subject_scope: str = "unknown"
+    attributed_speaker: str | None = None
+    epistemic_status: str = "unknown"
+    stated_source_date: datetime | None = None
+    event_at: datetime | None = None
+    due_at: datetime | None = None
+    valid_from: datetime | None = None
+    valid_to: datetime | None = None
+    date_precision: str = "none"
+    raw_time_expression: str | None = None
+    exact_text: str
+    related_entities: list[Any] = Field(default_factory=list)
+    source_spans: list[Any] = Field(default_factory=list)
+    confidence: float | None = None
+    publication_state: str = "AUTO_PUBLISHED"
+    review_reason: str | None = None
+    superseded_by_unit_id: uuid.UUID | None = None
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
+
+
+class UnitListResponse(BaseModel):
+    ingest_id: uuid.UUID
+    items: list[KnowledgeUnitDTO] = Field(default_factory=list)
+    total: int = 0
+
+
+class UnitDecisionRequest(BaseModel):
+    action: UnitDecisionActionLiteral
+    corrected_text: str | None = None
+    review_revision: int | None = Field(default=None, ge=1)
+
+
+class UnitDecisionResponse(BaseModel):
+    unit_id: uuid.UUID
+    ingest_id: uuid.UUID
+    action: UnitDecisionActionLiteral
+    publication_state: str
+    subject_scope: str | None = None
+    superseded_by_unit_id: uuid.UUID | None = None
+    unit: KnowledgeUnitDTO | None = None
 
 
 class IngestSourceDTO(BaseModel):
@@ -231,6 +338,7 @@ class PatchIngestRequest(BaseModel):
     topics: list[str] | None = None
     entities: list[str] | None = None
     claims: list[Any] | None = None
+    tags: list[str] | None = None
 
 
 class ConfirmResolutionItem(BaseModel):

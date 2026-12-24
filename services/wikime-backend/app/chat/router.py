@@ -332,6 +332,11 @@ def _row_to_message_dto(row: dict[str, Any]) -> ChatMessageDTO:
         status=str(row.get("status") or "completed"),
         timestamp=row["created_at"],
         created_at=row["created_at"],
+        client_request_id=(
+            str(row["client_request_id"])
+            if row.get("client_request_id") is not None
+            else None
+        ),
         citations=list(row.get("citations") or []),
         retrieval_metadata=dict(row.get("retrieval_metadata") or {}),
     )
@@ -726,6 +731,11 @@ async def _replay_existing_response_sse(
     citations = list(assistant_msg.get("citations") or [])
     retrieval_meta = assistant_msg.get("retrieval_metadata")
     meta_mapping = retrieval_meta if isinstance(retrieval_meta, Mapping) else {}
+    if (
+        meta_mapping.get("outside_notes") is True
+        or str(meta_mapping.get("knowledge_status") or "").strip() == "general_fallback"
+    ):
+        citations = []
     interaction_kind = str(meta_mapping.get("interaction_kind") or "").strip().lower()
     is_clarification = interaction_kind == "clarification"
     is_save_proposal = interaction_kind == "save_proposal"
@@ -1610,8 +1620,13 @@ async def stream_chat(
                     if isinstance(raw_outside, bool):
                         outside_notes_value = raw_outside
                         retrieval_metadata["outside_notes"] = raw_outside
-                        if raw_outside:
-                            citations.clear()
+                    if (
+                        outside_notes_value is True
+                        or retrieval_metadata.get("outside_notes") is True
+                        or knowledge_status_value == "general_fallback"
+                        or retrieval_metadata.get("knowledge_status") == "general_fallback"
+                    ):
+                        citations.clear()
 
                     if clarification_payload is not None:
                         retrieval_metadata["interaction_kind"] = "clarification"
@@ -1797,6 +1812,14 @@ async def stream_chat(
                 if "by_stage" in captured_usage:
                     retrieval_metadata.setdefault("by_stage", captured_usage["by_stage"])
 
+            if (
+                outside_notes_value is True
+                or retrieval_metadata.get("outside_notes") is True
+                or knowledge_status_value == "general_fallback"
+                or retrieval_metadata.get("knowledge_status") == "general_fallback"
+            ):
+                citations = []
+
             if not payload.temporary and assistant_msg_id is not None:
                 await asyncio.shield(
                     _persist_completion(
@@ -1907,8 +1930,16 @@ async def get_conversation(
             detail="Conversation not found.",
         )
     base = _row_to_conversation_dto(conv)
+    hydrated_messages = [
+        msg
+        for msg in (conv.get("messages") or [])
+        if not (
+            str(msg.get("status") or "").strip().lower() == "streaming"
+            and not str(msg.get("content") or "").strip()
+        )
+    ]
     sanitized_messages = await _sanitize_message_citations(
-        list(conv.get("messages") or []),
+        hydrated_messages,
         workspace_id=auth.workspace_id,
         user_id=auth.user_id,
         conn=conn,

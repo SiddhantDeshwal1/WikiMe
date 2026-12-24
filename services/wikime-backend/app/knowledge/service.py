@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -28,7 +29,7 @@ from wikime_db.repositories import (
     compute_request_hash,
 )
 from wikime_db.repositories._base import decode_jsonb, encode_jsonb
-from wikime_db.tags import InvalidTagError
+from wikime_db.tags import InvalidTagError, normalize_tags
 
 from app import wake
 from app.ai_client import AiClientProtocol, AiServiceError
@@ -51,6 +52,7 @@ from app.knowledge.schemas import (
     IngestFailureDTO,
     IngestSourceDTO,
     IngestSubmitResponse,
+    KnowledgeUnitDTO,
     MemoryCorrectionRequest,
     MemoryCorrectionResponse,
     MemoryDetailDTO,
@@ -60,6 +62,9 @@ from app.knowledge.schemas import (
     SearchResultDTO,
     SourceAffectedMemoryDTO,
     SourceDeleteResponse,
+    UnitDecisionRequest,
+    UnitDecisionResponse,
+    UnitListResponse,
     project_ingest_display,
 )
 from app.knowledge.storage import (
@@ -68,6 +73,7 @@ from app.knowledge.storage import (
     delete_staged_files,
     normalize_text_hash,
     resolve_source_path,
+    validate_pasted_text_limit,
 )
 
 logger = logging.getLogger(__name__)
@@ -278,10 +284,18 @@ def _draft_to_dto(
     ]
 
     draft_status = str(draft["status"])
+    raw_source_state = draft.get("source_state")
+    effective_source_state = (
+        str(raw_source_state)
+        if raw_source_state in {"source_searchable", "organizing", "needs_review", "failed"}
+        else None
+    )
     display_stage, display_message, can_review, can_retry = project_ingest_display(
         draft_status,
         failure_message=draft.get("failure_message"),
         retryable=bool(draft.get("retryable", False)),
+        source_state=effective_source_state,
+        enrichment_status=draft.get("enrichment_status"),
     )
     conv_uuid = _parse_optional_uuid(draft.get("conversation_id"))
 
@@ -929,8 +943,22 @@ class IngestService:
         cleaned_title = (title or "").strip() or None
         staged_keys = [f.storage_key for f in staged_files]
 
+        try:
+            validate_pasted_text_limit(text, max_chars=self._cfg.MAX_SOURCE_CHARS)
+        except Exception:
+            await asyncio.to_thread(
+                delete_staged_files,
+                self._cfg.UPLOAD_STORAGE_ROOT,
+                staged_keys,
+            )
+            raise
+
         if cleaned_text is None and not staged_files:
-            delete_staged_files(self._cfg.UPLOAD_STORAGE_ROOT, staged_keys)
+            await asyncio.to_thread(
+                delete_staged_files,
+                self._cfg.UPLOAD_STORAGE_ROOT,
+                staged_keys,
+            )
             raise ApiError(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 code="EMPTY_INGEST",
@@ -1821,6 +1849,20 @@ class IngestService:
                     now=now,
                     conn=conn,
                 )
+                if body.tags is not None:
+                    try:
+                        normalized_tags = normalize_tags(body.tags)
+                    except InvalidTagError as exc:
+                        raise ApiError(
+                            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            code="INVALID_TAGS",
+                            detail=str(exc),
+                        ) from exc
+                    await conn.execute(
+                        "UPDATE ingest_drafts SET suggested_tags = $2::text[] WHERE id = $1;",
+                        ingest_id,
+                        normalized_tags,
+                    )
                 new_rev = int(updated["review_revision"])
                 if summary_edited:
                     if draft.get("source_revision_id") is not None:
@@ -2442,6 +2484,355 @@ class IngestService:
 
         return None
 
+    async def _release_idempotency_reservation(
+        self,
+        conn: asyncpg.Connection,
+        *,
+        auth: AuthContext,
+        scope: str,
+        idempotency_key: str,
+    ) -> None:
+        """Delete an uncommitted idempotency reservation so failed requests can be retried."""
+        try:
+            await conn.execute(
+                """
+                DELETE FROM api_idempotency_keys
+                WHERE user_id = $1
+                  AND workspace_id = $2
+                  AND scope = $3
+                  AND idempotency_key = $4
+                  AND response_status IS NULL;
+                """,
+                auth.user_id,
+                auth.workspace_id,
+                scope,
+                idempotency_key,
+            )
+        except Exception:
+            logger.warning(
+                "Failed to release idempotency reservation scope=%s",
+                scope,
+                exc_info=True,
+            )
+
+    @staticmethod
+    def _unit_row_to_dto(row: Mapping[str, Any] | asyncpg.Record) -> KnowledgeUnitDTO:
+        data = dict(row)
+        return KnowledgeUnitDTO(
+            id=data["id"],
+            build_id=data.get("build_id"),
+            item_id=data.get("item_id"),
+            item_version_id=data.get("item_version_id"),
+            source_revision_id=data.get("source_revision_id"),
+            section_id=data.get("section_id"),
+            extraction_origin=str(data.get("extraction_origin") or "bounded_ai"),
+            unit_type=str(data["unit_type"]),
+            subject=str(data.get("subject") or ""),
+            subject_scope=str(data.get("subject_scope") or "unknown"),
+            attributed_speaker=data.get("attributed_speaker"),
+            epistemic_status=str(data.get("epistemic_status") or "unknown"),
+            stated_source_date=data.get("stated_source_date"),
+            event_at=data.get("event_at"),
+            due_at=data.get("due_at"),
+            valid_from=data.get("valid_from"),
+            valid_to=data.get("valid_to"),
+            date_precision=str(data.get("date_precision") or "none"),
+            raw_time_expression=data.get("raw_time_expression"),
+            exact_text=str(data["exact_text"]),
+            related_entities=list(decode_jsonb(data.get("related_entities"), default=[])),
+            source_spans=list(decode_jsonb(data.get("source_spans"), default=[])),
+            confidence=float(data["confidence"]) if data.get("confidence") is not None else None,
+            publication_state=str(data.get("publication_state") or "AUTO_PUBLISHED"),
+            review_reason=data.get("review_reason"),
+            superseded_by_unit_id=data.get("superseded_by_unit_id"),
+            created_at=data.get("created_at"),
+            updated_at=data.get("updated_at"),
+        )
+
+    async def list_draft_units(
+        self,
+        conn: asyncpg.Connection,
+        *,
+        auth: AuthContext,
+        ingest_id: uuid.UUID,
+        publication_state: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> UnitListResponse:
+        draft = await self._ingest_repo.get_draft(
+            ingest_id=ingest_id,
+            workspace_id=auth.workspace_id,
+            user_id=auth.user_id,
+            conn=conn,
+        )
+        if draft is None:
+            raise ApiError(
+                status_code=status.HTTP_404_NOT_FOUND,
+                code="INGEST_NOT_FOUND",
+                detail="Ingest draft not found.",
+            )
+        source_revision_id = draft.get("source_revision_id")
+        item_id = draft.get("item_id")
+        if source_revision_id is None and item_id is None:
+            return UnitListResponse(ingest_id=ingest_id, items=[], total=0)
+
+        conditions = ["workspace_id = $1", "user_id = $2"]
+        params: list[Any] = [auth.workspace_id, auth.user_id]
+        if source_revision_id is not None:
+            params.append(source_revision_id)
+            conditions.append(f"source_revision_id = ${len(params)}")
+        else:
+            params.append(item_id)
+            conditions.append(f"item_id = ${len(params)}")
+        if publication_state:
+            params.append(publication_state.strip().upper())
+            conditions.append(f"publication_state = ${len(params)}")
+        where_clause = " AND ".join(conditions)
+        total = int(
+            await conn.fetchval(
+                f"SELECT COUNT(*) FROM knowledge_units WHERE {where_clause};",
+                *params,
+            )
+            or 0
+        )
+        params.extend([limit, offset])
+        rows = await conn.fetch(
+            f"""
+            SELECT *
+            FROM knowledge_units
+            WHERE {where_clause}
+            ORDER BY created_at ASC, id ASC
+            LIMIT ${len(params) - 1} OFFSET ${len(params)};
+            """,
+            *params,
+        )
+        return UnitListResponse(
+            ingest_id=ingest_id,
+            items=[self._unit_row_to_dto(r) for r in rows],
+            total=total,
+        )
+
+    async def decide_draft_unit(
+        self,
+        conn: asyncpg.Connection,
+        *,
+        auth: AuthContext,
+        ingest_id: uuid.UUID,
+        unit_id: uuid.UUID,
+        body: UnitDecisionRequest,
+    ) -> UnitDecisionResponse:
+        if body.action == "edit_correction" and not (body.corrected_text or "").strip():
+            raise ApiError(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                code="INVALID_CORRECTION_TEXT",
+                detail="corrected_text is required for edit_correction.",
+            )
+        now = self._now()
+        async with conn.transaction():
+            draft = await self._ingest_repo.get_draft(
+                ingest_id=ingest_id,
+                workspace_id=auth.workspace_id,
+                user_id=auth.user_id,
+                conn=conn,
+            )
+            if draft is None:
+                raise ApiError(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    code="INGEST_NOT_FOUND",
+                    detail="Ingest draft not found.",
+                )
+            if (
+                body.review_revision is not None
+                and int(draft["review_revision"]) != body.review_revision
+            ):
+                raise ApiError(
+                    status_code=status.HTTP_409_CONFLICT,
+                    code="REVIEW_REVISION_CONFLICT",
+                    detail="Stale review_revision for unit decision.",
+                )
+            source_revision_id = draft.get("source_revision_id")
+            item_id = draft.get("item_id")
+            if source_revision_id is None and item_id is None:
+                raise ApiError(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    code="UNIT_NOT_FOUND",
+                    detail="Knowledge unit not found for this draft.",
+                )
+            if source_revision_id is not None:
+                unit_row = await conn.fetchrow(
+                    """
+                    SELECT * FROM knowledge_units
+                    WHERE id = $1 AND workspace_id = $2 AND user_id = $3
+                      AND source_revision_id = $4
+                    FOR UPDATE;
+                    """,
+                    unit_id,
+                    auth.workspace_id,
+                    auth.user_id,
+                    source_revision_id,
+                )
+            else:
+                unit_row = await conn.fetchrow(
+                    """
+                    SELECT * FROM knowledge_units
+                    WHERE id = $1 AND workspace_id = $2 AND user_id = $3
+                      AND item_id = $4
+                    FOR UPDATE;
+                    """,
+                    unit_id,
+                    auth.workspace_id,
+                    auth.user_id,
+                    item_id,
+                )
+            if unit_row is None:
+                raise ApiError(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    code="UNIT_NOT_FOUND",
+                    detail="Knowledge unit not found for this draft.",
+                )
+
+            superseded_by_id: uuid.UUID | None = None
+            if body.action == "confirm":
+                updated_row = await conn.fetchrow(
+                    """
+                    UPDATE knowledge_units
+                    SET publication_state = 'USER_CONFIRMED',
+                        review_reason = NULL,
+                        updated_at = $2
+                    WHERE id = $1
+                    RETURNING *;
+                    """,
+                    unit_id,
+                    now,
+                )
+            elif body.action == "reject":
+                updated_row = await conn.fetchrow(
+                    """
+                    UPDATE knowledge_units
+                    SET publication_state = 'REJECTED',
+                        updated_at = $2
+                    WHERE id = $1
+                    RETURNING *;
+                    """,
+                    unit_id,
+                    now,
+                )
+            elif body.action == "mark_not_personal":
+                updated_row = await conn.fetchrow(
+                    """
+                    UPDATE knowledge_units
+                    SET subject_scope = 'general_reference',
+                        publication_state = 'USER_CONFIRMED',
+                        review_reason = NULL,
+                        updated_at = $2
+                    WHERE id = $1
+                    RETURNING *;
+                    """,
+                    unit_id,
+                    now,
+                )
+            else:
+                corrected = (body.corrected_text or "").strip()
+                new_unit_row = await conn.fetchrow(
+                    """
+                    INSERT INTO knowledge_units (
+                        build_id, item_id, item_version_id, source_revision_id, section_id,
+                        workspace_id, user_id, extraction_origin, unit_type, subject,
+                        subject_scope, attributed_speaker, epistemic_status,
+                        stated_source_date, event_at, due_at, valid_from, valid_to,
+                        date_precision, raw_time_expression, exact_text,
+                        related_entities, source_spans, confidence,
+                        publication_state, contextual_prefix, retrieval_text,
+                        created_at, updated_at
+                    )
+                    VALUES (
+                        $1, $2, $3, $4, $5,
+                        $6, $7, 'user_correction', $8, $9,
+                        $10, $11, $12,
+                        $13, $14, $15, $16, $17,
+                        $18, $19, $20,
+                        $21::jsonb, $22::jsonb, 1.0,
+                        'USER_CONFIRMED', $23, $24,
+                        $25, $25
+                    )
+                    RETURNING *;
+                    """,
+                    unit_row["build_id"],
+                    unit_row["item_id"],
+                    unit_row["item_version_id"],
+                    unit_row["source_revision_id"],
+                    unit_row["section_id"],
+                    auth.workspace_id,
+                    auth.user_id,
+                    unit_row["unit_type"],
+                    unit_row["subject"],
+                    unit_row["subject_scope"],
+                    unit_row["attributed_speaker"],
+                    unit_row["epistemic_status"],
+                    unit_row["stated_source_date"],
+                    unit_row["event_at"],
+                    unit_row["due_at"],
+                    unit_row["valid_from"],
+                    unit_row["valid_to"],
+                    unit_row["date_precision"],
+                    unit_row["raw_time_expression"],
+                    corrected,
+                    encode_jsonb(
+                        decode_jsonb(unit_row["related_entities"], default=[]),
+                        default=[],
+                    ),
+                    encode_jsonb(
+                        decode_jsonb(unit_row["source_spans"], default=[]),
+                        default=[],
+                    ),
+                    unit_row["contextual_prefix"],
+                    corrected,
+                    now,
+                )
+                assert new_unit_row is not None
+                superseded_by_id = new_unit_row["id"]
+                await conn.execute(
+                    """
+                    UPDATE knowledge_units
+                    SET publication_state = 'HISTORICAL',
+                        superseded_by_unit_id = $2,
+                        updated_at = $3
+                    WHERE id = $1;
+                    """,
+                    unit_id,
+                    superseded_by_id,
+                    now,
+                )
+                updated_row = new_unit_row
+
+            assert updated_row is not None
+            await self._audit_repo.append_event(
+                action=f"ingest.unit.{body.action}",
+                workspace_id=auth.workspace_id,
+                actor_id=auth.user_id,
+                resource_type="knowledge_unit",
+                resource_id=str(unit_id),
+                payload={
+                    "ingest_id": str(ingest_id),
+                    "action": body.action,
+                    "superseded_by_unit_id": (
+                        str(superseded_by_id) if superseded_by_id is not None else None
+                    ),
+                },
+                now=now,
+                conn=conn,
+            )
+            unit_dto = self._unit_row_to_dto(updated_row)
+            return UnitDecisionResponse(
+                unit_id=unit_id,
+                ingest_id=ingest_id,
+                action=body.action,
+                publication_state=unit_dto.publication_state,
+                subject_scope=unit_dto.subject_scope,
+                superseded_by_unit_id=superseded_by_id,
+                unit=unit_dto,
+            )
+
     async def resolve_conflict(
         self,
         conn: asyncpg.Connection,
@@ -2454,12 +2845,14 @@ class IngestService:
     ) -> ConflictResolveResponse:
         req_hash = compute_request_hash(body.model_dump(mode="json"))
         now = self._now()
+        idem_scope = f"conflict_resolve:{conflict_id}"
+        reserved_new_key = False
 
         if idempotency_key:
             idem = await self._idempotency_repo.get_or_reserve(
                 user_id=auth.user_id,
                 workspace_id=auth.workspace_id,
-                scope=f"conflict_resolve:{conflict_id}",
+                scope=idem_scope,
                 idempotency_key=idempotency_key,
                 request_hash=req_hash,
                 now=now,
@@ -2473,6 +2866,45 @@ class IngestService:
                     code="IDEMPOTENCY_KEY_CONFLICT",
                     detail="Idempotency-Key already used with a different resolution payload.",
                 )
+            if idem.status == "in_progress":
+                raise ApiError(
+                    status_code=status.HTTP_409_CONFLICT,
+                    code="IDEMPOTENCY_IN_PROGRESS",
+                    detail="Conflict resolution for this Idempotency-Key is already in progress.",
+                )
+            reserved_new_key = True
+
+        try:
+            return await self._resolve_conflict_inner(
+                conn,
+                auth=auth,
+                conflict_id=conflict_id,
+                body=body,
+                idempotency_key=idempotency_key,
+                request_id=request_id,
+                now=now,
+            )
+        except BaseException:
+            if reserved_new_key and idempotency_key:
+                await self._release_idempotency_reservation(
+                    conn,
+                    auth=auth,
+                    scope=idem_scope,
+                    idempotency_key=idempotency_key,
+                )
+            raise
+
+    async def _resolve_conflict_inner(
+        self,
+        conn: asyncpg.Connection,
+        *,
+        auth: AuthContext,
+        conflict_id: uuid.UUID,
+        body: ConflictResolveRequest,
+        idempotency_key: str | None,
+        request_id: str | None,
+        now: datetime,
+    ) -> ConflictResolveResponse:
 
         conflict = await self._conflict_repo.get_conflict(
             conflict_id=conflict_id,
@@ -2865,6 +3297,7 @@ class IngestService:
         req_hash = compute_request_hash(body.model_dump(mode="json"))
         now = self._now()
         idem_scope = f"ingest_confirm:{ingest_id}"
+        reserved_new_key = False
 
         if idempotency_key:
             idem = await self._idempotency_repo.get_or_reserve(
@@ -2893,6 +3326,52 @@ class IngestService:
                     code="IDEMPOTENCY_IN_PROGRESS",
                     detail="Confirmation for this Idempotency-Key is already in progress.",
                 )
+            reserved_new_key = True
+
+        try:
+            result = await self._confirm_draft_inner(
+                conn,
+                auth=auth,
+                ingest_id=ingest_id,
+                body=body,
+                idempotency_key=idempotency_key,
+                idem_scope=idem_scope,
+                request_id=request_id,
+                now=now,
+                started_mono=started_mono,
+            )
+        except BaseException:
+            if reserved_new_key and idempotency_key:
+                await self._release_idempotency_reservation(
+                    conn,
+                    auth=auth,
+                    scope=idem_scope,
+                    idempotency_key=idempotency_key,
+                )
+            raise
+
+        if reserved_new_key and idempotency_key and result[0] >= 400:
+            await self._release_idempotency_reservation(
+                conn,
+                auth=auth,
+                scope=idem_scope,
+                idempotency_key=idempotency_key,
+            )
+        return result
+
+    async def _confirm_draft_inner(
+        self,
+        conn: asyncpg.Connection,
+        *,
+        auth: AuthContext,
+        ingest_id: uuid.UUID,
+        body: ConfirmIngestRequest,
+        idempotency_key: str | None,
+        idem_scope: str,
+        request_id: str | None,
+        now: datetime,
+        started_mono: float,
+    ) -> tuple[int, dict[str, Any]]:
 
         draft, all_conflicts, extracted_text = await self._load_draft_with_context(
             conn,

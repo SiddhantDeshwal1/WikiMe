@@ -7,9 +7,11 @@ import uuid
 from typing import Annotated
 
 import asyncpg
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.datastructures import UploadFile
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.formparsers import MultiPartException
 from wikime_db import VectorIndex
 
 from app.ai_client import AiClientProtocol, get_ai_client
@@ -41,6 +43,9 @@ from app.knowledge.schemas import (
     PatchIngestRequest,
     SearchResponse,
     SourceDeleteResponse,
+    UnitDecisionRequest,
+    UnitDecisionResponse,
+    UnitListResponse,
     UpdateMemoryTagsRequest,
 )
 from app.knowledge.service import (
@@ -48,7 +53,13 @@ from app.knowledge.service import (
     MemorySearchService,
     get_qdrant_store,
 )
-from app.knowledge.storage import StagedUploadFile, stream_and_validate_uploads
+from app.knowledge.storage import (
+    StagedUploadFile,
+    UploadValidationError,
+    stream_and_validate_uploads,
+    stream_and_validate_uploads_partial,
+    validate_pasted_text_limit,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["knowledge"])
 
@@ -78,6 +89,83 @@ IngestSvcDep = Annotated[IngestService, Depends(_get_ingest_service)]
 MemorySvcDep = Annotated[MemorySearchService, Depends(_get_memory_service)]
 
 
+def _guard_ingest_content_length(
+    request: Request,
+    *,
+    is_multipart: bool,
+    cfg: Settings,
+) -> None:
+    """Reject obviously oversized ingest payloads before parsing request body."""
+    raw_cl = request.headers.get("content-length")
+    if raw_cl is None or not raw_cl.strip():
+        return
+    try:
+        content_length = int(raw_cl.strip())
+    except ValueError as exc:
+        raise ApiError(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            code="INVALID_CONTENT_LENGTH",
+            detail="Content-Length header must be a non-negative integer.",
+        ) from exc
+    if content_length < 0:
+        raise ApiError(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            code="INVALID_CONTENT_LENGTH",
+            detail="Content-Length header must be a non-negative integer.",
+        )
+    if is_multipart:
+        max_bytes = cfg.MAX_UPLOAD_TOTAL_BYTES + (cfg.MAX_SOURCE_CHARS * 4) + (2 * 1024 * 1024)
+    else:
+        max_bytes = max(1024 * 1024, cfg.MAX_SOURCE_CHARS * 6)
+    if content_length > max_bytes:
+        raise UploadValidationError(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            code="REQUEST_TOO_LARGE",
+            detail=f"Request body exceeds maximum allowed size of {max_bytes} bytes.",
+        )
+
+
+def _translate_multipart_error(detail: str, *, cfg: Settings) -> ApiError:
+    """Map Starlette multipart limit errors to typed ApiError responses."""
+    lowered = detail.lower()
+    if "too many files" in lowered:
+        return UploadValidationError(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            code="TOO_MANY_FILES",
+            detail=f"Maximum {cfg.MAX_UPLOAD_FILES} files allowed per upload.",
+        )
+    if "too many fields" in lowered:
+        return UploadValidationError(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            code="TOO_MANY_FIELDS",
+            detail="Multipart request contains too many form fields.",
+        )
+    if "part exceeded maximum size" in lowered:
+        return UploadValidationError(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            code="TEXT_TOO_LARGE",
+            detail=f"Form field exceeds maximum size for {cfg.MAX_SOURCE_CHARS} characters.",
+        )
+    return ApiError(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        code="INVALID_MULTIPART",
+        detail=detail or "Invalid multipart/form-data payload.",
+    )
+
+
+def _parse_bool_form_field(raw_val: str, *, code: str, field_name: str) -> bool:
+    normalized = raw_val.strip().lower()
+    if normalized in {"true", "1", "yes", "on"}:
+        return True
+    if normalized in {"", "false", "0", "no", "off"}:
+        return False
+    raise ApiError(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        code=code,
+        detail=f"'{field_name}' must be a boolean.",
+    )
+
+
 @router.post(
     "/ingest",
     status_code=status.HTTP_202_ACCEPTED,
@@ -99,9 +187,12 @@ async def submit_ingest(
     title: str | None = None
     conversation_id: uuid.UUID | None = None
     chat_origin = False
+    allow_partial = False
+    rejected_files: list[dict[str, str]] = []
     staged_files: list[StagedUploadFile] = []
 
     if "application/json" in content_type:
+        _guard_ingest_content_length(request, is_multipart=False, cfg=cfg)
         try:
             raw_body = await request.json()
         except json.JSONDecodeError as exc:
@@ -147,31 +238,47 @@ async def submit_ingest(
                 code="INVALID_CHAT_ORIGIN",
                 detail="'chat_origin' must be a boolean.",
             )
+        validate_pasted_text_limit(raw_text, max_chars=cfg.MAX_SOURCE_CHARS)
         text = raw_text
         title = raw_title
         chat_origin = raw_chat_origin
     elif "multipart/form-data" in content_type:
-        form = await request.form()
+        _guard_ingest_content_length(request, is_multipart=True, cfg=cfg)
+        max_form_fields = max(16, cfg.MAX_UPLOAD_FILES + 10)
+        max_form_part_bytes = max(1024 * 1024, cfg.MAX_SOURCE_CHARS * 4)
+        try:
+            form = await request.form(
+                max_files=max(1, cfg.MAX_UPLOAD_FILES),
+                max_fields=max_form_fields,
+                max_part_size=max_form_part_bytes,
+            )
+        except MultiPartException as exc:
+            raise _translate_multipart_error(exc.message, cfg=cfg) from exc
+        except StarletteHTTPException as exc:
+            raise _translate_multipart_error(str(exc.detail), cfg=cfg) from exc
+
         raw_text = form.get("text")
         raw_title = form.get("title")
         raw_conv_id = form.get("conversation_id")
         raw_chat_origin = form.get("chat_origin")
+        raw_allow_partial = form.get("allow_partial")
         text = raw_text if isinstance(raw_text, str) else None
+        validate_pasted_text_limit(text, max_chars=cfg.MAX_SOURCE_CHARS)
         title = raw_title if isinstance(raw_title, str) else None
         if isinstance(raw_conv_id, str) and raw_conv_id.strip():
             conversation_id = parse_chat_ref(raw_conv_id)
         if isinstance(raw_chat_origin, str):
-            normalized_origin = raw_chat_origin.strip().lower()
-            if normalized_origin in {"true", "1", "yes", "on"}:
-                chat_origin = True
-            elif normalized_origin in {"", "false", "0", "no", "off"}:
-                chat_origin = False
-            else:
-                raise ApiError(
-                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                    code="INVALID_CHAT_ORIGIN",
-                    detail="'chat_origin' must be a boolean.",
-                )
+            chat_origin = _parse_bool_form_field(
+                raw_chat_origin,
+                code="INVALID_CHAT_ORIGIN",
+                field_name="chat_origin",
+            )
+        if isinstance(raw_allow_partial, str):
+            allow_partial = _parse_bool_form_field(
+                raw_allow_partial,
+                code="INVALID_ALLOW_PARTIAL",
+                field_name="allow_partial",
+            )
 
         upload_items: list[UploadFile] = []
         for field_name in ("files", "files[]"):
@@ -180,15 +287,35 @@ async def submit_ingest(
                     upload_items.append(item)
 
         if upload_items:
-            staged_files = await stream_and_validate_uploads(
-                files=upload_items,
-                storage_root=cfg.UPLOAD_STORAGE_ROOT,
-                workspace_id=auth.workspace_id,
-                staging_batch_id=uuid.uuid4(),
-                max_files=cfg.MAX_UPLOAD_FILES,
-                max_file_bytes=cfg.MAX_UPLOAD_FILE_BYTES,
-                max_total_bytes=cfg.MAX_UPLOAD_TOTAL_BYTES,
-            )
+            if allow_partial:
+                staged_files, rejected_files = await stream_and_validate_uploads_partial(
+                    files=upload_items,
+                    storage_root=cfg.UPLOAD_STORAGE_ROOT,
+                    workspace_id=auth.workspace_id,
+                    staging_batch_id=uuid.uuid4(),
+                    max_files=cfg.MAX_UPLOAD_FILES,
+                    max_file_bytes=cfg.MAX_UPLOAD_FILE_BYTES,
+                    max_total_bytes=cfg.MAX_UPLOAD_TOTAL_BYTES,
+                )
+                if not staged_files and not (text or "").strip() and rejected_files:
+                    return JSONResponse(
+                        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                        content={
+                            "code": "ALL_FILES_REJECTED",
+                            "detail": "All uploaded files were rejected.",
+                            "rejected_files": rejected_files,
+                        },
+                    )
+            else:
+                staged_files = await stream_and_validate_uploads(
+                    files=upload_items,
+                    storage_root=cfg.UPLOAD_STORAGE_ROOT,
+                    workspace_id=auth.workspace_id,
+                    staging_batch_id=uuid.uuid4(),
+                    max_files=cfg.MAX_UPLOAD_FILES,
+                    max_file_bytes=cfg.MAX_UPLOAD_FILE_BYTES,
+                    max_total_bytes=cfg.MAX_UPLOAD_TOTAL_BYTES,
+                )
     else:
         raise ApiError(
             status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
@@ -206,6 +333,8 @@ async def submit_ingest(
         conversation_id=conversation_id,
         chat_origin=chat_origin,
     )
+    if allow_partial and rejected_files:
+        response_body = {**response_body, "rejected_files": rejected_files}
     if response_body.get("conversation_id"):
         await cache.invalidate_conversations(auth.workspace_id, auth.user_id)
     return JSONResponse(status_code=status_code, content=response_body)
@@ -259,21 +388,70 @@ async def get_ingest(
     "/ingest/{ingest_id}/assertions",
     response_model=IngestAssertionListResponse,
     summary="List extracted assertions and evidence excerpts for an ingest draft",
+    deprecated=True,
 )
 async def list_ingest_assertions(
     ingest_id: uuid.UUID,
+    response: Response,
     auth: KnowledgeAuthDep,
     conn: DbConnDep,
     svc: IngestSvcDep,
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
 ):
+    response.headers["Deprecation"] = "true"
     return await svc.list_draft_assertions(
         conn,
         auth=auth,
         ingest_id=ingest_id,
         limit=limit,
         offset=offset,
+    )
+
+
+@router.get(
+    "/ingest/{ingest_id}/units",
+    response_model=UnitListResponse,
+    summary="List source-linked knowledge units for an ingest draft",
+)
+async def list_ingest_units(
+    ingest_id: uuid.UUID,
+    auth: KnowledgeAuthDep,
+    conn: DbConnDep,
+    svc: IngestSvcDep,
+    publication_state: str | None = Query(None),
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+):
+    return await svc.list_draft_units(
+        conn,
+        auth=auth,
+        ingest_id=ingest_id,
+        publication_state=publication_state,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.post(
+    "/ingest/{ingest_id}/units/{unit_id}/decision",
+    response_model=UnitDecisionResponse,
+    summary="Apply a user review decision to a knowledge unit",
+)
+async def decide_ingest_unit(
+    ingest_id: uuid.UUID,
+    unit_id: uuid.UUID,
+    payload: UnitDecisionRequest,
+    auth: KnowledgeAuthDep,
+    conn: DbConnDep,
+    svc: IngestSvcDep,
+):
+    return await svc.decide_draft_unit(
+        conn,
+        auth=auth,
+        ingest_id=ingest_id,
+        unit_id=unit_id,
+        body=payload,
     )
 
 

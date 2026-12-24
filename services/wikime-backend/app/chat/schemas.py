@@ -108,6 +108,7 @@ class ChatMessageDTO(BaseModel):
     status: str = "completed"
     timestamp: datetime
     created_at: datetime
+    client_request_id: str | None = None
     citations: list[dict[str, Any]] = Field(default_factory=list)
     retrieval_metadata: dict[str, Any] = Field(default_factory=dict)
 
