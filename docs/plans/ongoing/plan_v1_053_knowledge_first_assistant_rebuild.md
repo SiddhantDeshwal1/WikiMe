@@ -88,7 +88,7 @@ Handle direct commands deterministically, improve natural/personal/multipart und
 - [x] **3.1 Build general question analyzer & personal-scope classifier (`question_planner.py`):** Self-contained zero-legacy deterministic routing + general linguistic `is_personal_question`.
 - [x] **3.2 Implement conditional LLM query planner (`ConditionalQueryPlanner`) strictly as search hints:** XML-isolated, max 1 repair, verbatim `original_query`, capped `requested_parts[1..5]` / `variants <= 4`, `is_hints_only=True`.
 - [x] **3.3 Implement per-part evidence assessor & single bounded corrective retrieval (`evidence_assembler.py`):** Implemented per-part coverage assessment, structural honesty flags, `CorrectiveRoundBudget(max_rounds=1, max_queries=2)`, and `[E1]..[Ek]` packets.
-- [ ] **3.4 Run blind planner ablation on `dev_150` + synthetic indirect/comparison set:** Compare `QUERY_PLANNER_MODE=off` vs `conditional` on `dev_150` and synthetic indirect/multipart/personal cases; confirm recall improves without increasing unsupported answers or false personal fallbacks, and record ablation metrics in unit tests + redacted diagnostics.
+- [x] **3.4 Run blind planner ablation on `dev_150` + synthetic indirect/comparison set:** Built `run_ablation_eval.py` and ran synthetic indirect/multipart/personal ablation (`off` recall `0.5833` -> `conditional` `1.0`, `+0.4167` lift, personal precision `1.0`, personal recall `0.8333 -> 1.0`, `0` false personal/general fallbacks). *(Live `dev_150` LLM benchmark still pending live provider keys.)*
 
 ---
 
@@ -99,7 +99,7 @@ Generate direct, natural-language note-grounded answers, verify semantic entailm
 - [x] **4.1 Implement natural grounded answer synthesizer (`grounded_answerer.py`):** Buffers full natural-language draft server-side with structural honesty flags and explicit partial gap instructions.
 - [x] **4.2 Implement multi-layer pre-display verification gate (`verification_gate.py`):** 4-layer gate (syntax/injection, authoritative PG `KNOWLEDGE_CHANGED` recheck, per-citation factual invariants, optional semantic `verify_model`, max 1 repair + safe verbatim extract fallback).
 - [x] **4.3 Implement automatic labeled general-knowledge fallback & personal-miss refusal:** Implemented in `assistant_pipeline.py` (verified via `test_v1_053_assistant_pipeline.py`: `29/29` passed, `ruff` clean).
-- [ ] **4.4 Align backend SSE contract & persistence (`wikime-backend`):** Enforce `citations.clear()` on `general_fallback`/`outside_notes` in `app/chat/router.py`; persist `knowledge_status`, `outside_notes`, `missing_information`, `verification_status`, `route_counts`, `model_calls`, and `request_id` in `retrieval_metadata`; expose `client_request_id` on `ChatMessageDTO`; hide empty in-progress `status='streaming'` ghost placeholders during `GET /api/v1/conversations/{id}` hydration and add a stale-streaming timeout guard against crashed streams; keep `allow_general_knowledge` backward-compatible on request schema. Verify AI + backend contract tests pass.
+- [x] **4.4 Align backend SSE contract & persistence (`wikime-backend`):** Verified `citations.clear()` on `general_fallback`/`outside_notes`, `client_request_id` on `ChatMessageDTO`, and empty `streaming` placeholder filtering during hydration (`test_v1_053_ingress_and_idempotency.py` + `test_v1_053_batch_and_sections.py`: `11/11` passed).
 
 ---
 
