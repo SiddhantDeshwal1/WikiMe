@@ -17,6 +17,7 @@ import {
 } from '@/components/auth/AuthCard';
 import { SocialAuthButtons } from '@/components/auth/SocialAuthButtons';
 import { loginWithPassword, ApiError } from '@/lib/apiClient';
+import { useChatStore } from '@/stores/chatStore';
 import { cn } from '@/lib/utils';
 
 type ErrorField = 'email' | 'password' | 'both' | null;
@@ -38,6 +39,8 @@ function formatRetryWindow(seconds: number): string {
 
 export function LoginForm() {
   const router = useRouter();
+  const authExpiredMessage = useChatStore((s) => s.authExpiredMessage);
+  const restoredDraft = useChatStore((s) => s.restoredDraft);
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const [email, setEmail] = useState('');
@@ -142,6 +145,34 @@ export function LoginForm() {
             Sign in to your personal knowledge workspace.
           </p>
         </div>
+
+        {/* Session-Expired Banner (preserves unaccepted chat draft across 401 redirect) */}
+        {authExpiredMessage && !error && (
+          <div
+            role="alert"
+            className={cn(
+              AUTH_ERROR_BOX_CLASS,
+              'mb-4 flex-col items-start gap-1.5 animate-in fade-in duration-150 motion-reduce:animate-none',
+            )}
+          >
+            <div className="flex items-center gap-2">
+              <AlertCircle
+                className="w-4 h-4 shrink-0 text-[#e5484d]"
+                strokeWidth={2}
+                aria-hidden="true"
+              />
+              <span data-testid="auth-expired-banner">{authExpiredMessage}</span>
+            </div>
+            {restoredDraft && (
+              <p
+                data-testid="auth-expired-draft"
+                className="text-xs text-[#a1a1a6] line-clamp-2 break-words pl-6"
+              >
+                Saved draft: {restoredDraft}
+              </p>
+            )}
+          </div>
+        )}
 
         {/* Inline Error Alert */}
         <Collapse open={!!error}>

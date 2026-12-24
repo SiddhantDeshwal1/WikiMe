@@ -5,7 +5,7 @@ import { CornerDownLeft, FileText, Link2, Paperclip, Plus, X } from 'lucide-reac
 import { toast } from 'sonner';
 import { MotionDialog } from '@/components/motion/MotionDialog';
 import { useQuickCapture } from '@/hooks/useQuickCapture';
-import { formatFileSize, validateIngestFiles } from '@/lib/commands';
+import { formatFileSize, validateIngestFilesPartial } from '@/lib/commands';
 import { INGEST_LIMITS } from '@/lib/constants';
 import { cn, isValidUrl } from '@/lib/utils';
 import { useUIStore } from '@/stores/uiStore';
@@ -96,14 +96,17 @@ export function QuickCaptureBar({
 
   const handleAddFiles = (incoming: FileList | File[] | null) => {
     if (!incoming || incoming.length === 0) return;
-    const result = validateIngestFiles(Array.from(incoming), attachedFiles);
-    if (result.error) {
-      setSubmitError(result.error);
-      toast.error(result.error);
-      return;
+    const result = validateIngestFilesPartial(Array.from(incoming), attachedFiles);
+    if (result.rejected.length > 0) {
+      const msg = result.rejected.map((item) => item.reason).join(' ');
+      setSubmitError(msg);
+      toast.error(msg);
+    } else {
+      setSubmitError(null);
     }
-    setSubmitError(null);
-    setAttachedFiles(result.accepted);
+    if (result.accepted.length > 0) {
+      setAttachedFiles(result.accepted);
+    }
   };
 
   const handleRemoveFile = (index: number) => {

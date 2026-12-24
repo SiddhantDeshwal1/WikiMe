@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { ApiError, listConversations, listMemories, submitIngest } from '@/lib/apiClient';
-import { formatFileSize, validateIngestFiles } from '@/lib/commands';
+import { formatFileSize, validateIngestFilesPartial } from '@/lib/commands';
 import { INGEST_LIMITS } from '@/lib/constants';
 import { getIngestDisplay } from '@/lib/ingestDisplay';
 import type { IngestDraftDTO, IngestSubmitResponseDTO } from '@/lib/dtos';
@@ -140,15 +140,18 @@ export function DataTransferView() {
   const handleAddFiles = (incoming: FileList | File[] | null) => {
     if (!incoming || incoming.length === 0) return;
     const filesArray = Array.from(incoming);
-    const result = validateIngestFiles(filesArray, selectedFiles);
-    if (result.error) {
-      setImportError(result.error);
-      toast.error(result.error);
-      return;
+    const result = validateIngestFilesPartial(filesArray, selectedFiles);
+    if (result.rejected.length > 0) {
+      const msg = result.rejected.map((item) => item.reason).join(' ');
+      setImportError(msg);
+      toast.error(msg);
+    } else {
+      setImportError(null);
     }
-    setImportError(null);
-    setUploadSummary(null);
-    setSelectedFiles(result.accepted);
+    if (result.accepted.length > 0) {
+      setUploadSummary(null);
+      setSelectedFiles(result.accepted);
+    }
   };
 
   const handleRemoveFile = (index: number) => {

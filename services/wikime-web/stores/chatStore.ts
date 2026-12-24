@@ -139,11 +139,18 @@ export const useChatStore = create<ChatState>((set, get) => ({
   authExpiredMessage: null,
 
   setConversationId: (conversationId: string | null, explicitChatId?: string | null) => {
+    const current = get();
+    const sameConversation =
+      conversationId !== null &&
+      current.conversationId !== null &&
+      current.conversationId === conversationId;
     const resolvedChatId = explicitChatId
       ? explicitChatId.trim()
-      : conversationId
-        ? toChatRouteId(conversationId)
-        : null;
+      : sameConversation && current.chatId
+        ? current.chatId
+        : conversationId
+          ? toChatRouteId(conversationId)
+          : null;
     set({ conversationId, chatId: resolvedChatId });
   },
 

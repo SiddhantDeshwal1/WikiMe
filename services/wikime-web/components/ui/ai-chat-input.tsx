@@ -21,7 +21,7 @@ import {
   stopMediaRecorderToBlob,
 } from '@/lib/audio/recorder';
 import { blobTo16kMonoWav, MAX_VOICE_RECORDING_SECONDS } from '@/lib/audio/wavEncoder';
-import { validateIngestFiles } from '@/lib/commands';
+import { validateIngestFilesPartial } from '@/lib/commands';
 import { INGEST_LIMITS, MODEL_PROFILES } from '@/lib/constants';
 import type {
   ChatModelCapabilityDTO,
@@ -1224,10 +1224,20 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
       if (incoming.length === 0) return;
 
       const existingFiles = attachmentsRef.current.map((item) => item.file);
-      const validation = validateIngestFiles(incoming, existingFiles);
-      if (validation.error) {
-        setAttachmentError(validation.error);
-        toast.error(validation.error);
+      const validation = validateIngestFilesPartial(incoming, existingFiles);
+      const rejectedMessage =
+        validation.rejected.length > 0
+          ? validation.rejected.map((item) => item.reason).join(' ')
+          : null;
+
+      if (rejectedMessage) {
+        setAttachmentError(rejectedMessage);
+        toast.error(rejectedMessage);
+      } else {
+        setAttachmentError(null);
+      }
+
+      if (validation.accepted.length === 0) {
         return;
       }
 
@@ -1237,8 +1247,6 @@ export const PromptInput = React.forwardRef<HTMLDivElement, PromptInputProps>(fu
         toast.error(msg);
         return;
       }
-
-      setAttachmentError(null);
 
       // Cancel mid-exit tray cleanup if a new attachment arrives during closing animation
       if (closingAttachmentsRef.current.length > 0) {
