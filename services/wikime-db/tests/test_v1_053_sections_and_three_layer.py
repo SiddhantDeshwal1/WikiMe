@@ -1203,6 +1203,185 @@ async def test_units_repo_review_decisions_supersession_and_fts_visibility(
 
 
 @pytest.mark.asyncio
+async def test_units_repo_list_units_for_draft_pagination_filter_and_isolation(
+    db_conn: asyncpg.Connection,
+) -> None:
+    tenant_a = await _seed_tenant(db_conn, label="lp_a")
+    tenant_b = await _seed_tenant(db_conn, label="lp_b")
+    ingest = IngestRepository()
+    unit_repo = KnowledgeUnitsRepository()
+
+    draft_a = await ingest.create_draft(
+        workspace_id=tenant_a["workspace_id"],
+        user_id=tenant_a["user_id"],
+        raw_text_input="draft a",
+        conn=db_conn,
+    )
+    ctx_a = await _seed_active_build(
+        db_conn, tenant_a, title="Draft A Item", ingest_id=draft_a["id"]
+    )
+    await db_conn.execute(
+        """
+        UPDATE ingest_drafts
+        SET source_revision_id = $2, item_id = $3
+        WHERE id = $1;
+        """,
+        draft_a["id"],
+        ctx_a["source_revision_id"],
+        ctx_a["item_id"],
+    )
+
+    # Second draft for tenant A via ksr.ingest_id fallback only (no draft.source_revision_id/item_id)
+    draft_a_fallback = await ingest.create_draft(
+        workspace_id=tenant_a["workspace_id"],
+        user_id=tenant_a["user_id"],
+        raw_text_input="draft a fallback",
+        conn=db_conn,
+    )
+    ctx_a_fb = await _seed_active_build(
+        db_conn, tenant_a, title="Draft A Fallback", ingest_id=draft_a_fallback["id"]
+    )
+
+    draft_b = await ingest.create_draft(
+        workspace_id=tenant_b["workspace_id"],
+        user_id=tenant_b["user_id"],
+        raw_text_input="draft b",
+        conn=db_conn,
+    )
+    ctx_b = await _seed_active_build(
+        db_conn, tenant_b, title="Draft B Item", ingest_id=draft_b["id"]
+    )
+    await db_conn.execute(
+        """
+        UPDATE ingest_drafts
+        SET source_revision_id = $2, item_id = $3
+        WHERE id = $1;
+        """,
+        draft_b["id"],
+        ctx_b["source_revision_id"],
+        ctx_b["item_id"],
+    )
+
+    # Seed 5 units across multiple publication states for draft_a with controlled timestamps
+    base = datetime(2026, 12, 24, 15, 0, 0, tzinfo=UTC)
+    seeded = await unit_repo.insert_build_units(
+        ctx_a["build_id"],
+        ctx_a["item_id"],
+        ctx_a["item_version_id"],
+        ctx_a["source_revision_id"],
+        tenant_a["workspace_id"],
+        tenant_a["user_id"],
+        [
+            {"extraction_origin": "bounded_ai", "unit_type": "fact", "exact_text": "u0 auto", "publication_state": "AUTO_PUBLISHED"},
+            {"extraction_origin": "bounded_ai", "unit_type": "fact", "exact_text": "u1 pending", "publication_state": "NEEDS_REVIEW"},
+            {"extraction_origin": "bounded_ai", "unit_type": "fact", "exact_text": "u2 confirmed", "publication_state": "USER_CONFIRMED"},
+            {"extraction_origin": "bounded_ai", "unit_type": "fact", "exact_text": "u3 pending", "publication_state": "NEEDS_REVIEW"},
+            {"extraction_origin": "bounded_ai", "unit_type": "fact", "exact_text": "u4 rejected", "publication_state": "REJECTED"},
+        ],
+        conn=db_conn,
+    )
+    for idx, unit in enumerate(seeded):
+        await db_conn.execute(
+            "UPDATE knowledge_units SET created_at = $2 WHERE id = $1;",
+            unit["id"],
+            base + timedelta(seconds=idx),
+        )
+    expected_ids = [u["id"] for u in seeded]
+
+    # Seed tenant A fallback draft unit and tenant B unit
+    fb_units = await unit_repo.insert_build_units(
+        ctx_a_fb["build_id"],
+        ctx_a_fb["item_id"],
+        ctx_a_fb["item_version_id"],
+        ctx_a_fb["source_revision_id"],
+        tenant_a["workspace_id"],
+        tenant_a["user_id"],
+        [{"extraction_origin": "bounded_ai", "unit_type": "fact", "exact_text": "fb unit", "publication_state": "NEEDS_REVIEW"}],
+        conn=db_conn,
+    )
+    await unit_repo.insert_build_units(
+        ctx_b["build_id"],
+        ctx_b["item_id"],
+        ctx_b["item_version_id"],
+        ctx_b["source_revision_id"],
+        tenant_b["workspace_id"],
+        tenant_b["user_id"],
+        [{"extraction_origin": "bounded_ai", "unit_type": "fact", "exact_text": "tenant b secret", "publication_state": "AUTO_PUBLISHED"}],
+        conn=db_conn,
+    )
+
+    # 1. All states ascending + pagination across pages
+    page1, total1 = await unit_repo.list_units_for_draft(
+        tenant_a["workspace_id"], tenant_a["user_id"], draft_a["id"], limit=2, offset=0, conn=db_conn
+    )
+    page2, total2 = await unit_repo.list_units_for_draft(
+        tenant_a["workspace_id"], tenant_a["user_id"], draft_a["id"], limit=2, offset=2, conn=db_conn
+    )
+    page3, total3 = await unit_repo.list_units_for_draft(
+        tenant_a["workspace_id"], tenant_a["user_id"], draft_a["id"], limit=2, offset=4, conn=db_conn
+    )
+    page_empty, total_empty = await unit_repo.list_units_for_draft(
+        tenant_a["workspace_id"], tenant_a["user_id"], draft_a["id"], limit=2, offset=10, conn=db_conn
+    )
+    assert (total1, total2, total3, total_empty) == (5, 5, 5, 5)
+    assert [u["id"] for u in page1 + page2 + page3] == expected_ids
+    assert page_empty == []
+
+    # 2. State filtering (case/whitespace normalized)
+    pending, pending_total = await unit_repo.list_units_for_draft(
+        tenant_a["workspace_id"],
+        tenant_a["user_id"],
+        draft_a["id"],
+        publication_state="  needs_review ",
+        limit=1,
+        offset=1,
+        conn=db_conn,
+    )
+    assert pending_total == 2
+    assert [u["id"] for u in pending] == [expected_ids[3]]
+
+    # 3. Fallback scoping via ksr.ingest_id when draft pointers are unset
+    fb_rows, fb_total = await unit_repo.list_units_for_draft(
+        tenant_a["workspace_id"],
+        tenant_a["user_id"],
+        draft_a_fallback["id"],
+        conn=db_conn,
+    )
+    assert fb_total == 1
+    assert [u["id"] for u in fb_rows] == [fb_units[0]["id"]]
+
+    # 4. Tenant isolation & unknown draft return ([], 0)
+    cross_rows, cross_total = await unit_repo.list_units_for_draft(
+        tenant_b["workspace_id"],
+        tenant_b["user_id"],
+        draft_a["id"],
+        conn=db_conn,
+    )
+    assert (cross_rows, cross_total) == ([], 0)
+
+    missing_rows, missing_total = await unit_repo.list_units_for_draft(
+        tenant_a["workspace_id"],
+        tenant_a["user_id"],
+        uuid.uuid4(),
+        conn=db_conn,
+    )
+    assert (missing_rows, missing_total) == ([], 0)
+
+    # 5. mark_not_personal honors explicit subject_scope while defaulting to third_party
+    r_explicit_scope = await unit_repo.decide_unit_review(
+        expected_ids[1],
+        tenant_a["workspace_id"],
+        tenant_a["user_id"],
+        "mark_not_personal",
+        subject_scope="general_reference",
+        conn=db_conn,
+    )
+    assert r_explicit_scope is not None
+    assert r_explicit_scope["subject_scope"] == "general_reference"
+    assert r_explicit_scope["publication_state"] == "USER_CONFIRMED"
+
+
+@pytest.mark.asyncio
 async def test_vector_store_payload_indexes_and_verify_build_vector_parity() -> None:
     for field in ("section_id", "unit_id", "subject_scope", "publication_state", "tags"):
         assert field in PAYLOAD_INDEX_FIELDS

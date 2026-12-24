@@ -2867,66 +2867,15 @@ class IngestService:
                 code="INGEST_NOT_FOUND",
                 detail="Ingest draft not found.",
             )
-        source_revision_id = draft.get("source_revision_id")
-        item_id = draft.get("item_id")
-        if source_revision_id is None and item_id is None:
-            return UnitListResponse(ingest_id=ingest_id, items=[], total=0)
 
-        normalized_state = publication_state.strip().upper() if publication_state else None
-        if normalized_state == "NEEDS_REVIEW":
-            fetch_limit = min(max(offset + limit + 1, 500), 5000)
-            pending_rows = await self._units_repo.list_review_pending_units(
-                auth.workspace_id,
-                auth.user_id,
-                item_id=None if source_revision_id is not None else item_id,
-                ingest_id=ingest_id if source_revision_id is not None else None,
-                limit=fetch_limit,
-                conn=conn,
-            )
-            if source_revision_id is not None:
-                pending_rows = [
-                    r for r in pending_rows if r.get("source_revision_id") == source_revision_id
-                ]
-            pending_rows.sort(
-                key=lambda r: (r.get("created_at") or datetime.min.replace(tzinfo=UTC), str(r["id"]))
-            )
-            total = len(pending_rows)
-            page = pending_rows[offset : offset + limit]
-            return UnitListResponse(
-                ingest_id=ingest_id,
-                items=[self._unit_row_to_dto(r) for r in page],
-                total=total,
-            )
-
-        conditions = ["workspace_id = $1", "user_id = $2"]
-        params: list[Any] = [auth.workspace_id, auth.user_id]
-        if source_revision_id is not None:
-            params.append(source_revision_id)
-            conditions.append(f"source_revision_id = ${len(params)}")
-        else:
-            params.append(item_id)
-            conditions.append(f"item_id = ${len(params)}")
-        if normalized_state:
-            params.append(normalized_state)
-            conditions.append(f"publication_state = ${len(params)}")
-        where_clause = " AND ".join(conditions)
-        total = int(
-            await conn.fetchval(
-                f"SELECT COUNT(*) FROM knowledge_units WHERE {where_clause};",
-                *params,
-            )
-            or 0
-        )
-        params.extend([limit, offset])
-        rows = await conn.fetch(
-            f"""
-            SELECT *
-            FROM knowledge_units
-            WHERE {where_clause}
-            ORDER BY created_at ASC, id ASC
-            LIMIT ${len(params) - 1} OFFSET ${len(params)};
-            """,
-            *params,
+        rows, total = await self._units_repo.list_units_for_draft(
+            auth.workspace_id,
+            auth.user_id,
+            ingest_id,
+            publication_state=publication_state,
+            limit=limit,
+            offset=offset,
+            conn=conn,
         )
         return UnitListResponse(
             ingest_id=ingest_id,
@@ -3011,30 +2960,24 @@ class IngestService:
                     detail="Knowledge unit not found for this draft.",
                 )
 
-            if body.action == "mark_not_personal":
-                updated_row = await self._units_repo.decide_unit_review(
-                    unit_id,
-                    auth.workspace_id,
-                    auth.user_id,
-                    "confirm",
-                    subject_scope="general_reference",
-                    now=now,
-                    conn=conn,
-                )
-            else:
-                updated_row = await self._units_repo.decide_unit_review(
-                    unit_id,
-                    auth.workspace_id,
-                    auth.user_id,
-                    body.action,
-                    correction_text=(
-                        (body.corrected_text or "").strip()
-                        if body.action == "edit_correction"
-                        else None
-                    ),
-                    now=now,
-                    conn=conn,
-                )
+            updated_row = await self._units_repo.decide_unit_review(
+                unit_id,
+                auth.workspace_id,
+                auth.user_id,
+                body.action,
+                correction_text=(
+                    (body.corrected_text or "").strip()
+                    if body.action == "edit_correction"
+                    else None
+                ),
+                subject_scope=(
+                    "general_reference"
+                    if body.action == "mark_not_personal"
+                    else None
+                ),
+                now=now,
+                conn=conn,
+            )
 
             if updated_row is None:
                 raise ApiError(

@@ -441,14 +441,14 @@ async def test_list_and_decide_draft_units_delegate_with_tenant_isolation(
 
     u_confirm, u_reject, u_not_personal, u_edit = [u["id"] for u in seeded_units]
 
-    orig_list_pending = KnowledgeUnitsRepository.list_review_pending_units
+    orig_list_for_draft = KnowledgeUnitsRepository.list_units_for_draft
     orig_decide = KnowledgeUnitsRepository.decide_unit_review
     with (
         patch.object(
             KnowledgeUnitsRepository,
-            "list_review_pending_units",
+            "list_units_for_draft",
             autospec=True,
-            side_effect=orig_list_pending,
+            side_effect=orig_list_for_draft,
         ) as spy_list,
         patch.object(
             KnowledgeUnitsRepository,
@@ -508,6 +508,16 @@ async def test_list_and_decide_draft_units_delegate_with_tenant_isolation(
         assert edit_body["unit"]["exact_text"] == "Corrected accurate fact"
         assert edit_body["unit"]["extraction_origin"] == "user_correction"
         assert spy_decide.call_count == 4
+
+        # 5b. Unfiltered paginated list also delegates to list_units_for_draft across all states
+        r_all = await client.get(
+            f"/api/v1/ingest/{draft_id}/units?limit=2&offset=1",
+            headers=headers_a,
+        )
+        assert r_all.status_code == 200
+        assert r_all.json()["total"] == 5
+        assert len(r_all.json()["items"]) == 2
+        assert spy_list.call_count == 2
 
     # Verify old unit preserved non-destructively as HISTORICAL + audit events written
     async with db_pool.acquire() as conn:

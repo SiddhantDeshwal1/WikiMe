@@ -845,6 +845,104 @@ class KnowledgeUnitsRepository:
             )
             return [_row_to_unit(r) for r in rows]
 
+    async def list_units_for_draft(
+        self,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        ingest_id: uuid.UUID | str,
+        *,
+        publication_state: str | None = None,
+        limit: int = 100,
+        offset: int = 0,
+        conn: asyncpg.Connection | None = None,
+    ) -> tuple[list[dict[str, Any]], int]:
+        """List paginated units for an ingest draft across all or one publication state."""
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        ing_id = as_uuid(ingest_id)
+        normalized_state = publication_state.strip().upper() if publication_state else None
+        if normalized_state == "":
+            normalized_state = None
+        safe_limit = max(1, int(limit))
+        safe_offset = max(0, int(offset))
+
+        async with borrow_conn(self._pool, conn) as db:
+            draft = await db.fetchrow(
+                """
+                SELECT id, source_revision_id, item_id
+                FROM ingest_drafts
+                WHERE id = $1
+                  AND workspace_id = $2
+                  AND user_id = $3;
+                """,
+                ing_id,
+                ws_id,
+                uid,
+            )
+            if draft is None:
+                return [], 0
+
+            source_revision_id = draft["source_revision_id"]
+            item_id = draft["item_id"]
+
+            if source_revision_id is not None:
+                scope_sql = "ku.source_revision_id = $3"
+                scope_param: Any = source_revision_id
+            elif item_id is not None:
+                scope_sql = "ku.item_id = $3"
+                scope_param = item_id
+            else:
+                scope_sql = (
+                    "EXISTS ("
+                    "SELECT 1 FROM knowledge_source_revisions ksr "
+                    "WHERE ksr.id = ku.source_revision_id "
+                    "AND ksr.workspace_id = ku.workspace_id "
+                    "AND ksr.user_id = ku.user_id "
+                    "AND ksr.ingest_id = $3"
+                    ")"
+                )
+                scope_param = ing_id
+
+            total = int(
+                await db.fetchval(
+                    f"""
+                    SELECT COUNT(*)
+                    FROM knowledge_units ku
+                    WHERE ku.workspace_id = $1
+                      AND ku.user_id = $2
+                      AND {scope_sql}
+                      AND ($4::text IS NULL OR ku.publication_state = $4);
+                    """,
+                    ws_id,
+                    uid,
+                    scope_param,
+                    normalized_state,
+                )
+                or 0
+            )
+            if total == 0:
+                return [], 0
+
+            rows = await db.fetch(
+                f"""
+                SELECT ku.*
+                FROM knowledge_units ku
+                WHERE ku.workspace_id = $1
+                  AND ku.user_id = $2
+                  AND {scope_sql}
+                  AND ($4::text IS NULL OR ku.publication_state = $4)
+                ORDER BY ku.created_at ASC, ku.id ASC
+                LIMIT $5 OFFSET $6;
+                """,
+                ws_id,
+                uid,
+                scope_param,
+                normalized_state,
+                safe_limit,
+                safe_offset,
+            )
+            return [_row_to_unit(r) for r in rows], total
+
     async def list_review_pending_units(
         self,
         workspace_id: uuid.UUID | str,
@@ -982,16 +1080,17 @@ class KnowledgeUnitsRepository:
                     row = await db.fetchrow(
                         """
                         UPDATE knowledge_units
-                        SET subject_scope = 'third_party',
+                        SET subject_scope = COALESCE($4, 'third_party'),
                             publication_state = 'USER_CONFIRMED',
-                            epistemic_status = COALESCE($4, epistemic_status),
-                            updated_at = $5
+                            epistemic_status = COALESCE($5, epistemic_status),
+                            updated_at = $6
                         WHERE id = $1 AND workspace_id = $2 AND user_id = $3
                         RETURNING *;
                         """,
                         uid_pk,
                         ws_id,
                         user_uuid,
+                        subject_scope,
                         epistemic_status,
                         ts,
                     )
