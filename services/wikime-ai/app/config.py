@@ -165,17 +165,17 @@ class Settings(BaseSettings):
         if self.MAX_EVIDENCE_PASSAGES > self.MAX_RERANK_CANDIDATES:
             raise ValueError("MAX_EVIDENCE_PASSAGES must be <= MAX_RERANK_CANDIDATES.")
 
-        self.QUERY_MODEL = self.QUERY_MODEL.strip() or self.EVERYDAY_MODEL
-        self.VERIFY_MODEL = self.VERIFY_MODEL.strip() or self.REASONING_MODEL
+        self.QUERY_MODEL = self.QUERY_MODEL.strip() or self.ANSWER_MODEL
+        self.VERIFY_MODEL = self.VERIFY_MODEL.strip() or self.ANSWER_MODEL
         return self
 
     @property
     def resolved_query_model(self) -> str:
-        return self.QUERY_MODEL.strip() or self.EVERYDAY_MODEL
+        return self.QUERY_MODEL.strip() or self.ANSWER_MODEL
 
     @property
     def resolved_verify_model(self) -> str:
-        return self.VERIFY_MODEL.strip() or self.REASONING_MODEL
+        return self.VERIFY_MODEL.strip() or self.ANSWER_MODEL
 
     @property
     def knowledge_accuracy_v2_allowed_workspace_set(self) -> frozenset[uuid.UUID]:

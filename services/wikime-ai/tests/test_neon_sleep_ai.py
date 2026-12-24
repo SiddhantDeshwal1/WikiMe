@@ -703,12 +703,15 @@ async def test_redis_outage_and_reconnect_backoff_makes_zero_pg_queries(
     )
     loop_task = asyncio.create_task(runner.run_forever())
     try:
-        # Wait for initial startup drain + next-wakeup check to settle
-        await _wait_until(lambda: runner.redis_reconnect_attempts >= 1, timeout=2.0)
+        # Wait for initial startup drain (reap + claim + next-wakeup) to settle
+        await _wait_until(
+            lambda: runner.redis_reconnect_attempts >= 2 and counting_pool.acquire_calls >= 3,
+            timeout=2.0,
+        )
         baseline_acquire_calls = counting_pool.acquire_calls
 
         # Let multiple Redis reconnect attempts occur
-        await _wait_until(lambda: runner.redis_reconnect_attempts >= 5, timeout=2.0)
+        await _wait_until(lambda: runner.redis_reconnect_attempts >= 6, timeout=2.0)
         assert counting_pool.acquire_calls == baseline_acquire_calls
     finally:
         runner.request_stop()
