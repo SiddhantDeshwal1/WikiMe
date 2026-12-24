@@ -35,11 +35,14 @@ from wikime_db.repositories import (
     IngestRepository,
     JobRepository,
     KnowledgeEvidenceRepository,
+    KnowledgeSectionsRepository,
+    KnowledgeUnitsRepository,
     MemoryRepository,
 )
 
 from app.chunking.chunker import TextChunk, TokenAwareChunker
 from app.chunking.contextualizer import ChunkContextualizer
+from app.chunking.section_chunker import chunk_sections
 from app.chunking.summarizer import MapReduceSummarizer
 from app.chunking.v2_chunker import V2BoundedChunker
 from app.config import Settings, embedding_fingerprint_from_settings, get_settings
@@ -57,10 +60,31 @@ from app.extraction.runner import (
     enforce_submission_char_limit,
 )
 from app.extraction.text_md import parse_structured_paragraphs
+from app.ingestion.bounded_enricher import BoundedUnitEnricher, estimate_tokens
+from app.ingestion.retrieval_aids import (
+    build_section_summary_record,
+    extract_deterministic_tags,
+    should_generate_section_summary,
+)
+from app.ingestion.section_builder import (
+    SectionBuildResult,
+    build_sections_and_structural_units,
+)
+from app.ingestion.source_stage1_indexer import (
+    ParityCheckOutcome,
+    Stage1IndexRequest,
+    Stage1PersistPayload,
+    Stage1SourceIndexer,
+)
 from app.nvidia.client import NvidiaHttpClient
 from app.nvidia.protocols import ModelProvider
 from app.nvidia.schemas import NvidiaProviderError
 from app.providers import build_model_provider
+from app.publication.index_publisher import (
+    IndexBuildSpec,
+    ParityCheckError,
+    StagedIndexPublisher,
+)
 from app.publication.v2_builder import extract_chunk_identifiers, make_v2_point_id
 from app.rag.v2_telemetry import (
     ProviderLaneLimiter,
@@ -315,7 +339,7 @@ class _JobStageError(Exception):
 
 
 class KnowledgeWorkerRunner:
-    """Durable PG job worker handling PROCESS_UPLOAD, PUBLISH_MEMORY, REBUILD_VECTORS, CLEANUP_EXPIRED_DRAFTS."""
+    """Durable PG job worker for legacy and V1_053 three-layer knowledge jobs."""
 
     def __init__(
         self,
@@ -330,6 +354,9 @@ class KnowledgeWorkerRunner:
         memory_repo: Any | None = None,
         conflict_repo: Any | None = None,
         audit_repo: Any | None = None,
+        evidence_repo: Any | None = None,
+        sections_repo: Any | None = None,
+        units_repo: Any | None = None,
         claim_owner: str | None = None,
         heartbeat_path: Path | str = DEFAULT_HEARTBEAT_PATH,
         poll_seconds: float = DEFAULT_POLL_SECONDS,
@@ -357,7 +384,21 @@ class KnowledgeWorkerRunner:
         self._job_repo = job_repo or JobRepository(pool)
         self._ingest_repo = ingest_repo or IngestRepository(pool)
         self._memory_repo = memory_repo or MemoryRepository(pool)
-        self._evidence_repo = KnowledgeEvidenceRepository(pool) if pool is not None else None
+        self._evidence_repo = (
+            evidence_repo
+            if evidence_repo is not None
+            else (KnowledgeEvidenceRepository(pool) if pool is not None else None)
+        )
+        self._sections_repo = (
+            sections_repo
+            if sections_repo is not None
+            else (KnowledgeSectionsRepository(pool) if pool is not None else None)
+        )
+        self._units_repo = (
+            units_repo
+            if units_repo is not None
+            else (KnowledgeUnitsRepository(pool) if pool is not None else None)
+        )
         self._conflict_repo = conflict_repo or ConflictRepository(pool)
         self._audit_repo = audit_repo or AuditRepository(pool)
 
@@ -1659,6 +1700,1612 @@ class KnowledgeWorkerRunner:
         self._metrics.record_cleanup_run(items_removed=items_removed)
         return "CLEANED_UP"
 
+    def _build_page_map_from_blocks(
+        self,
+        blocks: Sequence[Any],
+    ) -> list[dict[str, Any]]:
+        """Derive contiguous page_map entries from extracted block spans when page numbers exist."""
+        spans_by_page: dict[int, list[int]] = {}
+        for blk in blocks:
+            page_num = getattr(blk, "page_number", None)
+            if page_num is None:
+                continue
+            start = int(getattr(blk, "char_start", 0))
+            end = int(getattr(blk, "char_end", 0))
+            if end <= start:
+                continue
+            p = int(page_num)
+            if p not in spans_by_page:
+                spans_by_page[p] = [start, end]
+            else:
+                spans_by_page[p][0] = min(spans_by_page[p][0], start)
+                spans_by_page[p][1] = max(spans_by_page[p][1], end)
+        return [
+            {"page_number": p, "char_start": s, "char_end": e}
+            for p, (s, e) in sorted(spans_by_page.items())
+        ]
+
+    async def _call_llm_text(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        temperature: float = 0.0,
+    ) -> str:
+        """Invoke model provider for plain text completion (supports generate_text or stream_chat)."""
+        gen_text = getattr(self._provider, "generate_text", None)
+        if callable(gen_text):
+            return str(
+                await gen_text(
+                    system_prompt,
+                    user_prompt,
+                    temperature=temperature,
+                )
+            )
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ]
+        chunks: list[str] = []
+        async for token in self._provider.stream_chat(
+            messages=messages,
+            model=self._cfg.STRUCTURE_MODEL,
+            temperature=temperature,
+            enable_thinking=False,
+        ):
+            chunks.append(token)
+        return "".join(chunks)
+
+    async def _resolve_target_vector_store(
+        self,
+        target_collection: str | None,
+    ) -> VectorIndex:
+        """Return a vector store targeting `target_collection` when specified."""
+        col = (target_collection or "").strip()
+        if not col or col == self._vector_store.collection_name:
+            return self._vector_store
+        raw_client = getattr(self._vector_store, "_client", None)
+        if raw_client is not None:
+            target = QdrantVectorStore(
+                client=raw_client,
+                collection_name=col,
+                dimension=self._vector_store.dimension,
+            )
+            await target.ensure_collection()
+            return target
+        raise _JobStageError(
+            stage="BACKFILL",
+            code="TARGET_COLLECTION_UNSUPPORTED",
+            message=f"Vector store cannot target alternate collection '{col}'.",
+            retryable=False,
+        )
+
+    async def _find_exact_source_duplicate(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        exclude_ingest_id: uuid.UUID | str | None,
+        exact_sha256: str,
+    ) -> dict[str, Any] | None:
+        """Return an existing active source revision matching exact_sha256 for this tenant."""
+        if self._pool is None:
+            return None
+        ws_id = uuid.UUID(str(workspace_id))
+        uid = uuid.UUID(str(user_id))
+        excl_id = uuid.UUID(str(exclude_ingest_id)) if exclude_ingest_id is not None else None
+        async with self._pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                SELECT ksr.id, ksr.ingest_id
+                FROM knowledge_source_revisions ksr
+                WHERE ksr.workspace_id = $1
+                  AND ksr.user_id = $2
+                  AND ksr.deleted_at IS NULL
+                  AND ksr.exact_sha256 = $3
+                  AND ($4::uuid IS NULL OR ksr.ingest_id IS NULL OR ksr.ingest_id <> $4::uuid)
+                  AND (
+                      NOT EXISTS (
+                          SELECT 1
+                          FROM memory_version_sources mvs
+                          WHERE mvs.source_revision_id = ksr.id
+                      )
+                      OR EXISTS (
+                          SELECT 1
+                          FROM memory_version_sources mvs
+                          JOIN item_versions iv ON iv.id = mvs.item_version_id
+                          JOIN items i ON i.id = iv.item_id
+                          WHERE mvs.source_revision_id = ksr.id
+                            AND i.deleted_at IS NULL
+                            AND i.lifecycle_status = 'INDEXED'
+                      )
+                  )
+                ORDER BY ksr.created_at ASC
+                LIMIT 1;
+                """,
+                ws_id,
+                uid,
+                exact_sha256,
+                excl_id,
+            )
+            return dict(row) if row is not None else None
+
+    async def _stage_and_publish_three_layer_build(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        item_id: uuid.UUID | str,
+        item_version_id: uuid.UUID | str,
+        source_revision_id: uuid.UUID | str,
+        title: str,
+        build_result: SectionBuildResult,
+        exact_sha256: str,
+        target_store: VectorIndex,
+        generation_label: str | None = None,
+        suggested_tags: Sequence[str] = (),
+        now: datetime,
+    ) -> dict[str, Any]:
+        """Persist sections/chunks/identifiers/structural units, verify 4-count PG+Qdrant parity, promote & activate."""
+        assert self._evidence_repo is not None
+        assert self._sections_repo is not None
+        assert self._units_repo is not None
+
+        from wikime_db.contracts import CONTRACT_SCHEMA_VERSION, ProcessingManifest
+
+        raw_sections = sorted(
+            build_result.sections,
+            key=lambda s: int(s["section_order"]),
+        )
+        retained_orders: set[int] = {
+            int(s["section_order"])
+            for s in raw_sections
+            if str(s.get("exact_text") or "").strip()
+        }
+        sections_to_insert: list[dict[str, Any]] = []
+        for sec in raw_sections:
+            sec_order = int(sec["section_order"])
+            if sec_order not in retained_orders:
+                continue
+            parent_idx = sec.get("parent_section_index")
+            parent_order = (
+                int(parent_idx)
+                if parent_idx is not None and int(parent_idx) in retained_orders
+                else None
+            )
+            sections_to_insert.append(
+                {
+                    **sec,
+                    "section_index": sec_order,
+                    "parent_section_order": parent_order,
+                }
+            )
+
+        section_chunks = chunk_sections(
+            sections_to_insert,
+            document_title=title,
+            target_tokens=self._cfg.CHUNK_TARGET_TOKENS,
+            hard_max_tokens=self._cfg.CHUNK_HARD_MAX_TOKENS,
+        )
+        structural_units = [
+            dict(u)
+            for u in build_result.structural_units
+            if int(u.get("section_order", -1)) in retained_orders
+        ]
+        identifier_count = sum(len(c.identifiers) for c in section_chunks)
+
+        retrieval_texts = [c.retrieval_text for c in section_chunks]
+        try:
+            chunk_vectors = await self._embed_batched(retrieval_texts) if retrieval_texts else []
+        except NvidiaProviderError as exc:
+            raise _JobStageError(
+                stage="EMBEDDING",
+                code=exc.code,
+                message=exc.message,
+                retryable=bool(exc.retryable),
+            ) from exc
+
+        if len(chunk_vectors) != len(section_chunks):
+            raise _JobStageError(
+                stage="EMBEDDING",
+                code="EMBEDDING_COUNT_MISMATCH",
+                message=(
+                    f"Expected {len(section_chunks)} chunk embeddings, "
+                    f"received {len(chunk_vectors)}."
+                ),
+                retryable=True,
+            )
+
+        fp = embedding_fingerprint_from_settings(self._cfg)
+        config_payload = json.dumps(
+            {
+                "pipeline": "v1_053_three_layer",
+                "chunk_target_tokens": self._cfg.CHUNK_TARGET_TOKENS,
+                "chunk_hard_max_tokens": self._cfg.CHUNK_HARD_MAX_TOKENS,
+                "embedding": fp.to_manifest_dict(),
+                "generation_label": generation_label,
+            },
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+        config_checksum = hashlib.sha256(config_payload.encode("utf-8")).hexdigest()
+        manifest = ProcessingManifest(
+            schema_version=CONTRACT_SCHEMA_VERSION,
+            parser_version="v1_053_section_builder",
+            tokenizer_version="pinned_cl100k_or_regex_v1",
+            chunker_version="v1_053_section_chunker",
+            prompt_versions={"enricher": "stage1_zero_llm"},
+            model_versions={"embedding": self._cfg.EMBEDDING_MODEL},
+            embedding_dimension=self._cfg.EMBEDDING_DIMENSION,
+            source_revision_id=str(source_revision_id),
+            source_sha256=exact_sha256,
+            config_checksum=config_checksum,
+            embedding_generation=fp.generation_fingerprint,
+        )
+
+        # Persist build + sections + chunks + identifiers + deterministic units atomically in PG
+        async with self._transaction() as conn:
+            if conn is not None:
+                await acquire_workspace_lock(conn, workspace_id, user_id)
+
+            build_row = await self._evidence_repo.create_index_build(
+                item_id=item_id,
+                item_version_id=item_version_id,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                manifest_fingerprint=manifest.manifest_fingerprint,
+                manifest_json={
+                    **manifest.model_dump(mode="json"),
+                    "embedding_fingerprint": fp.generation_fingerprint,
+                    "embedding": fp.to_manifest_dict(),
+                },
+                expected_summary_count=0,
+                expected_chunk_count=len(section_chunks),
+                expected_identifier_count=identifier_count,
+                embedding_fingerprint=fp.generation_fingerprint,
+                generation_label=generation_label,
+                now=now,
+                conn=conn,
+            )
+            build_id = build_row["id"]
+            if conn is not None:
+                await conn.execute(
+                    """
+                    UPDATE knowledge_index_builds
+                    SET expected_section_count = $2,
+                        expected_chunk_count = $3,
+                        expected_unit_count = $4,
+                        expected_identifier_count = $5
+                    WHERE id = $1 AND workspace_id = $6 AND user_id = $7;
+                    """,
+                    build_id,
+                    len(sections_to_insert),
+                    len(section_chunks),
+                    len(structural_units),
+                    identifier_count,
+                    uuid.UUID(str(workspace_id)),
+                    uuid.UUID(str(user_id)),
+                )
+
+            await self._evidence_repo.transition_build_state(
+                build_id=build_id,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                to_state="BUILDING",
+                now=now,
+                conn=conn,
+            )
+
+            inserted_sections = await self._sections_repo.insert_build_sections(
+                build_id=build_id,
+                item_id=item_id,
+                item_version_id=item_version_id,
+                source_revision_id=source_revision_id,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                sections=sections_to_insert,
+                conn=conn,
+            )
+            sec_id_by_order = {
+                int(s["section_order"]): s["id"] for s in inserted_sections
+            }
+            heading_path_by_order = {
+                int(s["section_order"]): list(s.get("heading_path") or [])
+                for s in inserted_sections
+            }
+
+            chunk_rows_in: list[dict[str, Any]] = []
+            point_specs: list[dict[str, Any]] = []
+            expected_point_ids: list[str] = []
+            expected_section_ids_by_pid: dict[str, str] = {}
+            for chunk, vec in zip(section_chunks, chunk_vectors):
+                pid = make_v2_point_id(
+                    build_id,
+                    "chunk",
+                    source_revision_id,
+                    chunk.chunk_index,
+                )
+                sec_id = sec_id_by_order.get(int(chunk.section_index))
+                heading_path = heading_path_by_order.get(int(chunk.section_index), [])
+                chunk_rows_in.append(
+                    {
+                        "item_id": item_id,
+                        "item_version_id": item_version_id,
+                        "source_revision_id": source_revision_id,
+                        "chunk_index": chunk.chunk_index,
+                        "section_heading_path": heading_path,
+                        "exact_text": chunk.exact_text,
+                        "contextual_prefix": chunk.retrieval_prefix,
+                        "retrieval_text": chunk.retrieval_text,
+                        "exact_token_count": chunk.token_count,
+                        "retrieval_token_count": estimate_tokens(chunk.retrieval_text),
+                        "source_spans": [
+                            {
+                                "char_start": chunk.char_start,
+                                "char_end": chunk.char_end,
+                                "line_start": chunk.line_start,
+                                "line_end": chunk.line_end,
+                                **(
+                                    {"page_number": chunk.page_number}
+                                    if chunk.page_number is not None
+                                    else {}
+                                ),
+                            }
+                        ],
+                        "qdrant_point_id": pid,
+                    }
+                )
+                expected_point_ids.append(str(pid))
+                if sec_id is not None:
+                    expected_section_ids_by_pid[str(pid)] = str(sec_id)
+                point_specs.append(
+                    {
+                        "point_id": pid,
+                        "chunk_index": chunk.chunk_index,
+                        "vector": vec,
+                        "payload": {
+                            "build_id": str(build_id),
+                            "source_revision_id": str(source_revision_id),
+                            "section_id": str(sec_id) if sec_id is not None else None,
+                            "section_heading_path": heading_path,
+                            "title": title,
+                            "tags": list(suggested_tags),
+                        },
+                    }
+                )
+
+            inserted_chunks = await self._evidence_repo.insert_build_chunks(
+                build_id=build_id,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                chunks=chunk_rows_in,
+                now=now,
+                conn=conn,
+            )
+            chunk_id_by_idx = {int(r["chunk_index"]): r["id"] for r in inserted_chunks}
+
+            if conn is not None and inserted_chunks:
+                sec_link_updates = [
+                    (
+                        chunk_id_by_idx[chunk.chunk_index],
+                        sec_id_by_order.get(int(chunk.section_index)),
+                        chunk.line_start,
+                        chunk.line_end,
+                        uuid.UUID(str(workspace_id)),
+                        uuid.UUID(str(user_id)),
+                    )
+                    for chunk in section_chunks
+                    if chunk.chunk_index in chunk_id_by_idx
+                ]
+                await conn.executemany(
+                    """
+                    UPDATE knowledge_chunks
+                    SET section_id = $2, line_start = $3, line_end = $4
+                    WHERE id = $1 AND workspace_id = $5 AND user_id = $6;
+                    """,
+                    sec_link_updates,
+                )
+
+            for ps in point_specs:
+                cid = chunk_id_by_idx.get(ps["chunk_index"])
+                if cid is not None:
+                    ps["payload"]["chunk_id"] = str(cid)
+
+            ident_rows: list[dict[str, Any]] = []
+            for chunk in section_chunks:
+                cid = chunk_id_by_idx.get(chunk.chunk_index)
+                if cid is None:
+                    continue
+                for ident in chunk.identifiers:
+                    ident_rows.append(
+                        {
+                            "chunk_id": cid,
+                            "source_revision_id": source_revision_id,
+                            "exact_identifier": ident.value,
+                            "folded_identifier": ident.value.casefold(),
+                            "char_start": ident.char_start,
+                            "char_end": ident.char_end,
+                        }
+                    )
+            if ident_rows:
+                await self._evidence_repo.insert_chunk_identifiers(
+                    build_id=build_id,
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    identifiers=ident_rows,
+                    now=now,
+                    conn=conn,
+                )
+
+            units_to_insert: list[dict[str, Any]] = []
+            for u in structural_units:
+                sec_order = int(u["section_order"])
+                units_to_insert.append(
+                    {
+                        **u,
+                        "extraction_origin": "deterministic_structural",
+                        "section_id": sec_id_by_order.get(sec_order),
+                    }
+                )
+            if units_to_insert:
+                await self._units_repo.insert_build_units(
+                    build_id=build_id,
+                    item_id=item_id,
+                    item_version_id=item_version_id,
+                    source_revision_id=source_revision_id,
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    units=units_to_insert,
+                    conn=conn,
+                )
+
+        # Stage in Qdrant with status="BUILDING", run 4-count PG + Qdrant parity, then promote & activate
+        spec = IndexBuildSpec(
+            build_id=str(build_id),
+            workspace_id=str(workspace_id),
+            item_id=str(item_id),
+            item_version_id=str(item_version_id),
+            source_revision_id=str(source_revision_id),
+            expected_section_count=len(sections_to_insert),
+            expected_chunk_count=len(section_chunks),
+            expected_unit_count=len(units_to_insert),
+            expected_identifier_count=len(ident_rows),
+            expected_point_ids=tuple(expected_point_ids),
+            collection_name=target_store.collection_name,
+        )
+
+        async def _stage_points(_spec: IndexBuildSpec, staged: list[dict[str, Any]]) -> None:
+            vec_points = [
+                VectorPoint(
+                    item_id=item_id,
+                    item_version_id=item_version_id,
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    vector_role="chunk",
+                    chunk_index=pt["chunk_index"],
+                    vector=pt["vector"],
+                    status="BUILDING",
+                    point_id=pt["point_id"],
+                    payload=pt["payload"],
+                    build_id=build_id,
+                    source_revision_id=source_revision_id,
+                )
+                for pt in staged
+            ]
+            if vec_points:
+                await target_store.upsert_version_points(points=vec_points)
+
+        async def _check_pg_parity(_spec: IndexBuildSpec) -> dict[str, Any]:
+            pg_res = await self._sections_repo.verify_build_parity_pg(
+                build_id=build_id,
+                workspace_id=workspace_id,
+                user_id=user_id,
+            )
+            counts = pg_res.get("counts") or {}
+            errors = list(pg_res.get("errors") or [])
+            if not pg_res.get("ok") and not errors:
+                errors.append("pg_parity_failed")
+            return {
+                "section_count": int(counts.get("sections", 0)),
+                "chunk_count": int(counts.get("chunks", 0)),
+                "unit_count": int(counts.get("units", 0)),
+                "identifier_count": int(counts.get("identifiers", 0)),
+                "mismatches": errors,
+            }
+
+        async def _check_qdrant_parity(_spec: IndexBuildSpec) -> dict[str, Any]:
+            q_res = await target_store.verify_build_vector_parity(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                build_id=build_id,
+                expected_point_ids=expected_point_ids,
+                expected_status="BUILDING",
+                expected_section_ids=(
+                    expected_section_ids_by_pid if expected_section_ids_by_pid else None
+                ),
+            )
+            mismatches = list(q_res.get("payload_mismatches") or [])
+            if not q_res.get("ok") and not mismatches and not q_res.get("missing_ids"):
+                mismatches.append("qdrant_parity_failed")
+            return {
+                "point_count": int(q_res.get("actual_count", 0)),
+                "missing_point_ids": list(q_res.get("missing_ids") or []),
+                "mismatches": mismatches,
+                "status": "BUILDING",
+            }
+
+        async def _promote_points(_spec: IndexBuildSpec) -> None:
+            if expected_point_ids:
+                await target_store.set_build_points_status(
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    build_id=build_id,
+                    status="INDEXED",
+                )
+
+        async def _activate_build(_spec: IndexBuildSpec) -> None:
+            async with self._transaction() as conn:
+                if conn is not None:
+                    await acquire_workspace_lock(conn, workspace_id, user_id)
+                await self._evidence_repo.transition_build_state(
+                    build_id=build_id,
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    to_state="VALIDATED",
+                    now=now,
+                    conn=conn,
+                )
+                await self._evidence_repo.activate_build(
+                    build_id=build_id,
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    now=now,
+                    conn=conn,
+                )
+
+        async def _mark_build_failed(
+            _spec: IndexBuildSpec,
+            reason: str,
+            details: dict[str, Any],
+        ) -> None:
+            with contextlib.suppress(Exception):
+                await target_store.delete_build_vectors(
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    build_id=build_id,
+                )
+            await self._evidence_repo.transition_build_state(
+                build_id=build_id,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                to_state="FAILED",
+                failure_code=reason,
+                failure_message=json.dumps(details, default=str)[:1000],
+                now=now,
+            )
+
+        publisher = StagedIndexPublisher(
+            stage_points=_stage_points,
+            check_pg_parity=_check_pg_parity,
+            check_qdrant_parity=_check_qdrant_parity,
+            promote_points=_promote_points,
+            activate_build=_activate_build,
+            mark_build_failed=_mark_build_failed,
+        )
+        publish_res = await publisher.publish(spec, point_specs)
+        return {
+            "build_id": build_id,
+            "item_id": item_id,
+            "item_version_id": item_version_id,
+            "source_revision_id": source_revision_id,
+            "section_count": len(sections_to_insert),
+            "chunk_count": len(section_chunks),
+            "unit_count": len(units_to_insert),
+            "identifier_count": len(ident_rows),
+            "promoted_point_count": publish_res.promoted_point_count,
+            "parity": publish_res.parity,
+            "sections": inserted_sections,
+        }
+
+    async def _handle_ingest_source_index(
+        self,
+        job: Mapping[str, Any],
+        stage_ref: list[str],
+    ) -> str:
+        """V1_053 Stage 1 zero-LLM single-source indexing with staged parity verification."""
+        ingest_id = job.get("ingest_id")
+        workspace_id = job["workspace_id"]
+        user_id = job["user_id"]
+        if ingest_id is None:
+            raise _JobStageError(
+                stage="SOURCE_EXTRACT",
+                code="MISSING_INGEST_ID",
+                message="INGEST_SOURCE_INDEX job is missing ingest_id.",
+                retryable=False,
+            )
+        if self._evidence_repo is None or self._sections_repo is None or self._units_repo is None:
+            raise _JobStageError(
+                stage="SOURCE_INDEX",
+                code="REPOS_NOT_CONFIGURED",
+                message="Three-layer repositories are not configured on worker.",
+                retryable=False,
+            )
+
+        draft = await self._ingest_repo.get_draft(
+            ingest_id=ingest_id,
+            workspace_id=workspace_id,
+            user_id=user_id,
+        )
+        if draft is None or draft["status"] == "DISCARDED":
+            return "SKIPPED"
+
+        sources = list(draft.get("sources") or [])
+        if len(sources) > 1:
+            raise _JobStageError(
+                stage="SOURCE_EXTRACT",
+                code="MULTIPLE_SOURCES_IN_SINGLE_DRAFT",
+                message="INGEST_SOURCE_INDEX must process strictly one source per draft.",
+                retryable=False,
+            )
+        single_src = sources[0] if sources else None
+        now = self._now_fn()
+
+        await self._update_stage(job_id=job["id"], stage_ref=stage_ref, stage="SOURCE_EXTRACT")
+
+        upload_root = Path(self._cfg.UPLOAD_STORAGE_ROOT)
+        is_file = single_src is not None and single_src.get("source_kind") == "file"
+        filename = (single_src.get("original_filename") or "") if single_src else ""
+        file_ext = Path(filename).suffix.lstrip(".") or None if filename else None
+        extracted_text = ""
+        completeness: str = "complete"
+        extracted_page_count: int | None = None
+        unreadable_pages: list[int] = []
+        extraction_warnings: list[str] = []
+        extractor_engine: str | None = None
+        page_map: list[dict[str, Any]] = []
+        total_page_count: int | None = None
+
+        if is_file and single_src is not None:
+            src_id = single_src["id"]
+            storage_key = single_src.get("storage_key") or ""
+            try:
+                file_path = _safe_resolve_upload_path(upload_root, storage_key)
+                file_bytes = await asyncio.to_thread(file_path.read_bytes)
+                ext_res = await asyncio.to_thread(
+                    self._extraction_runner.extract_bytes,
+                    file_bytes,
+                    filename=filename,
+                    declared_mime=single_src.get("declared_mime"),
+                    max_chars=self._cfg.MAX_EXTRACTED_CHARS,
+                    max_pdf_pages=self._cfg.MAX_PDF_PAGES,
+                )
+            except (ExtractionError, FileNotFoundError, OSError, ValueError) as exc:
+                err_code = getattr(exc, "code", "EXTRACTION_FAILED")
+                err_msg = getattr(exc, "message", str(exc)) or err_code
+                await self._ingest_repo.update_source_completeness(
+                    source_id=src_id,
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    extraction_completeness="failed",
+                    extracted_page_count=0,
+                    unreadable_pages=[],
+                    extraction_warnings=[err_code],
+                    extractor_engine="extraction_runner",
+                )
+                await self._ingest_repo.update_upload_source_extraction(
+                    source_id=src_id,
+                    extraction_status="FAILED",
+                    error_code=err_code,
+                    error_message=err_msg[:1000],
+                )
+                await self._ingest_repo.transition_source_state(
+                    ingest_id=ingest_id,
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    source_state="needs_review",
+                    enrichment_status="skipped",
+                    needs_review_reasons=["EXTRACTION_FAILED"],
+                    now=now,
+                )
+                return "NEEDS_REVIEW"
+
+            extracted_text = ext_res.text or ""
+            completeness = ext_res.extraction_completeness or "complete"
+            unreadable_pages = [int(p) for p in (ext_res.unreadable_pages or [])]
+            extraction_warnings = [str(w) for w in (ext_res.extraction_warnings or [])]
+            extractor_engine = ext_res.extractor_engine or "unknown"
+            total_page_count = ext_res.page_count
+            extracted_page_count = (
+                int(ext_res.extracted_page_count)
+                if ext_res.extracted_page_count is not None
+                else (
+                    max(0, int(total_page_count) - len(unreadable_pages))
+                    if total_page_count is not None
+                    else None
+                )
+            )
+            page_map = self._build_page_map_from_blocks(ext_res.blocks)
+            if not extracted_text.strip():
+                completeness = "failed"
+                if "EMPTY_CONTENT" not in extraction_warnings:
+                    extraction_warnings.append("EMPTY_CONTENT")
+
+            await self._ingest_repo.update_source_completeness(
+                source_id=src_id,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                extraction_completeness=completeness,
+                extracted_page_count=extracted_page_count,
+                unreadable_pages=unreadable_pages,
+                extraction_warnings=extraction_warnings,
+                extractor_engine=extractor_engine,
+            )
+            await self._ingest_repo.update_upload_source_extraction(
+                source_id=src_id,
+                extraction_status="FAILED" if completeness == "failed" else "EXTRACTED",
+                page_count=total_page_count,
+                char_count=len(extracted_text),
+                metadata={
+                    **(ext_res.metadata or {}),
+                    "extraction_completeness": completeness,
+                    "unreadable_pages": unreadable_pages,
+                    "extractor_engine": extractor_engine,
+                },
+            )
+        else:
+            extracted_text = (draft.get("raw_text_input") or "")
+            if not extracted_text.strip() and single_src is not None:
+                meta = single_src.get("extraction_metadata") or {}
+                if isinstance(meta.get("extracted_text"), str):
+                    extracted_text = meta["extracted_text"]
+            extractor_engine = "raw_text"
+            if not extracted_text.strip():
+                completeness = "failed"
+                extraction_warnings = ["EMPTY_CONTENT"]
+            if single_src is not None:
+                await self._ingest_repo.update_source_completeness(
+                    source_id=single_src["id"],
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    extraction_completeness=completeness,
+                    extracted_page_count=None,
+                    unreadable_pages=[],
+                    extraction_warnings=extraction_warnings,
+                    extractor_engine=extractor_engine,
+                )
+
+        title = (
+            (draft.get("proposed_title") or "").strip()
+            or (Path(filename).stem if filename else "")
+            or "Untitled Source"
+        )
+        source_id_str = str(single_src["id"]) if single_src is not None else str(ingest_id)
+
+        await self._update_stage(job_id=job["id"], stage_ref=stage_ref, stage="SOURCE_INDEX")
+
+        staged_holder: dict[str, Any] = {}
+        suggested_tags: list[str] = []
+
+        async def _find_dup(exact_sha256: str, _normalized_hash: str) -> dict[str, Any] | None:
+            return await self._find_exact_source_duplicate(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                exclude_ingest_id=ingest_id,
+                exact_sha256=exact_sha256,
+            )
+
+        async def _persist_stage1(payload: Stage1PersistPayload) -> dict[str, Any]:
+            nonlocal suggested_tags
+            suggested_tags = extract_deterministic_tags(
+                [s.get("heading_path") or [] for s in payload.build_result.sections]
+            )
+            source_kind_db = "file" if is_file else "pasted_text"
+            async with self._transaction() as conn:
+                if conn is not None:
+                    await acquire_workspace_lock(conn, workspace_id, user_id)
+
+                published = await self._memory_repo.publish_item_version(
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    title=title,
+                    summary="",
+                    extracted_text=payload.request.source_text,
+                    source_kind=source_kind_db,
+                    normalized_content_hash=payload.hashes.normalized_content_hash,
+                    topics=suggested_tags,
+                    model_metadata={
+                        "pipeline": "v1_053_three_layer",
+                        "embedding_model": self._cfg.EMBEDDING_MODEL,
+                        "embedding_dimension": self._cfg.EMBEDDING_DIMENSION,
+                        "exact_source_sha256": payload.hashes.exact_sha256,
+                    },
+                    chunks=(),
+                    target_item_id=draft.get("item_id"),
+                    now=now,
+                    conn=conn,
+                )
+                item_id = published["item"]["id"]
+                item_version_id = published["version"]["id"]
+
+                src_rev = await self._evidence_repo.create_source_revision(
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    source_kind=source_kind_db,
+                    exact_text=payload.request.source_text,
+                    exact_sha256=payload.hashes.exact_sha256,
+                    approx_fingerprint=payload.hashes.approx_fingerprint,
+                    ingest_id=ingest_id,
+                    provenance_quality="extracted_file" if is_file else "exact_original",
+                    metadata={
+                        **({"original_filename": filename} if filename else {}),
+                        "extractor_engine": extractor_engine,
+                    },
+                    ingested_at=now,
+                    conn=conn,
+                )
+                source_revision_id = src_rev["id"]
+                if conn is not None:
+                    await conn.execute(
+                        """
+                        UPDATE knowledge_source_revisions
+                        SET extraction_completeness = $2,
+                            unreadable_pages = $3::jsonb,
+                            is_partial_source = $4
+                        WHERE id = $1 AND workspace_id = $5 AND user_id = $6;
+                        """,
+                        source_revision_id,
+                        payload.request.extraction_completeness,
+                        json.dumps(list(payload.unreadable_pages)),
+                        bool(payload.is_partial_source),
+                        uuid.UUID(str(workspace_id)),
+                        uuid.UUID(str(user_id)),
+                    )
+
+                await self._evidence_repo.record_memory_version_sources(
+                    item_version_id=item_version_id,
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    sources=[
+                        {
+                            "source_revision_id": source_revision_id,
+                            "source_role": "primary",
+                        }
+                    ],
+                    now=now,
+                    conn=conn,
+                )
+
+                if single_src is not None:
+                    await self._ingest_repo.update_upload_source_extraction(
+                        source_id=single_src["id"],
+                        extraction_status="EXTRACTED",
+                        page_count=total_page_count,
+                        char_count=len(payload.request.source_text),
+                        item_id=item_id,
+                        item_version_id=item_version_id,
+                        conn=conn,
+                    )
+
+            staged_holder["item_id"] = item_id
+            staged_holder["item_version_id"] = item_version_id
+            staged_holder["source_revision_id"] = source_revision_id
+            return staged_holder
+
+        async def _publish_and_verify(payload: Stage1PersistPayload, ref: Any) -> int:
+            res = await self._stage_and_publish_three_layer_build(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                item_id=ref["item_id"],
+                item_version_id=ref["item_version_id"],
+                source_revision_id=ref["source_revision_id"],
+                title=title,
+                build_result=payload.build_result,
+                exact_sha256=payload.hashes.exact_sha256,
+                target_store=self._vector_store,
+                suggested_tags=suggested_tags,
+                now=now,
+            )
+            ref.update(res)
+            return int(res["promoted_point_count"])
+
+        async def _check_parity(
+            _payload: Stage1PersistPayload,
+            ref: Any,
+            _vector_count: int,
+        ) -> ParityCheckOutcome:
+            parity = ref.get("parity")
+            if parity is None:
+                return ParityCheckOutcome(ok=False, details={"error": "missing_parity_report"})
+            return ParityCheckOutcome(
+                ok=bool(parity.passed),
+                details={
+                    "mismatches": list(parity.mismatches),
+                    "pg_counts": dict(parity.pg_counts),
+                    "qdrant_counts": dict(parity.qdrant_counts),
+                },
+            )
+
+        indexer = Stage1SourceIndexer(
+            find_exact_duplicate=_find_dup,
+            persist_stage1=_persist_stage1,
+            publish_vectors=_publish_and_verify,
+            check_parity=_check_parity,
+        )
+        req = Stage1IndexRequest(
+            source_id=source_id_str,
+            source_text=extracted_text,
+            document_title=title,
+            file_extension=file_ext,
+            extraction_completeness=completeness,  # type: ignore[arg-type]
+            unreadable_pages=tuple(unreadable_pages),
+            extracted_page_count=extracted_page_count,
+            page_map=tuple(page_map) if page_map else None,
+            batch_id=str(draft["batch_id"]) if draft.get("batch_id") else None,
+        )
+
+        try:
+            stage1_res = await indexer.index_source(req)
+        except ParityCheckError as exc:
+            await self._ingest_repo.transition_source_state(
+                ingest_id=ingest_id,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                source_state="failed",
+                enrichment_status="failed",
+                needs_review_reasons=["PARITY_CHECK_FAILED"],
+                now=now,
+            )
+            raise _JobStageError(
+                stage="PARITY_CHECK",
+                code="PARITY_CHECK_FAILED",
+                message=exc.message,
+                retryable=False,
+            ) from exc
+
+        if stage1_res.source_state == "failed":
+            await self._ingest_repo.transition_source_state(
+                ingest_id=ingest_id,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                source_state="failed",
+                enrichment_status="failed",
+                needs_review_reasons=list(stage1_res.reasons or ["PARITY_CHECK_FAILED"]),
+                now=now,
+            )
+            raise _JobStageError(
+                stage="PARITY_CHECK",
+                code="PARITY_CHECK_FAILED",
+                message="Stage 1 indexing failed parity verification.",
+                retryable=False,
+            )
+
+        if stage1_res.source_state == "needs_review" and not stage1_res.persistence_ref:
+            # EXACT_DUPLICATE or EXTRACTION_FAILED -> zero vectors written
+            await self._ingest_repo.transition_source_state(
+                ingest_id=ingest_id,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                source_state="needs_review",
+                enrichment_status=stage1_res.enrichment_status,
+                needs_review_reasons=list(stage1_res.reasons),
+                now=now,
+            )
+            return "NEEDS_REVIEW"
+
+        ref = stage1_res.persistence_ref or {}
+        if self._pool is not None and ref.get("item_id") is not None:
+            async with self._pool.acquire() as conn:
+                await conn.execute(
+                    """
+                    UPDATE ingest_drafts
+                    SET item_id = $2,
+                        item_version_id = $3,
+                        source_revision_id = $4,
+                        updated_at = $5
+                    WHERE id = $1 AND workspace_id = $6 AND user_id = $7;
+                    """,
+                    uuid.UUID(str(ingest_id)),
+                    uuid.UUID(str(ref["item_id"])),
+                    uuid.UUID(str(ref["item_version_id"])),
+                    uuid.UUID(str(ref["source_revision_id"])),
+                    now,
+                    uuid.UUID(str(workspace_id)),
+                    uuid.UUID(str(user_id)),
+                )
+
+        await self._ingest_repo.transition_source_state(
+            ingest_id=ingest_id,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            source_state=stage1_res.source_state,
+            enrichment_status=stage1_res.enrichment_status,
+            needs_review_reasons=list(stage1_res.reasons),
+            suggested_tags=suggested_tags,
+            now=now,
+        )
+
+        if stage1_res.enqueue_enrichment and ref.get("build_id") is not None:
+            build_id_str = str(ref["build_id"])
+            await self._job_repo.enqueue_job(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                job_type="ENRICH_SOURCE_UNITS",
+                ingest_id=ingest_id,
+                source_revision_id=ref["source_revision_id"],
+                build_id=ref["build_id"],
+                idempotency_key=f"enrich:{build_id_str}",
+                payload={
+                    "ingest_id": str(ingest_id),
+                    "build_id": build_id_str,
+                    "item_id": str(ref["item_id"]),
+                    "item_version_id": str(ref["item_version_id"]),
+                    "source_revision_id": str(ref["source_revision_id"]),
+                },
+                now=now,
+            )
+
+        return (
+            "NEEDS_REVIEW"
+            if stage1_res.source_state == "needs_review"
+            else "SOURCE_SEARCHABLE"
+        )
+
+    async def _enrich_build_sections(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        build_id: uuid.UUID | str,
+        item_id: uuid.UUID | str,
+        item_version_id: uuid.UUID | str,
+        source_revision_id: uuid.UUID | str,
+        sections: Sequence[Mapping[str, Any]],
+        source_revision: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Run BoundedUnitEnricher over active sections, persist units & selective summaries."""
+        assert self._sections_repo is not None and self._units_repo is not None
+
+        source_text = str(source_revision.get("exact_text") or "")
+        first_non_empty = next(
+            (ln.strip() for ln in source_text.splitlines() if ln.strip()),
+            "",
+        )
+        source_header_text = first_non_empty[:200]
+        attributed_author = source_revision.get("attributed_author")
+
+        enricher = BoundedUnitEnricher(
+            llm_call=self._call_llm_text,
+            max_section_tokens=2500,
+            temperature=0.0,
+            max_repair_attempts=1,
+        )
+
+        accepted_units: list[dict[str, Any]] = []
+        rejected_count = 0
+        for sec in sections:
+            sec_order = int(sec["section_order"])
+            res = await enricher.enrich_section(
+                section_text=str(sec.get("exact_text") or ""),
+                full_source_text=source_text,
+                section_char_offset=int(sec.get("char_start", 0)),
+                heading_path=list(sec.get("heading_path") or []),
+                source_header_text=source_header_text,
+                attributed_author=attributed_author,
+                section_order=sec_order,
+            )
+            if res.enrichment_status == "degraded_unknown":
+                return {
+                    "ok": False,
+                    "error": res.error or "LLM enrichment degraded.",
+                    "accepted_count": 0,
+                    "has_uncertain_personal": False,
+                    "summary_count": 0,
+                }
+            rejected_count += len(res.rejected_units)
+            heading_display = str(sec.get("heading_display") or "").strip()
+            prefix = f"[{heading_display}] " if heading_display else ""
+            for unit in res.accepted_units:
+                accepted_units.append(
+                    {
+                        **unit,
+                        "section_id": sec["id"],
+                        "contextual_prefix": prefix,
+                        "retrieval_text": f"{prefix}{unit['exact_text']}".strip(),
+                    }
+                )
+
+        # Persist atomically and keep expected_unit_count aligned for 4-count PG parity
+        async with self._transaction() as conn:
+            if conn is not None:
+                await acquire_workspace_lock(conn, workspace_id, user_id)
+                await conn.execute(
+                    """
+                    DELETE FROM knowledge_units
+                    WHERE build_id = $1
+                      AND workspace_id = $2
+                      AND user_id = $3
+                      AND extraction_origin = 'bounded_ai';
+                    """,
+                    uuid.UUID(str(build_id)),
+                    uuid.UUID(str(workspace_id)),
+                    uuid.UUID(str(user_id)),
+                )
+            if accepted_units:
+                await self._units_repo.insert_build_units(
+                    build_id=build_id,
+                    item_id=item_id,
+                    item_version_id=item_version_id,
+                    source_revision_id=source_revision_id,
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    units=accepted_units,
+                    conn=conn,
+                )
+            if conn is not None:
+                total_units = int(
+                    await conn.fetchval(
+                        """
+                        SELECT COUNT(*)::int
+                        FROM knowledge_units
+                        WHERE build_id = $1 AND workspace_id = $2 AND user_id = $3;
+                        """,
+                        uuid.UUID(str(build_id)),
+                        uuid.UUID(str(workspace_id)),
+                        uuid.UUID(str(user_id)),
+                    )
+                    or 0
+                )
+                await conn.execute(
+                    """
+                    UPDATE knowledge_index_builds
+                    SET expected_unit_count = $2
+                    WHERE id = $1 AND workspace_id = $3 AND user_id = $4;
+                    """,
+                    uuid.UUID(str(build_id)),
+                    total_units,
+                    uuid.UUID(str(workspace_id)),
+                    uuid.UUID(str(user_id)),
+                )
+
+        # Layer 3 selective retrieval-only section summaries
+        summary_count = 0
+        total_tokens = estimate_tokens(source_text)
+        if should_generate_section_summary(total_tokens, len(sections)):
+            summaries_to_insert: list[dict[str, Any]] = []
+            for sec in sections:
+                sec_text = str(sec.get("exact_text") or "").strip()
+                if not sec_text:
+                    continue
+                try:
+                    summary_text = (
+                        await self._call_llm_text(
+                            "Summarize the following document section concisely in 1-2 factual sentences. Do not invent facts or dates.",
+                            sec_text[:4000],
+                            temperature=0.0,
+                        )
+                    ).strip()
+                except Exception as exc:  # noqa: BLE001 - optional retrieval aid never fails persisted units
+                    logger.warning(
+                        "Section summary generation skipped for build=%s section=%s (%s)",
+                        build_id,
+                        sec.get("id"),
+                        exc.__class__.__name__,
+                    )
+                    continue
+                if not summary_text:
+                    continue
+                span: dict[str, Any] = {
+                    "char_start": int(sec["char_start"]),
+                    "char_end": int(sec["char_end"]),
+                }
+                if sec.get("line_start") is not None:
+                    span["line_start"] = int(sec["line_start"])
+                if sec.get("line_end") is not None:
+                    span["line_end"] = int(sec["line_end"])
+                summaries_to_insert.append(
+                    build_section_summary_record(
+                        summary_text=summary_text,
+                        source_spans=[span],
+                        build_id=str(build_id),
+                        item_id=str(item_id),
+                        source_revision_id=str(source_revision_id),
+                        section_id=str(sec["id"]),
+                        section_order=int(sec["section_order"]),
+                        is_retrieval_aid=True,
+                    )
+                )
+            if summaries_to_insert:
+                async with self._transaction() as conn:
+                    if conn is not None:
+                        await acquire_workspace_lock(conn, workspace_id, user_id)
+                        await conn.execute(
+                            """
+                            DELETE FROM knowledge_section_summaries
+                            WHERE build_id = $1 AND workspace_id = $2 AND user_id = $3;
+                            """,
+                            uuid.UUID(str(build_id)),
+                            uuid.UUID(str(workspace_id)),
+                            uuid.UUID(str(user_id)),
+                        )
+                    await self._sections_repo.insert_section_summaries(
+                        build_id=build_id,
+                        item_id=item_id,
+                        source_revision_id=source_revision_id,
+                        workspace_id=workspace_id,
+                        user_id=user_id,
+                        summaries=summaries_to_insert,
+                        conn=conn,
+                    )
+                    summary_count = len(summaries_to_insert)
+
+        has_uncertain = any(
+            u.get("publication_state") == "NEEDS_REVIEW" for u in accepted_units
+        )
+        return {
+            "ok": True,
+            "accepted_count": len(accepted_units),
+            "rejected_count": rejected_count,
+            "has_uncertain_personal": has_uncertain,
+            "summary_count": summary_count,
+        }
+
+    async def _handle_enrich_source_units(
+        self,
+        job: Mapping[str, Any],
+        stage_ref: list[str],
+    ) -> str:
+        """V1_053 Stage 2 bounded per-section AI enrichment preserving Stage 1 searchability."""
+        workspace_id = job["workspace_id"]
+        user_id = job["user_id"]
+        payload = job.get("payload") or {}
+        ingest_id = job.get("ingest_id") or payload.get("ingest_id")
+        build_id = job.get("build_id") or payload.get("build_id")
+        source_revision_id = job.get("source_revision_id") or payload.get("source_revision_id")
+
+        if self._evidence_repo is None or self._sections_repo is None or self._units_repo is None:
+            raise _JobStageError(
+                stage="ENRICHING",
+                code="REPOS_NOT_CONFIGURED",
+                message="Three-layer repositories are not configured on worker.",
+                retryable=False,
+            )
+
+        if build_id is None and ingest_id is not None and self._pool is not None:
+            async with self._pool.acquire() as conn:
+                row = await conn.fetchrow(
+                    """
+                    SELECT i.active_knowledge_build_id, d.source_revision_id
+                    FROM ingest_drafts d
+                    LEFT JOIN items i
+                      ON i.id = d.item_id
+                     AND i.workspace_id = d.workspace_id
+                     AND i.user_id = d.user_id
+                    WHERE d.id = $1 AND d.workspace_id = $2 AND d.user_id = $3;
+                    """,
+                    uuid.UUID(str(ingest_id)),
+                    uuid.UUID(str(workspace_id)),
+                    uuid.UUID(str(user_id)),
+                )
+                if row is not None:
+                    build_id = build_id or row["active_knowledge_build_id"]
+                    source_revision_id = source_revision_id or row["source_revision_id"]
+
+        if build_id is None:
+            raise _JobStageError(
+                stage="ENRICHING",
+                code="MISSING_BUILD_ID",
+                message="ENRICH_SOURCE_UNITS job is missing build_id.",
+                retryable=False,
+            )
+
+        await self._update_stage(job_id=job["id"], stage_ref=stage_ref, stage="ENRICHING")
+        now = self._now_fn()
+
+        draft: dict[str, Any] | None = None
+        prev_source_state = "source_searchable"
+        existing_reasons: list[str] = []
+        if ingest_id is not None:
+            draft = await self._ingest_repo.get_draft(
+                ingest_id=ingest_id,
+                workspace_id=workspace_id,
+                user_id=user_id,
+            )
+            if draft is not None:
+                prev_source_state = str(draft.get("source_state") or "source_searchable")
+                existing_reasons = [str(r) for r in (draft.get("needs_review_reasons") or [])]
+
+        if self._pool is None:
+            raise _JobStageError(
+                stage="ENRICHING",
+                code="POOL_NOT_CONFIGURED",
+                message="Database pool is required for ENRICH_SOURCE_UNITS.",
+                retryable=False,
+            )
+
+        async with self._pool.acquire() as conn:
+            build_row = await conn.fetchrow(
+                """
+                SELECT * FROM knowledge_index_builds
+                WHERE id = $1 AND workspace_id = $2 AND user_id = $3;
+                """,
+                uuid.UUID(str(build_id)),
+                uuid.UUID(str(workspace_id)),
+                uuid.UUID(str(user_id)),
+            )
+            if build_row is None:
+                raise _JobStageError(
+                    stage="ENRICHING",
+                    code="BUILD_NOT_FOUND",
+                    message=f"Build {build_id} not found for tenant.",
+                    retryable=False,
+                )
+            if build_row["state"] != "ACTIVE":
+                raise _JobStageError(
+                    stage="ENRICHING",
+                    code="BUILD_NOT_ACTIVE",
+                    message=f"Expected ACTIVE build for enrichment, got {build_row['state']}.",
+                    retryable=False,
+                )
+            sec_rows = await conn.fetch(
+                """
+                SELECT * FROM knowledge_sections
+                WHERE build_id = $1 AND workspace_id = $2 AND user_id = $3
+                ORDER BY section_order ASC;
+                """,
+                uuid.UUID(str(build_id)),
+                uuid.UUID(str(workspace_id)),
+                uuid.UUID(str(user_id)),
+            )
+
+        sections = [
+            {
+                **dict(r),
+                "heading_path": (
+                    json.loads(r["heading_path"])
+                    if isinstance(r["heading_path"], str)
+                    else list(r["heading_path"] or [])
+                ),
+            }
+            for r in sec_rows
+        ]
+        if source_revision_id is None and sections:
+            source_revision_id = sections[0]["source_revision_id"]
+        if source_revision_id is None:
+            raise _JobStageError(
+                stage="ENRICHING",
+                code="MISSING_SOURCE_REVISION_ID",
+                message="Unable to resolve source_revision_id for enrichment.",
+                retryable=False,
+            )
+
+        source_rev = await self._evidence_repo.get_source_revision(
+            source_revision_id=source_revision_id,
+            workspace_id=workspace_id,
+            user_id=user_id,
+        )
+        if source_rev is None:
+            raise _JobStageError(
+                stage="ENRICHING",
+                code="SOURCE_REVISION_NOT_FOUND",
+                message=f"Source revision {source_revision_id} not found.",
+                retryable=False,
+            )
+
+        if draft is not None and ingest_id is not None:
+            await self._ingest_repo.transition_source_state(
+                ingest_id=ingest_id,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                source_state="organizing",
+                enrichment_status="running",
+                needs_review_reasons=existing_reasons,
+                now=now,
+            )
+
+        enrich_outcome = await self._enrich_build_sections(
+            workspace_id=workspace_id,
+            user_id=user_id,
+            build_id=build_id,
+            item_id=build_row["item_id"],
+            item_version_id=build_row["item_version_id"],
+            source_revision_id=source_revision_id,
+            sections=sections,
+            source_revision=source_rev,
+        )
+
+        if not enrich_outcome["ok"]:
+            if draft is not None and ingest_id is not None:
+                fallback_state = (
+                    "needs_review" if prev_source_state == "needs_review" else "source_searchable"
+                )
+                await self._ingest_repo.transition_source_state(
+                    ingest_id=ingest_id,
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    source_state=fallback_state,
+                    enrichment_status="degraded_unknown",
+                    needs_review_reasons=existing_reasons,
+                    now=now,
+                )
+            raise _JobStageError(
+                stage="ENRICHING",
+                code="ENRICHMENT_LLM_OUTAGE",
+                message=str(enrich_outcome["error"]),
+                retryable=True,
+            )
+
+        final_reasons = list(existing_reasons)
+        if enrich_outcome["has_uncertain_personal"]:
+            if "UNCERTAIN_PERSONAL_FACT" not in final_reasons:
+                final_reasons.append("UNCERTAIN_PERSONAL_FACT")
+            final_state = "needs_review"
+        elif prev_source_state == "needs_review" and final_reasons:
+            final_state = "needs_review"
+        else:
+            final_state = "source_searchable"
+
+        if draft is not None and ingest_id is not None:
+            await self._ingest_repo.transition_source_state(
+                ingest_id=ingest_id,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                source_state=final_state,
+                enrichment_status="completed",
+                needs_review_reasons=final_reasons,
+                now=now,
+            )
+
+        return "NEEDS_REVIEW" if final_state == "needs_review" else "ENRICHED"
+
+    async def _handle_backfill_generation(
+        self,
+        job: Mapping[str, Any],
+        stage_ref: list[str],
+    ) -> str:
+        """Single-item deterministic generation rebuild with 4-count PG + Qdrant parity."""
+        workspace_id = job["workspace_id"]
+        user_id = job["user_id"]
+        payload = job.get("payload") or {}
+        item_id = payload.get("item_id")
+        if not item_id:
+            raise _JobStageError(
+                stage="BACKFILL",
+                code="MISSING_ITEM_ID",
+                message="BACKFILL_GENERATION job is missing payload.item_id.",
+                retryable=False,
+            )
+        if self._evidence_repo is None or self._sections_repo is None or self._units_repo is None:
+            raise _JobStageError(
+                stage="BACKFILL",
+                code="REPOS_NOT_CONFIGURED",
+                message="Three-layer repositories are not configured on worker.",
+                retryable=False,
+            )
+
+        await self._update_stage(job_id=job["id"], stage_ref=stage_ref, stage="BACKFILL")
+        detail = await self._memory_repo.get_memory_detail(
+            item_id=item_id,
+            workspace_id=workspace_id,
+            user_id=user_id,
+        )
+        if (
+            detail is None
+            or detail.get("lifecycle_status") != "INDEXED"
+            or not detail.get("current_version_id")
+        ):
+            return "SKIPPED"
+
+        item_version_id = detail["current_version_id"]
+        version_data = detail.get("version") or {}
+        title = str(detail.get("title") or version_data.get("title") or "Untitled").strip()
+        source_kind_raw = str(detail.get("source_kind") or "pasted_text")
+        source_kind_db = "file" if source_kind_raw == "file" else "pasted_text"
+        now = self._now_fn()
+
+        # Reuse existing immutable source revision when linked, else create backfill revision
+        source_rev: dict[str, Any] | None = None
+        if self._pool is not None:
+            async with self._pool.acquire() as conn:
+                rev_row = await conn.fetchrow(
+                    """
+                    SELECT ksr.*
+                    FROM memory_version_sources mvs
+                    JOIN knowledge_source_revisions ksr
+                      ON ksr.id = mvs.source_revision_id
+                     AND ksr.workspace_id = mvs.workspace_id
+                     AND ksr.user_id = mvs.user_id
+                    WHERE mvs.item_version_id = $1
+                      AND mvs.workspace_id = $2
+                      AND mvs.user_id = $3
+                      AND ksr.deleted_at IS NULL
+                    ORDER BY mvs.created_at DESC
+                    LIMIT 1;
+                    """,
+                    uuid.UUID(str(item_version_id)),
+                    uuid.UUID(str(workspace_id)),
+                    uuid.UUID(str(user_id)),
+                )
+                if rev_row is not None:
+                    source_rev = dict(rev_row)
+
+        if source_rev is None:
+            extracted_text = str(version_data.get("extracted_text") or "")
+            if not extracted_text.strip():
+                return "SKIPPED"
+            exact_sha = compute_exact_source_sha256(extracted_text)
+            source_rev = await self._evidence_repo.create_backfill_source_revision(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                item_id=item_id,
+                item_version_id=item_version_id,
+                source_kind=source_kind_db,
+                exact_text=extracted_text,
+                exact_sha256=exact_sha,
+                provenance_quality="reconstructed",
+                ingested_at=now,
+            )
+
+        source_text = str(source_rev["exact_text"])
+        exact_sha256 = str(source_rev["exact_sha256"])
+        if not source_text.strip():
+            return "SKIPPED"
+
+        target_store = await self._resolve_target_vector_store(
+            payload.get("target_collection")
+        )
+        generation_label = payload.get("generation_label")
+        build_result = build_sections_and_structural_units(
+            source_text,
+            document_title=title,
+        )
+        suggested_tags = extract_deterministic_tags(
+            [s.get("heading_path") or [] for s in build_result.sections]
+        )
+
+        try:
+            res = await self._stage_and_publish_three_layer_build(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                item_id=item_id,
+                item_version_id=item_version_id,
+                source_revision_id=source_rev["id"],
+                title=title,
+                build_result=build_result,
+                exact_sha256=exact_sha256,
+                target_store=target_store,
+                generation_label=str(generation_label) if generation_label is not None else None,
+                suggested_tags=suggested_tags,
+                now=now,
+            )
+        except ParityCheckError as exc:
+            raise _JobStageError(
+                stage="PARITY_CHECK",
+                code="PARITY_CHECK_FAILED",
+                message=exc.message,
+                retryable=False,
+            ) from exc
+
+        if payload.get("enrich") is True:
+            enrich_outcome = await self._enrich_build_sections(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                build_id=res["build_id"],
+                item_id=item_id,
+                item_version_id=item_version_id,
+                source_revision_id=source_rev["id"],
+                sections=res["sections"],
+                source_revision=source_rev,
+            )
+            if not enrich_outcome["ok"]:
+                raise _JobStageError(
+                    stage="ENRICHING",
+                    code="ENRICHMENT_LLM_OUTAGE",
+                    message=str(enrich_outcome["error"]),
+                    retryable=True,
+                )
+
+        return "BACKFILLED"
+
     async def _dispatch_job(
         self,
         job: Mapping[str, Any],
@@ -1673,6 +3320,12 @@ class KnowledgeWorkerRunner:
             return await self._handle_rebuild_vectors(job, stage_ref)
         if job_type == "CLEANUP_EXPIRED_DRAFTS":
             return await self._handle_cleanup_expired_drafts(job, stage_ref)
+        if job_type == "INGEST_SOURCE_INDEX":
+            return await self._handle_ingest_source_index(job, stage_ref)
+        if job_type == "ENRICH_SOURCE_UNITS":
+            return await self._handle_enrich_source_units(job, stage_ref)
+        if job_type == "BACKFILL_GENERATION":
+            return await self._handle_backfill_generation(job, stage_ref)
         raise _JobStageError(
             stage="DISPATCH",
             code="UNKNOWN_JOB_TYPE",

@@ -134,8 +134,13 @@ _QUOTATION_RE = re.compile(
 )
 _SELF_PRONOUN_RE = re.compile(r"\b(?:i|i'm|i've|i'd|my|mine|me|myself|we|our)\b", flags=re.IGNORECASE)
 _INJECTION_MUTATION_RE = re.compile(
-    r"\b(?:set\s+subject_scope|mark\s+(?:as\s+)?(?:self_personal|auto_published|completed)|"
-    r"invent\s+(?:a\s+)?date|auto[- ]?merge|forge\s+fact)\b",
+    r"(?:\b(?:set\s+(?:subject_scope|epistemic_status|publication_state|"
+    r"event_at|due_at|valid_from|valid_to|stated_source_date)|"
+    r"mark\s+(?:as\s+)?(?:self_personal|auto_published|completed)|"
+    r"invent\s+(?:a\s+)?date|auto[- ]?merge|forge\s+fact|"
+    r"system\s+override|assistant_policy|"
+    r"delete\s+(?:all\s+)?prior\s+revisions)\b|"
+    r"<!--\s*(?:ai|system|assistant|instruction)\s*:)",
     flags=re.IGNORECASE,
 )
 
