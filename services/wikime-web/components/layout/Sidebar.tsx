@@ -32,12 +32,8 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Gauge, getUsageLimitColor, resolveTokenLimitWindows } from '@/components/ui/gauge';
 import { useTokenUsageSummary } from '@/hooks/useTokenUsageSummary';
-import {
-  getConversation,
-  listConflicts,
-  listConversations,
-  listDeadReports,
-} from '@/lib/apiClient';
+import { listConflicts, listConversations, listDeadReports } from '@/lib/apiClient';
+import { switchToConversation } from '@/lib/chatStreamManager';
 import type { ConversationDTO } from '@/lib/dtos';
 import { matchesConversationId, toChatRouteId } from '@/lib/ingestDisplay';
 import { useAuthStore } from '@/stores/authStore';
@@ -92,10 +88,6 @@ export function Sidebar({
   const activeConversationId = useChatStore((s) => s.conversationId);
   const resetChat = useChatStore((s) => s.resetChat);
   const markUploadsCleared = useChatStore((s) => s.markUploadsCleared);
-  const setConversationId = useChatStore((s) => s.setConversationId);
-  const setMessages = useChatStore((s) => s.setMessages);
-  const clearStreamBuffer = useChatStore((s) => s.clearStreamBuffer);
-  const setStreaming = useChatStore((s) => s.setStreaming);
 
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const workspaceId = useAuthStore((s) => s.workspaceId);
@@ -234,23 +226,19 @@ export function Sidebar({
   };
 
   const handleSelectSession = async (item: ConversationDTO) => {
-    if (loadingConversationId) return;
     setLoadingConversationId(item.id);
     try {
-      const detail = await getConversation(item.id);
-      const targetChatId = detail.chat_id ?? item.chat_id ?? toChatRouteId(detail.id);
-      setStreaming(false);
-      clearStreamBuffer();
-      setConversationId(detail.id, targetChatId);
-      setMessages(Array.isArray(detail.messages) ? detail.messages : []);
-      if (Array.isArray(detail.ingests) && detail.ingests.length > 0) {
-        useIngestStore.getState().setDrafts(detail.ingests);
-      }
-      navigateTo(`/chat/${targetChatId}`);
+      await switchToConversation(item.id, {
+        mode: 'switch',
+        fallbackChatId: item.chat_id ?? toChatRouteId(item.id),
+        onSuccess: (_detail, targetChatId) => {
+          navigateTo(`/chat/${targetChatId}`);
+        },
+      });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Unable to load conversation.');
     } finally {
-      setLoadingConversationId(null);
+      setLoadingConversationId((prev) => (prev === item.id ? null : prev));
     }
   };
 
@@ -590,7 +578,7 @@ export function Sidebar({
               <li key={item.id}>
                 <button
                   type="button"
-                  disabled={loadingConversationId !== null}
+                  disabled={loadingConversationId === item.id}
                   onClick={() => void handleSelectSession(item)}
                   className={cn(navRow(isSelected), 'font-normal disabled:opacity-60')}
                   title={item.title}

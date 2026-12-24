@@ -8,6 +8,7 @@ import {
   Check,
   HelpCircle,
   Loader2,
+  RotateCcw,
   Scale,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -26,6 +27,7 @@ export interface ChatMessageProps {
   className?: string;
   onSelectClarificationOption?: (option: string) => void;
   onAcceptSaveProposal?: (proposal: SaveProposalDTO) => Promise<void> | void;
+  onRetryMessage?: (message: ChatMessageDTO) => void;
   canSelectClarificationOptions?: boolean;
   isStreaming?: boolean;
 }
@@ -190,11 +192,13 @@ export function ChatMessage({
   className = '',
   onSelectClarificationOption,
   onAcceptSaveProposal,
+  onRetryMessage,
   canSelectClarificationOptions = true,
   isStreaming = false,
 }: ChatMessageProps) {
   const isUser = message.role === 'user';
   const isError = message.status === 'error' || message.status === 'failed';
+  const isUserFailed = isUser && (message.delivery_state === 'failed' || isError);
   const clarification = extractClarification(message);
   const saveProposal = extractSaveProposal(message);
   const [proposalPending, setProposalPending] = useState(false);
@@ -206,12 +210,25 @@ export function ChatMessage({
     typeof meta?.outcome === 'string' && meta.outcome.trim()
       ? meta.outcome.trim().toLowerCase()
       : null;
+  const rawKnowledgeStatus =
+    typeof message.knowledge_status === 'string' && message.knowledge_status.trim()
+      ? message.knowledge_status
+      : typeof meta?.knowledge_status === 'string'
+        ? meta.knowledge_status
+        : null;
   const knowledgeStatus =
-    typeof meta?.knowledge_status === 'string' && meta.knowledge_status.trim()
-      ? meta.knowledge_status.trim().toLowerCase()
+    rawKnowledgeStatus && rawKnowledgeStatus.trim()
+      ? rawKnowledgeStatus.trim().toLowerCase()
       : null;
-  const isOutsideNotes = meta?.outside_notes === true || knowledgeStatus === 'general_fallback';
+  const isOutsideNotes =
+    message.outside_notes === true ||
+    meta?.outside_notes === true ||
+    knowledgeStatus === 'general_fallback';
   const isSearchDegraded = knowledgeStatus === 'search_degraded';
+  const normalizedContentLower = message.content.toLowerCase();
+  const contentMentionsNotFound =
+    normalizedContentLower.includes("didn't find this in your saved knowledge") ||
+    normalizedContentLower.includes('didn’t find this in your saved knowledge');
   const missingInformation = extractStringList(meta?.missing_information);
   const conflicts = extractStringList(meta?.conflicts);
   const snapshotDisclaimer =
@@ -288,11 +305,37 @@ export function ChatMessage({
 
   if (isUser) {
     return (
-      <div className={`flex justify-end w-full ${className}`}>
+      <div className={`flex flex-col items-end gap-1.5 w-full ${className}`}>
         {/* User Message */}
-        <div className="max-w-[85%] md:max-w-[70%] bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] rounded-xl px-4 py-3 text-sm leading-6 break-words whitespace-pre-wrap select-text">
+        <div
+          data-delivery-state={message.delivery_state ?? undefined}
+          className="max-w-[85%] md:max-w-[70%] bg-[var(--bg-raised)] border border-[var(--border-hairline)] text-[var(--text-primary)] rounded-xl px-4 py-3 text-sm leading-6 break-words whitespace-pre-wrap select-text"
+        >
           {message.content}
         </div>
+        {isUserFailed && (
+          <div
+            role="alert"
+            data-testid="user-turn-error"
+            className="max-w-[85%] md:max-w-[70%] flex flex-wrap items-center justify-end gap-2 text-xs text-[var(--semantic-negative-text,#ff8a8d)]"
+          >
+            <span className="inline-flex items-center gap-1.5">
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
+              <span>{message.error_message || 'Unable to generate a response.'}</span>
+            </span>
+            {message.retryable !== false && onRetryMessage && (
+              <button
+                type="button"
+                disabled={isStreaming}
+                onClick={() => onRetryMessage(message)}
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-hairline)] bg-[var(--bg-card)] px-2 py-0.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-raised)] hover:border-[var(--border-strong)] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+              >
+                <RotateCcw className="w-3 h-3" strokeWidth={2} aria-hidden="true" />
+                <span>Retry</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
     );
   }
@@ -452,6 +495,22 @@ export function ChatMessage({
                   </span>
                 )}
               </div>
+            )}
+
+            {isOutsideNotes && !contentMentionsNotFound && (
+              <p
+                data-testid="outside-notes-notice"
+                className="text-xs leading-5 text-[var(--text-secondary)]"
+              >
+                I didn’t find this in your saved knowledge.
+              </p>
+            )}
+
+            {isSearchDegraded && (
+              <p data-testid="search-degraded-notice" className="text-xs leading-5 text-[#f5a623]">
+                Saved-knowledge search is temporarily limited. Some notes may not be included in
+                this response.
+              </p>
             )}
 
             <RichContent content={message.content} />

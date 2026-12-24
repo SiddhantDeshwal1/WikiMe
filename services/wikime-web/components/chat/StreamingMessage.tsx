@@ -21,6 +21,8 @@ export interface StreamingMessageProps {
   isPendingIntent?: boolean;
   showProgress?: boolean;
   responseMode?: ChatResponseMode | null;
+  knowledgeStatus?: string | null;
+  outsideNotes?: boolean;
   streamingStatus?: string | null;
   thinkingStage?: ThinkingStage | null;
   className?: string;
@@ -167,11 +169,28 @@ export function StreamingMessage({
   isPendingIntent = false,
   showProgress,
   responseMode = null,
+  knowledgeStatus = null,
+  outsideNotes = false,
   streamingStatus = null,
   thinkingStage = null,
   className = '',
 }: StreamingMessageProps) {
   const hasContent = Boolean(content.trim());
+  const normalizedKnowledgeStatus = knowledgeStatus?.trim().toLowerCase() ?? null;
+  const isOutsideNotes = outsideNotes || normalizedKnowledgeStatus === 'general_fallback';
+  const isSearchDegraded = normalizedKnowledgeStatus === 'search_degraded';
+  const isNonVerifiedKnowledge =
+    isOutsideNotes ||
+    isSearchDegraded ||
+    normalizedKnowledgeStatus === 'none' ||
+    normalizedKnowledgeStatus === 'not_applicable';
+  const isVerifiedGroundedStream =
+    !isNonVerifiedKnowledge &&
+    responseMode !== 'conversational' &&
+    responseMode !== 'general' &&
+    responseMode !== 'clarification' &&
+    responseMode !== 'ingest' &&
+    (responseMode === 'grounded' || (responseMode === null && thinkingStage === 'verifying'));
   const isProgressAllowed =
     showProgress !== undefined ? showProgress : Boolean(thinkingStage || streamingStatus?.trim());
   const shouldDisplayThoughtChain = isProgressAllowed && !hasContent;
@@ -292,10 +311,28 @@ export function StreamingMessage({
 
         {hasContent && (
           <div className="space-y-1.5">
-            <div className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(76,195,138,0.3)] bg-[rgba(76,195,138,0.1)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--semantic-positive,#4CC38A)]">
-              <ShieldCheck className="w-3 h-3 shrink-0" strokeWidth={2} aria-hidden="true" />
-              <span>Verified response</span>
-            </div>
+            {isVerifiedGroundedStream && (
+              <div className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(76,195,138,0.3)] bg-[rgba(76,195,138,0.1)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--semantic-positive,#4CC38A)]">
+                <ShieldCheck className="w-3 h-3 shrink-0" strokeWidth={2} aria-hidden="true" />
+                <span>Verified response</span>
+              </div>
+            )}
+            {isOutsideNotes && (
+              <div
+                data-testid="streaming-outside-notes-badge"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--text-secondary)]"
+              >
+                <span>Outside your notes</span>
+              </div>
+            )}
+            {isSearchDegraded && (
+              <div
+                data-testid="streaming-search-degraded-badge"
+                className="inline-flex items-center gap-1.5 rounded-full border border-[rgba(245,166,35,0.35)] bg-[rgba(245,166,35,0.1)] px-2.5 py-0.5 text-[11px] font-medium text-[#f5a623]"
+              >
+                <span>Limited search</span>
+              </div>
+            )}
             <div className="text-[15px] leading-7 text-[var(--text-primary)] whitespace-pre-wrap break-words select-text">
               {content}
               <span
@@ -306,8 +343,10 @@ export function StreamingMessage({
           </div>
         )}
 
-        {/* Collapsible citations tray if citations arrived during stream */}
-        {citations && citations.length > 0 && <CitationCardsTray citations={citations} />}
+        {/* Collapsible citations tray if citations arrived during verified stream */}
+        {!isOutsideNotes && citations && citations.length > 0 && (
+          <CitationCardsTray citations={citations} />
+        )}
       </div>
     </div>
   );

@@ -17,12 +17,10 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { MotionDialog } from '@/components/motion/MotionDialog';
-import { getConversation, getMemory, searchKnowledge } from '@/lib/apiClient';
+import { getMemory, searchKnowledge } from '@/lib/apiClient';
+import { switchToConversation } from '@/lib/chatStreamManager';
 import type { SearchResultDTO } from '@/lib/dtos';
-import { toChatRouteId } from '@/lib/ingestDisplay';
 import { useAuthStore } from '@/stores/authStore';
-import { useChatStore } from '@/stores/chatStore';
-import { useIngestStore } from '@/stores/ingestStore';
 import { useUIStore } from '@/stores/uiStore';
 import { cn } from '@/lib/utils';
 
@@ -59,10 +57,6 @@ export function SearchModal() {
   const setSearchModalOpen = useUIStore((state) => state.setSearchModalOpen);
   const toggleSearchModal = useUIStore((state) => state.toggleSearchModal);
 
-  const setConversationId = useChatStore((state) => state.setConversationId);
-  const setMessages = useChatStore((state) => state.setMessages);
-  const clearStreamBuffer = useChatStore((state) => state.clearStreamBuffer);
-  const setStreaming = useChatStore((state) => state.setStreaming);
   const workspaceId = useAuthStore((state) => state.workspaceId);
 
   const [query, setQuery] = useState('');
@@ -139,24 +133,20 @@ export function SearchModal() {
         const conversationId = item.conversation_id || item.id;
         setLoadingChatId(conversationId);
         try {
-          const detail = await getConversation(conversationId);
-          const targetChatId = detail.chat_id ?? toChatRouteId(detail.id);
-          setStreaming(false);
-          clearStreamBuffer();
-          setConversationId(detail.id, targetChatId);
-          setMessages(Array.isArray(detail.messages) ? detail.messages : []);
-          if (Array.isArray(detail.ingests) && detail.ingests.length > 0) {
-            useIngestStore.getState().setDrafts(detail.ingests);
-          }
-          setSearchModalOpen(false);
-          const targetPath = `/chat/${targetChatId}`;
-          if (pathname !== targetPath) {
-            router.push(targetPath);
-          }
+          await switchToConversation(conversationId, {
+            mode: 'switch',
+            onSuccess: (_detail, targetChatId) => {
+              setSearchModalOpen(false);
+              const targetPath = `/chat/${targetChatId}`;
+              if (pathname !== targetPath) {
+                router.push(targetPath);
+              }
+            },
+          });
         } catch (err) {
           toast.error(err instanceof Error ? err.message : 'Unable to load conversation.');
         } finally {
-          setLoadingChatId(null);
+          setLoadingChatId((prev) => (prev === conversationId ? null : prev));
         }
         return;
       }
@@ -164,15 +154,7 @@ export function SearchModal() {
       const itemId = item.item_id || item.id;
       setSelectedMemoryId(itemId);
     },
-    [
-      clearStreamBuffer,
-      pathname,
-      router,
-      setConversationId,
-      setMessages,
-      setSearchModalOpen,
-      setStreaming,
-    ],
+    [pathname, router, setSearchModalOpen],
   );
 
   const handleOpenInLibrary = (itemId: string) => {
@@ -466,7 +448,10 @@ export function SearchModal() {
                   type="button"
                   onClick={() => void handleSelect(item)}
                   onMouseEnter={() => setSelectedIndex(idx)}
-                  disabled={loadingChatId !== null}
+                  disabled={
+                    loadingChatId !== null &&
+                    (loadingChatId === item.conversation_id || loadingChatId === item.id)
+                  }
                   className={cn(
                     'w-full text-left p-3 rounded-lg border border-l-2 cursor-pointer disabled:opacity-60',
                     'transition-[color,background-color,border-color,opacity] duration-150 ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',

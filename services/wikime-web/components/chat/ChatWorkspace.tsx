@@ -13,7 +13,8 @@ import { IngestReviewCard } from '@/components/ingest/IngestReviewCard';
 import { useChatStream } from '@/hooks/useChatStream';
 import { useIngest } from '@/hooks/useIngest';
 import { DEFAULT_CHAT_CAPABILITIES, getChatCapabilities, listIngests } from '@/lib/apiClient';
-import type { IngestDraftDTO } from '@/lib/dtos';
+import { cancelPendingConversationSwitch } from '@/lib/chatStreamManager';
+import type { ChatMessageDTO, IngestDraftDTO } from '@/lib/dtos';
 import {
   getIngestDisplay,
   isValidChatIdentifier,
@@ -172,6 +173,7 @@ export function ChatWorkspace({ routeChatId: propRouteChatId }: ChatWorkspacePro
   const storeChatId = useChatStore((s) => s.chatId);
   const streamResetVersion = useChatStore((s) => s.streamResetVersion);
   const clearedUploadIds = useChatStore((s) => s.clearedUploadIds);
+  const authExpiredMessage = useChatStore((s) => s.authExpiredMessage);
   const resetChat = useChatStore((s) => s.resetChat);
   const isIncognitoMode = useUIStore((s) => s.isIncognitoMode);
 
@@ -180,6 +182,8 @@ export function ChatWorkspace({ routeChatId: propRouteChatId }: ChatWorkspacePro
     isPendingIntent,
     showProgress,
     responseMode,
+    knowledgeStatus,
+    outsideNotes,
     streamingStatus,
     thinkingStage,
     streamError,
@@ -213,6 +217,12 @@ export function ChatWorkspace({ routeChatId: propRouteChatId }: ChatWorkspacePro
   useEffect(() => {
     setUploadEntryActive(false);
   }, [streamResetVersion]);
+
+  useEffect(() => {
+    if (isSubmitting) {
+      setUploadEntryActive(false);
+    }
+  }, [isSubmitting]);
 
   useEffect(() => {
     const prev = prevRouteChatIdRef.current;
@@ -258,12 +268,17 @@ export function ChatWorkspace({ routeChatId: propRouteChatId }: ChatWorkspacePro
     lastHandledRouteIdRef.current = routeChatId;
 
     let cancelled = false;
+    let completed = false;
     setIsLoadingRouteChat(true);
     setUnavailableChatId(null);
 
     void loadConversation(routeChatId)
       .then(async (detail) => {
         if (cancelled) return;
+        completed = true;
+        if (!detail) {
+          return;
+        }
         if (detail.ingests === undefined) {
           try {
             const scoped = await listIngests('active', { conversationId: detail.id });
@@ -277,6 +292,7 @@ export function ChatWorkspace({ routeChatId: propRouteChatId }: ChatWorkspacePro
       })
       .catch(() => {
         if (!cancelled) {
+          completed = true;
           setUnavailableChatId(routeChatId);
         }
       })
@@ -288,6 +304,10 @@ export function ChatWorkspace({ routeChatId: propRouteChatId }: ChatWorkspacePro
 
     return () => {
       cancelled = true;
+      if (!completed && lastHandledRouteIdRef.current === routeChatId) {
+        lastHandledRouteIdRef.current = null;
+        cancelPendingConversationSwitch();
+      }
     };
   }, [loadConversation, routeChatId]);
 
@@ -350,6 +370,18 @@ export function ChatWorkspace({ routeChatId: propRouteChatId }: ChatWorkspacePro
     [sendMessage],
   );
 
+  const handleRetryMessage = useCallback(
+    (message: ChatMessageDTO) => {
+      if (!message.content.trim() || useChatStore.getState().isStreaming) return;
+      setHasSentFirstPrompt(true);
+      setUploadEntryActive(false);
+      void sendMessage(message.content, {
+        retryClientRequestId: message.client_request_id ?? message.id,
+      });
+    },
+    [sendMessage],
+  );
+
   const handleEnterUploadEntry = useCallback(() => {
     setUploadEntryActive(true);
   }, []);
@@ -359,10 +391,8 @@ export function ChatWorkspace({ routeChatId: propRouteChatId }: ChatWorkspacePro
   }, []);
 
   const handleCancelUploadEntry = useCallback(() => {
-    if (messages.length === 0 && visibleDrafts.length === 0) {
-      setUploadEntryActive(false);
-    }
-  }, [messages.length, visibleDrafts.length]);
+    setUploadEntryActive(false);
+  }, []);
 
   const handleStartNewChatFromUnavailable = useCallback(() => {
     resetChat();
@@ -373,25 +403,31 @@ export function ChatWorkspace({ routeChatId: propRouteChatId }: ChatWorkspacePro
   const hasUnavailableRoute = Boolean(routeChatId && unavailableChatId === routeChatId);
 
   const workspaceActivity: WorkspaceActivity = useMemo(() => {
+    if (hasUnavailableRoute || isLoadingRouteChat) {
+      return 'active';
+    }
+    if (uploadEntryActive) {
+      return 'upload_entry';
+    }
     if (
       messages.length > 0 ||
       visibleDrafts.length > 0 ||
       isStreaming ||
       Boolean(streamError) ||
-      hasUnavailableRoute ||
-      isLoadingRouteChat
+      Boolean(authExpiredMessage)
     ) {
       return 'active';
     }
     if (isSubmitting) {
       return 'submitting';
     }
-    if (uploadEntryActive || attachedFilesCount > 0) {
+    if (attachedFilesCount > 0) {
       return 'upload_entry';
     }
     return 'idle';
   }, [
     attachedFilesCount,
+    authExpiredMessage,
     hasUnavailableRoute,
     isLoadingRouteChat,
     isStreaming,
@@ -460,26 +496,29 @@ export function ChatWorkspace({ routeChatId: propRouteChatId }: ChatWorkspacePro
               </div>
             ) : null}
 
-            {workspaceActivity === 'upload_entry' &&
-            messages.length === 0 &&
-            visibleDrafts.length === 0 ? (
+            {workspaceActivity === 'upload_entry' ? (
               <UploadEntryHint
                 hasAttachments={attachedFilesCount > 0}
                 onCancel={handleCancelUploadEntry}
               />
             ) : null}
 
-            {(messages.length > 0 || isStreaming || streamError) && (
-              <ChatMessageList
-                isPendingIntent={isPendingIntent}
-                showProgress={showProgress}
-                responseMode={responseMode}
-                streamingStatus={streamingStatus}
-                thinkingStage={thinkingStage}
-                streamError={streamError}
-                onSelectClarificationOption={handleClarificationSelect}
-              />
-            )}
+            {workspaceActivity !== 'upload_entry' &&
+              (messages.length > 0 || isStreaming || streamError || authExpiredMessage) && (
+                <ChatMessageList
+                  isPendingIntent={isPendingIntent}
+                  showProgress={showProgress}
+                  responseMode={responseMode}
+                  knowledgeStatus={knowledgeStatus}
+                  outsideNotes={outsideNotes}
+                  streamingStatus={streamingStatus}
+                  thinkingStage={thinkingStage}
+                  streamError={streamError}
+                  authExpiredMessage={authExpiredMessage}
+                  onSelectClarificationOption={handleClarificationSelect}
+                  onRetryMessage={handleRetryMessage}
+                />
+              )}
 
             {selectedDraft && (
               <div className="w-full px-4 sm:px-6 py-4 bg-transparent">

@@ -1,13 +1,17 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
+import { apiFetch, generateIdempotencyKey, getRegisteredQueryClient } from '@/lib/apiClient';
 import {
-  apiFetch,
-  generateIdempotencyKey,
-  getConversation,
-  getRegisteredQueryClient,
-} from '@/lib/apiClient';
+  abortActiveStream,
+  beginManagedStream,
+  isAbortLikeError,
+  isStreamGenerationActive,
+  releaseStreamLock,
+  switchToConversation,
+} from '@/lib/chatStreamManager';
 import { API_ENDPOINTS } from '@/lib/constants';
 import type {
   ChatIntent,
@@ -21,7 +25,6 @@ import type {
 } from '@/lib/dtos';
 import { toChatRouteId } from '@/lib/ingestDisplay';
 import { useChatStore } from '@/stores/chatStore';
-import { useIngestStore } from '@/stores/ingestStore';
 import { useUIStore } from '@/stores/uiStore';
 
 export interface SseFrame {
@@ -114,6 +117,8 @@ export class SseFrameParser {
 }
 
 export const NO_ANSWER_FALLBACK_MESSAGE = 'Nothing found in your saved knowledge.';
+export const EMPTY_STREAM_ERROR_MESSAGE =
+  'The response ended unexpectedly before completing. Please retry.';
 
 function parseJsonSafe(raw: string): Record<string, unknown> | null {
   if (!raw) return null;
@@ -205,10 +210,51 @@ function resolveStatusStage(parsed: Record<string, unknown> | null): ThinkingSta
   return 'unknown';
 }
 
+function drainRemainingStream(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  parser: SseFrameParser,
+  decoder: TextDecoder,
+  isStale: () => boolean,
+  onTrailingDone: (frame: SseFrame) => void,
+): void {
+  void (async () => {
+    try {
+      while (true) {
+        if (isStale()) {
+          await reader.cancel().catch(() => {});
+          return;
+        }
+        const { value, done } = await reader.read();
+        if (isStale()) {
+          await reader.cancel().catch(() => {});
+          return;
+        }
+        if (done) {
+          const tail = decoder.decode();
+          for (const frame of parser.feed(tail)) {
+            if (frame.event === 'done') onTrailingDone(frame);
+          }
+          for (const frame of parser.flush()) {
+            if (frame.event === 'done') onTrailingDone(frame);
+          }
+          return;
+        }
+        const chunkText = decoder.decode(value, { stream: true });
+        for (const frame of parser.feed(chunkText)) {
+          if (frame.event === 'done') onTrailingDone(frame);
+        }
+      }
+    } catch {
+      // Trailing bytes after a terminal SSE event must never disrupt completed UI state.
+    }
+  })();
+}
+
 export interface SendMessageOptions {
   modelProfile?: ModelProfileId;
   effort?: EffortLevel;
   allowGeneralKnowledge?: boolean;
+  retryClientRequestId?: string;
 }
 
 export interface UseChatStreamResult {
@@ -217,21 +263,30 @@ export interface UseChatStreamResult {
   showProgress: boolean;
   intent: ChatIntent | null;
   responseMode: ChatResponseMode | null;
+  knowledgeStatus: string | null;
+  outsideNotes: boolean;
   streamingStatus: string | null;
   thinkingStage: ThinkingStage | null;
   streamError: string | null;
   streamErrorCode: string | null;
   sendMessage: (query: string, options?: SendMessageOptions) => Promise<void>;
   stopGeneration: () => void;
-  loadConversation: (conversationId: string) => Promise<ConversationDetailDTO>;
+  loadConversation: (conversationId: string) => Promise<ConversationDetailDTO | null>;
   clearError: () => void;
 }
 
 export function useChatStream(): UseChatStreamResult {
+  const router = useRouter();
+
   const isStreaming = useChatStore((s) => s.isStreaming);
   const storeConversationId = useChatStore((s) => s.conversationId);
   const setConversationId = useChatStore((s) => s.setConversationId);
-  const appendUserMessage = useChatStore((s) => s.appendUserMessage);
+  const beginOptimisticTurn = useChatStore((s) => s.beginOptimisticTurn);
+  const markTurnAccepted = useChatStore((s) => s.markTurnAccepted);
+  const markTurnStreaming = useChatStore((s) => s.markTurnStreaming);
+  const rollbackUnacceptedTurn = useChatStore((s) => s.rollbackUnacceptedTurn);
+  const failAcceptedTurn = useChatStore((s) => s.failAcceptedTurn);
+  const patchLastAssistantMetadata = useChatStore((s) => s.patchLastAssistantMetadata);
   const appendTokenChunk = useChatStore((s) => s.appendTokenChunk);
   const addCitation = useChatStore((s) => s.addCitation);
   const commitTurn = useChatStore((s) => s.commitTurn);
@@ -239,12 +294,13 @@ export function useChatStream(): UseChatStreamResult {
   const commitSaveProposal = useChatStore((s) => s.commitSaveProposal);
   const setStreaming = useChatStore((s) => s.setStreaming);
   const clearStreamBuffer = useChatStore((s) => s.clearStreamBuffer);
-  const setMessages = useChatStore((s) => s.setMessages);
 
   const [isPendingIntent, setIsPendingIntent] = useState(false);
   const [showProgress, setShowProgress] = useState(false);
   const [intent, setIntent] = useState<ChatIntent | null>(null);
   const [responseMode, setResponseMode] = useState<ChatResponseMode | null>(null);
+  const [knowledgeStatus, setKnowledgeStatus] = useState<string | null>(null);
+  const [outsideNotes, setOutsideNotes] = useState(false);
   const [streamingStatus, setStreamingStatus] = useState<string | null>(null);
   const [thinkingStage, setThinkingStage] = useState<ThinkingStage | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
@@ -255,6 +311,7 @@ export function useChatStream(): UseChatStreamResult {
   const showProgressRef = useRef(false);
   const intentReceivedRef = useRef(false);
   const streamGenerationRef = useRef(0);
+  const activeManagerGenRef = useRef<number | null>(null);
   const lastHandledResetVersionRef = useRef(useChatStore.getState().streamResetVersion);
   const activeRequestIdRef = useRef<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -320,6 +377,8 @@ export function useChatStream(): UseChatStreamResult {
     setShowProgress(false);
     setIntent(null);
     setResponseMode(null);
+    setKnowledgeStatus(null);
+    setOutsideNotes(false);
     setThinkingStage(null);
     setStreamingStatus(null);
   }, []);
@@ -341,11 +400,16 @@ export function useChatStream(): UseChatStreamResult {
       }
       lastHandledResetVersionRef.current = state.streamResetVersion;
       streamGenerationRef.current += 1;
+      const ownedManagerGen = activeManagerGenRef.current;
+      activeManagerGenRef.current = null;
       activeRequestIdRef.current = null;
       if (abortControllerRef.current) {
         abortedByUserRef.current = true;
         abortControllerRef.current.abort();
         abortControllerRef.current = null;
+      }
+      if (ownedManagerGen !== null) {
+        abortActiveStream(ownedManagerGen);
       }
       cancelScheduledFlush();
       pendingTokensRef.current = '';
@@ -357,10 +421,21 @@ export function useChatStream(): UseChatStreamResult {
   useEffect(() => {
     return () => {
       streamGenerationRef.current += 1;
+      const ownedManagerGen = activeManagerGenRef.current;
+      const ownedActiveStream = isStreamingRef.current || activeRequestIdRef.current !== null;
+      activeManagerGenRef.current = null;
       activeRequestIdRef.current = null;
       abortedByUserRef.current = true;
       abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+      isStreamingRef.current = false;
       cancelScheduledFlush();
+      if (ownedManagerGen !== null) {
+        abortActiveStream(ownedManagerGen);
+      }
+      if (ownedActiveStream && useChatStore.getState().isStreaming) {
+        useChatStore.getState().setStreaming(false);
+      }
     };
   }, [cancelScheduledFlush]);
 
@@ -368,14 +443,26 @@ export function useChatStream(): UseChatStreamResult {
     if (!isStreamingRef.current && !useChatStore.getState().isStreaming) {
       return;
     }
+    const requestId = activeRequestIdRef.current ?? undefined;
+    const ownedManagerGen = activeManagerGenRef.current;
     streamGenerationRef.current += 1;
+    activeManagerGenRef.current = null;
     activeRequestIdRef.current = null;
     abortedByUserRef.current = true;
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
+    if (ownedManagerGen !== null) {
+      abortActiveStream(ownedManagerGen);
+    } else {
+      abortActiveStream();
+    }
     isStreamingRef.current = false;
     flushPendingTokens();
-    commitTurn();
+    commitTurn(undefined, {
+      status: 'stopped',
+      deliveryState: 'cancelled',
+      clientRequestId: requestId,
+    });
     clearThinkingState();
   }, [clearThinkingState, commitTurn, flushPendingTokens]);
 
@@ -385,8 +472,9 @@ export function useChatStream(): UseChatStreamResult {
   }, []);
 
   const loadConversation = useCallback(
-    async (conversationId: string): Promise<ConversationDetailDTO> => {
+    async (conversationId: string): Promise<ConversationDetailDTO | null> => {
       streamGenerationRef.current += 1;
+      activeManagerGenRef.current = null;
       activeRequestIdRef.current = null;
       if (abortControllerRef.current) {
         abortedByUserRef.current = true;
@@ -396,28 +484,13 @@ export function useChatStream(): UseChatStreamResult {
       cancelScheduledFlush();
       pendingTokensRef.current = '';
       isStreamingRef.current = false;
-      setStreaming(false);
       clearThinkingState();
       setStreamError(null);
       setStreamErrorCode(null);
-      clearStreamBuffer();
 
-      const detail = await getConversation(conversationId);
-      setConversationId(detail.id, detail.chat_id ?? toChatRouteId(detail.id));
-      setMessages(Array.isArray(detail.messages) ? detail.messages : []);
-      if (Array.isArray(detail.ingests) && detail.ingests.length > 0) {
-        useIngestStore.getState().setDrafts(detail.ingests);
-      }
-      return detail;
+      return switchToConversation(conversationId, { mode: 'hydrate' });
     },
-    [
-      cancelScheduledFlush,
-      clearStreamBuffer,
-      clearThinkingState,
-      setConversationId,
-      setMessages,
-      setStreaming,
-    ],
+    [cancelScheduledFlush, clearThinkingState],
   );
 
   const sendMessage = useCallback(
@@ -464,6 +537,8 @@ export function useChatStream(): UseChatStreamResult {
 
       streamGenerationRef.current += 1;
       const myGen = streamGenerationRef.current;
+      const { generation: myManagerGen, controller } = beginManagedStream();
+      activeManagerGenRef.current = myManagerGen;
       const requestId = generateIdempotencyKey();
       activeRequestIdRef.current = requestId;
 
@@ -480,13 +555,16 @@ export function useChatStream(): UseChatStreamResult {
       setShowProgress(false);
       setIntent(null);
       setResponseMode(null);
+      setKnowledgeStatus(null);
+      setOutsideNotes(false);
       setThinkingStage(null);
       setStreamingStatus(null);
 
-      const controller = new AbortController();
       abortControllerRef.current = controller;
 
-      appendUserMessage(trimmedQuery);
+      beginOptimisticTurn(requestId, trimmedQuery, {
+        replaceClientRequestId: options?.retryClientRequestId,
+      });
       setStreaming(true);
 
       const requestBody: ChatRequestDTO = {
@@ -496,16 +574,38 @@ export function useChatStream(): UseChatStreamResult {
         think_mode: effort === 'high',
         model_profile: modelProfile,
         effort,
-        allow_general_knowledge: Boolean(options?.allowGeneralKnowledge),
+        ...(options?.allowGeneralKnowledge ? { allow_general_knowledge: true } : {}),
         ...(!isIncognitoMode && conversationId ? { conversation_id: conversationId } : {}),
         ...(temporaryHistory && temporaryHistory.length > 0 ? { history: temporaryHistory } : {}),
       };
 
       let turnCommitted = false;
+      let responseAccepted = false;
 
       const isStaleStream = () =>
         myGen !== streamGenerationRef.current ||
+        !isStreamGenerationActive(myManagerGen) ||
         myResetVersion !== useChatStore.getState().streamResetVersion;
+
+      const isTerminalDrainingStale = () =>
+        myGen !== streamGenerationRef.current ||
+        myResetVersion !== useChatStore.getState().streamResetVersion;
+
+      const releaseLockOnTerminal = () => {
+        if (activeManagerGenRef.current === myManagerGen) {
+          activeManagerGenRef.current = null;
+        }
+        if (activeRequestIdRef.current === requestId) {
+          activeRequestIdRef.current = null;
+        }
+        if (abortControllerRef.current === controller) {
+          abortControllerRef.current = null;
+        }
+        isStreamingRef.current = false;
+        releaseStreamLock(myManagerGen);
+        setStreaming(false);
+        clearThinkingState();
+      };
 
       const invalidateChatCaches = () => {
         const client = getRegisteredQueryClient();
@@ -515,7 +615,73 @@ export function useChatStream(): UseChatStreamResult {
         }
       };
 
+      const applyKnowledgeStatus = (parsed: Record<string, unknown> | null) => {
+        if (!parsed) return;
+        const ks =
+          typeof parsed.knowledge_status === 'string' && parsed.knowledge_status.trim()
+            ? parsed.knowledge_status.trim().toLowerCase()
+            : null;
+        if (ks) {
+          setKnowledgeStatus(ks);
+          if (ks === 'general_fallback') {
+            setOutsideNotes(true);
+          }
+        }
+        if (typeof parsed.outside_notes === 'boolean') {
+          setOutsideNotes(parsed.outside_notes);
+        }
+      };
+
+      const handleTrailingDoneMetadata = (frame: SseFrame) => {
+        if (isTerminalDrainingStale()) return;
+        const parsed = parseJsonSafe(frame.data);
+        if (!parsed) return;
+
+        if (
+          typeof parsed.conversation_id === 'string' &&
+          parsed.conversation_id &&
+          !isIncognitoMode
+        ) {
+          const doneChatId =
+            typeof parsed.chat_id === 'string' && /^[a-f0-9]{32}$/i.test(parsed.chat_id)
+              ? parsed.chat_id.toLowerCase()
+              : toChatRouteId(parsed.conversation_id);
+          setConversationId(parsed.conversation_id, doneChatId);
+        }
+
+        const rawMeta =
+          parsed.retrieval_metadata &&
+          typeof parsed.retrieval_metadata === 'object' &&
+          !Array.isArray(parsed.retrieval_metadata)
+            ? (parsed.retrieval_metadata as Record<string, unknown>)
+            : null;
+        const doneKnowledgeStatus =
+          typeof parsed.knowledge_status === 'string' && parsed.knowledge_status.trim()
+            ? parsed.knowledge_status.trim()
+            : undefined;
+        const doneOutsideNotes =
+          typeof parsed.outside_notes === 'boolean' ? parsed.outside_notes : undefined;
+
+        if (rawMeta || doneKnowledgeStatus || doneOutsideNotes !== undefined) {
+          patchLastAssistantMetadata({
+            ...(rawMeta ?? {}),
+            ...(doneKnowledgeStatus && !rawMeta?.knowledge_status
+              ? { knowledge_status: doneKnowledgeStatus }
+              : {}),
+            ...(doneOutsideNotes !== undefined && rawMeta?.outside_notes === undefined
+              ? { outside_notes: doneOutsideNotes }
+              : {}),
+          });
+        }
+      };
+
       const handleFrame = (frame: SseFrame) => {
+        if (turnCommitted) {
+          if (frame.event === 'done') {
+            handleTrailingDoneMetadata(frame);
+          }
+          return;
+        }
         if (isStaleStream()) {
           return;
         }
@@ -527,9 +693,12 @@ export function useChatStream(): UseChatStreamResult {
               typeof parsed?.conversation_id === 'string' ? parsed.conversation_id : '';
             const chatId = typeof parsed?.chat_id === 'string' ? parsed.chat_id : '';
             const frameRequestId = typeof parsed?.request_id === 'string' ? parsed.request_id : '';
+            const serverUserMessageId =
+              typeof parsed?.user_message_id === 'string' ? parsed.user_message_id : undefined;
             if (frameRequestId && frameRequestId !== requestId) {
               break;
             }
+            markTurnAccepted(requestId, serverUserMessageId);
             if (nextConversationId && !isIncognitoMode) {
               const resolvedChatId = /^[a-f0-9]{32}$/i.test(chatId)
                 ? chatId.toLowerCase()
@@ -538,7 +707,7 @@ export function useChatStream(): UseChatStreamResult {
               if (/^[a-f0-9]{32}$/.test(resolvedChatId) && typeof window !== 'undefined') {
                 const targetPath = `/chat/${resolvedChatId}`;
                 if (window.location.pathname !== targetPath) {
-                  window.history.replaceState(window.history.state, '', targetPath);
+                  router.replace(targetPath, { scroll: false });
                 }
               }
             }
@@ -556,6 +725,7 @@ export function useChatStream(): UseChatStreamResult {
             const nextShowProgress = Boolean(parsed?.show_progress);
             setIntent(nextIntent);
             setResponseMode(nextResponseMode);
+            applyKnowledgeStatus(parsed);
             showProgressRef.current = nextShowProgress;
             setShowProgress(nextShowProgress);
             if (!nextShowProgress) {
@@ -571,6 +741,8 @@ export function useChatStream(): UseChatStreamResult {
           }
           case 'status': {
             setIsPendingIntent(false);
+            markTurnStreaming(requestId);
+            applyKnowledgeStatus(parsed);
             // If an authoritative intent event hid progress, do not flash ThoughtChain.
             if (intentReceivedRef.current && !showProgressRef.current) {
               break;
@@ -606,6 +778,7 @@ export function useChatStream(): UseChatStreamResult {
           }
           case 'token': {
             setIsPendingIntent(false);
+            markTurnStreaming(requestId);
             const token =
               typeof parsed?.token === 'string'
                 ? parsed.token
@@ -635,12 +808,15 @@ export function useChatStream(): UseChatStreamResult {
             cancelScheduledFlush();
             pendingTokensRef.current = '';
             clearStreamBuffer();
-            commitSaveProposal({
-              request_id: proposalRequestId,
-              text,
-            });
+            commitSaveProposal(
+              {
+                request_id: proposalRequestId,
+                text,
+              },
+              requestId,
+            );
             turnCommitted = true;
-            clearThinkingState();
+            releaseLockOnTerminal();
             invalidateChatCaches();
             break;
           }
@@ -651,11 +827,15 @@ export function useChatStream(): UseChatStreamResult {
               typeof parsed?.message === 'string' && parsed.message.trim()
                 ? parsed.message.trim()
                 : NO_ANSWER_FALLBACK_MESSAGE;
+            const ks =
+              typeof parsed?.knowledge_status === 'string' && parsed.knowledge_status.trim()
+                ? parsed.knowledge_status.trim()
+                : undefined;
             clearStreamBuffer();
             appendTokenChunk(msg);
-            commitTurn();
+            commitTurn(ks ? { knowledge_status: ks } : undefined, { clientRequestId: requestId });
             turnCommitted = true;
-            clearThinkingState();
+            releaseLockOnTerminal();
             invalidateChatCaches();
             break;
           }
@@ -669,7 +849,7 @@ export function useChatStream(): UseChatStreamResult {
                 ? parsed.request_id.trim()
                 : requestId;
             const rawOptions = Array.isArray(parsed?.options) ? parsed.options : [];
-            const options = rawOptions
+            const optionsList = rawOptions
               .filter((opt): opt is string => typeof opt === 'string' && opt.trim().length > 0)
               .map((opt) => opt.trim())
               .slice(0, 4);
@@ -677,13 +857,16 @@ export function useChatStream(): UseChatStreamResult {
             cancelScheduledFlush();
             pendingTokensRef.current = '';
             clearStreamBuffer();
-            commitClarification({
-              request_id: clarificationRequestId,
-              question,
-              ...(options.length > 0 ? { options } : {}),
-            });
+            commitClarification(
+              {
+                request_id: clarificationRequestId,
+                question,
+                ...(optionsList.length > 0 ? { options: optionsList } : {}),
+              },
+              requestId,
+            );
             turnCommitted = true;
-            clearThinkingState();
+            releaseLockOnTerminal();
             invalidateChatCaches();
             break;
           }
@@ -695,6 +878,7 @@ export function useChatStream(): UseChatStreamResult {
                 : 'Unable to generate a response.';
             const errCode =
               typeof parsed?.code === 'string' && parsed.code.trim() ? parsed.code.trim() : null;
+            const retryable = parsed?.retryable !== false;
             const staleReasons = Array.isArray(parsed?.stale_reasons)
               ? parsed.stale_reasons.filter(
                   (item): item is string => typeof item === 'string' && item.trim().length > 0,
@@ -703,6 +887,8 @@ export function useChatStream(): UseChatStreamResult {
             setStreamError(errMsg);
             setStreamErrorCode(errCode);
             toast.error(errMsg);
+
+            const hasBufferedContent = Boolean(useChatStore.getState().streamBuffer.trim());
             const errorMeta: Record<string, unknown> | undefined =
               errCode || (staleReasons && staleReasons.length > 0)
                 ? {
@@ -712,9 +898,17 @@ export function useChatStream(): UseChatStreamResult {
                       : {}),
                   }
                 : undefined;
-            commitTurn(errorMeta);
+
+            if (hasBufferedContent) {
+              commitTurn(errorMeta, {
+                status: 'error',
+                deliveryState: 'failed',
+                clientRequestId: requestId,
+              });
+            }
+            failAcceptedTurn(requestId, errMsg, retryable);
             turnCommitted = true;
-            clearThinkingState();
+            releaseLockOnTerminal();
             break;
           }
           case 'done': {
@@ -748,11 +942,11 @@ export function useChatStream(): UseChatStreamResult {
               typeof parsed?.delivery_status === 'string' && parsed.delivery_status.trim()
                 ? parsed.delivery_status.trim()
                 : undefined;
-            const knowledgeStatus =
+            const doneKnowledgeStatus =
               typeof parsed?.knowledge_status === 'string' && parsed.knowledge_status.trim()
                 ? parsed.knowledge_status.trim()
                 : undefined;
-            const outsideNotes =
+            const doneOutsideNotes =
               typeof parsed?.outside_notes === 'boolean' ? parsed.outside_notes : undefined;
 
             let mergedMetadata: Record<string, unknown> | undefined;
@@ -761,8 +955,8 @@ export function useChatStream(): UseChatStreamResult {
               disclaimer ||
               doneErrorCode ||
               deliveryStatus ||
-              knowledgeStatus ||
-              outsideNotes !== undefined
+              doneKnowledgeStatus ||
+              doneOutsideNotes !== undefined
             ) {
               mergedMetadata = {
                 ...(rawMeta ?? {}),
@@ -773,21 +967,23 @@ export function useChatStream(): UseChatStreamResult {
                 ...(deliveryStatus && !rawMeta?.delivery_status
                   ? { delivery_status: deliveryStatus }
                   : {}),
-                ...(knowledgeStatus && !rawMeta?.knowledge_status
-                  ? { knowledge_status: knowledgeStatus }
+                ...(doneKnowledgeStatus && !rawMeta?.knowledge_status
+                  ? { knowledge_status: doneKnowledgeStatus }
                   : {}),
-                ...(outsideNotes !== undefined && rawMeta?.outside_notes === undefined
-                  ? { outside_notes: outsideNotes }
+                ...(doneOutsideNotes !== undefined && rawMeta?.outside_notes === undefined
+                  ? { outside_notes: doneOutsideNotes }
                   : {}),
               };
             }
 
             if (!turnCommitted) {
-              commitTurn(mergedMetadata);
+              commitTurn(mergedMetadata, { clientRequestId: requestId });
               turnCommitted = true;
+              releaseLockOnTerminal();
+              invalidateChatCaches();
+            } else if (mergedMetadata) {
+              patchLastAssistantMetadata(mergedMetadata);
             }
-            clearThinkingState();
-            invalidateChatCaches();
             break;
           }
           default:
@@ -815,14 +1011,16 @@ export function useChatStream(): UseChatStreamResult {
         if (!response.ok) {
           const errMsg = await extractHttpErrorMessage(response);
           if (isStaleStream()) return;
+          rollbackUnacceptedTurn(requestId, trimmedQuery);
           setStreamError(errMsg);
           toast.error(errMsg);
-          clearStreamBuffer();
-          setStreaming(false);
-          clearThinkingState();
+          releaseLockOnTerminal();
           turnCommitted = true;
           return;
         }
+
+        responseAccepted = true;
+        markTurnAccepted(requestId);
 
         const parser = new SseFrameParser();
 
@@ -838,7 +1036,7 @@ export function useChatStream(): UseChatStreamResult {
               } catch {
                 // ignore cancellation error
               }
-              break;
+              return;
             }
             if (done) {
               const tail = decoder.decode();
@@ -851,8 +1049,20 @@ export function useChatStream(): UseChatStreamResult {
               break;
             }
             const chunkText = decoder.decode(value, { stream: true });
-            for (const frame of parser.feed(chunkText)) {
+            const frames = parser.feed(chunkText);
+            for (const frame of frames) {
               handleFrame(frame);
+            }
+            if (turnCommitted) {
+              // Lock is already released on terminal SSE event; drain trailing HTTP bytes in background.
+              drainRemainingStream(
+                reader,
+                parser,
+                decoder,
+                isTerminalDrainingStale,
+                handleTrailingDoneMetadata,
+              );
+              return;
             }
           }
         } else {
@@ -869,23 +1079,33 @@ export function useChatStream(): UseChatStreamResult {
 
         if (!isStaleStream() && !turnCommitted && !abortedByUserRef.current) {
           flushPendingTokens();
-          commitTurn();
+          const { streamBuffer, citations } = useChatStore.getState();
+          if (streamBuffer.trim() || citations.length > 0) {
+            commitTurn(undefined, { clientRequestId: requestId });
+          } else {
+            setStreamError(EMPTY_STREAM_ERROR_MESSAGE);
+            toast.error(EMPTY_STREAM_ERROR_MESSAGE);
+            failAcceptedTurn(requestId, EMPTY_STREAM_ERROR_MESSAGE, true);
+          }
           turnCommitted = true;
-          clearThinkingState();
+          releaseLockOnTerminal();
         }
       } catch (err) {
         if (isStaleStream()) {
           return;
         }
-        const isAbort =
-          abortedByUserRef.current || (err instanceof Error && err.name === 'AbortError');
+        const isAbort = abortedByUserRef.current || isAbortLikeError(err);
         if (isAbort) {
           flushPendingTokens();
           if (!turnCommitted) {
-            commitTurn();
+            commitTurn(undefined, {
+              status: 'stopped',
+              deliveryState: 'cancelled',
+              clientRequestId: requestId,
+            });
             turnCommitted = true;
           }
-          clearThinkingState();
+          releaseLockOnTerminal();
         } else {
           flushPendingTokens();
           const errMsg =
@@ -893,16 +1113,39 @@ export function useChatStream(): UseChatStreamResult {
           setStreamError(errMsg);
           toast.error(errMsg);
           if (!turnCommitted) {
-            commitTurn();
+            if (!responseAccepted) {
+              rollbackUnacceptedTurn(requestId, trimmedQuery);
+            } else {
+              const hasBufferedContent = Boolean(useChatStore.getState().streamBuffer.trim());
+              if (hasBufferedContent) {
+                commitTurn(
+                  { error_code: 'STREAM_INTERRUPTED' },
+                  {
+                    status: 'error',
+                    deliveryState: 'failed',
+                    clientRequestId: requestId,
+                  },
+                );
+              }
+              failAcceptedTurn(requestId, errMsg, true);
+            }
             turnCommitted = true;
           }
-          clearThinkingState();
+          releaseLockOnTerminal();
         }
       } finally {
         if (!isStaleStream()) {
+          if (activeManagerGenRef.current === myManagerGen) {
+            activeManagerGenRef.current = null;
+          }
+          if (activeRequestIdRef.current === requestId) {
+            activeRequestIdRef.current = null;
+          }
+          if (abortControllerRef.current === controller) {
+            abortControllerRef.current = null;
+          }
           isStreamingRef.current = false;
-          activeRequestIdRef.current = null;
-          abortControllerRef.current = null;
+          releaseStreamLock(myManagerGen);
           setStreaming(false);
         }
       }
@@ -910,14 +1153,20 @@ export function useChatStream(): UseChatStreamResult {
     [
       addCitation,
       appendTokenChunk,
-      appendUserMessage,
+      beginOptimisticTurn,
       cancelScheduledFlush,
       clearStreamBuffer,
       clearThinkingState,
       commitClarification,
       commitSaveProposal,
       commitTurn,
+      failAcceptedTurn,
       flushPendingTokens,
+      markTurnAccepted,
+      markTurnStreaming,
+      patchLastAssistantMetadata,
+      rollbackUnacceptedTurn,
+      router,
       scheduleTokenAppend,
       setConversationId,
       setStreaming,
@@ -930,6 +1179,8 @@ export function useChatStream(): UseChatStreamResult {
     showProgress,
     intent,
     responseMode,
+    knowledgeStatus,
+    outsideNotes,
     streamingStatus,
     thinkingStage,
     streamError,

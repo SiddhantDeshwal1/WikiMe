@@ -16,7 +16,8 @@ import {
 import { toast } from 'sonner';
 import { MotionDialog } from '@/components/motion/MotionDialog';
 import { useElasticOverscroll } from '@/hooks/useElasticOverscroll';
-import { deleteConversation, getConversation, listConversations } from '@/lib/apiClient';
+import { deleteConversation, listConversations } from '@/lib/apiClient';
+import { switchToConversation } from '@/lib/chatStreamManager';
 import type { ConversationDTO } from '@/lib/dtos';
 import { matchesConversationId, toChatRouteId } from '@/lib/ingestDisplay';
 import { useAuthStore } from '@/stores/authStore';
@@ -49,10 +50,6 @@ export function HistoryDrawer() {
   const activeConversationId = useChatStore((state) => state.conversationId);
   const resetChat = useChatStore((state) => state.resetChat);
   const markUploadsCleared = useChatStore((state) => state.markUploadsCleared);
-  const setConversationId = useChatStore((state) => state.setConversationId);
-  const setMessages = useChatStore((state) => state.setMessages);
-  const clearStreamBuffer = useChatStore((state) => state.clearStreamBuffer);
-  const setStreaming = useChatStore((state) => state.setStreaming);
 
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -114,27 +111,23 @@ export function HistoryDrawer() {
   };
 
   const handleSelectSession = async (item: ConversationDTO) => {
-    if (loadingId) return;
     setLoadingId(item.id);
     try {
-      const detail = await getConversation(item.id);
-      const targetChatId = detail.chat_id ?? item.chat_id ?? toChatRouteId(detail.id);
-      setStreaming(false);
-      clearStreamBuffer();
-      setConversationId(detail.id, targetChatId);
-      setMessages(Array.isArray(detail.messages) ? detail.messages : []);
-      if (Array.isArray(detail.ingests) && detail.ingests.length > 0) {
-        useIngestStore.getState().setDrafts(detail.ingests);
-      }
-      setHistoryDrawerOpen(false);
-      const targetPath = `/chat/${targetChatId}`;
-      if (pathname !== targetPath) {
-        router.push(targetPath);
-      }
+      await switchToConversation(item.id, {
+        mode: 'switch',
+        fallbackChatId: item.chat_id ?? toChatRouteId(item.id),
+        onSuccess: (_detail, targetChatId) => {
+          setHistoryDrawerOpen(false);
+          const targetPath = `/chat/${targetChatId}`;
+          if (pathname !== targetPath) {
+            router.push(targetPath);
+          }
+        },
+      });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Unable to load conversation.');
     } finally {
-      setLoadingId(null);
+      setLoadingId((prev) => (prev === item.id ? null : prev));
     }
   };
 
@@ -248,7 +241,7 @@ export function HistoryDrawer() {
                   >
                     <button
                       type="button"
-                      disabled={loadingId !== null}
+                      disabled={loadingId === item.id}
                       onClick={() => void handleSelectSession(item)}
                       className="flex-1 min-w-0 text-left p-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] rounded-lg disabled:opacity-60"
                     >
