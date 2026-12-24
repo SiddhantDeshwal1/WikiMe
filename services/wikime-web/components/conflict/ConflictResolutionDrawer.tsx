@@ -161,6 +161,15 @@ export function ConflictResolutionDrawer({
       return resolveConflict(conflict.conflict_id, {
         action,
         review_revision: reviewRevision,
+        ...(conflict.target_scope === 'assertion' || conflict.target_scope === 'memory'
+          ? { target_scope: conflict.target_scope }
+          : {}),
+        ...(conflict.target_assertion_id
+          ? { target_assertion_id: conflict.target_assertion_id }
+          : {}),
+        ...(conflict.incoming_assertion_id
+          ? { incoming_assertion_id: conflict.incoming_assertion_id }
+          : {}),
       });
     },
     onSuccess: (res, { conflict, action }) => {
@@ -205,15 +214,25 @@ export function ConflictResolutionDrawer({
   const existingSummary =
     activeConflict?.existing_record?.summary || activeConflict?.existing_summary || '';
   const existingClaims = activeConflict?.existing_claims ?? [];
+  const existingExcerpt = activeConflict?.existing_excerpt || '';
+  const existingFilename = activeConflict?.existing_filename || '';
   const existingContent = activeConflict?.existing_record?.content || '';
   const existingSourceUrl = activeConflict?.existing_record?.source_url;
-  const existingDate = activeConflict?.existing_record?.indexed_at || activeConflict?.created_at;
+  const existingDate =
+    activeConflict?.existing_date ||
+    activeConflict?.existing_record?.indexed_at ||
+    activeConflict?.created_at;
 
   const incomingDraft = activeConflict?.ingest_id ? draftsMap[activeConflict.ingest_id] : undefined;
   const incomingTitle =
     activeConflict?.incoming_record?.title || incomingDraft?.title || 'Incoming upload';
   const incomingSummary = activeConflict?.incoming_record?.summary || incomingDraft?.summary || '';
   const incomingClaims = activeConflict?.incoming_claims ?? incomingDraft?.claims ?? [];
+  const incomingExcerpt = activeConflict?.incoming_excerpt || '';
+  const incomingFilename =
+    activeConflict?.incoming_filename || incomingDraft?.sources[0]?.original_filename || '';
+  const incomingDate =
+    activeConflict?.incoming_date || activeConflict?.incoming_record?.submitted_at || '';
   const incomingContent =
     activeConflict?.incoming_record?.content || incomingDraft?.extracted_text_preview || '';
   const incomingSourceUrl = activeConflict?.incoming_record?.source_url;
@@ -318,6 +337,14 @@ export function ConflictResolutionDrawer({
               <span className="leading-5">
                 {activeConflict.reason || 'Potential overlap or contradiction detected.'}
               </span>
+              {activeConflict.target_scope && (
+                <span
+                  data-testid="conflict-target-scope"
+                  className="inline-flex items-center rounded-full border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] shrink-0"
+                >
+                  Scope: {activeConflict.target_scope}
+                </span>
+              )}
             </div>
             <span className="font-sans text-xs text-[var(--text-muted)] tabular-nums shrink-0">
               Detected {formatDate(activeConflict.created_at)}
@@ -337,17 +364,47 @@ export function ConflictResolutionDrawer({
                     className="rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-page)] p-3 space-y-2 text-xs"
                   >
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      <div>
-                        <span className="block text-[11px] font-medium text-[var(--text-muted)] mb-1">
+                      <div className="space-y-1">
+                        <span className="block text-[11px] font-medium text-[var(--text-muted)]">
                           Existing claim
                         </span>
                         <p className="text-[var(--text-primary)]">{pair.existing_claim || '—'}</p>
+                        {pair.existing_excerpt && (
+                          <blockquote className="rounded border border-[var(--border-hairline)] bg-[var(--bg-card)] p-2 text-[11px] text-[var(--text-secondary)] whitespace-pre-wrap">
+                            {pair.existing_excerpt}
+                          </blockquote>
+                        )}
+                        {(pair.existing_filename || pair.existing_date) && (
+                          <p className="text-[10px] font-sans tabular-nums text-[var(--text-muted)]">
+                            {[
+                              pair.existing_filename,
+                              pair.existing_date ? formatDate(pair.existing_date) : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </p>
+                        )}
                       </div>
-                      <div>
-                        <span className="block text-[11px] font-medium text-[var(--text-muted)] mb-1">
+                      <div className="space-y-1">
+                        <span className="block text-[11px] font-medium text-[var(--text-muted)]">
                           Incoming claim
                         </span>
                         <p className="text-[var(--text-primary)]">{pair.incoming_claim || '—'}</p>
+                        {pair.incoming_excerpt && (
+                          <blockquote className="rounded border border-[var(--border-hairline)] bg-[var(--bg-card)] p-2 text-[11px] text-[var(--text-secondary)] whitespace-pre-wrap">
+                            {pair.incoming_excerpt}
+                          </blockquote>
+                        )}
+                        {(pair.incoming_filename || pair.incoming_date) && (
+                          <p className="text-[10px] font-sans tabular-nums text-[var(--text-muted)]">
+                            {[
+                              pair.incoming_filename,
+                              pair.incoming_date ? formatDate(pair.incoming_date) : null,
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </p>
+                        )}
                       </div>
                     </div>
                     {(pair.relationship || pair.explanation) && (
@@ -375,6 +432,9 @@ export function ConflictResolutionDrawer({
                   Existing memory
                 </span>
                 <div className="flex items-center gap-2 text-xs font-sans text-[var(--text-muted)] tabular-nums">
+                  {existingFilename && (
+                    <span className="truncate max-w-[160px]">{existingFilename}</span>
+                  )}
                   <Calendar className="w-4 h-4 text-[var(--text-muted)]" strokeWidth={2} />
                   <span>{formatDate(existingDate)}</span>
                 </div>
@@ -421,6 +481,17 @@ export function ConflictResolutionDrawer({
                   </div>
                 )}
 
+                {existingExcerpt && (
+                  <div>
+                    <span className="block text-xs font-medium text-[var(--text-muted)] mb-2">
+                      Excerpt
+                    </span>
+                    <blockquote className="p-3 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)] text-[13px] font-sans leading-5 text-[var(--text-secondary)] whitespace-pre-wrap">
+                      {existingExcerpt}
+                    </blockquote>
+                  </div>
+                )}
+
                 {existingContent && (
                   <div>
                     <span className="block text-xs font-medium text-[var(--text-muted)] mb-2">
@@ -441,6 +512,16 @@ export function ConflictResolutionDrawer({
                   Incoming claim
                 </span>
                 <div className="flex flex-wrap items-center gap-3">
+                  {incomingFilename && (
+                    <span className="text-xs font-sans text-[var(--text-muted)] truncate max-w-[160px]">
+                      {incomingFilename}
+                    </span>
+                  )}
+                  {incomingDate && (
+                    <span className="text-xs font-sans tabular-nums text-[var(--text-muted)]">
+                      {formatDate(incomingDate)}
+                    </span>
+                  )}
                   {renderMatchKindBadge(activeConflict.match_kind)}
                   <span className="font-sans text-xs tabular-nums text-[var(--text-secondary)]">
                     {formatNumericSimilarity(activeConflict.similarity_score)} similarity
@@ -486,6 +567,17 @@ export function ConflictResolutionDrawer({
                         <li key={idx}>{claim}</li>
                       ))}
                     </ul>
+                  </div>
+                )}
+
+                {incomingExcerpt && (
+                  <div>
+                    <span className="block text-xs font-medium text-[var(--text-muted)] mb-2">
+                      Excerpt
+                    </span>
+                    <blockquote className="p-3 rounded-lg bg-[var(--bg-page)] border border-[var(--border-hairline)] text-[13px] font-sans leading-5 text-[var(--text-secondary)] whitespace-pre-wrap">
+                      {incomingExcerpt}
+                    </blockquote>
                   </div>
                 )}
 

@@ -96,6 +96,15 @@ export type IngestStatus =
 
 export type IngestConflictAction = 'KEEP_BOTH' | 'REPLACE_EXISTING' | 'MERGE' | 'DISCARD_NEW';
 
+export type SourceLifecycleState =
+  'received' | 'source_searchable' | 'organizing' | 'needs_review' | 'failed';
+
+export interface RejectedFileDTO {
+  filename: string;
+  code: string;
+  message: string;
+}
+
 export interface IngestSubmitResponseDTO {
   ingest_id: string;
   job_id: string;
@@ -108,6 +117,80 @@ export interface IngestSubmitResponseDTO {
   can_retry?: boolean;
   conversation_id?: string | null;
   chat_id?: string | null;
+  batch_id?: string | null;
+  source_state?: SourceLifecycleState | null;
+  enrichment_status?: string | null;
+  rejected_files?: RejectedFileDTO[];
+}
+
+export interface IngestBatchSubmitResponseDTO {
+  batch_id?: string | null;
+  items: IngestSubmitResponseDTO[];
+  rejected_files: RejectedFileDTO[];
+}
+
+export type UnitDecisionAction = 'confirm' | 'reject' | 'mark_not_personal' | 'edit_correction';
+
+export interface KnowledgeUnitSourceSpanDTO {
+  span_id?: string;
+  quotation?: string;
+  page_number?: number;
+  start?: number;
+  end?: number;
+  [key: string]: unknown;
+}
+
+export interface KnowledgeUnitDTO {
+  id: string;
+  build_id?: string | null;
+  item_id?: string | null;
+  item_version_id?: string | null;
+  source_revision_id?: string | null;
+  section_id?: string | null;
+  extraction_origin?: string;
+  unit_type: string;
+  subject?: string;
+  subject_scope: string;
+  attributed_speaker?: string | null;
+  epistemic_status: string;
+  stated_source_date?: string | null;
+  event_at?: string | null;
+  due_at?: string | null;
+  valid_from?: string | null;
+  valid_to?: string | null;
+  date_precision?: string;
+  raw_time_expression?: string | null;
+  exact_text: string;
+  related_entities?: unknown[];
+  source_spans?: KnowledgeUnitSourceSpanDTO[];
+  confidence?: number | null;
+  publication_state: string;
+  review_reason?: string | null;
+  superseded_by_unit_id?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface UnitListResponseDTO {
+  ingest_id: string;
+  items: KnowledgeUnitDTO[];
+  total: number;
+}
+
+export interface UnitDecisionPayloadDTO {
+  action: UnitDecisionAction;
+  corrected_text?: string;
+  review_revision?: number;
+}
+
+export interface UnitDecisionResponseDTO {
+  unit_id: string;
+  ingest_id: string;
+  action: UnitDecisionAction;
+  publication_state: string;
+  subject_scope?: string | null;
+  superseded_by_unit_id?: string | null;
+  unit?: KnowledgeUnitDTO | null;
 }
 
 export interface IngestSourceDTO {
@@ -123,6 +206,7 @@ export interface IngestSourceDTO {
   extraction_status: string;
   extraction_error_code?: string | null;
   extraction_error_message?: string | null;
+  unreadable_pages?: number[];
   download_url?: string | null;
 }
 
@@ -141,6 +225,12 @@ export interface IngestConflictClaimPairDTO {
   incoming_claim?: string | null;
   relationship?: string | null;
   explanation?: string | null;
+  existing_excerpt?: string | null;
+  incoming_excerpt?: string | null;
+  existing_date?: string | null;
+  incoming_date?: string | null;
+  existing_filename?: string | null;
+  incoming_filename?: string | null;
 }
 
 export interface IngestConflictDTO {
@@ -150,11 +240,20 @@ export interface IngestConflictDTO {
   existing_version_id?: string | null;
   existing_title?: string | null;
   existing_summary?: string | null;
+  existing_excerpt?: string | null;
+  incoming_excerpt?: string | null;
+  existing_date?: string | null;
+  incoming_date?: string | null;
+  existing_filename?: string | null;
+  incoming_filename?: string | null;
   existing_claims?: string[];
   incoming_claims?: string[];
   claim_pairs?: IngestConflictClaimPairDTO[];
   claim_comparison?: Record<string, unknown> | null;
   conflict_scope?: 'upload_review' | 'publish_recheck' | string;
+  target_scope?: 'memory' | 'assertion' | string;
+  target_assertion_id?: string | null;
+  incoming_assertion_id?: string | null;
   match_kind: 'EXACT_HASH_DUPLICATE' | 'HIGH_SIMILARITY' | 'CONTRADICTION' | string;
   similarity_score: number;
   requires_resolution: boolean;
@@ -283,6 +382,13 @@ export interface IngestDraftDTO {
   can_retry?: boolean;
   conversation_id?: string | null;
   chat_id?: string | null;
+  batch_id?: string | null;
+  source_state?: SourceLifecycleState | null;
+  enrichment_status?: string | null;
+  rejected_files?: RejectedFileDTO[];
+  suggested_tags?: string[];
+  tags?: string[];
+  units?: KnowledgeUnitDTO[];
 }
 
 export interface IngestListResponseDTO {
@@ -293,6 +399,7 @@ export interface PatchIngestPayloadDTO {
   review_revision: number;
   title?: string;
   summary?: string;
+  tags?: string[];
 }
 
 export interface ConfirmIngestResolutionDTO {
@@ -331,6 +438,11 @@ export interface MemorySummaryDTO {
   created_at: string;
   updated_at: string;
   indexed_at?: string | null;
+  source_state?: SourceLifecycleState | null;
+  enrichment_status?: string | null;
+  extraction_status?: string | null;
+  partial?: boolean;
+  tags?: string[];
 }
 
 export interface MemoryListResponseDTO {
@@ -543,6 +655,9 @@ export interface ClarificationPromptDTO {
   options?: string[];
 }
 
+export type ChatDeliveryState =
+  'submitting' | 'accepted' | 'streaming' | 'completed' | 'failed' | 'cancelled';
+
 export interface ChatMessageDTO {
   id: string;
   role: 'user' | 'assistant';
@@ -553,6 +668,12 @@ export interface ChatMessageDTO {
   citations?: CitationItemDTO[];
   clarification?: ClarificationPromptDTO;
   retrieval_metadata?: Record<string, unknown> | null;
+  client_request_id?: string;
+  delivery_state?: ChatDeliveryState;
+  error_message?: string | null;
+  retryable?: boolean;
+  outside_notes?: boolean;
+  knowledge_status?: KnowledgeStatus | string;
 }
 
 export interface ConversationDTO {

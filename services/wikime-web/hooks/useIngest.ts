@@ -6,10 +6,12 @@ import {
   ApiError,
   type MutationRequestOptions,
   confirmIngest as apiConfirmIngest,
+  decideIngestUnit as apiDecideIngestUnit,
   discardIngest as apiDiscardIngest,
   getIngest,
   getRegisteredQueryClient,
   listIngestAssertions as apiListIngestAssertions,
+  listIngestUnits as apiListIngestUnits,
   listIngests,
   patchIngest as apiPatchIngest,
   resolveConflict as apiResolveConflict,
@@ -28,22 +30,25 @@ import type {
   IngestDraftDTO,
   IngestSubmitResponseDTO,
   PatchIngestPayloadDTO,
+  UnitDecisionPayloadDTO,
+  UnitDecisionResponseDTO,
+  UnitListResponseDTO,
 } from '@/lib/dtos';
 import { useAuthStore } from '@/stores/authStore';
 import { useChatStore } from '@/stores/chatStore';
-import {
-  POLLABLE_INGEST_STATUSES,
-  registerIngestResetListener,
-  useIngestStore,
-} from '@/stores/ingestStore';
+import { isDraftPollable, registerIngestResetListener, useIngestStore } from '@/stores/ingestStore';
+
+const POLL_CONCURRENCY = 3;
 
 let pollTimerId: ReturnType<typeof setTimeout> | null = null;
 let isPollInFlight = false;
+let pollGeneration = 0;
 let consecutivePollErrors = 0;
 let activeSubscribers = 0;
 let hydrationPromise: Promise<IngestDraftDTO[]> | null = null;
 let visibilityListenerAttached = false;
 const indexedNotifiedIds = new Set<string>();
+const sourceSearchableNotifiedIds = new Set<string>();
 
 function clearPollTimer(): void {
   if (pollTimerId !== null) {
@@ -59,7 +64,15 @@ function isDocumentVisible(): boolean {
 
 function getPollableDrafts(): IngestDraftDTO[] {
   const { drafts } = useIngestStore.getState();
-  return Object.values(drafts).filter((draft) => POLLABLE_INGEST_STATUSES.has(draft.status));
+  return Object.values(drafts).filter(isDraftPollable);
+}
+
+function invalidateSourceSearchableCaches(): void {
+  const client = getRegisteredQueryClient();
+  if (client) {
+    void client.invalidateQueries({ queryKey: ['memories'] });
+    void client.invalidateQueries({ queryKey: ['search'] });
+  }
 }
 
 function invalidateMemoryCaches(): void {
@@ -71,7 +84,14 @@ function invalidateMemoryCaches(): void {
   }
 }
 
-function markIndexedIfNeeded(draft: IngestDraftDTO): void {
+function notifyLifecycleMilestones(draft: IngestDraftDTO): void {
+  if (
+    draft.source_state === 'source_searchable' &&
+    !sourceSearchableNotifiedIds.has(draft.ingest_id)
+  ) {
+    sourceSearchableNotifiedIds.add(draft.ingest_id);
+    invalidateSourceSearchableCaches();
+  }
   if (draft.status === 'INDEXED' && !indexedNotifiedIds.has(draft.ingest_id)) {
     indexedNotifiedIds.add(draft.ingest_id);
     toast.success('Done — saved to memory and available for questions');
@@ -101,23 +121,45 @@ async function runPollCycle(): Promise<void> {
     return;
   }
 
+  const cycleGeneration = pollGeneration;
   isPollInFlight = true;
   let encounteredTransientError = false;
 
   try {
-    for (const draft of pollable) {
-      if (!isDocumentVisible() || activeSubscribers <= 0) break;
-      try {
-        const updated = await getIngest(draft.ingest_id);
-        useIngestStore.getState().upsertDraft(updated);
-        markIndexedIfNeeded(updated);
-      } catch (err) {
+    for (let i = 0; i < pollable.length; i += POLL_CONCURRENCY) {
+      if (cycleGeneration !== pollGeneration || !isDocumentVisible() || activeSubscribers <= 0) {
+        return;
+      }
+
+      const batch = pollable.slice(i, i + POLL_CONCURRENCY);
+      const settled = await Promise.allSettled(
+        batch.map(async (draft) => {
+          const updated = await getIngest(draft.ingest_id);
+          return { draftId: draft.ingest_id, updated };
+        }),
+      );
+
+      if (cycleGeneration !== pollGeneration) {
+        return;
+      }
+
+      for (let idx = 0; idx < settled.length; idx += 1) {
+        const result = settled[idx];
+        const draftId = batch[idx].ingest_id;
+
+        if (result.status === 'fulfilled') {
+          useIngestStore.getState().upsertDraft(result.value.updated);
+          notifyLifecycleMilestones(result.value.updated);
+          continue;
+        }
+
+        const err = result.reason;
         if (
           err instanceof ApiError &&
           (err.status === 401 || err.status === 403 || err.status === 404)
         ) {
           if (err.status === 404) {
-            useIngestStore.getState().removeDraft(draft.ingest_id);
+            useIngestStore.getState().removeDraft(draftId);
           }
           continue;
         }
@@ -125,7 +167,13 @@ async function runPollCycle(): Promise<void> {
       }
     }
   } finally {
-    isPollInFlight = false;
+    if (cycleGeneration === pollGeneration) {
+      isPollInFlight = false;
+    }
+  }
+
+  if (cycleGeneration !== pollGeneration) {
+    return;
   }
 
   if (encounteredTransientError) {
@@ -174,11 +222,13 @@ function detachVisibilityListener(): void {
 }
 
 registerIngestResetListener(() => {
+  pollGeneration += 1;
   clearPollTimer();
   isPollInFlight = false;
   consecutivePollErrors = 0;
   hydrationPromise = null;
   indexedNotifiedIds.clear();
+  sourceSearchableNotifiedIds.clear();
 });
 
 export interface UseIngestOptions {
@@ -192,6 +242,8 @@ export function useIngest(options: UseIngestOptions = {}) {
   const draftsMap = useIngestStore((s) => s.drafts);
   const orderedIds = useIngestStore((s) => s.orderedIds);
   const activeDraftId = useIngestStore((s) => s.activeDraftId);
+  const batchId = useIngestStore((s) => s.batchId);
+  const rejectedFiles = useIngestStore((s) => s.rejectedFiles);
   const isHydrated = useIngestStore((s) => s.isHydrated);
   const isHydrating = useIngestStore((s) => s.isHydrating);
   const isSubmitting = useIngestStore((s) => s.isSubmitting);
@@ -200,6 +252,8 @@ export function useIngest(options: UseIngestOptions = {}) {
   const upsertDraft = useIngestStore((s) => s.upsertDraft);
   const setDrafts = useIngestStore((s) => s.setDrafts);
   const setActiveDraftId = useIngestStore((s) => s.setActiveDraftId);
+  const setBatchMeta = useIngestStore((s) => s.setBatchMeta);
+  const clearRejectedFiles = useIngestStore((s) => s.clearRejectedFiles);
   const setHydrating = useIngestStore((s) => s.setHydrating);
   const setSubmitting = useIngestStore((s) => s.setSubmitting);
   const setLastError = useIngestStore((s) => s.setLastError);
@@ -214,10 +268,7 @@ export function useIngest(options: UseIngestOptions = {}) {
     [drafts],
   );
 
-  const hasPollable = useMemo(
-    () => drafts.some((draft) => POLLABLE_INGEST_STATUSES.has(draft.status)),
-    [drafts],
-  );
+  const hasPollable = useMemo(() => drafts.some(isDraftPollable), [drafts]);
 
   const hydrateActiveDrafts = useCallback(
     async (force = false, conversationId?: string | null): Promise<IngestDraftDTO[]> => {
@@ -238,6 +289,9 @@ export function useIngest(options: UseIngestOptions = {}) {
           );
           setDrafts(items);
           for (const item of items) {
+            if (item.source_state === 'source_searchable') {
+              sourceSearchableNotifiedIds.add(item.ingest_id);
+            }
             if (item.status === 'INDEXED') {
               indexedNotifiedIds.add(item.ingest_id);
             }
@@ -314,6 +368,10 @@ export function useIngest(options: UseIngestOptions = {}) {
           can_retry: res.can_retry,
           conversation_id: resolvedConvId,
           chat_id: resolvedChatId,
+          batch_id: res.batch_id ?? null,
+          source_state: res.source_state ?? null,
+          enrichment_status: res.enrichment_status ?? null,
+          rejected_files: res.rejected_files,
           title: null,
           summary: null,
           topics: [],
@@ -338,6 +396,13 @@ export function useIngest(options: UseIngestOptions = {}) {
 
         upsertDraft(initialDraft);
         setActiveDraftId(res.ingest_id);
+        if (res.batch_id !== undefined || res.rejected_files !== undefined) {
+          setBatchMeta({
+            batchId: res.batch_id ?? null,
+            rejectedFiles: res.rejected_files ?? [],
+          });
+        }
+        notifyLifecycleMilestones(initialDraft);
 
         if (input.chatOrigin && resolvedConvId && !useChatStore.getState().conversationId) {
           useChatStore.getState().setConversationId(resolvedConvId, resolvedChatId);
@@ -366,7 +431,7 @@ export function useIngest(options: UseIngestOptions = {}) {
         setSubmitting(false);
       }
     },
-    [setActiveDraftId, setLastError, setSubmitting, upsertDraft],
+    [setActiveDraftId, setBatchMeta, setLastError, setSubmitting, upsertDraft],
   );
 
   const refreshDraftOnConflict = useCallback(
@@ -400,11 +465,10 @@ export function useIngest(options: UseIngestOptions = {}) {
       try {
         const updated = await apiConfirmIngest(ingestId, payload);
         upsertDraft(updated);
-        if (updated.status === 'INDEXED') {
-          markIndexedIfNeeded(updated);
-        } else if (updated.status === 'AWAITING_REVIEW') {
+        notifyLifecycleMilestones(updated);
+        if (updated.status === 'AWAITING_REVIEW') {
           toast.info('Merged draft ready for review before saving.');
-        } else if (POLLABLE_INGEST_STATUSES.has(updated.status)) {
+        } else if (isDraftPollable(updated)) {
           consecutivePollErrors = 0;
           scheduleNextPoll();
         }
@@ -433,13 +497,12 @@ export function useIngest(options: UseIngestOptions = {}) {
         });
         const updated = res.draft ?? (await getIngest(ingestId));
         upsertDraft(updated);
-        if (updated.status === 'INDEXED') {
-          markIndexedIfNeeded(updated);
-        } else {
+        notifyLifecycleMilestones(updated);
+        if (updated.status !== 'INDEXED') {
           void getRegisteredQueryClient()?.invalidateQueries({ queryKey: ['conflicts'] });
           if (updated.status === 'AWAITING_REVIEW' && action === 'MERGE') {
             toast.info('Merged draft ready for review before saving.');
-          } else if (POLLABLE_INGEST_STATUSES.has(updated.status)) {
+          } else if (isDraftPollable(updated)) {
             consecutivePollErrors = 0;
             scheduleNextPoll();
           }
@@ -493,6 +556,49 @@ export function useIngest(options: UseIngestOptions = {}) {
     [],
   );
 
+  const fetchDraftUnits = useCallback(
+    async (
+      ingestId: string,
+      params?: { publication_state?: string; limit?: number; offset?: number },
+    ): Promise<UnitListResponseDTO> => {
+      return apiListIngestUnits(ingestId, params);
+    },
+    [],
+  );
+
+  const decideDraftUnit = useCallback(
+    async (
+      ingestId: string,
+      unitId: string,
+      payload: UnitDecisionPayloadDTO,
+    ): Promise<UnitDecisionResponseDTO> => {
+      try {
+        const res = await apiDecideIngestUnit(ingestId, unitId, payload);
+        const existing = useIngestStore.getState().drafts[ingestId];
+        if (existing?.units) {
+          const updatedUnits = existing.units.map((u) => {
+            if (u.id !== unitId) return u;
+            if (res.unit) return res.unit;
+            return {
+              ...u,
+              publication_state: res.publication_state,
+              subject_scope: res.subject_scope ?? u.subject_scope,
+              superseded_by_unit_id: res.superseded_by_unit_id ?? u.superseded_by_unit_id,
+            };
+          });
+          upsertDraft({ ...existing, units: updatedUnits, updated_at: new Date().toISOString() });
+        }
+        return res;
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 409) {
+          await refreshDraftOnConflict(ingestId, err);
+        }
+        throw err;
+      }
+    },
+    [refreshDraftOnConflict, upsertDraft],
+  );
+
   const submitDraftCorrection = useCallback(
     async (
       ingestId: string,
@@ -532,11 +638,14 @@ export function useIngest(options: UseIngestOptions = {}) {
     drafts,
     activeDrafts,
     activeDraftId,
+    batchId,
+    rejectedFiles,
     isHydrated,
     isHydrating,
     isSubmitting,
     lastError,
     setActiveDraftId,
+    clearRejectedFiles,
     hydrateActiveDrafts,
     submitIngest,
     patchDraft,
@@ -545,6 +654,8 @@ export function useIngest(options: UseIngestOptions = {}) {
     discardDraft,
     retryDraft,
     fetchDraftAssertions,
+    fetchDraftUnits,
+    decideDraftUnit,
     submitDraftCorrection,
   };
 }

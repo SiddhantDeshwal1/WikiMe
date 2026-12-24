@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { IngestDraftDTO, IngestStatus } from '@/lib/dtos';
+import type { IngestDraftDTO, IngestStatus, RejectedFileDTO } from '@/lib/dtos';
 
 export const POLLABLE_INGEST_STATUSES: ReadonlySet<IngestStatus> = new Set<IngestStatus>([
   'QUEUED',
@@ -8,10 +8,19 @@ export const POLLABLE_INGEST_STATUSES: ReadonlySet<IngestStatus> = new Set<Inges
   'INDEXING',
 ]);
 
+export function isDraftPollable(draft: Pick<IngestDraftDTO, 'status' | 'source_state'>): boolean {
+  if (POLLABLE_INGEST_STATUSES.has(draft.status)) {
+    return true;
+  }
+  return draft.source_state === 'received' || draft.source_state === 'organizing';
+}
+
 export interface IngestState {
   drafts: Record<string, IngestDraftDTO>;
   orderedIds: string[];
   activeDraftId: string | null;
+  batchId: string | null;
+  rejectedFiles: RejectedFileDTO[];
   isHydrated: boolean;
   isHydrating: boolean;
   isSubmitting: boolean;
@@ -21,6 +30,8 @@ export interface IngestState {
   setDrafts: (drafts: IngestDraftDTO[]) => void;
   removeDraft: (ingestId: string) => void;
   setActiveDraftId: (ingestId: string | null) => void;
+  setBatchMeta: (meta: { batchId?: string | null; rejectedFiles?: RejectedFileDTO[] }) => void;
+  clearRejectedFiles: () => void;
   setHydrating: (val: boolean) => void;
   setSubmitting: (val: boolean) => void;
   setLastError: (error: string | null) => void;
@@ -51,6 +62,8 @@ export const useIngestStore = create<IngestState>((set) => ({
   drafts: {},
   orderedIds: [],
   activeDraftId: null,
+  batchId: null,
+  rejectedFiles: [],
   isHydrated: false,
   isHydrating: false,
   isSubmitting: false,
@@ -58,9 +71,22 @@ export const useIngestStore = create<IngestState>((set) => ({
 
   upsertDraft: (draft: IngestDraftDTO) => {
     set((state) => {
+      const existing = state.drafts[draft.ingest_id];
+      const mergedDraft: IngestDraftDTO = existing
+        ? {
+            ...draft,
+            batch_id: draft.batch_id ?? existing.batch_id,
+            source_state: draft.source_state ?? existing.source_state,
+            enrichment_status: draft.enrichment_status ?? existing.enrichment_status,
+            rejected_files: draft.rejected_files ?? existing.rejected_files,
+            suggested_tags: draft.suggested_tags ?? existing.suggested_tags,
+            tags: draft.tags ?? existing.tags,
+            units: draft.units ?? existing.units,
+          }
+        : draft;
       const nextDrafts = {
         ...state.drafts,
-        [draft.ingest_id]: draft,
+        [draft.ingest_id]: mergedDraft,
       };
       const exists = state.orderedIds.includes(draft.ingest_id);
       const nextOrderedIds = exists ? state.orderedIds : [draft.ingest_id, ...state.orderedIds];
@@ -68,6 +94,7 @@ export const useIngestStore = create<IngestState>((set) => ({
         drafts: nextDrafts,
         orderedIds: nextOrderedIds,
         activeDraftId: state.activeDraftId ?? draft.ingest_id,
+        batchId: mergedDraft.batch_id ?? state.batchId,
       };
     });
   },
@@ -81,7 +108,9 @@ export const useIngestStore = create<IngestState>((set) => ({
           !existing ||
           draft.review_revision >= existing.review_revision ||
           draft.status !== existing.status ||
-          draft.updated_at !== existing.updated_at
+          draft.updated_at !== existing.updated_at ||
+          draft.source_state !== existing.source_state ||
+          draft.enrichment_status !== existing.enrichment_status
         ) {
           nextDrafts[draft.ingest_id] = draft;
         }
@@ -115,6 +144,12 @@ export const useIngestStore = create<IngestState>((set) => ({
   },
 
   setActiveDraftId: (ingestId: string | null) => set({ activeDraftId: ingestId }),
+  setBatchMeta: (meta: { batchId?: string | null; rejectedFiles?: RejectedFileDTO[] }) =>
+    set((state) => ({
+      batchId: meta.batchId !== undefined ? meta.batchId : state.batchId,
+      rejectedFiles: meta.rejectedFiles !== undefined ? meta.rejectedFiles : state.rejectedFiles,
+    })),
+  clearRejectedFiles: () => set({ rejectedFiles: [] }),
   setHydrating: (val: boolean) => set({ isHydrating: val }),
   setSubmitting: (val: boolean) => set({ isSubmitting: val }),
   setLastError: (error: string | null) => set({ lastError: error }),
@@ -131,6 +166,8 @@ export const useIngestStore = create<IngestState>((set) => ({
       drafts: {},
       orderedIds: [],
       activeDraftId: null,
+      batchId: null,
+      rejectedFiles: [],
       isHydrated: false,
       isHydrating: false,
       isSubmitting: false,

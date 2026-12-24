@@ -94,6 +94,88 @@ export interface FileValidationResult {
   error: string | null;
 }
 
+export type RejectedFileCode =
+  'UNSUPPORTED_TYPE' | 'FILE_TOO_LARGE' | 'MAX_FILES_EXCEEDED' | 'TOTAL_SIZE_EXCEEDED';
+
+export interface RejectedIngestFile {
+  file: File;
+  code: RejectedFileCode;
+  reason: string;
+}
+
+export interface PartialFileValidationResult {
+  accepted: File[];
+  rejected: RejectedIngestFile[];
+}
+
+/**
+ * Validates incoming files individually so valid files in a batch can proceed
+ * while invalid files are returned with machine-readable codes and reasons.
+ */
+export function validateIngestFilesPartial(
+  incomingFiles: File[],
+  existingFiles: File[] = [],
+): PartialFileValidationResult {
+  const accepted: File[] = [...existingFiles];
+  const rejected: RejectedIngestFile[] = [];
+
+  if (incomingFiles.length === 0) {
+    return { accepted, rejected };
+  }
+
+  let totalBytes = accepted.reduce((sum, file) => sum + file.size, 0);
+
+  for (const file of incomingFiles) {
+    if (!isAcceptedIngestFile(file)) {
+      rejected.push({
+        file,
+        code: 'UNSUPPORTED_TYPE',
+        reason: `Unsupported file "${file.name}". Supported formats: PDF, DOCX, Markdown, TXT, code/config/text files, Dockerfile, and Makefile.`,
+      });
+      continue;
+    }
+
+    if (file.size > INGEST_LIMITS.MAX_FILE_BYTES) {
+      rejected.push({
+        file,
+        code: 'FILE_TOO_LARGE',
+        reason: `"${file.name}" exceeds the 10 MiB per-file limit.`,
+      });
+      continue;
+    }
+
+    const alreadyAdded = accepted.some(
+      (f) => f.name === file.name && f.size === file.size && f.lastModified === file.lastModified,
+    );
+    if (alreadyAdded) {
+      continue;
+    }
+
+    if (accepted.length >= INGEST_LIMITS.MAX_FILES) {
+      rejected.push({
+        file,
+        code: 'MAX_FILES_EXCEEDED',
+        reason: `Skipped "${file.name}": you can attach at most ${INGEST_LIMITS.MAX_FILES} files per upload.`,
+      });
+      continue;
+    }
+
+    if (totalBytes + file.size > INGEST_LIMITS.MAX_TOTAL_BYTES) {
+      rejected.push({
+        file,
+        code: 'TOTAL_SIZE_EXCEEDED',
+        reason: `Skipped "${file.name}": combined file size exceeds the 25 MiB total upload limit.`,
+      });
+      continue;
+    }
+
+    accepted.push(file);
+    totalBytes += file.size;
+  }
+
+  return { accepted, rejected };
+}
+
 /**
  * Validates incoming files against supported extensions/filenames, max file count (5),
  * per-file limit (10 MiB), and combined upload limit (25 MiB).

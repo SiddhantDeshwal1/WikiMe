@@ -11,9 +11,12 @@ import {
   GitMerge,
   Loader2,
   PenLine,
+  Plus,
   RefreshCw,
   ShieldAlert,
+  Tag,
   Trash2,
+  X,
 } from 'lucide-react';
 import { CompletionBurst } from '@/components/motion/CompletionBurst';
 import {
@@ -25,7 +28,12 @@ import {
   type ThoughtStepStatus,
 } from '@/components/ui/thought-chain';
 import { ApiError } from '@/lib/apiClient';
-import { formatSourceExtractionStatus, getIngestDisplay } from '@/lib/ingestDisplay';
+import {
+  extractUnreadablePages,
+  formatSourceExtractionStatus,
+  getIngestDisplay,
+  type SourceStateTone,
+} from '@/lib/ingestDisplay';
 import { useIngest } from '@/hooks/useIngest';
 import type {
   AssertionPreviewDTO,
@@ -35,6 +43,8 @@ import type {
   IngestConflictDTO,
   IngestDraftDTO,
   IngestSourceDTO,
+  KnowledgeUnitDTO,
+  UnitDecisionAction,
 } from '@/lib/dtos';
 import { POLLABLE_INGEST_STATUSES, useIngestStore } from '@/stores/ingestStore';
 import { useUIStore } from '@/stores/uiStore';
@@ -163,6 +173,56 @@ function getWarningBadgeLabel(warning: ExtractionWarningDTO): string {
   return warning.type.replace(/_/g, ' ').toLowerCase();
 }
 
+function getSourceStateBadgeClasses(tone: SourceStateTone): string {
+  switch (tone) {
+    case 'positive':
+      return 'bg-[rgba(76,195,138,0.14)] text-[var(--semantic-positive,#4CC38A)] border-[rgba(76,195,138,0.3)]';
+    case 'info':
+      return 'bg-[rgba(75,131,242,0.14)] text-[var(--accent-ring,#7CA6F8)] border-[rgba(124,166,248,0.35)]';
+    case 'warning':
+      return 'bg-amber-500/12 text-amber-300 border-amber-500/35';
+    case 'negative':
+      return 'bg-[rgba(229,72,77,0.12)] text-[var(--semantic-negative-text,#ff8a8d)] border-[rgba(229,72,77,0.35)]';
+    case 'neutral':
+    default:
+      return 'bg-[var(--bg-raised,#232325)] text-[var(--text-secondary,#A1A1A6)] border-[var(--border-hairline,rgba(237,237,237,0.08))]';
+  }
+}
+
+function formatUnitDateLabel(value?: string | null): string | null {
+  if (!value) return null;
+  const parsed = Date.parse(value);
+  if (Number.isNaN(parsed)) return value;
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(new Date(parsed));
+}
+
+function formatConflictDateLabel(value?: string | null): string | null {
+  if (!value) return null;
+  const parsed = Date.parse(value);
+  if (Number.isNaN(parsed)) return value;
+  return new Intl.DateTimeFormat('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(new Date(parsed));
+}
+
+function formatEpistemicStatus(status?: string | null): string {
+  if (!status) return 'Unknown';
+  return status.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function getInitialTags(draft: IngestDraftDTO): string[] {
+  const source = draft.tags ?? draft.suggested_tags ?? [];
+  return Array.from(new Set(source.map((t) => t.trim()).filter(Boolean)));
+}
+
 export interface IngestReviewCardProps {
   draft: IngestDraftDTO;
   className?: string;
@@ -181,6 +241,7 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
     discardDraft,
     retryDraft,
     fetchDraftAssertions,
+    decideDraftUnit,
     submitDraftCorrection,
   } = useIngest({
     autoHydrate: false,
@@ -205,6 +266,13 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
 
   const [titleInput, setTitleInput] = useState(draft.title ?? '');
   const [summaryInput, setSummaryInput] = useState(draft.summary ?? '');
+  const [tagsInput, setTagsInput] = useState<string[]>(() => getInitialTags(draft));
+  const [newTagValue, setNewTagValue] = useState('');
+  const [units, setUnits] = useState<KnowledgeUnitDTO[]>(draft.units ?? []);
+  const [editingUnitId, setEditingUnitId] = useState<string | null>(null);
+  const [unitEditText, setUnitEditText] = useState('');
+  const [unitBusyId, setUnitBusyId] = useState<string | null>(null);
+  const [unitError, setUnitError] = useState<string | null>(null);
   const [selectedResolutions, setSelectedResolutions] = useState<
     Record<string, IngestConflictAction>
   >({});
@@ -225,8 +293,23 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
   useEffect(() => {
     setTitleInput(draft.title ?? '');
     setSummaryInput(draft.summary ?? '');
+    const sourceTags = draft.tags ?? draft.suggested_tags ?? [];
+    setTagsInput(Array.from(new Set(sourceTags.map((t) => t.trim()).filter(Boolean))));
+    setNewTagValue('');
     setSelectedResolutions({});
-  }, [draft.ingest_id, draft.review_revision, draft.title, draft.summary]);
+  }, [
+    draft.ingest_id,
+    draft.review_revision,
+    draft.title,
+    draft.summary,
+    draft.tags,
+    draft.suggested_tags,
+  ]);
+
+  useEffect(() => {
+    setUnits(draft.units ?? []);
+    setUnitError(null);
+  }, [draft.ingest_id, draft.units]);
 
   useEffect(() => {
     setLoadedAssertions(draft.assertion_previews ?? []);
@@ -262,6 +345,14 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
   const isAnalysisStale = draft.analysis_status === 'STALE';
   const formattedExpiry = useMemo(() => formatDraftExpiryUtc(draft), [draft]);
   const extractionWarnings = draft.extraction_warnings ?? [];
+  const partialSources = useMemo(
+    () => draft.sources.filter((src) => (src.extraction_status ?? '').toUpperCase() === 'PARTIAL'),
+    [draft.sources],
+  );
+  const reviewUnits = useMemo(
+    () => units.filter((unit) => (unit.publication_state ?? '').toUpperCase() === 'NEEDS_REVIEW'),
+    [units],
+  );
   const totalAssertionsCount = Math.max(draft.total_assertions_count ?? 0, loadedAssertions.length);
   const hasMoreAssertions = loadedAssertions.length < totalAssertionsCount;
 
@@ -302,16 +393,79 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
     setActionError(err instanceof Error ? err.message : fallback);
   };
 
+  const handleAddTag = () => {
+    const trimmed = newTagValue.trim();
+    if (!trimmed) return;
+    setTagsInput((prev) =>
+      prev.some((tag) => tag.toLowerCase() === trimmed.toLowerCase()) ? prev : [...prev, trimmed],
+    );
+    setNewTagValue('');
+  };
+
+  const handleRemoveTag = (tagToRemove: string) => {
+    setTagsInput((prev) => prev.filter((tag) => tag !== tagToRemove));
+  };
+
+  const handleUnitDecision = async (
+    unit: KnowledgeUnitDTO,
+    action: UnitDecisionAction,
+    correctedText?: string,
+  ) => {
+    if (unitBusyId) return;
+    setUnitBusyId(unit.id);
+    setUnitError(null);
+    setConflictRefreshNotice(null);
+    try {
+      const res = await decideDraftUnit(draft.ingest_id, unit.id, {
+        action,
+        corrected_text: correctedText,
+        review_revision: draft.review_revision,
+      });
+      setUnits((prev) =>
+        prev.map((item) => {
+          if (item.id !== unit.id) return item;
+          if (res.unit) return res.unit;
+          return {
+            ...item,
+            publication_state: res.publication_state,
+            subject_scope: res.subject_scope ?? item.subject_scope,
+            superseded_by_unit_id: res.superseded_by_unit_id ?? item.superseded_by_unit_id,
+          };
+        }),
+      );
+      if (action === 'edit_correction') {
+        setEditingUnitId(null);
+        setUnitEditText('');
+      }
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 409) {
+        setConflictRefreshNotice(
+          'This draft changed before saving. Loaded the latest version—please review and confirm.',
+        );
+        setUnitError(null);
+        return;
+      }
+      setUnitError(err instanceof Error ? err.message : 'Unable to save fact review decision.');
+    } finally {
+      setUnitBusyId(null);
+    }
+  };
+
   const handleSaveMetadata = async () => {
     if (actionBusy || !isAwaitingReview) return;
     setActionBusy(true);
     setActionError(null);
     setConflictRefreshNotice(null);
     try {
+      const hasTagContext =
+        tagsInput.length > 0 ||
+        (draft.suggested_tags?.length ?? 0) > 0 ||
+        (draft.tags?.length ?? 0) > 0;
       await patchDraft(draft.ingest_id, {
         review_revision: draft.review_revision,
         title: titleInput.trim() || undefined,
         summary: summaryInput.trim() || undefined,
+        ...(hasTagContext ? { tags: tagsInput } : {}),
       });
     } catch (err) {
       handleActionError(err, 'Unable to save draft edits.');
@@ -452,6 +606,7 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
       aria-label={`Upload review ${draft.title || draft.sources[0]?.original_filename || draft.ingest_id}`}
       data-ingest-id={draft.ingest_id}
       data-status={draft.status}
+      data-source-state={draft.source_state ?? undefined}
       className={cn(
         'w-full max-w-[720px] mx-auto rounded-2xl border border-[var(--gx-border)] bg-[var(--bg-card,#19191B)] p-4 text-sm font-sans text-[var(--text-primary,#EDEDED)] space-y-3',
         className,
@@ -483,7 +638,20 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
         </div>
 
         <div className="flex items-center gap-2">
-          {isIndexed ? (
+          {display.sourceStateDisplay ? (
+            <span
+              data-testid="source-lifecycle-badge"
+              className={cn(
+                'relative inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium border',
+                getSourceStateBadgeClasses(display.sourceStateDisplay.tone),
+              )}
+            >
+              {display.sourceStateDisplay.state === 'source_searchable' && (
+                <CompletionBurst active />
+              )}
+              {display.sourceStateDisplay.label}
+            </span>
+          ) : isIndexed ? (
             <span className="relative inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium bg-[rgba(76,195,138,0.14)] text-[var(--semantic-positive,#4CC38A)] border border-[rgba(76,195,138,0.3)]">
               <CompletionBurst active={isIndexed} />
               {isIncognitoMode && !draft.conversation_id
@@ -521,6 +689,55 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
           className="rounded-xl border border-[rgba(229,72,77,0.4)] bg-[rgba(229,72,77,0.12)] px-3 py-2 text-xs text-[var(--semantic-negative,#E5484D)]"
         >
           {actionError}
+        </div>
+      )}
+
+      {/* Persistent Partial Extraction Banner (never auto-collapsed) */}
+      {partialSources.length > 0 && (
+        <div
+          role="alert"
+          aria-label="Partial extraction warning"
+          data-testid="partial-extraction-banner"
+          className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 space-y-2 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <AlertTriangle
+              className="w-4 h-4 shrink-0 text-amber-400"
+              strokeWidth={2}
+              aria-hidden="true"
+            />
+            <span className="inline-flex items-center rounded-full border border-amber-500/35 bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-200">
+              Partially extracted
+            </span>
+            <span className="text-amber-100">
+              Some pages could not be read. Review affected pages below.
+            </span>
+          </div>
+          <ul className="space-y-1.5 pl-6">
+            {partialSources.map((src) => {
+              const unreadablePages = extractUnreadablePages(src);
+              return (
+                <li
+                  key={src.source_id || src.id || src.original_filename || 'partial-source'}
+                  className="space-y-0.5 text-[var(--text-primary,#EDEDED)]"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-medium">{src.original_filename || 'Uploaded file'}</span>
+                    {unreadablePages.length > 0 && (
+                      <span className="font-sans tabular-nums text-amber-200">
+                        Unreadable pages: {unreadablePages.join(', ')}
+                      </span>
+                    )}
+                  </div>
+                  {src.extraction_error_message && (
+                    <p className="text-[var(--text-secondary,#A1A1A6)] break-words">
+                      {src.extraction_error_message}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
         </div>
       )}
 
@@ -707,6 +924,219 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
                         className="w-full rounded-xl border border-[var(--border-hairline,rgba(237,237,237,0.12))] bg-[var(--bg-raised,#232325)] px-3 py-2 text-sm font-sans text-[var(--text-primary,#EDEDED)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring,#7CA6F8)]"
                       />
                     </div>
+
+                    <div className="space-y-1.5" aria-label="Suggested tags">
+                      <label
+                        htmlFor={`ingest-tags-${draft.ingest_id}`}
+                        className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary,#A1A1A6)]"
+                      >
+                        <Tag className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
+                        <span>Tags</span>
+                      </label>
+                      {tagsInput.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {tagsInput.map((tag) => (
+                            <span
+                              key={tag}
+                              className="inline-flex items-center gap-1 rounded-full border border-[var(--border-hairline,rgba(237,237,237,0.12))] bg-[var(--bg-raised,#232325)] px-2.5 py-0.5 text-xs text-[var(--text-primary,#EDEDED)]"
+                            >
+                              <span>{tag}</span>
+                              <button
+                                type="button"
+                                aria-label={`Remove tag ${tag}`}
+                                onClick={() => handleRemoveTag(tag)}
+                                className="text-[var(--text-muted,#85858B)] hover:text-[var(--text-primary,#EDEDED)] cursor-pointer"
+                              >
+                                <X className="w-3 h-3" strokeWidth={2} aria-hidden="true" />
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <div className="flex items-center gap-2">
+                        <input
+                          id={`ingest-tags-${draft.ingest_id}`}
+                          type="text"
+                          value={newTagValue}
+                          onChange={(e) => setNewTagValue(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleAddTag();
+                            }
+                          }}
+                          placeholder="Add a tag"
+                          className="flex-1 rounded-xl border border-[var(--border-hairline,rgba(237,237,237,0.12))] bg-[var(--bg-raised,#232325)] px-3 py-1.5 text-xs font-sans text-[var(--text-primary,#EDEDED)] placeholder:text-[var(--text-muted,#85858B)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring,#7CA6F8)]"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleAddTag}
+                          disabled={!newTagValue.trim()}
+                          className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline,rgba(237,237,237,0.12))] bg-[var(--bg-raised,#232325)] px-2.5 py-1.5 text-xs text-[var(--text-secondary,#A1A1A6)] hover:text-[var(--text-primary,#EDEDED)] cursor-pointer disabled:opacity-50"
+                        >
+                          <Plus className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
+                          <span>Add tag</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </ThoughtChainItem>
+              )}
+
+              {/* Uncertain Personal Facts Review Section */}
+              {reviewUnits.length > 0 && (
+                <ThoughtChainItem>
+                  <div
+                    className="space-y-2.5 pt-1"
+                    aria-label="Uncertain personal facts"
+                    data-testid="uncertain-personal-facts"
+                  >
+                    <h4 className="text-xs font-medium text-amber-300 flex items-center gap-1.5">
+                      <AlertTriangle
+                        className="w-3.5 h-3.5 shrink-0 text-amber-400"
+                        strokeWidth={2}
+                        aria-hidden="true"
+                      />
+                      <span>Uncertain personal facts ({reviewUnits.length})</span>
+                    </h4>
+                    {unitError && (
+                      <p
+                        role="alert"
+                        className="text-xs text-[var(--semantic-negative-text,#ff8a8d)]"
+                      >
+                        {unitError}
+                      </p>
+                    )}
+                    <ul className="space-y-2.5">
+                      {reviewUnits.map((unit) => {
+                        const firstQuote = unit.source_spans?.find((s) => s.quotation)?.quotation;
+                        const quoteText = firstQuote || unit.exact_text;
+                        const dates = [
+                          unit.stated_source_date
+                            ? `Source: ${formatUnitDateLabel(unit.stated_source_date)}`
+                            : null,
+                          unit.event_at ? `Event: ${formatUnitDateLabel(unit.event_at)}` : null,
+                          unit.due_at ? `Due: ${formatUnitDateLabel(unit.due_at)}` : null,
+                          unit.raw_time_expression ? `Time: ${unit.raw_time_expression}` : null,
+                        ].filter(Boolean);
+                        const isBusy = unitBusyId === unit.id;
+                        const isEditing = editingUnitId === unit.id;
+
+                        return (
+                          <li
+                            key={unit.id}
+                            className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 space-y-2 text-xs min-w-0"
+                          >
+                            <blockquote className="rounded-lg bg-[var(--bg-raised,#232325)] border border-[var(--border-hairline,rgba(237,237,237,0.08))] px-2.5 py-2 text-[var(--text-primary,#EDEDED)] break-words">
+                              “{quoteText}”
+                            </blockquote>
+
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-secondary,#A1A1A6)]">
+                              <span>
+                                Speaker:{' '}
+                                <strong className="font-medium text-[var(--text-primary,#EDEDED)]">
+                                  {unit.attributed_speaker || 'Unknown'}
+                                </strong>
+                              </span>
+                              <span>
+                                Status:{' '}
+                                <strong className="font-medium text-[var(--text-primary,#EDEDED)]">
+                                  {formatEpistemicStatus(unit.epistemic_status)}
+                                </strong>
+                              </span>
+                              {dates.length > 0 && (
+                                <span className="font-sans tabular-nums text-[var(--text-muted,#85858B)]">
+                                  {dates.join(' · ')}
+                                </span>
+                              )}
+                            </div>
+
+                            {isEditing ? (
+                              <div className="space-y-2 pt-1">
+                                <label
+                                  htmlFor={`unit-edit-${unit.id}`}
+                                  className="block text-[11px] font-medium text-[var(--text-secondary,#A1A1A6)]"
+                                >
+                                  Corrected fact
+                                </label>
+                                <textarea
+                                  id={`unit-edit-${unit.id}`}
+                                  rows={2}
+                                  value={unitEditText}
+                                  onChange={(e) => setUnitEditText(e.target.value)}
+                                  className="w-full rounded-lg border border-[var(--border-hairline,rgba(237,237,237,0.12))] bg-[var(--bg-card,#19191B)] px-2.5 py-1.5 text-xs text-[var(--text-primary,#EDEDED)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring,#7CA6F8)]"
+                                />
+                                <div className="flex flex-wrap gap-2">
+                                  <button
+                                    type="button"
+                                    disabled={isBusy || !unitEditText.trim()}
+                                    onClick={() =>
+                                      void handleUnitDecision(
+                                        unit,
+                                        'edit_correction',
+                                        unitEditText.trim(),
+                                      )
+                                    }
+                                    className="rounded-lg px-2.5 py-1 text-xs font-medium bg-[var(--btn-primary-bg,#EDEDED)] text-[var(--btn-primary-ink,#141415)] cursor-pointer disabled:opacity-50"
+                                  >
+                                    Save correction
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => {
+                                      setEditingUnitId(null);
+                                      setUnitEditText('');
+                                    }}
+                                    className="rounded-lg px-2.5 py-1 text-xs border border-[var(--border-hairline,rgba(237,237,237,0.12))] text-[var(--text-secondary,#A1A1A6)] cursor-pointer disabled:opacity-50"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="flex flex-wrap gap-2 pt-1">
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleUnitDecision(unit, 'confirm')}
+                                  className="rounded-lg px-2.5 py-1 text-xs font-medium border border-[rgba(76,195,138,0.35)] bg-[rgba(76,195,138,0.12)] text-[var(--semantic-positive,#4CC38A)] cursor-pointer disabled:opacity-50"
+                                >
+                                  Confirm
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleUnitDecision(unit, 'mark_not_personal')}
+                                  className="rounded-lg px-2.5 py-1 text-xs border border-[var(--border-hairline,rgba(237,237,237,0.12))] bg-[var(--bg-raised,#232325)] text-[var(--text-secondary,#A1A1A6)] hover:text-[var(--text-primary,#EDEDED)] cursor-pointer disabled:opacity-50"
+                                >
+                                  Not about me
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => {
+                                    setEditingUnitId(unit.id);
+                                    setUnitEditText(unit.exact_text);
+                                  }}
+                                  className="rounded-lg px-2.5 py-1 text-xs border border-[var(--border-hairline,rgba(237,237,237,0.12))] bg-[var(--bg-raised,#232325)] text-[var(--text-secondary,#A1A1A6)] hover:text-[var(--text-primary,#EDEDED)] cursor-pointer disabled:opacity-50"
+                                >
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleUnitDecision(unit, 'reject')}
+                                  className="rounded-lg px-2.5 py-1 text-xs border border-[rgba(229,72,77,0.35)] bg-[rgba(229,72,77,0.08)] text-[var(--semantic-negative-text,#ff8a8d)] cursor-pointer disabled:opacity-50"
+                                >
+                                  Reject
+                                </button>
+                              </div>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
                   </div>
                 </ThoughtChainItem>
               )}
@@ -1065,10 +1495,22 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
                           )}
 
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                            <div className="rounded-lg border border-[var(--border-hairline,rgba(237,237,237,0.08))] bg-[var(--bg-raised,#232325)] p-2.5 space-y-1">
-                              <p className="text-[11px] font-medium text-[var(--text-muted,#85858B)]">
-                                Existing claims
-                              </p>
+                            <div className="rounded-lg border border-[var(--border-hairline,rgba(237,237,237,0.08))] bg-[var(--bg-raised,#232325)] p-2.5 space-y-1.5">
+                              <div className="flex flex-wrap items-center justify-between gap-1">
+                                <p className="text-[11px] font-medium text-[var(--text-muted,#85858B)]">
+                                  Existing claims
+                                </p>
+                                {(conflict.existing_filename || conflict.existing_date) && (
+                                  <span className="text-[10px] font-sans tabular-nums text-[var(--text-muted,#85858B)]">
+                                    {[
+                                      conflict.existing_filename,
+                                      formatConflictDateLabel(conflict.existing_date),
+                                    ]
+                                      .filter(Boolean)
+                                      .join(' · ')}
+                                  </span>
+                                )}
+                              </div>
                               {conflict.existing_claims && conflict.existing_claims.length > 0 ? (
                                 <ul className="list-disc pl-4 space-y-0.5">
                                   {conflict.existing_claims.map((claim, idx) => (
@@ -1080,12 +1522,32 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
                                   {conflict.existing_summary || 'No extracted claims listed.'}
                                 </p>
                               )}
+                              {conflict.existing_excerpt && (
+                                <blockquote className="rounded border border-[var(--border-hairline,rgba(237,237,237,0.06))] bg-[var(--bg-card,#19191B)] p-2 text-[11px] text-[var(--text-secondary,#A1A1A6)] whitespace-pre-wrap">
+                                  {conflict.existing_excerpt}
+                                </blockquote>
+                              )}
                             </div>
 
-                            <div className="rounded-lg border border-[var(--border-hairline,rgba(237,237,237,0.08))] bg-[var(--bg-raised,#232325)] p-2.5 space-y-1">
-                              <p className="text-[11px] font-medium text-[var(--text-muted,#85858B)]">
-                                Incoming claims
-                              </p>
+                            <div className="rounded-lg border border-[var(--border-hairline,rgba(237,237,237,0.08))] bg-[var(--bg-raised,#232325)] p-2.5 space-y-1.5">
+                              <div className="flex flex-wrap items-center justify-between gap-1">
+                                <p className="text-[11px] font-medium text-[var(--text-muted,#85858B)]">
+                                  Incoming claims
+                                </p>
+                                {(conflict.incoming_filename ||
+                                  conflict.incoming_date ||
+                                  draft.sources[0]?.original_filename) && (
+                                  <span className="text-[10px] font-sans tabular-nums text-[var(--text-muted,#85858B)]">
+                                    {[
+                                      conflict.incoming_filename ||
+                                        draft.sources[0]?.original_filename,
+                                      formatConflictDateLabel(conflict.incoming_date),
+                                    ]
+                                      .filter(Boolean)
+                                      .join(' · ')}
+                                  </span>
+                                )}
+                              </div>
                               {conflict.incoming_claims && conflict.incoming_claims.length > 0 ? (
                                 <ul className="list-disc pl-4 space-y-0.5">
                                   {conflict.incoming_claims.map((claim, idx) => (
@@ -1097,8 +1559,52 @@ export function IngestReviewCard({ draft: propDraft, className }: IngestReviewCa
                                   {summaryInput || draft.summary || 'No extracted claims listed.'}
                                 </p>
                               )}
+                              {conflict.incoming_excerpt && (
+                                <blockquote className="rounded border border-[var(--border-hairline,rgba(237,237,237,0.06))] bg-[var(--bg-card,#19191B)] p-2 text-[11px] text-[var(--text-secondary,#A1A1A6)] whitespace-pre-wrap">
+                                  {conflict.incoming_excerpt}
+                                </blockquote>
+                              )}
                             </div>
                           </div>
+
+                          {conflict.claim_pairs && conflict.claim_pairs.length > 0 && (
+                            <div className="space-y-1.5">
+                              <p className="text-[11px] font-medium text-[var(--text-muted,#85858B)]">
+                                Claim comparison
+                              </p>
+                              {conflict.claim_pairs.map((pair, pairIdx) => (
+                                <div
+                                  key={pairIdx}
+                                  className="rounded-lg border border-[var(--border-hairline,rgba(237,237,237,0.08))] bg-[var(--bg-card,#19191B)] p-2 space-y-1.5"
+                                >
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                    <div>
+                                      <p className="text-[10px] text-[var(--text-muted,#85858B)]">
+                                        Existing
+                                      </p>
+                                      <p>{pair.existing_claim || '—'}</p>
+                                    </div>
+                                    <div>
+                                      <p className="text-[10px] text-[var(--text-muted,#85858B)]">
+                                        Incoming
+                                      </p>
+                                      <p>{pair.incoming_claim || '—'}</p>
+                                    </div>
+                                  </div>
+                                  {(pair.relationship || pair.explanation) && (
+                                    <p className="text-[11px] text-[var(--text-secondary,#A1A1A6)]">
+                                      {pair.relationship && (
+                                        <span className="font-medium text-[var(--accent-ring,#7CA6F8)] mr-1.5">
+                                          {pair.relationship}
+                                        </span>
+                                      )}
+                                      {pair.explanation}
+                                    </p>
+                                  )}
+                                </div>
+                              ))}
+                            </div>
+                          )}
 
                           <div className="flex flex-wrap gap-2">
                             {CONFLICT_BUTTONS.map(({ action, label }) => {

@@ -49,13 +49,21 @@ import type {
   SignupStartRequestDTO,
   SignupVerifyRequestDTO,
   TokenUsageResponseDTO,
+  UnitDecisionPayloadDTO,
+  UnitDecisionResponseDTO,
+  UnitListResponseDTO,
   UpdateUserPreferencesRequestDTO,
 } from '@/lib/dtos';
+import { toast } from 'sonner';
 import {
   authStore,
   clearSessionScopedCaches,
   registerSessionCacheClearer,
 } from '@/stores/authStore';
+import { useChatStore } from '@/stores/chatStore';
+
+export const AUTH_EXPIRED_MESSAGE =
+  'Your session expired. Please sign in again to resend your message.';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -276,6 +284,17 @@ export async function refreshAccessToken(): Promise<string | null> {
   return session?.access_token ?? null;
 }
 
+function captureUnacceptedDraft(): string | null {
+  const state = useChatStore.getState();
+  for (let i = state.messages.length - 1; i >= 0; i -= 1) {
+    const msg = state.messages[i];
+    if (msg.role === 'user' && msg.delivery_state === 'submitting' && msg.content.trim()) {
+      return msg.content;
+    }
+  }
+  return state.restoredDraft;
+}
+
 /**
  * Authenticated fetch wrapper that always includes HttpOnly cookies,
  * injects Bearer token and tenant headers from authStore, and performs
@@ -292,6 +311,7 @@ export async function apiFetch(input: string, init: ApiFetchInit = {}): Promise<
   });
 
   if (response.status === 401 && !skipAuthRefresh && !isNoRefreshAuthPath(input)) {
+    const pendingDraft = captureUnacceptedDraft();
     const refreshedToken = await refreshAccessToken();
     if (refreshedToken) {
       const retryHeaders = buildAuthHeaders(initHeaders, refreshedToken);
@@ -303,6 +323,12 @@ export async function apiFetch(input: string, init: ApiFetchInit = {}): Promise<
     }
 
     authStore.clearAuth();
+    const chatStore = useChatStore.getState();
+    if (pendingDraft) {
+      chatStore.setRestoredDraft(pendingDraft);
+    }
+    chatStore.setAuthExpiredMessage(AUTH_EXPIRED_MESSAGE);
+    toast.error(AUTH_EXPIRED_MESSAGE);
   }
 
   return response;
@@ -903,6 +929,48 @@ export async function listIngestAssertions(
     throw await parseApiErrorResponse(response, 'Unable to load extracted assertions.');
   }
   return (await response.json()) as IngestAssertionListResponseDTO;
+}
+
+export async function listIngestUnits(
+  ingestId: string,
+  params?: { publication_state?: string; limit?: number; offset?: number },
+  signal?: AbortSignal,
+): Promise<UnitListResponseDTO> {
+  const qs = new URLSearchParams();
+  if (params?.publication_state) qs.set('publication_state', params.publication_state);
+  if (typeof params?.limit === 'number') qs.set('limit', String(params.limit));
+  if (typeof params?.offset === 'number') qs.set('offset', String(params.offset));
+  const query = qs.toString();
+  const baseUrl = `${API_ENDPOINTS.INGEST_DETAIL(ingestId)}/units`;
+  const url = query ? `${baseUrl}?${query}` : baseUrl;
+
+  const response = await apiFetch(url, { method: 'GET', signal });
+  if (!response.ok) {
+    throw await parseApiErrorResponse(response, 'Unable to load extracted knowledge units.');
+  }
+  return (await response.json()) as UnitListResponseDTO;
+}
+
+export async function decideIngestUnit(
+  ingestId: string,
+  unitId: string,
+  payload: UnitDecisionPayloadDTO,
+  options?: MutationRequestOptions,
+): Promise<UnitDecisionResponseDTO> {
+  const url = `${API_ENDPOINTS.INGEST_DETAIL(ingestId)}/units/${encodeURIComponent(unitId)}/decision`;
+  const response = await apiFetch(url, {
+    method: 'POST',
+    headers: withIdempotencyHeaders(
+      { 'Content-Type': 'application/json' },
+      options?.idempotencyKey,
+    ),
+    body: JSON.stringify(payload),
+    signal: options?.signal,
+  });
+  if (!response.ok) {
+    throw await parseApiErrorResponse(response, 'Unable to save review decision.');
+  }
+  return (await response.json()) as UnitDecisionResponseDTO;
 }
 
 export async function submitIngestCorrection(

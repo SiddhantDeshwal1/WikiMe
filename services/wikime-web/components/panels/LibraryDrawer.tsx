@@ -11,6 +11,7 @@ import {
   FileText,
   Globe,
   Loader2,
+  PenLine,
   RefreshCw,
   Search,
   Trash2,
@@ -20,9 +21,10 @@ import { toast } from 'sonner';
 import { MotionDialog } from '@/components/motion/MotionDialog';
 import { useElasticOverscroll } from '@/hooks/useElasticOverscroll';
 import { downloadAuthenticatedSource } from '@/components/chat/CitationCardsTray';
-import { deleteMemory, getMemory, listMemories } from '@/lib/apiClient';
+import { deleteMemory, getMemory, listMemories, submitMemoryCorrection } from '@/lib/apiClient';
 import { API_ENDPOINTS } from '@/lib/constants';
 import type { MemorySummaryDTO } from '@/lib/dtos';
+import { getSourceLifecycleDisplay, type SourceStateTone } from '@/lib/ingestDisplay';
 import { useAuthStore } from '@/stores/authStore';
 import { useUIStore } from '@/stores/uiStore';
 import { cn } from '@/lib/utils';
@@ -77,6 +79,57 @@ function formatSourceKindLabel(sourceKind: string): string {
   }
 }
 
+function getBadgeToneClasses(tone: SourceStateTone): string {
+  switch (tone) {
+    case 'positive':
+      return 'bg-[rgba(76,195,138,0.12)] text-[var(--semantic-positive,#4CC38A)] border-[rgba(76,195,138,0.3)]';
+    case 'info':
+      return 'bg-[rgba(75,131,242,0.12)] text-[var(--accent-ring,#7CA6F8)] border-[rgba(124,166,248,0.3)]';
+    case 'warning':
+      return 'bg-amber-500/12 text-amber-300 border-amber-500/35';
+    case 'negative':
+      return 'bg-[rgba(229,72,77,0.12)] text-[var(--semantic-negative-text,#ff8a8d)] border-[rgba(229,72,77,0.35)]';
+    case 'neutral':
+    default:
+      return 'bg-[var(--bg-raised)] text-[var(--text-secondary)] border-[var(--border-hairline)]';
+  }
+}
+
+function renderMemoryStatusBadges(
+  item: Pick<
+    MemorySummaryDTO,
+    'source_state' | 'enrichment_status' | 'extraction_status' | 'partial'
+  >,
+) {
+  const isPartial =
+    item.partial === true || (item.extraction_status ?? '').toUpperCase() === 'PARTIAL';
+  const stateDisplay = item.source_state
+    ? getSourceLifecycleDisplay(item.source_state, item.enrichment_status)
+    : null;
+
+  if (!stateDisplay && !isPartial) return null;
+
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 mt-2">
+      {stateDisplay && (
+        <span
+          className={cn(
+            'inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium',
+            getBadgeToneClasses(stateDisplay.tone),
+          )}
+        >
+          {stateDisplay.label}
+        </span>
+      )}
+      {isPartial && (
+        <span className="inline-flex items-center rounded-full border border-amber-500/35 bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-300">
+          Partially extracted
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function LibraryDrawer() {
   const queryClient = useQueryClient();
   const isLibraryDrawerOpen = useUIStore((state) => state.isLibraryDrawerOpen);
@@ -88,6 +141,12 @@ export function LibraryDrawer() {
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [downloadingSourceId, setDownloadingSourceId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [showCorrectionForm, setShowCorrectionForm] = useState(false);
+  const [correctionTitle, setCorrectionTitle] = useState('');
+  const [correctionSummary, setCorrectionSummary] = useState('');
+  const [correctionTags, setCorrectionTags] = useState('');
+  const [correctionText, setCorrectionText] = useState('');
+  const [correctionError, setCorrectionError] = useState<string | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const scrollContentRef = useRef<HTMLDivElement>(null);
 
@@ -106,6 +165,8 @@ export function LibraryDrawer() {
   useEffect(() => {
     setSelectedItemId(null);
     setConfirmDeleteId(null);
+    setShowCorrectionForm(false);
+    setCorrectionError(null);
   }, [workspaceId]);
 
   useEffect(() => {
@@ -168,6 +229,34 @@ export function LibraryDrawer() {
     },
     onError: (err) => {
       toast.error(err instanceof Error ? err.message : 'Unable to delete memory.');
+    },
+  });
+
+  const correctionMutation = useMutation({
+    mutationFn: (vars: {
+      itemId: string;
+      expectedVersionId: string;
+      title?: string;
+      text: string;
+    }) =>
+      submitMemoryCorrection(vars.itemId, {
+        expected_version_id: vars.expectedVersionId,
+        title: vars.title,
+        text: vars.text,
+      }),
+    onSuccess: (_data, vars) => {
+      toast.success('Correction submitted for re-analysis');
+      setShowCorrectionForm(false);
+      setCorrectionText('');
+      setCorrectionError(null);
+      void queryClient.invalidateQueries({ queryKey: ['memories'] });
+      void queryClient.invalidateQueries({ queryKey: ['memory', vars.itemId] });
+      void queryClient.invalidateQueries({ queryKey: ['search'] });
+    },
+    onError: (err) => {
+      const msg = err instanceof Error ? err.message : 'Unable to submit correction.';
+      setCorrectionError(msg);
+      toast.error(msg);
     },
   });
 
@@ -320,6 +409,7 @@ export function LibraryDrawer() {
                     <h3 className="text-base font-medium text-[var(--text-primary)] leading-snug">
                       {detail.title}
                     </h3>
+                    {renderMemoryStatusBadges(detail)}
                     <p className="text-xs text-[var(--text-muted)] font-sans tabular-nums">
                       Updated {formatRelativeOrDate(detail.updated_at)} · {detail.chunks_count}{' '}
                       chunks
@@ -455,6 +545,151 @@ export function LibraryDrawer() {
                     </a>
                   )}
 
+                  {/* Inline Correction Form */}
+                  <div className="pt-3 border-t border-[var(--border-hairline)] space-y-2.5">
+                    {!showCorrectionForm ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCorrectionTitle(detail.title);
+                          setCorrectionSummary(detail.summary ?? '');
+                          setCorrectionTags((detail.tags ?? detail.topics ?? []).join(', '));
+                          setCorrectionText('');
+                          setCorrectionError(null);
+                          setShowCorrectionForm(true);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-raised)] hover:bg-[var(--bg-hover)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+                      >
+                        <PenLine className="w-3.5 h-3.5" strokeWidth={2} aria-hidden="true" />
+                        <span>Edit / Submit correction</span>
+                      </button>
+                    ) : (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const trimmedNote = correctionText.trim();
+                          const trimmedSummary = correctionSummary.trim();
+                          const trimmedTags = correctionTags
+                            .split(',')
+                            .map((t) => t.trim())
+                            .filter(Boolean);
+                          const parts: string[] = [];
+                          if (trimmedNote) parts.push(trimmedNote);
+                          if (trimmedSummary && trimmedSummary !== (detail.summary ?? '').trim()) {
+                            parts.push(`Summary: ${trimmedSummary}`);
+                          }
+                          if (trimmedTags.length > 0) {
+                            const existingTags = (detail.tags ?? detail.topics ?? []).join(', ');
+                            if (trimmedTags.join(', ') !== existingTags) {
+                              parts.push(`Tags: ${trimmedTags.join(', ')}`);
+                            }
+                          }
+                          const finalText = parts.join('\n\n');
+                          if (!finalText) {
+                            setCorrectionError('Please enter a correction or edit summary/tags.');
+                            return;
+                          }
+                          setCorrectionError(null);
+                          correctionMutation.mutate({
+                            itemId: detail.item_id,
+                            expectedVersionId: detail.current_version_id || detail.item_id,
+                            title: correctionTitle.trim() || undefined,
+                            text: finalText,
+                          });
+                        }}
+                        className="rounded-xl border border-[var(--border-hairline)] bg-[var(--bg-card)] p-3 space-y-2.5 text-xs"
+                      >
+                        <div className="space-y-1">
+                          <label
+                            htmlFor="memory-correction-title"
+                            className="block font-medium text-[var(--text-secondary)]"
+                          >
+                            Title
+                          </label>
+                          <input
+                            id="memory-correction-title"
+                            type="text"
+                            value={correctionTitle}
+                            onChange={(e) => setCorrectionTitle(e.target.value)}
+                            className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label
+                            htmlFor="memory-correction-summary"
+                            className="block font-medium text-[var(--text-secondary)]"
+                          >
+                            Summary
+                          </label>
+                          <textarea
+                            id="memory-correction-summary"
+                            rows={2}
+                            value={correctionSummary}
+                            onChange={(e) => setCorrectionSummary(e.target.value)}
+                            className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label
+                            htmlFor="memory-correction-tags"
+                            className="block font-medium text-[var(--text-secondary)]"
+                          >
+                            Tags (comma-separated)
+                          </label>
+                          <input
+                            id="memory-correction-tags"
+                            type="text"
+                            value={correctionTags}
+                            onChange={(e) => setCorrectionTags(e.target.value)}
+                            placeholder="postgres, indexing"
+                            className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label
+                            htmlFor="memory-correction-text"
+                            className="block font-medium text-[var(--text-secondary)]"
+                          >
+                            Correction
+                          </label>
+                          <textarea
+                            id="memory-correction-text"
+                            rows={3}
+                            value={correctionText}
+                            onChange={(e) => setCorrectionText(e.target.value)}
+                            placeholder="Describe what should be corrected..."
+                            className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--bg-raised)] px-2.5 py-1.5 text-xs text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
+                          />
+                        </div>
+                        {correctionError && (
+                          <p role="alert" className="text-[var(--semantic-negative-text,#ff8a8d)]">
+                            {correctionError}
+                          </p>
+                        )}
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="submit"
+                            disabled={correctionMutation.isPending}
+                            className="rounded-lg px-3 py-1.5 font-medium bg-[var(--btn-primary-bg,#EDEDED)] text-[var(--btn-primary-ink,#141415)] cursor-pointer disabled:opacity-50"
+                          >
+                            {correctionMutation.isPending ? 'Submitting...' : 'Submit correction'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={correctionMutation.isPending}
+                            onClick={() => {
+                              setShowCorrectionForm(false);
+                              setCorrectionError(null);
+                            }}
+                            className="rounded-lg px-3 py-1.5 border border-[var(--border-hairline)] text-[var(--text-secondary)] cursor-pointer disabled:opacity-50"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+
                   {/* Delete action */}
                   <div className="pt-3 border-t border-[var(--border-hairline)]">
                     {confirmDeleteId === detail.item_id ? (
@@ -565,6 +800,8 @@ export function LibraryDrawer() {
                   <h3 className="text-sm font-medium text-[var(--text-primary)] leading-snug line-clamp-2">
                     {item.title}
                   </h3>
+
+                  {renderMemoryStatusBadges(item)}
 
                   {item.summary && (
                     <p className="text-xs text-[var(--text-secondary)] line-clamp-2 mt-2 leading-relaxed">
