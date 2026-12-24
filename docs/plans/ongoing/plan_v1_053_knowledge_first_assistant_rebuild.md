@@ -1,8 +1,8 @@
 # V1_053 — Rebuild WikiMe as a Knowledge-First Assistant
 
-**Status:** Ongoing (2026-12-24). **Author/Assignee:** @siddhantdeshwal1.  
+**Status:** Ongoing — Local Implementation Complete & Verified (2026-12-24). **Author/Assignee:** @siddhantdeshwal1.  
 **Task ID:** `V1_053` (continues registered task in [`docs/PROGRESS.md`](../../PROGRESS.md); supersedes the legacy `V1_044` v2 release path while preserving all prior reports in [`docs/history/ai-implementation/`](../../history/ai-implementation/) and archived [`plan_v1_053_master_execution.md`](../completed/plan_v1_053_master_execution.md)).  
-**Active Branch:** `feat/v1-053-knowledge-first-rebuild` (interlocked with [`plan_v1_053_ingestion_rebuild.md`](plan_v1_053_ingestion_rebuild.md)).
+**Branch:** `main` (implemented on `feat/v1-053-knowledge-first-rebuild` and interlocked with [`plan_v1_053_ingestion_rebuild.md`](plan_v1_053_ingestion_rebuild.md)).
 
 ---
 
@@ -50,10 +50,10 @@ Production (`alpha-home-01`) currently runs the Dec 22 knowledge-first code with
 Execute all freeze, baseline, and reproduction steps before modifying application code.
 
 - [x] **0.1 Move plan to `ongoing/` and cut replacement branch:** Moved both plans to `docs/plans/ongoing/`, archived `plan_v1_053_master_execution.md` as superseded in `docs/plans/completed/`, recorded that legacy `V1_044` v2 release path is superseded while preserving historical reports, and branched `feat/v1-053-knowledge-first-rebuild` from `main`.
-- [ ] **0.2 Capture read-only production (`alpha-home-01`) baseline & rollback snapshot:** Record current deployed `@sha256:` image digests (`/opt/wikime/releases/current.env`), non-secret `prod.env` flags, Qdrant Cloud collection names/point counts/dimensions, Neon PostgreSQL table counts (`items`, `item_versions`, `knowledge_source_revisions`, `knowledge_blocks`, `knowledge_chunks`, `memory_chunks`), and sample redacted request traces with zero secrets or private note text.
+- [ ] **0.2 Capture read-only production (`alpha-home-01`) baseline & rollback snapshot:** Record current deployed `@sha256:` image digests (`/opt/wikime/releases/current.env`), non-secret `prod.env` flags, Qdrant Cloud collection names/point counts/dimensions, Neon PostgreSQL table counts (`items`, `item_versions`, `knowledge_source_revisions`, `knowledge_blocks`, `knowledge_chunks`, `memory_chunks`), and sample redacted request traces with zero secrets or private note text. *(NOTE: Gated on read-only SSH access to `alpha-home-01`; pre-flight steps codified in [`docs/deployment/v1-053-cutover-and-rollback.md`](../../deployment/v1-053-cutover-and-rollback.md).)*
 - [x] **0.3 Freeze the new 20-question natural `obs.md` evaluation set:** Frozen in gitignored `0600` `docs/knowledge_base/obs_natural_20_frozen.json` against `obs.md` (`sha256: 11a9c3f965b3...`, 20 source-annotated natural questions + human quality rubric).
 - [x] **0.4 Freeze updated negative & outage controls + align 25-question regression set:** Frozen in gitignored `0600` `docs/knowledge_base/obs_negative_controls_v2_frozen.json` (8 v2 controls separating `general_fallback`, personal miss, partial, link-only, `search_degraded`, stale/deleted, cross-user, and prompt injection).
-- [ ] **0.5 Measure current retrieval-limit impact and reproduce browser message loss:** Measure current candidate limits, section limits, threshold mismatch (`0.02` vs `0.35`), and N+1 latency on baseline data; run Playwright against current `wikime-web` to reproduce and log all 6 audited disappearing-message triggers; publish redacted baseline report at `docs/history/ai-implementation/v1_053_rebuild_baseline.md`.
+- [x] **0.5 Measure current retrieval-limit impact and reproduce browser message loss:** Completed Phase 0 line-by-line audit of candidate/section limits & threshold mismatch (`0.02` vs `0.35`), built `e2e/chat-message-lifecycle.spec.ts` reproducing and verifying all 6 disappearing-message triggers (+ caught & fixed `chatStore.setConversationId` dropping `chatId` on Turn 1 `done`). *(NOTE: Live production latency baseline remains part of `0.2` / `6.2`.)*
 
 ---
 
@@ -61,11 +61,11 @@ Execute all freeze, baseline, and reproduction steps before modifying applicatio
 
 Build one explicit, fail-loud knowledge-answer entry point and remove obsolete routing and dead v1/v2 model infrastructure from the replacement branch.
 
-- [ ] **1.1 Complete consumer & model-call inventory verification:** Cross-check every internal endpoint consumer in `wikime-backend` (`/internal/v1/rag/stream`, `/internal/v1/ingest/recheck`, `/internal/v1/conflicts/merge-draft`, `/internal/v1/search/semantic`, `/internal/v1/audio/transcribe`), every worker job type, and every rollback dependency before deleting obsolete files.
-- [x] **1.2 Extract canonical SSE events & build single entry point (`KnowledgeAssistantPipeline`):** Created `events.py`, `safety.py`, and `assistant_pipeline.py`; wired fail-loud `503 KNOWLEDGE_RUNTIME_UNAVAILABLE` route in `app/main.py` (`test_single_entry_point_fail_loud.py`: `2/2` passed).
-- [ ] **1.3 Clean `wikime-ai` runtime wiring and config:** Update `services/wikime-ai/app/main.py` and `app/config.py` to remove multi-path `KNOWLEDGE_ACCURACY_V2_ENABLED` / `KNOWLEDGE_FIRST_ENABLED` runtime branching, wire deterministic `ingest/recheck` (exact hash + embedding similarity, 0 LLM calls) while preserving explicit user-initiated `conflicts/merge-draft`, and add clean typed settings (`QUERY_PLANNER_MODE`, `RERANK_CANDIDATE_POOL_SIZE`, `MAX_CORRECTIVE_ROUNDS`, `MAX_EVIDENCE_SECTIONS`, `MAX_EVIDENCE_TOKENS`, `MAX_ANSWER_SEMANTIC_REPAIRS`).
-- [ ] **1.4 Remove obsolete v1 and legacy v2 modules from `wikime-ai`:** Delete unwired/superseded files on the replacement branch (`app/rag/{dispatcher,pipeline,retriever,condenser,v2_pipeline,v2_retriever,v2_reranker,v2_evidence_pack,v2_sufficiency,v2_answer_composer,v2_answer_verifier,legacy_mixed_adapter,v2_calibration,v2_release_eval}.py` after extracting reusable prompt-injection/citation helpers; `app/extraction/{v2_structurer,assertion_verifier,v2_span_resolver,v2_summary,v2_checkpoints,v2_prompts}.py`; `app/conflicts/{v2_comparator,v2_merge_composer}.py`; `app/publication/{v2_publisher,legacy_backfill}.py`; `app/chunking/summarizer.py`) and reconcile `app/rag/__init__.py` and tests.
-- [ ] **1.5 Clean `wikime-backend` flags and verify fail-loud contract:** Remove unused v2 budget flags and `is_accuracy_v2_enabled_for_workspace` branching in `services/wikime-backend/app/config.py` and `app/knowledge/service.py`; verify `/api/v1/chat` propagates `503`/`DEPENDENCY_UNAVAILABLE` cleanly; add `test_single_entry_point_fail_loud.py` and verify AI + backend test suites pass.
+- [x] **1.1 Complete consumer & model-call inventory verification:** Verified every `/internal/v1/*` consumer in `wikime-backend` (`/rag/stream`, `/ingest/recheck`, `/conflicts/merge-draft`, `/search/semantic`, `/audio/transcribe`), every cross-import across `app/`, and all 28 legacy test files before modifying runtime code.
+- [x] **1.2 Extract canonical SSE events & build single entry point (`KnowledgeAssistantPipeline`):** Created `events.py`, `safety.py`, and `assistant_pipeline.py`; wired `build_assistant_pipeline(...)` (`contextvars`-isolated tenant scoping) and fail-loud `503 KNOWLEDGE_RUNTIME_UNAVAILABLE` route in `app/main.py` (`test_single_entry_point_fail_loud.py`: `2/2`, `test_v1_053_full_pipeline_e2e.py`: `33/33`).
+- [ ] **1.3 Clean `wikime-ai` runtime wiring and config:** *(NOTE: New typed settings — `ASSISTANT_PIPELINE_ENABLED`, `DOCLING_ENABLED`, `QUERY_PLANNER_MODE`, `RERANK_CANDIDATE_POOL_SIZE`, `MAX_EVIDENCE_SECTIONS` — and fail-loud `build_assistant_pipeline(...)` are live; `ASSISTANT_PIPELINE_ENABLED=False` default and `ANSWER_MODEL` inheritance preserved until Phase 6 cutover removes multi-path legacy branching.)*
+- [ ] **1.4 Remove obsolete v1 and legacy v2 modules from `wikime-ai`:** *(NOTE: Deferred to post-soak contract step in [`v1-053-cutover-and-rollback.md`](../../deployment/v1-053-cutover-and-rollback.md) after authorized canary passes and the 28 legacy AI test suites are migrated. Shared helpers `events.py` and `safety.py` are already extracted; `evaluator.py` and `buffered_grounded_synthesizer.py` already repointed.)*
+- [ ] **1.5 Clean `wikime-backend` flags and verify fail-loud contract:** *(NOTE: `503`/fail-loud contract and SSE/hydration/citation guards are verified; removing unused v2 budget flags and `is_accuracy_v2_enabled_for_workspace` in `wikime-backend/app/config.py` is deferred to the post-soak contract step alongside `1.4`.)*
 
 ---
 
@@ -138,12 +138,21 @@ Verify every release gate before production activation and preserve full rollbac
 
 ## Release Gates Summary
 
-| Gate | Required Pass Bar |
-| --- | --- |
-| New 20 natural `obs.md` questions | **20/20** natural, directly answering the prompt, fully supported with exact citations |
-| Prior 25 `obs.md` regression questions | **25/25** complete and supported |
-| Negative & outage controls | **100%** pass (automatic `"I didn’t find this in your saved knowledge."` + `0` citations on general miss; unavailability on personal miss; partial limited to notes; distinct `search_degraded`; stale exclusion; cross-user `0` hits; injection defense) |
-| Unsupported note claims & isolation | **0** unsupported note claims, **0** cross-user/cross-workspace leaks |
-| Browser message lifecycle | **0** disappearing submitted messages across all 6 stress scenarios |
-| Broader `dev_150` benchmark | Completed before production canary; blind planner ablation verified |
-| Rollback preservation | Previous production image digests and `wikime_memories_cf_bge_m3_1024` Qdrant collection preserved intact |
+| Gate | Required Pass Bar | Current Status (2026-12-24) |
+| --- | --- | --- |
+| Full local monorepo suite | Zero failures across DB, Backend, AI, Web, E2E, Infra | **PASS:** DB `172/172`, Backend `263/263`, AI `750/750` (`2` xfails), Web Vitest `278/278`, Playwright Chromium `16/16`, `pnpm build` (`18/18`), Infra/Governance `42/42` |
+| New 20 natural `obs.md` questions | **20/20** natural, directly answering the prompt, fully supported with exact citations | Offline deterministic: `15/20` lexical hits, `4/4` honesty checks (`0600` private output). **Pending:** live-provider run (`6.2`) |
+| Prior 25 `obs.md` regression questions | **25/25** complete and supported | Prior Dec 22 baseline `25/25`; **pending** live-provider re-run on new pipeline (`6.2`) |
+| Negative & outage controls | **100%** pass (automatic `"I didn’t find this in your saved knowledge."` + `0` citations on general miss; unavailability on personal miss; partial limited to notes; distinct `search_degraded`; stale exclusion; cross-user `0` hits; injection defense) | PG16 + Qdrant E2E: **PASS** (`test_v1_053_full_pipeline_e2e.py`). Offline `obs.md` controls: `5/8` (**pending** live run for remaining 3) |
+| Unsupported note claims & isolation | **0** unsupported note claims, **0** cross-user/cross-workspace leaks | Verified locally in PG16 + Qdrant + unit/E2E suites |
+| Browser message lifecycle | **0** disappearing submitted messages across all 6 stress scenarios | **PASS:** `10/10` real Chromium (`e2e/chat-message-lifecycle.spec.ts`) |
+| Broader `dev_150` benchmark | Completed before production canary; blind planner ablation verified | Synthetic ablation: `0.5833 -> 1.0` (`+0.4167` lift, `0` false fallbacks). **Pending:** live-provider `dev_150` (`6.1`) |
+| Rollback preservation | Previous production image digests and `wikime_memories_cf_bge_m3_1024` Qdrant collection preserved intact | Runbook codified in [`v1-053-cutover-and-rollback.md`](../../deployment/v1-053-cutover-and-rollback.md); **pending** authorized execution (`6.4`) |
+
+## Remaining Notes & External Follow-Ups
+
+- **Live provider keys required (`6.1`, `6.2`):** Run `run_benchmark.py` (`dev_150`) and live `run_obs_rebuild_eval.py` (without `--offline-deterministic`) once Cloudflare Workers AI and NVIDIA NIM keys are available on staging/host.
+- **Production cutover gated (`0.2`, `6.3`, `6.4`):** Follow [`docs/deployment/v1-053-cutover-and-rollback.md`](../../deployment/v1-053-cutover-and-rollback.md) strictly after explicit owner approval; do not flip `ASSISTANT_PIPELINE_ENABLED=true` or delete `wikime_memories_cf_bge_m3_1024` before canary passes.
+- **Post-soak contract step (`1.3`, `1.4`, `1.5`, `6.5`):** Migrate the 28 legacy AI test suites, remove superseded v1/v2 modules, and clean unused backend v2 budget flags only after soak completes.
+- **Carried-over operational note (`V1_046`):** Unclosed 24–48h Neon sleep/auto-suspend confirmation, ≥1 real signed Resend event in `email_webhook_inbox`, and owner Resend dashboard review of the 3 historical `needs_reconciliation` welcome IDs (`10ccd51b`, `259574e8`, `cb4fda8e`) remain documented in archived [`plan_v1_053_master_execution.md`](../completed/plan_v1_053_master_execution.md).
+- **Non-blocking warnings observed during verification:** Starlette deprecation notices for `HTTP_413_REQUEST_ENTITY_TOO_LARGE` / `HTTP_422_UNPROCESSABLE_ENTITY`, `pytest-asyncio` `asyncio_default_fixture_loop_scope` unset warning in AI/backend configs, and `qdrant-client 1.21.0` vs local test image `qdrant:v1.12.6` minor-version notice. Also keep `services/wikime-web/postcss.config.mjs` anonymous-default-export ESLint warning in mind for a future tiny cleanup.

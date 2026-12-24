@@ -1,8 +1,8 @@
 # V1_053 — WikiMe Ingestion Rebuild (Three-Layer Source-Preserving Pipeline)
 
-**Status:** Ongoing (2026-12-24). **Author/Assignee:** @siddhantdeshwal1.  
+**Status:** Ongoing — Local Implementation Complete & Verified (2026-12-24). **Author/Assignee:** @siddhantdeshwal1.  
 **Task ID:** `V1_053` (continues registered task in [`docs/PROGRESS.md`](../../PROGRESS.md); interlocked with [`plan_v1_053_knowledge_first_assistant_rebuild.md`](plan_v1_053_knowledge_first_assistant_rebuild.md) so schema migrations `0012` + `0013` and Qdrant backfill run once).  
-**Active Branch:** `feat/v1-053-knowledge-first-rebuild` (cut from `main`).
+**Branch:** `main` (implemented on `feat/v1-053-knowledge-first-rebuild`).
 
 ---
 
@@ -153,12 +153,20 @@ Prove every invariant end-to-end, backfill existing notes into a clean index gen
 
 ## Release Gates Summary
 
-| Gate | Required Pass Bar |
-| --- | --- |
-| 12 frozen ingestion fixtures | **12/12** pass across preservation, identity, spans, attribution, type, status, 4-way time, review gating, parity, supersession, and isolation |
-| Fabricated personal facts or dates | **0** invented personal facts, **0** invented dates (*"When did I plan that trip?"* explicitly discloses no date saved) |
-| Attribution & partial-extraction honesty | **100%** third-party content attributed to source/author; **100%** partial/scanned PDFs flagged `partial` / `needs_review` with exact page numbers |
-| Upload security & hygiene | Stream-read DOCX ZIP-bomb/XXE rejection, 200k text cap, partial batch acceptance, zero disk file leaks on expired/discarded drafts |
-| Retrieval recall & enrichment ablation | Measured lift on existing 25 + new 20 natural `obs.md` questions; every enabled enrichment justified by recall gain |
-| Browser `/upload` & review E2E | Focused `/upload` works in idle and active chats; all 5 states, partial banner, personal-fact triage, near-duplicates, tags, and corrections verified in real Chromium |
-| Backfill, canary & rollback | **100%** existing notes backfilled with PG/Qdrant parity; prior image digests & `wikime_memories_cf_bge_m3_1024` preserved intact |
+| Gate | Required Pass Bar | Current Status (2026-12-24) |
+| --- | --- | --- |
+| Full local monorepo suite | Zero failures across DB, Backend, AI, Web, E2E, Infra | **PASS:** DB `172/172`, Backend `263/263`, AI `750/750` (`2` xfails), Web Vitest `278/278`, Playwright Chromium `16/16`, `pnpm build` (`18/18`), Infra/Governance `42/42` |
+| 12 frozen ingestion fixtures | **12/12** pass across preservation, identity, spans, attribution, type, status, 4-way time, review gating, parity, supersession, and isolation | **PASS:** `12/12` in-memory and on real PG16 + Qdrant (`run_ingestion_eval.py`) |
+| Fabricated personal facts or dates | **0** invented personal facts, **0** invented dates (*"When did I plan that trip?"* explicitly discloses no date saved) | **PASS:** `0` invented dates, `relative_unresolved` keeps `event_at=NULL`, prompt-injection date mutation (`event_at=2026-12-31`) blocked |
+| Attribution & partial-extraction honesty | **100%** third-party content attributed to source/author; **100%** partial/scanned PDFs flagged `partial` / `needs_review` with exact page numbers | **PASS** locally across extractors, worker, backend, and Chromium UI |
+| Upload security & hygiene | Stream-read DOCX ZIP-bomb/XXE rejection, 200k text cap, partial batch acceptance, zero disk file leaks on expired/discarded drafts | **PASS** (`storage.py`, `docx.py`, `expire_stale_drafts`, `worker.py`, all 3 web upload entry points) |
+| Retrieval recall & enrichment ablation | Measured lift on existing 25 + new 20 natural `obs.md` questions; every enabled enrichment justified by recall gain | Synthetic ablation: `0.7143 -> 1.0` (`+0.2857` R@1/R@3/MRR lift). **Pending:** live-provider `obs.md` run |
+| Browser `/upload` & review E2E | Focused `/upload` works in idle and active chats; all 5 states, partial banner, personal-fact triage, near-duplicates, tags, and corrections verified in real Chromium | **PASS:** `6/6` real Chromium (`e2e/ingestion-rebuild.spec.ts`) |
+| Backfill, canary & rollback | **100%** existing notes backfilled with PG/Qdrant parity; prior image digests & `wikime_memories_cf_bge_m3_1024` preserved intact | CLI verified (`6/6` on PG16 + Qdrant) & runbook at [`v1-053-cutover-and-rollback.md`](../../deployment/v1-053-cutover-and-rollback.md); **pending** authorized `alpha-home-01` execution (`6.4`) |
+
+## Remaining Notes & External Follow-Ups
+
+- **ARM64 Docling benchmark (`0.3`):** Local host is `x86_64` without `docling`; `DOCLING_ENABLED=False` remains the safe default until `benchmark_docling_arm64.py` runs on target ARM64 hardware (`alpha-home-01`).
+- **Authorized production canary (`6.4`):** Execute additive migration `0013`, `backfill_ingestion_generation.py --dry-run` → `--stage1-only`, and isolated test-account canary strictly per [`docs/deployment/v1-053-cutover-and-rollback.md`](../../deployment/v1-053-cutover-and-rollback.md).
+- **Post-soak legacy retirement (`6.5`):** Retire `deterministic_ingest.py` / legacy `memory_chunks` dual-writes and publish redacted `docs/history/ai-implementation/v1_053_ingestion_rebuild_report.md` only after canary + soak pass.
+- **Minor follow-ups (non-blocking):** Upgrade deprecated Starlette `HTTP_413_REQUEST_ENTITY_TOO_LARGE` / `HTTP_422_UNPROCESSABLE_ENTITY` constants; set `asyncio_default_fixture_loop_scope = "function"` in AI/backend pytest configs; align `qdrant-client` vs test server version when bumping Docker image.
