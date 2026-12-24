@@ -2,7 +2,7 @@
 
 ## Current source of truth
 
-The task registry in [`docs/PROGRESS.md`](../../../docs/PROGRESS.md) owns task completion status. Remaining V1_044 work is tracked in the [V1_053 master plan](../../../docs/plans/ongoing/plan_v1_053_master_execution.md); the approved target and prompt contracts remain in the [text knowledge design](../../../docs/architecture/text-knowledge-design.md) and [prompt catalog](../../../docs/architecture/text-knowledge-prompts.md).
+The task registry in [`docs/PROGRESS.md`](../../../docs/PROGRESS.md) owns task completion status. Remaining V1_053 work is tracked in the [assistant rebuild plan](../../../docs/plans/ongoing/plan_v1_053_knowledge_first_assistant_rebuild.md) and [ingestion rebuild plan](../../../docs/plans/ongoing/plan_v1_053_ingestion_rebuild.md) (superseding the archived [master plan](../../../docs/plans/completed/plan_v1_053_master_execution.md)); the approved target and prompt contracts remain in the [text knowledge design](../../../docs/architecture/text-knowledge-design.md) and [prompt catalog](../../../docs/architecture/text-knowledge-prompts.md).
 
 ## Implemented production baseline
 

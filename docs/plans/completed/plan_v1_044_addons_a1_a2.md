@@ -1,6 +1,6 @@
 # Plan: `V1_044` Add-Ons A1 (Access & Tag Sync) and A2 (Embedding Compatibility & Rebuild)
 
-Current execution plan: [V1_053 master](../ongoing/plan_v1_053_master_execution.md). The original V1_044 checklist and its "Additions to complete before final acceptance" remain in Git history. A3 is already done (Phase 12). BM25, quantization, and prompt-prefix caching stay deferred measured experiments (no evidence yet); semantic answer caching stays out of scope.
+Current execution plans: [assistant rebuild](../ongoing/plan_v1_053_knowledge_first_assistant_rebuild.md) and [ingestion rebuild](../ongoing/plan_v1_053_ingestion_rebuild.md) (superseding [archived master](../completed/plan_v1_053_master_execution.md)). The original V1_044 checklist and its "Additions to complete before final acceptance" remain in Git history. A3 is already done (Phase 12). BM25, quantization, and prompt-prefix caching stay deferred measured experiments (no evidence yet); semantic answer caching stays out of scope.
 
 **Execution rules:** local commits on `main` only, no push; `KNOWLEDGE_ACCURACY_V2_ENABLED=False` untouched; PG 18 + Qdrant ephemeral containers only; forward-only migrations `0008` (A1) and `0009` (A2).
 

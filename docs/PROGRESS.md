@@ -8,17 +8,16 @@ The [approved text knowledge design](architecture/text-knowledge-design.md) and 
 
 **Accuracy v2 release blocked:** V1_044 implemented lossless source handling, verified assertions, child retrieval, query planning, evidence sufficiency, and pre-display verification. Its held-out unanswerable abstention was `3/9`, below the required `0.95`; documented re-evaluation after A1/A2 and live-provider staging evidence remain outstanding. Keep `KNOWLEDGE_ACCURACY_V2_ENABLED=False` until the existing gate passes.
 
-**Deferred:** reels/scraping, graph retrieval, fine-tuning, semantic answer caching, synthetic question indexing, and HyDE experiments. PostgreSQL remains canonical; Qdrant is derived. LiteLLM and Jev are not requirements of the approved design. The [active V1_053 master plan](plans/ongoing/plan_v1_053_master_execution.md) tracks all remaining V1_033, V1_044, V1_046, and V1_051 work without reopening completed V1_049 steps.
+**Deferred:** reels/scraping, graph retrieval, fine-tuning, semantic answer caching, synthetic question indexing, and HyDE experiments. PostgreSQL remains canonical; Qdrant is derived. LiteLLM and Jev are not requirements of the approved design. The two active V1_053 rebuild plans are [`plan_v1_053_knowledge_first_assistant_rebuild.md`](plans/ongoing/plan_v1_053_knowledge_first_assistant_rebuild.md) and [`plan_v1_053_ingestion_rebuild.md`](plans/ongoing/plan_v1_053_ingestion_rebuild.md); the prior [master execution plan](plans/completed/plan_v1_053_master_execution.md) is archived as superseded (preserving its unclosed live `V1_046` operational notes).
 
 The former multimodal blueprint, high-level specifications, and PHASE/STEP checklists are preserved in [historical architecture](history/architecture_before_text_accuracy_design.md). Operational topology remains in [the platform overview](architecture/overview.md), [database hub](database/README.md), and [deployment hub](deployment/README.md). Existing task IDs and completion history below remain intact.
 
 # Roadmap & Tasks
 
-- [ ] **V1_053: WikiMe Master Execution — AI Quality, Accuracy Release, and Neon Operations** ([active plan](plans/ongoing/plan_v1_053_master_execution.md))
-  - [x] Consolidate open V1_033, V1_044, V1_046, and V1_051 work into one phased execution plan and sprint entry.
-  - [ ] Establish the labeled AI baseline, correct demonstrated quality gaps, and pass the existing v2 release gate.
-  - [ ] Complete independent Neon recovery and live Neon/Resend operational closure.
-  - [ ] Reconcile documentation, delivery evidence, and original task statuses.
+- [ ] **V1_053: Knowledge-First Assistant & Three-Layer Ingestion Rebuilds** ([assistant plan](plans/ongoing/plan_v1_053_knowledge_first_assistant_rebuild.md), [ingestion plan](plans/ongoing/plan_v1_053_ingestion_rebuild.md))
+  - [x] Archive superseded [master plan](plans/completed/plan_v1_053_master_execution.md) and activate only the two rebuild plans on `feat/v1-053-knowledge-first-rebuild`.
+  - [ ] Execute assistant rebuild Phases 0–6 (single `KnowledgeAssistantPipeline`, `knowledge_sections` + parity, conditional planner + corrective round, semantic verifier + labeled general fallback, browser message lifecycle, eval/canary).
+  - [ ] Execute ingestion rebuild Phases 0–6 (12 synthetic fixtures, `0013` 3-layer schema, hardened multi-source ingress, structural PDF/DOCX extraction, two-stage indexing + bounded enrichment, 5-state review UI, eval/backfill/canary).
 
 - [x] **V1_054: Chat Composer, Sidebar, Model Menu, and Usage Gauge Polish** ([completed plan](plans/completed/plan_v1_054_chat_ui_polish.md))
   - [x] Clear the chat composer as soon as a query is accepted for submission.
@@ -26,7 +25,7 @@ The former multimodal blueprint, high-level specifications, and PHASE/STEP check
   - [x] Update the model menu to the current model list with original provider logos.
   - [x] Show actual usage inside the usage limit circle and verify the frontend changes.
 
-- [ ] **V1_051: AI Agent Quality, Adaptive Retrieval & Release Gates** ([merged into V1_053](plans/ongoing/plan_v1_053_master_execution.md))
+- [ ] **V1_051: AI Agent Quality, Adaptive Retrieval & Release Gates** ([superseded plan](plans/completed/plan_v1_053_master_execution.md))
   - NOTE: Verified work and remaining gates are merged into V1_053 because the user requested one master plan and sprint checklist. See the active master plan for completion evidence; this original task remains open until its gates pass.
   - [x] Merge the intent, enterprise-checkpoint, and agentic-retrieval research drafts into one pending plan based on the latest V1_049 implementation.
   - [ ] Measure routing, upload, search, evidence, answer, safety, cost, and model-change failures by stage without duplicating completed V1_049 work.
@@ -352,7 +351,7 @@ The former multimodal blueprint, high-level specifications, and PHASE/STEP check
   - [x] Phase 3 (`ProfileView`, `UserAvatar`, `SettingsSidebarShell` & Chat `Sidebar`): Remove `"Open settings"` from `ProfileView` & add 5h/weekly `RateLimitMeter`s; replace `"My Invoice"` in `UserAvatar` with display-only Weekly Limit bar+`Gauge`; make Settings sidebar non-collapsible with top transparent curvy `"Back to app"`, live search bar, and zero `"Back to chat"` buttons; add Chat `Sidebar` footer `Gauge` submenu, bigger/thicker/curvier icons, remove `"Expand sidebar"` button, and smooth 60fps `motion.aside` expand/collapse
   - [x] Phase 4 (Docs, Tests, Screenshots, Push & CI): Update `FRONTEND_DESIGN.md`, update & expand Vitest + Playwright E2E tests, verify all checks & screenshots, commit in feature-grouped commits (`GENAI=YES`), push to `origin/main`, and monitor GitHub Actions until passing
 
-- [ ] **V1_044: Sequential Implementation of WikiMe's Text Knowledge Layer ([merged into V1_053](plans/ongoing/plan_v1_053_master_execution.md))**
+- [ ] **V1_044: Sequential Implementation of WikiMe's Text Knowledge Layer ([superseded plan](plans/completed/plan_v1_053_master_execution.md))**
   - NOTE: Verified work and remaining gates are merged into V1_053 because the user requested one master plan and sprint checklist. See the active master plan for completion evidence; this original task remains open until its gates pass.
   - [x] Phase 0: Establish an executable baseline (repository/code/migration/test-resource inventory, 300-question benchmark corpus & 150/150 split, opt-in live-provider runner, baseline development run & defect reproductions)
   - [x] Phase 1: Shared contracts and provider capabilities (`EvidenceRef`, `Assertion`, `QueryPlan`, `AnswerDraft`/`AnswerVerification`, manifests, `KNOWLEDGE_ACCURACY_V2_ENABLED`, `QUERY_MODEL`/`VERIFY_MODEL`, lossless tokenizer & readiness gate)

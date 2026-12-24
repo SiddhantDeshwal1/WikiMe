@@ -251,7 +251,7 @@ Regression scenarios: Unicode round trips; case/indentation distinctions; negati
 
 ## 8. Implementation sequence and migration
 
-The [V1_053 master execution plan](../plans/ongoing/plan_v1_053_master_execution.md) carries V1_044's remaining release gates and records its completed implementation lineage. The original 13-phase checklist remains available in Git history. Keep the v2 flag disabled until the documented gates pass.
+The [V1_053 assistant rebuild plan](../plans/ongoing/plan_v1_053_knowledge_first_assistant_rebuild.md) and [ingestion rebuild plan](../plans/ongoing/plan_v1_053_ingestion_rebuild.md) supersede the prior [master execution plan](../plans/completed/plan_v1_053_master_execution.md). The original 13-phase checklist remains available in Git history. Keep the v2 flag disabled until the documented gates pass.
 
 The remaining runtime and acceptance work is tracked in the active master sprint; this design continues to specify the target behavior.
 

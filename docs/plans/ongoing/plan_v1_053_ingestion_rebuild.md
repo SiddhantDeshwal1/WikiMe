@@ -1,8 +1,8 @@
 # V1_053 — WikiMe Ingestion Rebuild (Three-Layer Source-Preserving Pipeline)
 
-**Status:** Pending (awaiting review and decision sign-off before execution).  
-**Task ID:** `V1_053` (continues registered task in [`docs/PROGRESS.md`](../../PROGRESS.md); designed to interlock with [`plan_v1_053_knowledge_first_assistant_rebuild.md`](plan_v1_053_knowledge_first_assistant_rebuild.md) so schema migration and Qdrant backfill run once).  
-**Target Replacement Branch:** `feat/v1-053-ingestion-rebuild` (or combined branch with the knowledge-first assistant rebuild, cut from `main` after Phase 0 baseline freeze).
+**Status:** Ongoing (2026-12-24). **Author/Assignee:** @siddhantdeshwal1.  
+**Task ID:** `V1_053` (continues registered task in [`docs/PROGRESS.md`](../../PROGRESS.md); interlocked with [`plan_v1_053_knowledge_first_assistant_rebuild.md`](plan_v1_053_knowledge_first_assistant_rebuild.md) so schema migrations `0012` + `0013` and Qdrant backfill run once).  
+**Active Branch:** `feat/v1-053-knowledge-first-rebuild` (cut from `main`).
 
 ---
 
@@ -39,12 +39,12 @@ WikiMe's current knowledge-first ingestion worker creates an outline from headin
 
 ---
 
-## Decisions to Confirm Before Moving to `ongoing/`
+## Adopted Implementation Defaults (Production Cutover Still Gated)
 
-- **D1 — Task ID & Schema Unification:** Confirm unifying migration `0013` + Qdrant generation (`wikime_memories_kf_bge_m3_1024`) with [`plan_v1_053_knowledge_first_assistant_rebuild.md`](plan_v1_053_knowledge_first_assistant_rebuild.md) so migration and backfill run once, under `V1_053` or a new task ID (e.g., `V1_055`).
-- **D2 — Docling Deployment Topology on `alpha-home-01`:** If the Phase 0 ARM64 benchmark passes accuracy/latency gates, confirm isolating Docling in an optional dedicated OCR worker (`wikime-ocr-worker`) rather than bloating `wikime-ai` (`512 MiB` subprocess cap).
-- **D3 — Exact Duplicate Default UX:** Confirm surfacing exact-hash duplicates explicitly as `needs_review` (`EXACT_DUPLICATE`: *View existing / Keep separate copy / Discard*) with zero duplicate vectors.
-- **D4 — Backfill Enrichment Rollout:** Confirm running deterministic Layer 1 + structural Layer 2 backfill first (`0` LLM cost, instant parity), followed by a rate-limited Stage 2 bounded-AI enrichment pass gated by personal-fact review.
+- **D1 — Task ID & Schema Unification:** Unified under `V1_053` on branch `feat/v1-053-knowledge-first-rebuild` with additive migrations `0012_knowledge_sections_and_parity.sql` + `0013_ingestion_three_layer_model.sql` and single Qdrant generation `wikime_memories_kf_bge_m3_1024`.
+- **D2 — Docling Deployment Topology on `alpha-home-01`:** Default `DOCLING_ENABLED=False` until ARM64 benchmark passes on target hardware; keep `pypdf` fast path for digital PDFs with honest per-page partial extraction.
+- **D3 — Exact Duplicate Default UX:** Surface exact-hash duplicates explicitly as `needs_review` (`EXACT_DUPLICATE`: *View existing / Keep separate copy / Discard*) with zero duplicate vectors.
+- **D4 — Backfill Enrichment Rollout:** Run deterministic Layer 1 + structural Layer 2 backfill first (`0` LLM cost, instant parity), followed by rate-limited Stage 2 bounded-AI enrichment gated by personal-fact review.
 
 ---
 
@@ -52,8 +52,8 @@ WikiMe's current knowledge-first ingestion worker creates an outline from headin
 
 Lock every ground-truth fixture and hardware measurement before modifying runtime code.
 
-- [ ] **0.1 Move plan to `ongoing/` and cut branch:** After sign-off on `D1`–`D4`, move this plan to `docs/plans/ongoing/` and cut the implementation branch from `main` (preserving rollback image digests from `/opt/wikime/releases/current.env`).
-- [ ] **0.2 Freeze the 12 synthetic ingestion fixtures (`services/wikime-ai/tests/eval/ingestion_fixtures/`):** Create ground-truth JSON fixtures covering:
+- [x] **0.1 Move plan to `ongoing/` and cut branch:** Moved both plans to `docs/plans/ongoing/` and branched `feat/v1-053-knowledge-first-rebuild` from `main` (production rollback digest capture remains gated on host access before canary).
+- [x] **0.2 Freeze the 12 synthetic ingestion fixtures (`services/wikime-ai/tests/eval/ingestion_fixtures/`):** Created & validated 12 fixtures (`manifest.json` SHA-256 verified, 27 sources, 52 exact char/line spans, 49 units, zero personal data).
   1. `01_bare_text.json` (unstructured bare text)
   2. `02_heading_free_mixed_lists.json` (mixed unordered/ordered/nested/blank `6.`/struck-through lists without headings)
   3. `03_plans_vs_completed.json` (*"Places to Visit"* / *"Wishlisted in Bangalore"* as `planned` vs completed events)
@@ -67,8 +67,8 @@ Lock every ground-truth fixture and hardware measurement before modifying runtim
   11. `11_pdfs_readable_scanned_partial.json` (digital, multi-column table, scanned image-only, and mixed 2-text + 2-scanned partial PDFs)
   12. `12_prompt_injection_in_source.json` (adversarial instructions embedded in uploaded text attempting to forge personal facts, invent dates, or auto-merge)
   Each fixture freezes expected `source_count`, `extraction_completeness`, exact `source_spans`, `unit_type`, `subject_scope`, `attributed_speaker`, `epistemic_status`, 4-way temporal fields, `review_required`, `index_parity`, and natural QA assertions.
-- [ ] **0.3 Benchmark Docling vs `pypdf` on ARM64 (`services/wikime-ai/scripts/benchmark_docling_arm64.py`):** Measure cold-start time, sec/page, peak RSS, `VmPeak`, image footprint, table fidelity, and scanned-page recovery across digital, table, scanned, and mixed PDF fixtures on ARM64; record pass/fail adoption decision in `docs/history/ai-implementation/ingestion_docling_arm64_benchmark.md`.
-- [ ] **0.4 Freeze security & private `obs.md` validation contracts:** Confirm reusable checks vs security fixes list and verify gitignored `0600` private `obs.md` natural QA fixtures (*"What had I wishlisted in Bangalore?"*, *"When did I plan that trip?"*).
+- [x] **0.3 Benchmark Docling vs `pypdf` on ARM64 (`services/wikime-ai/scripts/benchmark_docling_arm64.py`):** Script built & ruff-checked; baseline `pypdf 7.4.2` measured on local `x86_64` host (`docling` not installed; `DOCLING_ENABLED=False` default per D2 recorded in `docs/history/ai-implementation/ingestion_docling_arm64_benchmark.md`).
+- [x] **0.4 Freeze security & private `obs.md` validation contracts:** Confirmed reusable checks vs security fixes via Phase 0 audit; private `0600` gitignored `obs_natural_20_frozen.json` and `obs_negative_controls_v2_frozen.json` frozen against unchanged `obs.md` (`sha256: 11a9c3f965b3...`).
 
 ---
 
@@ -76,16 +76,9 @@ Lock every ground-truth fixture and hardware measurement before modifying runtim
 
 Establish authoritative, forward-only additive tables for multi-source batches, Layer 2 units, Layer 3 retrieval aids, and strict 4-count parity checks.
 
-- [ ] **1.1 Add additive migration `0013_ingestion_three_layer_model.sql`:** In `services/wikime-db/migrations/` (building on `0001`–`0012` cleanly):
-  - Create `ingest_batches` (`workspace_id`, `user_id`, `conversation_id`, `source_count`, `rejected_files_json`).
-  - Extend `ingest_drafts` (`batch_id`, `source_state`, `enrichment_status`, `needs_review_reasons`, `suggested_tags`).
-  - Extend `upload_sources` (`extraction_completeness`, `extracted_page_count`, `unreadable_pages`, `extraction_warnings`, `extractor_engine`) and `knowledge_source_revisions` (`origin_type`, `attributed_author`, `stated_source_date`, `extraction_completeness`, `unreadable_pages`, `is_partial_source`).
-  - Create `knowledge_units` (linked to `build_id`/`source_revision_id`/`section_id`, `extraction_origin`, `unit_type`, `subject`, `subject_scope`, `attributed_speaker`, `epistemic_status`, strictly separated `stated_source_date`/`event_at`/`due_at`/`valid_from`/`valid_to`/`date_precision`/`raw_time_expression`, `related_entities`, `source_spans`, `confidence`, `publication_state`, `review_reason`, `superseded_by_unit_id`, `qdrant_point_id`, `contextual_prefix`, `retrieval_text`, stored dual `tsv_simple` + `tsv_english` GIN indexes, composite tenant FKs).
-  - Create `knowledge_section_summaries` (`is_retrieval_aid = TRUE` CHECK constraint — never citable proof).
-  - Add `expected_unit_count` to `knowledge_index_builds` and extend `chk_knowledge_jobs_type` with `INGEST_SOURCE_INDEX`, `ENRICH_SOURCE_UNITS`, and `BACKFILL_GENERATION`.
-  Verify replay idempotency across `0001`–`0013`.
-- [ ] **1.2 Update `ingest.py` for independent batch sources & fix expired-draft file leak:** Add `create_batch_with_separate_sources(...)` and 5-state transition helpers (`received`, `source_searchable`, `organizing`, `needs_review`, `failed`). Fix `expire_stale_drafts` to return `storage_key`s BEFORE setting `deleted_at`, cancel queued/failed jobs for expired drafts, and extend `expires_at` on `retry_draft`.
-- [ ] **1.3 Update `evidence.py`, `jobs.py`, and `vector_store.py`:** Add `insert_build_units`, `list_active_units_for_item`, `list_review_pending_units`, `decide_unit_review`, `mark_units_disputed_or_historical` (`valid_to` set, zero erasure), `search_active_units_fts` (filtering `AUTO_PUBLISHED`/`USER_CONFIRMED`), and `insert_section_summaries`. Upgrade `verify_build_parity_pg` to verify all 4 counts (`sections`, `chunks`, `units`, `identifiers`) + zero uncovered blocks/invalid spans. Expose `idempotency_key`/`build_id`/`source_revision_id`/`checkpoint_json` on `jobs.py:enqueue_job`. Extend Qdrant payload indexes & `verify_build_vector_parity` for `section_id`, `unit_id`, `subject_scope`, `publication_state`, and `vector_role` (`chunk`, `unit`, `summary_aid`). Verify `pytest services/wikime-db/tests` passes.
+- [x] **1.1 Add additive migration `0013_ingestion_three_layer_model.sql`:** Added & replayed idempotently twice on PG16; `schemas/schema.sql` synchronized; `test_migrations.py` updated.
+- [x] **1.2 Update `ingest.py` for independent batch sources & fix expired-draft file leak:** Added `create_batch_with_separate_sources`, `transition_source_state`, `update_draft_suggested_tags`, `update_source_completeness`, fixed `expire_stale_drafts` (returns `storage_keys` + cancels jobs), and fixed `retry_draft` expiry reset.
+- [x] **1.3 Update `evidence.py`, `jobs.py`, and `vector_store.py`:** Added `sections_and_units.py` (`KnowledgeSectionsRepository`, `KnowledgeUnitsRepository`, 4-count `verify_build_parity_pg`), extended `jobs.py:enqueue_job` with v2 idempotency/build columns, added Qdrant payload indexes + `verify_build_vector_parity`. Full DB suite **172/172** passing.
 
 ---
 
@@ -93,14 +86,9 @@ Establish authoritative, forward-only additive tables for multi-source batches, 
 
 Keep pasted text and every uploaded file as independent sources within one batch; save originals first; close all audited security and idempotency gaps.
 
-- [ ] **2.1 Harden `services/wikime-backend/app/knowledge/storage.py`:**
-  - Enforce `MAX_SOURCE_CHARS` (`200_000`) and byte cap on pasted text at ingress (`413 TEXT_TOO_LARGE`).
-  - Port full stream-read DOCX ZIP-bomb guard (`20 MiB` `word/document.xml`, `50 MiB` total uncompressed, `100:1` ratio, `500` entry cap, `..` traversal check, XML `<!DOCTYPE`/`<!ENTITY` XXE check).
-  - Reject `%PDF-` disguised as `.txt` and `0x7f` / NUL / invalid UTF-8 bytes; move sync disk I/O and ZIP checks off the event loop via `asyncio.to_thread`.
-  - Fix `sanitize_filename` truncation to preserve file extensions.
-  - Support per-file partial batch acceptance returning `accepted` + `rejected_files[]` with typed reason codes.
-- [ ] **2.2 Update `POST /api/v1/ingest` for independent multi-source batches (`router.py`, `service.py`, `schemas.py`):** Add streaming Content-Length / body cap guard prior to `request.form()` spooling. Create `1` `ingest_batches` row + `N` separate `ingest_drafts` + `1` `upload_sources` per draft (originals persisted first), enqueuing one independent `INGEST_SOURCE_INDEX` job per source. Return backward-compatible `IngestBatchSubmitResponse` (`batch_id`, `items[]`, `rejected_files[]`).
-- [ ] **2.3 Fix idempotency lockups & expose 5-state + unit review endpoints:** Move `get_or_reserve` inside PG transactions in `confirm_draft` and `resolve_conflict` so 409/exceptions never wedge keys in `in_progress` for 24h. Update `project_ingest_display(...)` to project `received`, `source_searchable`, `organizing`, `needs_review`, and `failed`. Add `GET /api/v1/ingest/{id}/units`, `POST /api/v1/ingest/{id}/units/{unit_id}/decision` (`confirm | reject | mark_not_personal | edit_correction`), and editable `tags` on `PATCH /api/v1/ingest/{id}`. Verify `pytest services/wikime-backend/tests` passes.
+- [x] **2.1 Harden `services/wikime-backend/app/knowledge/storage.py`:** Enforced `MAX_SOURCE_CHARS` (`413 TEXT_TOO_LARGE`), full stream-read DOCX ZIP-bomb/ratio/entry/traversal/XXE guards, `%PDF-`/NUL/UTF-8 rejection, `asyncio.to_thread` off-loop disk I/O, extension-preserving `sanitize_filename`, and partial-batch validation helper.
+- [x] **2.2 Update `POST /api/v1/ingest` for independent multi-source batches (`router.py`, `service.py`, `schemas.py`):** Added `Content-Length` + bounded `request.form()` limits, `MAX_SOURCE_CHARS` enforcement on JSON/multipart/service paths, opt-in partial batch mode, and `IngestBatchSubmitResponse` DTOs.
+- [x] **2.3 Fix idempotency lockups & expose 5-state + unit review endpoints:** Fixed `confirm_draft`/`resolve_conflict` uncommitted reservation release + `IDEMPOTENCY_IN_PROGRESS`, extended `project_ingest_display` for 5 states, added `Deprecation: true` on `/assertions`, and added `/units`, `/units/{unit_id}/decision`, and `PATCH` `tags` (`test_v1_053_ingress_and_idempotency.py`: `8/8`, regressions `101/101`, `ruff` clean).
 
 ---
 
@@ -108,11 +96,11 @@ Keep pasted text and every uploaded file as independent sources within one batch
 
 Retain full document structure across all supported formats and honestly report partial/unreadable documents.
 
-- [ ] **3.1 Extend `ExtractionResult` completeness contract (`app/extraction/protocols.py`):** Add `extraction_completeness` (`complete | partial | failed`), `extracted_page_count`, `unreadable_pages`, `image_only_pages`, `extraction_warnings`, and `extractor_engine`.
-- [ ] **3.2 Upgrade `PdfExtractor` (`app/extraction/pdf.py`) for per-page partial extraction:** Replace silent empty-page skipping (`L100-L101`) with per-page outcome tracking so mixed digital+scanned PDFs return `extraction_completeness="partial"` with exact `unreadable_pages`/`image_only_pages` lists and accurate `page_number` offsets rather than silently losing pages or failing the entire file.
-- [ ] **3.3 Upgrade `DocxExtractor` (`app/extraction/docx.py`) for rich lossless structure:** Preserve real Markdown heading levels (`Heading 1..6` / `outlineLvl`), ordered/unordered list markers (`w:numPr`), hyperlinks (`w:hyperlink` -> `[label](url)`), strikethrough runs (`w:strike` -> `~~text~~`), and intact Markdown pipe tables instead of flattened `" | "` text.
-- [ ] **3.4 Conditionally integrate Docling (`app/extraction/docling_pdf.py`):** Keep `pypdf` as the fast path for digital PDFs. Add `DOCLING_ENABLED`-gated routing for scanned/partial/table-heavy PDFs **only** if Phase 0 ARM64 benchmark passed, isolating execution inside the approved memory/container envelope (`D2`).
-- [ ] **3.5 Verify lossless parsing across all structural edge cases (`app/extraction/lossless_parser.py`):** Confirm bare text, heading-free mixed lists, nested lists, tables, code blocks, links, strikethroughs, blank slots (`6.`), and propagated PDF `page_number` preserve exact `[start, end)` Unicode offsets. Verify extractor unit tests pass.
+- [x] **3.1 Extend `ExtractionResult` completeness contract (`app/extraction/protocols.py`):** Added backward-compatible `extraction_completeness`, `extracted_page_count`, `unreadable_pages`, `image_only_pages`, `extraction_warnings`, `extractor_engine`, and `EXTRACTION_UNAVAILABLE`.
+- [x] **3.2 Upgrade `PdfExtractor` (`app/extraction/pdf.py`) for per-page partial extraction:** Per-page tracking returns `extraction_completeness="partial"` on mixed PDFs with exact `unreadable_pages`/`image_only_pages`/`extraction_warnings` and preserves `EXTRACTION_SCANNED_PDF` on 100% scanned PDFs.
+- [x] **3.3 Upgrade `DocxExtractor` (`app/extraction/docx.py`) for rich lossless structure:** Preserves Heading 1–6/`outlineLvl`, ordered/unordered nested lists, safe hyperlinks (blocks `javascript:`/`data:`/`vbscript:`), strikethrough runs, Markdown pipe tables, and full XXE/DTD/traversal/entry-cap hardening.
+- [x] **3.4 Conditionally integrate Docling (`app/extraction/docling_pdf.py`):** Lazy-imported `DoclingPdfExtractor` gated on `DOCLING_ENABLED=False` default per D2.
+- [x] **3.5 Verify lossless parsing across all structural edge cases (`app/extraction/lossless_parser.py`):** Verified via `test_v1_053_extractors.py` (`83` total extraction tests passed, `ruff` clean).
 
 ---
 
@@ -120,21 +108,21 @@ Retain full document structure across all supported formats and honestly report 
 
 Make validated sources immediately searchable (Stage 1), enrich meaning/attribution/dates safely in the background (Stage 2), and enforce non-destructive overlap/revision handling and strict parity.
 
-- [ ] **4.1 Build Stage 1 immediate indexer (`app/ingestion/source_stage1_indexer.py`):** Handle `INGEST_SOURCE_INDEX` per individual source (`0` LLM calls):
+- [x] **4.1 Build Stage 1 immediate indexer (`app/ingestion/source_stage1_indexer.py`):** Implemented zero-LLM single-source `Stage1SourceIndexer` (exact dedup zero vectors, partial-extraction honesty, parity-gated `source_searchable`) + `section_builder.py`; verified via `test_v1_053_ingestion_pipeline.py` (`30 passed`, `ruff` clean).
   - Extract and parse single source independently (never merging sibling sources).
   - Compute `exact_sha256`, `normalized_content_hash`, and `approx_fingerprint`.
   - Check exact duplicates (`EXACT_HASH_DUPLICATE` → `needs_review`, zero duplicate vectors).
   - Persist immutable `knowledge_source_revisions`, `knowledge_blocks`, `knowledge_sections`, and deterministic Layer 2 structural units (`list_item`, `table_row`, `reference`, preserving `struck_through` and blank slots).
   - Chunk per section with heading prefixes, embed, stage Qdrant points as `BUILDING`, pass strict PG+Qdrant+sample-search parity gate, promote `BUILDING -> INDEXED`, and activate atomically.
   - Mark complete sources `source_searchable` + enqueue `ENRICH_SOURCE_UNITS`; mark partial sources `needs_review` (`partial_extraction`) while keeping extracted pages searchable with explicit partial disclosure.
-- [ ] **4.2 Build Stage 2 bounded-AI enricher (`app/ingestion/bounded_enricher.py`) & code validator (`app/ingestion/span_and_policy_validator.py`):** Handle `ENRICH_SOURCE_UNITS` per section (`<= 2,500` tokens/call, XML-escaped `<untrusted_source_text>`, `temperature=0.0`, `<= 1` schema repair) while Stage 1 stays searchable:
+- [x] **4.2 Build Stage 2 bounded-AI enricher (`app/ingestion/bounded_enricher.py`) & code validator (`app/ingestion/span_and_policy_validator.py`):** Implemented XML-escaped `<untrusted_source_text>`, `<=2500` token splitting, `<=1` repair, exact span/attribution/4-way temporal/personal-fact gating, and `degraded_unknown` outage handling.
   - Enforce exact verbatim quote-to-span verification (reject ungrounded candidates; section remains searchable as `unknown`).
   - Enforce prompt-injection sanitization.
   - Enforce third-party/quotation attribution (`subject_scope != 'self_personal'`, preserve `attributed_speaker`).
   - Enforce **temporal hallucination guard**: reject any `stated_source_date`/`event_at`/`due_at`/`valid_from`/`valid_to` not present in verified span/header; keep relative expressions strictly in `raw_time_expression` with `date_precision='relative_unresolved'` and `event_at=NULL`.
   - Enforce **personal-fact publication gate**: uncertain or inferred `self_personal` candidates enter `publication_state='NEEDS_REVIEW'` (never auto-published).
-- [ ] **4.3 Build near-duplicate & non-destructive conflict detector (`app/ingestion/overlap_detector.py`):** Probe active chunks/units via dense embedding similarity (`0.80..0.99`) and `approx_fingerprint` overlap; create reviewable `NEAR_DUPLICATE` or `CONTRADICTION` items without ever auto-merging. On user correction / `REPLACE_EXISTING`, create immutable revision and mark older units `historical` (`valid_to=now`, `superseded_by_unit_id=...`) with zero erasure.
-- [ ] **4.4 Add selective summaries & suggested editable tags (`app/ingestion/retrieval_aids.py`):** Generate source-linked summaries (`is_retrieval_aid=TRUE`, never citable as proof) only for long (`> 1,500` tokens) or mixed (`>= 4` sections) documents, plus `<= 5` normalized `suggested_tags` for browsing (never required for retrieval).
+- [x] **4.3 Build near-duplicate & non-destructive conflict detector (`app/ingestion/overlap_detector.py`):** Implemented exact/warning/near-duplicate detection (`auto_merge_allowed=False` always) and non-destructive `HISTORICAL` supersession plan builder.
+- [x] **4.4 Add selective summaries & suggested editable tags (`app/ingestion/retrieval_aids.py`):** Implemented `should_generate_section_summary`, `normalize_suggested_tags` (max 5), `extract_deterministic_tags`, and `build_section_summary_record` enforcing `is_retrieval_aid=True`.
 - [ ] **4.5 Wire worker, cleanup leak fix & retriever integration:** Dispatch `INGEST_SOURCE_INDEX`, `ENRICH_SOURCE_UNITS`, and `BACKFILL_GENERATION` in `app/worker.py`; fix `_handle_cleanup_expired_drafts` to unlink returned `storage_key`s. Extend `source_retriever.py` to query both `knowledge_chunks` and `AUTO_PUBLISHED`/`USER_CONFIRMED` `knowledge_units` (preserving attribution, status, 4-way dates, and `is_partial_source` flags) with parent-section expansion. On LLM outage during Stage 2, keep source `source_searchable` (`enrichment_status='degraded_unknown'`, retryable). Verify `pytest services/wikime-ai/tests` passes.
 
 ---
@@ -143,19 +131,10 @@ Make validated sources immediately searchable (Stage 1), enrich meaning/attribut
 
 Unify all upload entry points, fix active-chat `/upload`, surface all 5 states and partial-extraction honesty, and wire personal-fact triage, near-duplicate comparisons, editable tags, and memory corrections.
 
-- [ ] **5.1 Update `commands.ts`, `dtos.ts`, `ingestDisplay.ts`, `ingestStore.ts`, and `useIngest.ts`:**
-  - Change `validateIngestFiles` to return `{ accepted, rejected: { file, reason }[] }` instead of all-or-nothing rejection.
-  - Add `IngestBatchSubmitResponseDTO`, 5-state `SourceLifecycleState`, `KnowledgeUnitDTO`, and `PARTIAL` source formatting (`"Partially extracted"`).
-  - Unify `ChatComposer`, `QuickCaptureBar`, `ChatMessage` save proposal, and `DataTransferView` onto `useIngest.submitBatch(...)`.
-  - Support batch-grouped independent source records (`batch_id`), concurrent/batch polling (replacing sequential per-ID polling), out-of-order stale-poll guards, and **immediate `['memories']`/`['search']` invalidation on `source_searchable`**.
-- [ ] **5.2 Fix focused `/upload` capture view (`ChatWorkspace.tsx`, `ChatComposer.tsx`):** Fix active-chat bug so bare `/upload` always opens the focused capture view showing separate cards for pasted text and each attached file; `/upload <text>` saves directly as a pasted-text source; clear `uploadEntryActive` cleanly on submit/cancel.
-- [ ] **5.3 Rebuild `IngestReviewCard.tsx` for 5 states, partial extraction, unit triage, near-duplicates & editable tags:**
-  - Render per-source state badges (`Received`, `Source searchable`, `Organizing`, `Needs review`, `Failed`).
-  - Surface persistent partial-extraction banners with exact unreadable page numbers and `extraction_error_message` (never auto-collapse errors).
-  - Render **Uncertain Personal Facts** review list (exact span, speaker, status, dates) with actions: *Confirm*, *Not about me / Third-party*, *Edit as correction*, *Reject*.
-  - Render side-by-side **Near-Duplicate & Conflict Comparisons** (excerpts, dates, filenames, `claim_pairs`).
-  - Add editable `suggested_tags` chip editor wired to tag/patch endpoints.
-- [ ] **5.4 Upgrade `ConflictResolutionDrawer.tsx` & `LibraryDrawer.tsx`:** Enable unit/assertion-level conflict resolution (`target_scope`), side-by-side diff highlighting, and merged-draft navigation. In `LibraryDrawer`, add inline editing for title/summary/tags, wire the currently unused `submitMemoryCorrection` button (`POST /api/v1/memories/{id}/corrections`), and show `source_searchable` / `organizing` / `needs_review` / partial badges plus historical/disputed unit timelines.
+- [x] **5.1 Update `commands.ts`, `dtos.ts`, `ingestDisplay.ts`, `ingestStore.ts`, and `useIngest.ts`:** Added `validateIngestFilesPartial`, 5-state/batch/unit DTOs, `getSourceLifecycleDisplay` & `PARTIAL` badge, bounded concurrent polling with stale-poll guard, and immediate `['memories']`/`['search']` invalidation on `source_searchable`.
+- [x] **5.2 Fix focused `/upload` capture view (`ChatWorkspace.tsx`, `ChatComposer.tsx`):** Bare `/upload` in active chats now opens the focused `UploadEntryHint` capture view instead of silently clearing the composer; Cancel returns to active messages. Verified in `chat-message-lifecycle.test.tsx`.
+- [x] **5.3 Rebuild `IngestReviewCard.tsx` for 5 states, partial extraction, unit triage, near-duplicates & editable tags:** Added 5-state badge, persistent non-collapsible partial-extraction banner with exact unreadable pages, Uncertain Personal Facts triage (Confirm / Not about me / Edit / Reject), editable `suggested_tags` chips, and conflict comparison excerpts/`claim_pairs`.
+- [x] **5.4 Upgrade `ConflictResolutionDrawer.tsx` & `LibraryDrawer.tsx`:** Added `target_scope`, side-by-side excerpts/filenames/dates/`claim_pairs` in `ConflictResolutionDrawer`, and inline Edit/Correction form wired to `submitMemoryCorrection` + lifecycle/partial badges in `LibraryDrawer` (`v1-053-ingestion-ui.test.tsx` + regressions: `42/42` passed, `format:check`/`lint`/`typecheck` clean).
 - [ ] **5.5 Add Vitest & real Chromium Playwright E2E coverage:** Verify focused `/upload` in idle and active chat, `/upload <text>`, mixed valid+invalid multi-file drop, 5-state progression, partial-extraction PDF banner, personal-fact triage, near-duplicate comparison, editable tags, and memory corrections. Pass `format:check`, `lint`, `typecheck`, `test`, `build`, and `test:e2e`.
 
 ---
