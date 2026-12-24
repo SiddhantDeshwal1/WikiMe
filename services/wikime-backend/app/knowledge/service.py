@@ -23,7 +23,9 @@ from wikime_db.repositories import (
     InvalidDraftTransitionError,
     JobRepository,
     KnowledgeEvidenceRepository,
+    KnowledgeSectionsRepository,
     KnowledgeTagSyncRepository,
+    KnowledgeUnitsRepository,
     MemoryRepository,
     RevisionConflictError,
     compute_request_hash,
@@ -45,6 +47,7 @@ from app.knowledge.schemas import (
     EvidenceExcerptDTO,
     EvidenceInspectionResponse,
     IngestAssertionListResponse,
+    IngestBatchSubmitResponse,
     IngestConflictDTO,
     IngestCorrectionRequest,
     IngestCorrectionResponse,
@@ -59,6 +62,7 @@ from app.knowledge.schemas import (
     MemorySummaryDTO,
     MemoryTagsResponse,
     PatchIngestRequest,
+    RejectedFileDTO,
     SearchResultDTO,
     SourceAffectedMemoryDTO,
     SourceDeleteResponse,
@@ -782,6 +786,7 @@ class IngestService:
         self._job_repo = JobRepository()
         self._memory_repo = MemoryRepository()
         self._evidence_repo = KnowledgeEvidenceRepository()
+        self._units_repo = KnowledgeUnitsRepository()
         self._idempotency_repo = IdempotencyRepository()
         self._audit_repo = AuditRepository()
         self._strategy_factory = ConflictStrategyFactory(
@@ -1152,6 +1157,297 @@ class IngestService:
                         can_retry=can_retry,
                         conversation_id=resolved_conv_id,
                         chat_id=resolved_conv_id.hex if resolved_conv_id else None,
+                    ).model_dump(mode="json")
+
+                    if idempotency_key:
+                        await self._idempotency_repo.store_response(
+                            user_id=auth.user_id,
+                            workspace_id=auth.workspace_id,
+                            scope="ingest_submit",
+                            idempotency_key=idempotency_key,
+                            response_status=status.HTTP_202_ACCEPTED,
+                            response_body=response_obj,
+                            conn=conn,
+                        )
+        except Exception:
+            delete_staged_files(self._cfg.UPLOAD_STORAGE_ROOT, staged_keys)
+            raise
+
+        if replay_result is not None:
+            return replay_result
+        await _notify_knowledge_worker(self._cfg)
+        assert response_obj is not None
+        return status.HTTP_202_ACCEPTED, response_obj
+
+    async def submit_ingest_batch(
+        self,
+        conn: asyncpg.Connection,
+        *,
+        auth: AuthContext,
+        text: str | None,
+        title: str | None,
+        staged_files: list[StagedUploadFile],
+        rejected_files: Sequence[Mapping[str, Any]] = (),
+        idempotency_key: str | None,
+        conversation_id: uuid.UUID | None = None,
+        chat_origin: bool = False,
+    ) -> tuple[int, dict[str, Any]]:
+        """Create one batch with an independent draft, source row, and INGEST_SOURCE_INDEX job per source."""
+        cleaned_text = (text or "").strip() or None
+        cleaned_title = (title or "").strip() or None
+        staged_keys = [f.storage_key for f in staged_files]
+        normalized_rejected = [
+            RejectedFileDTO(
+                filename=str(rf.get("filename") or ""),
+                code=str(rf.get("code") or "REJECTED"),
+                message=str(rf.get("message") or "File was rejected."),
+            )
+            for rf in rejected_files
+        ]
+        rejected_dicts = [rf.model_dump(mode="json") for rf in normalized_rejected]
+
+        try:
+            validate_pasted_text_limit(text, max_chars=self._cfg.MAX_SOURCE_CHARS)
+        except Exception:
+            await asyncio.to_thread(
+                delete_staged_files,
+                self._cfg.UPLOAD_STORAGE_ROOT,
+                staged_keys,
+            )
+            raise
+
+        if cleaned_text is None and not staged_files:
+            await asyncio.to_thread(
+                delete_staged_files,
+                self._cfg.UPLOAD_STORAGE_ROOT,
+                staged_keys,
+            )
+            raise ApiError(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                code="EMPTY_INGEST",
+                detail="Provide non-empty text or at least one supported file.",
+            )
+
+        batch_sources: list[dict[str, Any]] = []
+        if cleaned_text is not None:
+            pasted_rec = build_pasted_text_source_record(cleaned_text)
+            pasted_rec["raw_text_input"] = cleaned_text
+            batch_sources.append(pasted_rec)
+        for staged in staged_files:
+            ext_meta: dict[str, Any] = {}
+            if staged.source_extension is not None:
+                ext_meta["source_extension"] = staged.source_extension
+            if staged.language is not None:
+                ext_meta["language"] = staged.language
+            batch_sources.append(
+                {
+                    "source_kind": "file",
+                    "raw_text_input": None,
+                    "original_filename": staged.original_filename,
+                    "declared_mime": staged.declared_mime,
+                    "detected_mime": staged.detected_mime,
+                    "byte_size": staged.byte_size,
+                    "sha256_hash": staged.sha256_hash,
+                    "storage_key": staged.storage_key,
+                    "extraction_status": "PENDING",
+                    "extraction_metadata": ext_meta,
+                }
+            )
+
+        req_hash = compute_request_hash(
+            {
+                "mode": "batch",
+                "text": cleaned_text or "",
+                "title": cleaned_title or "",
+                "conversation_id": str(conversation_id) if conversation_id else "",
+                "chat_origin": bool(chat_origin),
+                "files": [
+                    {
+                        "name": f.original_filename,
+                        "sha256": f.sha256_hash,
+                        "size": f.byte_size,
+                    }
+                    for f in staged_files
+                ],
+                "rejected_files": rejected_dicts,
+            }
+        )
+
+        now = self._now()
+        replay_result: tuple[int, dict[str, Any]] | None = None
+        response_obj: dict[str, Any] | None = None
+        conv_repo = ConversationRepository()
+        try:
+            async with conn.transaction():
+                if idempotency_key:
+                    idem = await self._idempotency_repo.get_or_reserve(
+                        user_id=auth.user_id,
+                        workspace_id=auth.workspace_id,
+                        scope="ingest_submit",
+                        idempotency_key=idempotency_key,
+                        request_hash=req_hash,
+                        now=now,
+                        conn=conn,
+                    )
+                    if idem.status == "replay" and idem.record is not None:
+                        delete_staged_files(self._cfg.UPLOAD_STORAGE_ROOT, staged_keys)
+                        replay_result = (
+                            int(idem.record["response_status"] or 202),
+                            dict(idem.record["response_body"] or {}),
+                        )
+                    elif idem.status == "conflict":
+                        delete_staged_files(self._cfg.UPLOAD_STORAGE_ROOT, staged_keys)
+                        raise ApiError(
+                            status_code=status.HTTP_409_CONFLICT,
+                            code="IDEMPOTENCY_KEY_CONFLICT",
+                            detail="Idempotency-Key already used with a different payload.",
+                        )
+                    elif idem.status == "in_progress":
+                        delete_staged_files(self._cfg.UPLOAD_STORAGE_ROOT, staged_keys)
+                        raise ApiError(
+                            status_code=status.HTTP_409_CONFLICT,
+                            code="IDEMPOTENCY_IN_PROGRESS",
+                            detail="A matching ingest request is already in progress.",
+                        )
+
+                if replay_result is None:
+                    resolved_conv_id: uuid.UUID | None = conversation_id
+                    if resolved_conv_id is not None:
+                        existing_conv = await conv_repo.get_conversation(
+                            conversation_id=resolved_conv_id,
+                            workspace_id=auth.workspace_id,
+                            user_id=auth.user_id,
+                            conn=conn,
+                        )
+                        if existing_conv is None:
+                            raise ApiError(
+                                status_code=status.HTTP_404_NOT_FOUND,
+                                code="CONVERSATION_NOT_FOUND",
+                                detail="Conversation not found.",
+                            )
+                    elif chat_origin:
+                        first_filename = (
+                            staged_files[0].original_filename if staged_files else None
+                        )
+                        conv_title = (
+                            cleaned_title
+                            or first_filename
+                            or (cleaned_text[:80] if cleaned_text else None)
+                            or "Uploaded files"
+                        )
+                        created_conv = await conv_repo.create_conversation(
+                            workspace_id=auth.workspace_id,
+                            user_id=auth.user_id,
+                            title=conv_title,
+                            now=now,
+                            conn=conn,
+                        )
+                        resolved_conv_id = created_conv["id"]
+
+                    batch_result = await self._ingest_repo.create_batch_with_separate_sources(
+                        workspace_id=auth.workspace_id,
+                        user_id=auth.user_id,
+                        sources=batch_sources,
+                        conversation_id=resolved_conv_id,
+                        rejected_files=rejected_dicts,
+                        now=now,
+                        conn=conn,
+                    )
+                    batch_id: uuid.UUID = batch_result["batch_id"]
+                    drafts: list[dict[str, Any]] = batch_result["drafts"]
+
+                    display_stage, display_message, can_review, can_retry = (
+                        project_ingest_display("QUEUED")
+                    )
+                    items: list[IngestSubmitResponse] = []
+                    for idx, draft in enumerate(drafts):
+                        src_list = draft.get("sources") or []
+                        src_kind = str(
+                            src_list[0].get("source_kind")
+                            if src_list
+                            else ("pasted_text" if draft.get("raw_text_input") else "file")
+                        )
+                        draft_title: str | None = None
+                        if cleaned_title is not None and (
+                            (cleaned_text is not None and idx == 0) or len(drafts) == 1
+                        ):
+                            draft_title = cleaned_title
+                            await conn.execute(
+                                "UPDATE ingest_drafts SET proposed_title = $2 WHERE id = $1;",
+                                draft["id"],
+                                draft_title,
+                            )
+
+                        if resolved_conv_id is not None:
+                            await conv_repo.append_message(
+                                conversation_id=resolved_conv_id,
+                                workspace_id=auth.workspace_id,
+                                user_id=auth.user_id,
+                                role="assistant",
+                                content="",
+                                status="completed",
+                                retrieval_metadata={
+                                    "interaction_kind": "upload",
+                                    "ingest_id": str(draft["id"]),
+                                    "batch_id": str(batch_id),
+                                },
+                                now=now,
+                                conn=conn,
+                            )
+
+                        job = await self._job_repo.enqueue_job(
+                            workspace_id=auth.workspace_id,
+                            user_id=auth.user_id,
+                            job_type="INGEST_SOURCE_INDEX",
+                            ingest_id=draft["id"],
+                            target_revision=1,
+                            payload={
+                                "batch_id": str(batch_id),
+                                "title": draft_title,
+                                "source_count": 1,
+                                "source_kind": src_kind,
+                            },
+                            now=now,
+                            conn=conn,
+                        )
+                        await self._audit_repo.append_event(
+                            action="ingest.created",
+                            workspace_id=auth.workspace_id,
+                            actor_id=auth.user_id,
+                            resource_type="ingest_draft",
+                            resource_id=str(draft["id"]),
+                            payload={
+                                "batch_id": str(batch_id),
+                                "job_id": str(job["id"]),
+                                "job_type": "INGEST_SOURCE_INDEX",
+                                "source_count": 1,
+                                "source_kind": src_kind,
+                                "conversation_id": (
+                                    str(resolved_conv_id) if resolved_conv_id else None
+                                ),
+                            },
+                            now=now,
+                            conn=conn,
+                        )
+                        items.append(
+                            IngestSubmitResponse(
+                                ingest_id=draft["id"],
+                                job_id=job["id"],
+                                status="QUEUED",
+                                review_revision=1,
+                                display_stage=display_stage,
+                                display_message=display_message,
+                                can_review=can_review,
+                                can_retry=can_retry,
+                                conversation_id=resolved_conv_id,
+                                chat_id=resolved_conv_id.hex if resolved_conv_id else None,
+                            )
+                        )
+
+                    response_obj = IngestBatchSubmitResponse(
+                        batch_id=batch_id,
+                        items=items,
+                        rejected_files=normalized_rejected,
                     ).model_dump(mode="json")
 
                     if idempotency_key:
@@ -2576,6 +2872,32 @@ class IngestService:
         if source_revision_id is None and item_id is None:
             return UnitListResponse(ingest_id=ingest_id, items=[], total=0)
 
+        normalized_state = publication_state.strip().upper() if publication_state else None
+        if normalized_state == "NEEDS_REVIEW":
+            fetch_limit = min(max(offset + limit + 1, 500), 5000)
+            pending_rows = await self._units_repo.list_review_pending_units(
+                auth.workspace_id,
+                auth.user_id,
+                item_id=None if source_revision_id is not None else item_id,
+                ingest_id=ingest_id if source_revision_id is not None else None,
+                limit=fetch_limit,
+                conn=conn,
+            )
+            if source_revision_id is not None:
+                pending_rows = [
+                    r for r in pending_rows if r.get("source_revision_id") == source_revision_id
+                ]
+            pending_rows.sort(
+                key=lambda r: (r.get("created_at") or datetime.min.replace(tzinfo=UTC), str(r["id"]))
+            )
+            total = len(pending_rows)
+            page = pending_rows[offset : offset + limit]
+            return UnitListResponse(
+                ingest_id=ingest_id,
+                items=[self._unit_row_to_dto(r) for r in page],
+                total=total,
+            )
+
         conditions = ["workspace_id = $1", "user_id = $2"]
         params: list[Any] = [auth.workspace_id, auth.user_id]
         if source_revision_id is not None:
@@ -2584,8 +2906,8 @@ class IngestService:
         else:
             params.append(item_id)
             conditions.append(f"item_id = ${len(params)}")
-        if publication_state:
-            params.append(publication_state.strip().upper())
+        if normalized_state:
+            params.append(normalized_state)
             conditions.append(f"publication_state = ${len(params)}")
         where_clause = " AND ".join(conditions)
         total = int(
@@ -2659,12 +2981,11 @@ class IngestService:
                     detail="Knowledge unit not found for this draft.",
                 )
             if source_revision_id is not None:
-                unit_row = await conn.fetchrow(
+                belongs = await conn.fetchval(
                     """
-                    SELECT * FROM knowledge_units
+                    SELECT 1 FROM knowledge_units
                     WHERE id = $1 AND workspace_id = $2 AND user_id = $3
-                      AND source_revision_id = $4
-                    FOR UPDATE;
+                      AND source_revision_id = $4;
                     """,
                     unit_id,
                     auth.workspace_id,
@@ -2672,140 +2993,59 @@ class IngestService:
                     source_revision_id,
                 )
             else:
-                unit_row = await conn.fetchrow(
+                belongs = await conn.fetchval(
                     """
-                    SELECT * FROM knowledge_units
+                    SELECT 1 FROM knowledge_units
                     WHERE id = $1 AND workspace_id = $2 AND user_id = $3
-                      AND item_id = $4
-                    FOR UPDATE;
+                      AND item_id = $4;
                     """,
                     unit_id,
                     auth.workspace_id,
                     auth.user_id,
                     item_id,
                 )
-            if unit_row is None:
+            if belongs is None:
                 raise ApiError(
                     status_code=status.HTTP_404_NOT_FOUND,
                     code="UNIT_NOT_FOUND",
                     detail="Knowledge unit not found for this draft.",
                 )
 
-            superseded_by_id: uuid.UUID | None = None
-            if body.action == "confirm":
-                updated_row = await conn.fetchrow(
-                    """
-                    UPDATE knowledge_units
-                    SET publication_state = 'USER_CONFIRMED',
-                        review_reason = NULL,
-                        updated_at = $2
-                    WHERE id = $1
-                    RETURNING *;
-                    """,
+            if body.action == "mark_not_personal":
+                updated_row = await self._units_repo.decide_unit_review(
                     unit_id,
-                    now,
-                )
-            elif body.action == "reject":
-                updated_row = await conn.fetchrow(
-                    """
-                    UPDATE knowledge_units
-                    SET publication_state = 'REJECTED',
-                        updated_at = $2
-                    WHERE id = $1
-                    RETURNING *;
-                    """,
-                    unit_id,
-                    now,
-                )
-            elif body.action == "mark_not_personal":
-                updated_row = await conn.fetchrow(
-                    """
-                    UPDATE knowledge_units
-                    SET subject_scope = 'general_reference',
-                        publication_state = 'USER_CONFIRMED',
-                        review_reason = NULL,
-                        updated_at = $2
-                    WHERE id = $1
-                    RETURNING *;
-                    """,
-                    unit_id,
-                    now,
-                )
-            else:
-                corrected = (body.corrected_text or "").strip()
-                new_unit_row = await conn.fetchrow(
-                    """
-                    INSERT INTO knowledge_units (
-                        build_id, item_id, item_version_id, source_revision_id, section_id,
-                        workspace_id, user_id, extraction_origin, unit_type, subject,
-                        subject_scope, attributed_speaker, epistemic_status,
-                        stated_source_date, event_at, due_at, valid_from, valid_to,
-                        date_precision, raw_time_expression, exact_text,
-                        related_entities, source_spans, confidence,
-                        publication_state, contextual_prefix, retrieval_text,
-                        created_at, updated_at
-                    )
-                    VALUES (
-                        $1, $2, $3, $4, $5,
-                        $6, $7, 'user_correction', $8, $9,
-                        $10, $11, $12,
-                        $13, $14, $15, $16, $17,
-                        $18, $19, $20,
-                        $21::jsonb, $22::jsonb, 1.0,
-                        'USER_CONFIRMED', $23, $24,
-                        $25, $25
-                    )
-                    RETURNING *;
-                    """,
-                    unit_row["build_id"],
-                    unit_row["item_id"],
-                    unit_row["item_version_id"],
-                    unit_row["source_revision_id"],
-                    unit_row["section_id"],
                     auth.workspace_id,
                     auth.user_id,
-                    unit_row["unit_type"],
-                    unit_row["subject"],
-                    unit_row["subject_scope"],
-                    unit_row["attributed_speaker"],
-                    unit_row["epistemic_status"],
-                    unit_row["stated_source_date"],
-                    unit_row["event_at"],
-                    unit_row["due_at"],
-                    unit_row["valid_from"],
-                    unit_row["valid_to"],
-                    unit_row["date_precision"],
-                    unit_row["raw_time_expression"],
-                    corrected,
-                    encode_jsonb(
-                        decode_jsonb(unit_row["related_entities"], default=[]),
-                        default=[],
-                    ),
-                    encode_jsonb(
-                        decode_jsonb(unit_row["source_spans"], default=[]),
-                        default=[],
-                    ),
-                    unit_row["contextual_prefix"],
-                    corrected,
-                    now,
+                    "confirm",
+                    subject_scope="general_reference",
+                    now=now,
+                    conn=conn,
                 )
-                assert new_unit_row is not None
-                superseded_by_id = new_unit_row["id"]
-                await conn.execute(
-                    """
-                    UPDATE knowledge_units
-                    SET publication_state = 'HISTORICAL',
-                        superseded_by_unit_id = $2,
-                        updated_at = $3
-                    WHERE id = $1;
-                    """,
+            else:
+                updated_row = await self._units_repo.decide_unit_review(
                     unit_id,
-                    superseded_by_id,
-                    now,
+                    auth.workspace_id,
+                    auth.user_id,
+                    body.action,
+                    correction_text=(
+                        (body.corrected_text or "").strip()
+                        if body.action == "edit_correction"
+                        else None
+                    ),
+                    now=now,
+                    conn=conn,
                 )
-                updated_row = new_unit_row
 
-            assert updated_row is not None
+            if updated_row is None:
+                raise ApiError(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    code="UNIT_NOT_FOUND",
+                    detail="Knowledge unit not found for this draft.",
+                )
+
+            superseded_by_id: uuid.UUID | None = (
+                updated_row["id"] if body.action == "edit_correction" else None
+            )
             await self._audit_repo.append_event(
                 action=f"ingest.unit.{body.action}",
                 workspace_id=auth.workspace_id,
@@ -4038,6 +4278,7 @@ class MemorySearchService:
         self._qdrant_store = qdrant_store
         self._now = now_fn
         self._memory_repo = MemoryRepository()
+        self._sections_repo = KnowledgeSectionsRepository()
         self._conv_repo = ConversationRepository()
         self._ingest_repo = IngestRepository()
         self._audit_repo = AuditRepository()
@@ -4692,6 +4933,35 @@ class MemorySearchService:
                         category="memories",
                         title=str(r.get("item_title") or "Untitled Memory"),
                         snippet=str(r.get("chunk_text") or r.get("item_summary") or "")[:300],
+                        score=score,
+                        item_id=iid,
+                    )
+
+            # Merge active knowledge_sections heading FTS hits (pre-reindex items fall back to chunk/title search)
+            section_rows = await self._sections_repo.search_active_sections_by_heading_fts(
+                workspace_id=auth.workspace_id,
+                user_id=auth.user_id,
+                query_text=cleaned,
+                limit=clamped_limit,
+                conn=conn,
+            )
+            for r in section_rows:
+                iid = r["item_id"]
+                score = float(r.get("fts_score") or 0.0)
+                existing = memory_hits_by_item.get(iid)
+                if existing is None or score > (existing.score or 0.0):
+                    heading_label = str(r.get("heading_display") or "").strip()
+                    body_text = str(r.get("exact_text") or "").strip()
+                    snippet = (
+                        f"{heading_label}: {body_text}"
+                        if heading_label and body_text
+                        else (heading_label or body_text)
+                    )[:300]
+                    memory_hits_by_item[iid] = SearchResultDTO(
+                        id=f"memory:{iid}",
+                        category="memories",
+                        title=str(r.get("item_title") or "Untitled Memory"),
+                        snippet=snippet,
                         score=score,
                         item_id=iid,
                     )

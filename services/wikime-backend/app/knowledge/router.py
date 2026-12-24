@@ -188,6 +188,7 @@ async def submit_ingest(
     conversation_id: uuid.UUID | None = None
     chat_origin = False
     allow_partial = False
+    multi_source_batch = False
     rejected_files: list[dict[str, str]] = []
     staged_files: list[StagedUploadFile] = []
 
@@ -262,6 +263,7 @@ async def submit_ingest(
         raw_conv_id = form.get("conversation_id")
         raw_chat_origin = form.get("chat_origin")
         raw_allow_partial = form.get("allow_partial")
+        raw_multi_source_batch = form.get("multi_source_batch")
         text = raw_text if isinstance(raw_text, str) else None
         validate_pasted_text_limit(text, max_chars=cfg.MAX_SOURCE_CHARS)
         title = raw_title if isinstance(raw_title, str) else None
@@ -279,6 +281,12 @@ async def submit_ingest(
                 code="INVALID_ALLOW_PARTIAL",
                 field_name="allow_partial",
             )
+        if isinstance(raw_multi_source_batch, str):
+            multi_source_batch = _parse_bool_form_field(
+                raw_multi_source_batch,
+                code="INVALID_MULTI_SOURCE_BATCH",
+                field_name="multi_source_batch",
+            )
 
         upload_items: list[UploadFile] = []
         for field_name in ("files", "files[]"):
@@ -287,7 +295,7 @@ async def submit_ingest(
                     upload_items.append(item)
 
         if upload_items:
-            if allow_partial:
+            if allow_partial or multi_source_batch:
                 staged_files, rejected_files = await stream_and_validate_uploads_partial(
                     files=upload_items,
                     storage_root=cfg.UPLOAD_STORAGE_ROOT,
@@ -323,19 +331,32 @@ async def submit_ingest(
             detail="Content-Type must be application/json or multipart/form-data.",
         )
 
-    status_code, response_body = await svc.submit_ingest(
-        conn,
-        auth=auth,
-        text=text,
-        title=title,
-        staged_files=staged_files,
-        idempotency_key=idempotency_key,
-        conversation_id=conversation_id,
-        chat_origin=chat_origin,
-    )
-    if allow_partial and rejected_files:
-        response_body = {**response_body, "rejected_files": rejected_files}
-    if response_body.get("conversation_id"):
+    if multi_source_batch or allow_partial:
+        status_code, response_body = await svc.submit_ingest_batch(
+            conn,
+            auth=auth,
+            text=text,
+            title=title,
+            staged_files=staged_files,
+            rejected_files=rejected_files,
+            idempotency_key=idempotency_key,
+            conversation_id=conversation_id,
+            chat_origin=chat_origin,
+        )
+    else:
+        status_code, response_body = await svc.submit_ingest(
+            conn,
+            auth=auth,
+            text=text,
+            title=title,
+            staged_files=staged_files,
+            idempotency_key=idempotency_key,
+            conversation_id=conversation_id,
+            chat_origin=chat_origin,
+        )
+    if response_body.get("conversation_id") or any(
+        item.get("conversation_id") for item in (response_body.get("items") or ())
+    ):
         await cache.invalidate_conversations(auth.workspace_id, auth.user_id)
     return JSONResponse(status_code=status_code, content=response_body)
 
