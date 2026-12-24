@@ -146,7 +146,18 @@ Authenticated via `X-Internal-Service-Token: <AI_INTERNAL_TOKEN>`:
 
 ---
 
-## 6. Deferred for Later Evaluation & Store Governance
+## 7. V1_053 Knowledge-First Assistant & Three-Layer Ingestion Runtime
+
+- **`KnowledgeAssistantPipeline` (`app/rag/assistant_pipeline.py`):** Knowledge-First chat orchestrator behind `POST /internal/v1/rag/stream`. Coordinates `ConditionalQueryPlanner` (`QUERY_PLANNER_MODE`, default `"conditional"`), multi-route `SourceRetriever`, `EvidenceAssembler`, `GroundedAnswerer`, and the 4-layer `VerificationGate` (`syntax`, authoritative PG `freshness`, per-citation `invariant`, optional `semantic`). Fails loudly with `KNOWLEDGE_RUNTIME_UNAVAILABLE` if required dependencies are missing. Enforces automatic labeled general fallback (`"I didn’t find this in your saved knowledge."`, `outside_notes=True`) on healthy general misses, strict refusal on personal misses, and distinct `search_degraded` reporting on outages.
+- **`Stage1SourceIndexer` (`app/ingestion/source_stage1_indexer.py`):** Zero-LLM Stage 1 orchestrator for `INGEST_SOURCE_INDEX`. Computes exact SHA-256 + approximate fingerprints, short-circuits exact duplicates, preserves partial-extraction honesty (`is_partial_source=True`, `unreadable_pages`, `needs_review`), processes strictly one source per invocation (never merging sibling sources), and enforces PG/Qdrant parity (`PARITY_CHECK_FAILED`).
+- **`BoundedUnitEnricher` (`app/ingestion/bounded_enricher.py`):** Per-section Stage 2 enricher for `ENRICH_SOURCE_UNITS`. Splits oversized sections cleanly within `max_section_tokens` (default `2500`), wraps source text in XML-escaped `<untrusted_source_text>` tags, calls the LLM at `temperature=0.0` with at most 1 JSON repair attempt, validates every candidate via `span_and_policy_validator`, and degrades cleanly to `enrichment_status="degraded_unknown"` (`retryable=True`) on provider outage.
+- **`StagedIndexPublisher` (`app/publication/index_publisher.py`):** Stages Qdrant points with `status="BUILDING"`, verifies 4-count PG parity, Qdrant parity, and optional sample-search sanity before promoting points to `status="INDEXED"` and atomically activating the build (`ParityCheckError` / `PARITY_CHECK_FAILED` on any mismatch).
+- **Worker job types & extraction defaults (`app/worker.py`, `app/config.py`, `app/extraction/docling_pdf.py`):** handles `INGEST_SOURCE_INDEX` (Stage 1 deterministic indexing), `ENRICH_SOURCE_UNITS` (Stage 2 bounded unit extraction), and `BACKFILL_GENERATION` (side-by-side rebuild into `wikime_memories_kf_bge_m3_1024`, keeping `wikime_memories_cf_bge_m3_1024` for rollback). Optional Docling PDF extraction remains off by default (`DOCLING_ENABLED=False`).
+- **Evaluation CLIs (`scripts/`):** `run_obs_rebuild_eval.py` (offline deterministic / `0o600` private JSON + redacted Markdown report, SHA-256 drift check) and `run_ablation_eval.py` (synthetic planner `off` vs `conditional` ablation + 4-stage enrichment recall ablation).
+
+---
+
+## 8. Deferred for Later Evaluation & Store Governance
 
 The following capabilities from earlier architectural drafts are **deferred for later evaluation** and are not active in v1:
 - LiteLLM Proxy gateway and gRPC transport (`AIService.proto`).
@@ -157,7 +168,7 @@ The following capabilities from earlier architectural drafts are **deferred for 
 
 ---
 
-## 7. Strict Boundaries
+## 9. Strict Boundaries
 
 - **No User Auth Minting**: Authentication and JWT/session checks happen in `wikime-backend`. `wikime-ai` validates `X-Internal-Service-Token` and trusts scoped tenant identifiers passed by `wikime-backend` / `wikime-knowledge-worker`.
 - **No Direct Internet Ingress**: Runs strictly on internal Podman bridge `wikime-net` (`:8080`, unpublished on host).

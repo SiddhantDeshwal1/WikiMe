@@ -217,6 +217,18 @@ Welcome emails queued into `email_outbox` (`welcome:{user_id}`) are processed as
 
 ---
 
+## 1.8 V1_053 Multi-Source Batch, Unit Review & Knowledge-First Chat Contracts
+
+- **Multi-source / partial-tolerant ingestion (`POST /api/v1/ingest`):** Multipart requests accept boolean form fields `multi_source_batch` and `allow_partial`. When either is enabled, the endpoint creates an `ingest_batches` row with one independent draft and `INGEST_SOURCE_INDEX` job per source (never concatenating sibling files) and returns `IngestBatchSubmitResponse` (`batch_id`, `items[]`, `rejected_files[]`). Oversized form text parts fail with HTTP `413` (`code: "TEXT_TOO_LARGE"`).
+- **Draft unit inspection & review decisions:**
+  - `GET /api/v1/ingest/{ingest_id}/units` (`?publication_state=&limit=50&offset=0`) -> `200 OK` `UnitListResponse` listing source-linked `knowledge_units` for the draft.
+  - `POST /api/v1/ingest/{ingest_id}/units/{unit_id}/decision` `{ "action": "confirm"|"reject"|"mark_not_personal"|"edit_correction", "corrected_text"?: string, "review_revision"?: number }` -> `200 OK` `UnitDecisionResponse`.
+  - `GET /api/v1/ingest/{ingest_id}/assertions` remains available for backward compatibility and emits HTTP header `Deprecation: true`.
+- **Editable draft tags (`PATCH /api/v1/ingest/{ingest_id}`):** Accepts optional `tags: string[]` alongside `review_revision`, `title`, `summary`, `topics`, `entities`, and `claims`.
+- **Chat correlation & Knowledge-First metadata (`POST /api/v1/chat`):** Propagates `client_request_id` (and idempotent duplicate handling/replay) across the `conversation` and `done` SSE events, and reports `knowledge_status` (`supported`, `partial`, `none`, `general_fallback`, `search_degraded`) and `outside_notes: boolean` on `done` and persisted assistant message metadata.
+
+---
+
 ## 2. PostgreSQL Job Queue (`knowledge_jobs`)
 
 Replaces Redis lists in v1. Claimed atomically by `wikime-knowledge-worker` (`python -m app.knowledge.worker`) via `FOR UPDATE SKIP LOCKED`:

@@ -253,6 +253,15 @@ Regression scenarios: Unicode round trips; case/indentation distinctions; negati
 
 The [V1_053 assistant rebuild plan](../plans/ongoing/plan_v1_053_knowledge_first_assistant_rebuild.md) and [ingestion rebuild plan](../plans/ongoing/plan_v1_053_ingestion_rebuild.md) supersede the prior [master execution plan](../plans/completed/plan_v1_053_master_execution.md). The original 13-phase checklist remains available in Git history. Keep the v2 flag disabled until the documented gates pass.
 
+### Implemented `V1_053` foundations
+
+- **Three-layer schema (migrations `0012`–`0013`):**
+  - **Layer 1 (`knowledge_sections`):** canonical source-derived parent sections with exact character/line provenance, `heading_path`/`sibling_headings`, structural honesty JSON (`links_json`, `strikethrough_json`, `empty_slots_json`, `list_items_json`), and dual `simple` + `english` heading `tsvector`s.
+  - **Layer 2 (`knowledge_units`):** source-linked units (`deterministic_structural`, `bounded_ai`, `user_correction`) with strict `subject_scope`, `epistemic_status`, 4-way temporal separation (`stated_source_date`, `event_at`, `due_at`, `valid_from`/`valid_to`, unknown dates `NULL`), and review `publication_state`.
+  - **Layer 3 (`knowledge_section_summaries`):** retrieval-only navigation summaries enforcing `is_retrieval_aid = TRUE` (`chk_kss_retrieval_aid_only`); never citable evidence.
+- **Knowledge-First answering runtime (`KnowledgeAssistantPipeline`):** orchestrates `ConditionalQueryPlanner`, multi-route `SourceRetriever`, `EvidenceAssembler` (structural honesty flags + max 1 bounded corrective round), `GroundedAnswerer`, and the **4-layer verification gate** (`syntax`, authoritative PG `freshness`, per-citation `invariant`, optional `semantic` entailment with bounded repair / safe verbatim extract). On healthy general misses, it performs an **automatic labeled general fallback** prefixed with `"I didn’t find this in your saved knowledge."` (`knowledge_status="general_fallback"`, `outside_notes=True`); personal misses return strict refusal without outside knowledge.
+- **Qdrant generation cutover target:** target collection generation `wikime_memories_kf_bge_m3_1024` (1,024-dim `@cf/baai/bge-m3`), keeping the prior rollback generation `wikime_memories_cf_bge_m3_1024` intact until validation and activation complete.
+
 The remaining runtime and acceptance work is tracked in the active master sprint; this design continues to specify the target behavior.
 
 1. Establish real-model baseline and focused reproductions; reconcile documentation.
