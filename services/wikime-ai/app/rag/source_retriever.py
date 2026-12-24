@@ -10,10 +10,66 @@ from __future__ import annotations
 import inspect
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from typing import Any
 
 from app.chunking.tokenizer import PinnedLosslessTokenizer
 from app.rag.question_planner import RequestedPart
+
+_ACTIVE_UNIT_PUBLICATION_STATES: frozenset[str] = frozenset(
+    {"AUTO_PUBLISHED", "USER_CONFIRMED"}
+)
+
+
+def _iso_or_none(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    text = str(value).strip()
+    return text or None
+
+
+def _normalize_matched_unit(raw: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Validate publication state and normalize one Layer-2 unit into canonical metadata."""
+    pub_state = str(raw.get("publication_state") or "").strip().upper()
+    if pub_state not in _ACTIVE_UNIT_PUBLICATION_STATES:
+        return None
+    unit_id = str(raw.get("unit_id") or raw.get("id") or "").strip()
+    return {
+        "unit_id": unit_id,
+        "unit_type": str(raw.get("unit_type") or ""),
+        "subject_scope": str(raw.get("subject_scope") or "unknown"),
+        "attributed_speaker": raw.get("attributed_speaker"),
+        "epistemic_status": str(raw.get("epistemic_status") or "unknown"),
+        "stated_source_date": _iso_or_none(raw.get("stated_source_date")),
+        "event_at": _iso_or_none(raw.get("event_at")),
+        "due_at": _iso_or_none(raw.get("due_at")),
+        "valid_from": _iso_or_none(raw.get("valid_from")),
+        "valid_to": _iso_or_none(raw.get("valid_to")),
+        "date_precision": str(raw.get("date_precision") or "none"),
+        "raw_time_expression": raw.get("raw_time_expression"),
+        "exact_text": str(raw.get("exact_text") or ""),
+        "publication_state": pub_state,
+    }
+
+
+def _merge_matched_units(
+    existing: Sequence[Mapping[str, Any]],
+    incoming: Sequence[Mapping[str, Any]],
+) -> tuple[dict[str, Any], ...]:
+    merged: list[dict[str, Any]] = []
+    seen_keys: set[tuple[str, str]] = set()
+    for raw in (*existing, *incoming):
+        norm = _normalize_matched_unit(raw)
+        if norm is None:
+            continue
+        key = (norm["unit_id"], norm["exact_text"])
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        merged.append(norm)
+    return tuple(merged)
 
 
 class EmbeddingCompatibilityError(RuntimeError):
@@ -63,9 +119,11 @@ class AuthoritativeSection:
     document_title: str = ""
     source_url: str | None = None
     unreadable_pages: tuple[int, ...] = ()
+    is_partial_source: bool = False
     token_count: int = 0
     score: float = 0.0
     matched_part_ids: tuple[str, ...] = ()
+    matched_units: tuple[dict[str, Any], ...] = ()
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
@@ -107,10 +165,21 @@ def _coerce_section(
     *,
     score: float,
     matched_part_ids: tuple[str, ...],
+    matched_units: Sequence[Mapping[str, Any]] = (),
     tokenizer: PinnedLosslessTokenizer,
 ) -> AuthoritativeSection:
     if isinstance(raw, AuthoritativeSection):
         tok_count = raw.token_count if raw.token_count > 0 else tokenizer.count_tokens(raw.exact_text)
+        merged_units = _merge_matched_units(
+            raw.matched_units or raw.metadata.get("matched_units") or (),
+            matched_units,
+        )
+        is_partial = bool(raw.is_partial_source or raw.unreadable_pages)
+        meta = dict(raw.metadata)
+        if merged_units:
+            meta["matched_units"] = [dict(u) for u in merged_units]
+        if is_partial:
+            meta["is_partial_source"] = True
         return AuthoritativeSection(
             section_id=raw.section_id,
             item_id=raw.item_id,
@@ -125,15 +194,34 @@ def _coerce_section(
             document_title=raw.document_title,
             source_url=raw.source_url,
             unreadable_pages=raw.unreadable_pages,
+            is_partial_source=is_partial,
             token_count=tok_count,
             score=score,
             matched_part_ids=matched_part_ids,
-            metadata=raw.metadata,
+            matched_units=merged_units,
+            metadata=meta,
         )
 
     exact_text = str(raw.get("exact_text") or raw.get("text") or "")
     tok_count = int(raw.get("token_count") or 0) or tokenizer.count_tokens(exact_text)
-    unreadable = tuple(int(p) for p in (raw.get("unreadable_pages") or ()))
+    meta = dict(raw.get("metadata") or {})
+    raw_unreadable = raw.get("unreadable_pages")
+    if raw_unreadable is None:
+        raw_unreadable = meta.get("unreadable_pages")
+    unreadable = tuple(int(p) for p in (raw_unreadable or ()))
+    is_partial = bool(
+        raw.get("is_partial_source")
+        or meta.get("is_partial_source")
+        or unreadable
+    )
+    merged_units = _merge_matched_units(
+        raw.get("matched_units") or meta.get("matched_units") or (),
+        matched_units,
+    )
+    if merged_units:
+        meta["matched_units"] = [dict(u) for u in merged_units]
+    if is_partial:
+        meta["is_partial_source"] = True
     return AuthoritativeSection(
         section_id=str(raw["section_id"]),
         item_id=str(raw["item_id"]),
@@ -148,10 +236,12 @@ def _coerce_section(
         document_title=str(raw.get("document_title") or ""),
         source_url=(str(raw["source_url"]) if raw.get("source_url") else None),
         unreadable_pages=unreadable,
+        is_partial_source=is_partial,
         token_count=tok_count,
         score=score,
         matched_part_ids=matched_part_ids,
-        metadata=dict(raw.get("metadata") or {}),
+        matched_units=merged_units,
+        metadata=meta,
     )
 
 
@@ -165,9 +255,11 @@ class SourceRetriever:
         exact_identifier_search: Callable[[str, Sequence[str], int], Any] | None = None,
         heading_fts_search: Callable[[str, str, int], Any] | None = None,
         chunk_fts_search: Callable[[str, str, int], Any] | None = None,
+        search_units_fts: Callable[[str, str, str, int], Any] | None = None,
         embed_query: Callable[[str], Any] | None = None,
         qdrant_search: Callable[[str, Sequence[float], int], Any] | None = None,
         rerank: Callable[[str, list[CandidateHit]], Any] | None = None,
+        rerank_relevance_threshold: float | None = None,
         rrf_k: int = 60,
         rerank_candidate_pool_size: int = 30,
         max_evidence_tokens: int = 6000,
@@ -179,9 +271,11 @@ class SourceRetriever:
         self._exact_identifier_search = exact_identifier_search
         self._heading_fts_search = heading_fts_search
         self._chunk_fts_search = chunk_fts_search
+        self._search_units_fts = search_units_fts
         self._embed_query = embed_query
         self._qdrant_search = qdrant_search
         self._rerank = rerank
+        self._rerank_relevance_threshold = rerank_relevance_threshold
         self._rrf_k = max(1, rrf_k)
         self._rerank_candidate_pool_size = max(1, rerank_candidate_pool_size)
         self._max_evidence_tokens = max(1, max_evidence_tokens)
@@ -196,6 +290,7 @@ class SourceRetriever:
         original_query: str,
         requested_parts: Sequence[RequestedPart],
         extra_variants: Sequence[str] = (),
+        user_id: str | None = None,
     ) -> RetrievalResult:
         """Execute scoped multi-route retrieval, RRF fusion, rerank, and batch section fetch."""
         route_counts: dict[str, int] = {
@@ -207,12 +302,15 @@ class SourceRetriever:
             "reranked": 0,
             "selected": 0,
         }
+        if self._search_units_fts is not None:
+            route_counts["units"] = 0
         degraded_reasons: list[str] = []
 
         # RRF accumulator per section_id.
         rrf_scores: dict[str, float] = {}
         best_hit: dict[str, CandidateHit] = {}
         sec_part_matches: dict[str, set[str]] = {}
+        sec_matched_units: dict[str, list[dict[str, Any]]] = {}
         part_hits: dict[str, set[str]] = {}
 
         def _record_ranked(route_key: str, part_id: str, raw_hits: Sequence[Any]) -> None:
@@ -283,6 +381,49 @@ class SourceRetriever:
                     except Exception as exc:  # noqa: BLE001 - isolate route outage as degraded=True
                         degraded_reasons.append(f"chunk_fts_outage:{type(exc).__name__}")
 
+                # (c2) Layer-2 knowledge_units FTS (active units only; never NEEDS_REVIEW/REJECTED/HISTORICAL).
+                if self._search_units_fts is not None:
+                    try:
+                        raw_units = await _invoke(
+                            self._search_units_fts,
+                            workspace_id,
+                            user_id or "",
+                            q,
+                            self._route_limit,
+                        )
+                        unit_hits: list[CandidateHit] = []
+                        for raw_unit in raw_units or ():
+                            if not isinstance(raw_unit, Mapping):
+                                continue
+                            norm_unit = _normalize_matched_unit(raw_unit)
+                            if norm_unit is None:
+                                continue
+                            sec_id = raw_unit.get("section_id")
+                            if not sec_id:
+                                continue
+                            sec_id_str = str(sec_id)
+                            sec_matched_units.setdefault(sec_id_str, []).append(norm_unit)
+                            unit_hits.append(
+                                CandidateHit(
+                                    section_id=sec_id_str,
+                                    item_id=str(raw_unit.get("item_id") or ""),
+                                    score=float(
+                                        raw_unit.get("fts_score", raw_unit.get("score", 0.0))
+                                    ),
+                                    route="units",
+                                    chunk_id=None,
+                                    text=norm_unit["exact_text"],
+                                    heading_display=str(raw_unit.get("heading_display") or ""),
+                                    metadata={
+                                        "unit_id": norm_unit["unit_id"],
+                                        "unit_type": norm_unit["unit_type"],
+                                    },
+                                )
+                            )
+                        _record_ranked("units", part.part_id, unit_hits)
+                    except Exception as exc:  # noqa: BLE001 - isolate route outage as degraded=True
+                        degraded_reasons.append(f"units_fts_outage:{type(exc).__name__}")
+
                 # (d) Qdrant dense child-chunk search.
                 if self._embed_query is not None and self._qdrant_search is not None:
                     vector: Sequence[float] | None = None
@@ -333,9 +474,18 @@ class SourceRetriever:
                         scored_pairs.append((pool_hits[idx].section_id, score))
                 if scored_pairs:
                     scored_pairs.sort(key=lambda pair: (-pair[1], pair[0]))
-                    ordered_ids = [sid for sid, _ in scored_pairs]
-                    score_map = {sid: sc for sid, sc in scored_pairs}
                     route_counts["reranked"] = len(scored_pairs)
+                    if self._rerank_relevance_threshold is not None:
+                        passing = [
+                            pair
+                            for pair in scored_pairs
+                            if pair[1] >= self._rerank_relevance_threshold
+                        ]
+                        ordered_ids = [sid for sid, _ in passing]
+                        score_map = {sid: sc for sid, sc in passing}
+                    else:
+                        ordered_ids = [sid for sid, _ in scored_pairs]
+                        score_map = {sid: sc for sid, sc in scored_pairs}
             except Exception as exc:  # noqa: BLE001 - isolate rerank outage as degraded=True
                 degraded_reasons.append(f"rerank_outage:{type(exc).__name__}")
 
@@ -368,6 +518,7 @@ class SourceRetriever:
                     raw_sec,
                     score=score_map.get(sid, 0.0),
                     matched_part_ids=tuple(sorted(sec_part_matches.get(sid, set()))),
+                    matched_units=sec_matched_units.get(sid, ()),
                     tokenizer=self._tokenizer,
                 )
                 if selected_sections and used_tokens + coerced.token_count > self._max_evidence_tokens:

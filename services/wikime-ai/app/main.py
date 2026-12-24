@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import hmac
 import inspect
+import json
 import logging
 import os
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -18,7 +20,12 @@ from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from wikime_db import QdrantVectorStore, close_pool, create_pool
-from wikime_db.repositories import KnowledgeEvidenceRepository, MemoryRepository
+from wikime_db.repositories import (
+    KnowledgeEvidenceRepository,
+    KnowledgeSectionsRepository,
+    KnowledgeUnitsRepository,
+    MemoryRepository,
+)
 
 from app.config import Settings, embedding_fingerprint_from_settings, get_settings
 from app.conflicts import ConflictEvaluator, MergeDraftResult
@@ -48,8 +55,487 @@ from app.rag import (
     normalize_effort,
     normalize_model_profile,
 )
+from app.rag.assistant_pipeline import (
+    AssistantRequest,
+    KnowledgeAssistantPipeline,
+)
+from app.rag.evidence_assembler import CorrectiveRoundBudget, EvidenceAssembler
+from app.rag.grounded_answerer import GroundedAnswerer
+from app.rag.question_planner import ConditionalQueryPlanner
+from app.rag.source_retriever import (
+    AuthoritativeSection,
+    CandidateHit,
+    EmbeddingCompatibilityError,
+    SourceRetriever,
+)
+from app.rag.verification_gate import VerificationGate
 
 logger = logging.getLogger(__name__)
+
+# Task-isolated tenant user_id propagated cleanly across async assistant pipeline callbacks.
+_ACTIVE_ASSISTANT_USER_ID: contextvars.ContextVar[str | None] = contextvars.ContextVar(
+    "wikime_active_assistant_user_id",
+    default=None,
+)
+
+
+def _decode_json_int_list(raw: Any) -> tuple[int, ...]:
+    if raw is None:
+        return ()
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except json.JSONDecodeError:
+            return ()
+    if not isinstance(raw, (list, tuple)):
+        return ()
+    out: list[int] = []
+    for item in raw:
+        try:
+            out.append(int(item))
+        except (TypeError, ValueError):
+            continue
+    return tuple(out)
+
+
+def _format_heading_path(heading_path: Any) -> str:
+    if isinstance(heading_path, (list, tuple)):
+        return " > ".join(str(part) for part in heading_path if part)
+    return str(heading_path or "")
+
+
+class _TenantScopedAssistantPipeline(KnowledgeAssistantPipeline):
+    """Binds request.user_id via ContextVar for tenant-isolated concurrent streams."""
+
+    async def stream(self, request: AssistantRequest) -> AsyncIterator[Any]:
+        token = _ACTIVE_ASSISTANT_USER_ID.set((request.user_id or "").strip() or None)
+        try:
+            async for event in super().stream(request):
+                yield event
+        finally:
+            _ACTIVE_ASSISTANT_USER_ID.reset(token)
+
+
+def build_assistant_pipeline(
+    *,
+    cfg: Settings,
+    pg_pool: Any,
+    vector_store: Any,
+    model_provider: Any,
+) -> KnowledgeAssistantPipeline:
+    """Wire the live V1_053 KnowledgeAssistantPipeline over PG16, Qdrant, and model adapters."""
+    if pg_pool is None:
+        raise ValueError("build_assistant_pipeline requires an initialized pg_pool.")
+    if vector_store is None:
+        raise ValueError("build_assistant_pipeline requires an initialized vector_store.")
+    if model_provider is None:
+        raise ValueError("build_assistant_pipeline requires an initialized model_provider.")
+
+    sections_repo = KnowledgeSectionsRepository(pg_pool)
+    units_repo = KnowledgeUnitsRepository(pg_pool)
+    evidence_repo = KnowledgeEvidenceRepository(pg_pool)
+
+    def _require_user_id(explicit: str | None = None) -> str:
+        resolved = (explicit or _ACTIVE_ASSISTANT_USER_ID.get() or "").strip()
+        if not resolved:
+            raise ValueError("user_id is required for tenant-scoped knowledge retrieval.")
+        return resolved
+
+    async def _call_chat_model(
+        model_name: str,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        temperature: float = 0.0,
+    ) -> str:
+        chunks: list[str] = []
+        stream = model_provider.stream_chat(
+            messages=[
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            model=model_name,
+            temperature=temperature,
+            enable_thinking=False,
+        )
+        async for piece in stream:
+            if piece:
+                chunks.append(str(piece))
+        return "".join(chunks)
+
+    async def _query_model(system_prompt: str, user_prompt: str) -> str:
+        return await _call_chat_model(
+            cfg.resolved_query_model,
+            system_prompt,
+            user_prompt,
+            temperature=0.0,
+        )
+
+    async def _answer_model(system_prompt: str, user_prompt: str) -> str:
+        return await _call_chat_model(
+            cfg.ANSWER_MODEL,
+            system_prompt,
+            user_prompt,
+            temperature=0.1,
+        )
+
+    async def _verify_model(system_prompt: str, user_prompt: str) -> str:
+        return await _call_chat_model(
+            cfg.resolved_verify_model,
+            system_prompt,
+            user_prompt,
+            temperature=0.0,
+        )
+
+    async def _exact_identifier_search(
+        workspace_id: str,
+        terms: Sequence[str],
+        limit: int,
+    ) -> list[CandidateHit]:
+        user_id = _require_user_id()
+        rows = await evidence_repo.search_exact_identifiers(
+            workspace_id=workspace_id,
+            user_id=user_id,
+            terms=terms,
+            limit=limit,
+        )
+        hits: list[CandidateHit] = []
+        for row in rows:
+            sec_id = row.get("section_id")
+            if not sec_id:
+                continue
+            score = float(row.get("exact_match_count", 0)) * 2.0 + float(
+                row.get("folded_match_count", 0)
+            )
+            hits.append(
+                CandidateHit(
+                    section_id=str(sec_id),
+                    item_id=str(row.get("item_id") or ""),
+                    score=score,
+                    route="exact",
+                    chunk_id=(str(row["id"]) if row.get("id") is not None else None),
+                    text=str(row.get("exact_text") or ""),
+                    heading_display=_format_heading_path(row.get("section_heading_path")),
+                    metadata={
+                        "matched_identifiers": list(row.get("matched_identifiers") or ()),
+                    },
+                )
+            )
+        return hits
+
+    async def _heading_fts_search(
+        workspace_id: str,
+        query_text: str,
+        limit: int,
+    ) -> list[CandidateHit]:
+        user_id = _require_user_id()
+        rows = await sections_repo.search_active_sections_by_heading_fts(
+            workspace_id,
+            user_id,
+            query_text,
+            limit=limit,
+        )
+        hits: list[CandidateHit] = []
+        for row in rows:
+            sec_id = row.get("id")
+            if not sec_id:
+                continue
+            hits.append(
+                CandidateHit(
+                    section_id=str(sec_id),
+                    item_id=str(row.get("item_id") or ""),
+                    score=float(row.get("fts_score") or 0.0),
+                    route="heading",
+                    chunk_id=None,
+                    text=str(row.get("exact_text") or ""),
+                    heading_display=str(row.get("heading_display") or ""),
+                )
+            )
+        return hits
+
+    async def _chunk_fts_search(
+        workspace_id: str,
+        query_text: str,
+        limit: int,
+    ) -> list[CandidateHit]:
+        user_id = _require_user_id()
+        rows = await evidence_repo.search_active_chunks_fts(
+            workspace_id=workspace_id,
+            user_id=user_id,
+            query_text=query_text,
+            limit=limit,
+        )
+        hits: list[CandidateHit] = []
+        for row in rows:
+            sec_id = row.get("section_id")
+            if not sec_id:
+                continue
+            hits.append(
+                CandidateHit(
+                    section_id=str(sec_id),
+                    item_id=str(row.get("item_id") or ""),
+                    score=float(row.get("fts_score") or 0.0),
+                    route="fts",
+                    chunk_id=(str(row["id"]) if row.get("id") is not None else None),
+                    text=str(row.get("exact_text") or ""),
+                    heading_display=_format_heading_path(row.get("section_heading_path")),
+                )
+            )
+        return hits
+
+    async def _units_fts_search(
+        workspace_id: str,
+        user_id: str,
+        query_text: str,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        resolved_uid = _require_user_id(user_id)
+        return await units_repo.search_active_units_fts(
+            workspace_id,
+            resolved_uid,
+            query_text,
+            limit=limit,
+        )
+
+    async def _embed_query(query_text: str) -> list[float]:
+        vectors = await model_provider.embed_texts(
+            [query_text],
+            input_type="query",
+            model=cfg.EMBEDDING_MODEL,
+        )
+        if not vectors:
+            raise RuntimeError("Embedding provider returned empty vector list.")
+        vec = vectors[0]
+        if len(vec) != cfg.EMBEDDING_DIMENSION:
+            raise EmbeddingCompatibilityError(
+                f"Query embedding dimension mismatch: expected {cfg.EMBEDDING_DIMENSION}, got {len(vec)}."
+            )
+        return list(vec)
+
+    async def _qdrant_search(
+        workspace_id: str,
+        vector: Sequence[float],
+        limit: int,
+    ) -> list[CandidateHit]:
+        user_id = _require_user_id()
+        raw_hits = await vector_store.search(
+            query_vector=vector,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            limit=limit,
+            vector_roles=("chunk",),
+            status="INDEXED",
+        )
+        hits: list[CandidateHit] = []
+        for hit in raw_hits or ():
+            payload = hit.payload or {}
+            sec_id = payload.get("section_id")
+            if not sec_id:
+                continue
+            hits.append(
+                CandidateHit(
+                    section_id=str(sec_id),
+                    item_id=str(payload.get("item_id") or ""),
+                    score=float(hit.score),
+                    route="dense",
+                    chunk_id=(
+                        str(payload["chunk_id"])
+                        if payload.get("chunk_id") is not None
+                        else None
+                    ),
+                    heading_display=_format_heading_path(
+                        payload.get("section_heading_path")
+                    ),
+                    metadata=dict(payload),
+                )
+            )
+        return hits
+
+    async def _rerank(
+        query_text: str,
+        candidates: list[CandidateHit],
+    ) -> list[tuple[int, float]]:
+        passages = [
+            f"{cand.heading_display}\n{cand.text}".strip()
+            if cand.text
+            else (cand.heading_display or cand.section_id)
+            for cand in candidates
+        ]
+        results = await model_provider.rerank_passages(
+            query_text,
+            passages,
+            model=cfg.RERANK_MODEL,
+            top_n=len(passages),
+        )
+        return [(int(res.index), float(res.score)) for res in (results or ())]
+
+    async def _fetch_active_sections_by_ids(
+        workspace_id: str,
+        section_ids: list[str],
+    ) -> list[AuthoritativeSection]:
+        if not section_ids:
+            return []
+        user_id = _require_user_id()
+        rows = await sections_repo.fetch_active_sections_by_ids(
+            workspace_id,
+            user_id,
+            section_ids,
+        )
+        if not rows:
+            return []
+
+        # Single batched enrichment query for source-revision partial/unreadable metadata & canonical URL.
+        pair_set: list[tuple[uuid.UUID, uuid.UUID]] = list(
+            dict.fromkeys(
+                (
+                    uuid.UUID(str(row["source_revision_id"])),
+                    uuid.UUID(str(row["item_id"])),
+                )
+                for row in rows
+            )
+        )
+        rev_meta: dict[str, dict[str, Any]] = {}
+        async with pg_pool.acquire() as conn:
+            meta_rows = await conn.fetch(
+                """
+                SELECT
+                    ksr.id AS source_revision_id,
+                    ksr.is_partial_source,
+                    ksr.unreadable_pages,
+                    COALESCE(
+                        NULLIF(ksr.metadata->>'canonical_url', ''),
+                        NULLIF(ksr.metadata->>'source_url', ''),
+                        i.canonical_url
+                    ) AS source_url
+                FROM unnest($3::uuid[], $4::uuid[]) AS req(source_revision_id, item_id)
+                JOIN knowledge_source_revisions ksr
+                  ON ksr.id = req.source_revision_id
+                 AND ksr.workspace_id = $1
+                 AND ksr.user_id = $2
+                 AND ksr.deleted_at IS NULL
+                LEFT JOIN items i
+                  ON i.id = req.item_id
+                 AND i.workspace_id = $1
+                 AND i.user_id = $2
+                 AND i.deleted_at IS NULL;
+                """,
+                uuid.UUID(str(workspace_id)),
+                uuid.UUID(str(user_id)),
+                [p[0] for p in pair_set],
+                [p[1] for p in pair_set],
+            )
+        for mrow in meta_rows:
+            rev_meta[str(mrow["source_revision_id"])] = {
+                "is_partial_source": bool(mrow["is_partial_source"]),
+                "unreadable_pages": _decode_json_int_list(mrow["unreadable_pages"]),
+                "source_url": (str(mrow["source_url"]) if mrow["source_url"] else None),
+            }
+
+        sections: list[AuthoritativeSection] = []
+        for row in rows:
+            srid = str(row["source_revision_id"])
+            rm = rev_meta.get(srid, {})
+            unreadable = tuple(rm.get("unreadable_pages") or ())
+            is_partial = bool(rm.get("is_partial_source", False) or unreadable)
+            exact_text = str(row.get("exact_text") or "")
+            sections.append(
+                AuthoritativeSection(
+                    section_id=str(row["id"]),
+                    item_id=str(row["item_id"]),
+                    item_version_id=str(row["item_version_id"]),
+                    source_revision_id=srid,
+                    heading_display=str(row.get("heading_display") or ""),
+                    exact_text=exact_text,
+                    line_start=int(row.get("line_start") or 1),
+                    line_end=int(row.get("line_end") or 1),
+                    char_start=int(row.get("char_start") or 0),
+                    char_end=int(row.get("char_end") or len(exact_text)),
+                    document_title=str(row.get("item_title") or ""),
+                    source_url=rm.get("source_url"),
+                    unreadable_pages=unreadable,
+                    is_partial_source=is_partial,
+                    metadata={
+                        "is_partial_source": is_partial,
+                        "is_link_only": bool(row.get("is_link_only", False)),
+                        "heading_path": list(row.get("heading_path") or ()),
+                        "sibling_headings": list(row.get("sibling_headings") or ()),
+                        "links_json": list(row.get("links_json") or ()),
+                        "strikethrough_json": list(row.get("strikethrough_json") or ()),
+                        "empty_slots_json": list(row.get("empty_slots_json") or ()),
+                        "list_items_json": list(row.get("list_items_json") or ()),
+                        "source_kind": row.get("source_kind"),
+                    },
+                )
+            )
+        return sections
+
+    async def _recheck_revisions(
+        workspace_id: str,
+        refs: dict[str, dict[str, str]],
+    ) -> dict[str, Any]:
+        user_id = _require_user_id()
+        evidence_refs = [
+            {
+                "item_id": ref["item_id"],
+                "item_version_id": ref["item_version_id"],
+                "source_revision_id": ref["source_revision_id"],
+            }
+            for ref in refs.values()
+        ]
+        res = await evidence_repo.recheck_evidence_revisions(
+            workspace_id=workspace_id,
+            user_id=user_id,
+            evidence_refs=evidence_refs,
+        )
+        valid = bool(res.get("valid", False))
+        stale_reasons = list(res.get("stale_reasons") or ())
+        return {
+            "ok": valid and not stale_reasons,
+            "changed_section_ids": ([] if valid else list(refs.keys())),
+            "stale_reasons": stale_reasons,
+        }
+
+    planner = ConditionalQueryPlanner(
+        query_model=_query_model,
+        planner_mode=cfg.QUERY_PLANNER_MODE,
+        max_json_repairs=cfg.MAX_JSON_FORMAT_REPAIRS,
+    )
+    retriever = SourceRetriever(
+        fetch_active_sections_by_ids=_fetch_active_sections_by_ids,
+        exact_identifier_search=_exact_identifier_search,
+        heading_fts_search=_heading_fts_search,
+        chunk_fts_search=_chunk_fts_search,
+        search_units_fts=_units_fts_search,
+        embed_query=_embed_query,
+        qdrant_search=_qdrant_search,
+        rerank=_rerank,
+        rerank_relevance_threshold=cfg.RERANK_RELEVANCE_THRESHOLD,
+        rrf_k=cfg.RRF_K,
+        rerank_candidate_pool_size=cfg.RERANK_CANDIDATE_POOL_SIZE,
+        max_evidence_tokens=cfg.MAX_EVIDENCE_TOKENS,
+        max_evidence_sections=cfg.MAX_EVIDENCE_SECTIONS,
+    )
+    assembler = EvidenceAssembler(
+        corrective_budget=CorrectiveRoundBudget(
+            max_rounds=cfg.MAX_CORRECTIVE_ROUNDS,
+            max_queries=cfg.MAX_CORRECTIVE_QUERIES,
+        ),
+        max_sections=cfg.MAX_EVIDENCE_SECTIONS,
+    )
+    answerer = GroundedAnswerer(answer_model=_answer_model)
+    verifier = VerificationGate(
+        recheck_revisions=_recheck_revisions,
+        verify_model=_verify_model,
+        max_repairs=cfg.MAX_ANSWER_SEMANTIC_REPAIRS,
+    )
+    return _TenantScopedAssistantPipeline(
+        planner=planner,
+        retriever=retriever,
+        assembler=assembler,
+        answerer=answerer,
+        verifier=verifier,
+        general_answer_model=_answer_model,
+    )
 
 
 class HistoryTurn(BaseModel):
@@ -302,6 +788,19 @@ def _build_runtime_components(
         if (memory_repo is not None or evidence_repo is not None)
         else None
     )
+    assistant_pipeline: KnowledgeAssistantPipeline | None = None
+    if (
+        cfg.ASSISTANT_PIPELINE_ENABLED
+        and pg_pool is not None
+        and vector_store is not None
+        and model_provider is not None
+    ):
+        assistant_pipeline = build_assistant_pipeline(
+            cfg=cfg,
+            pg_pool=pg_pool,
+            vector_store=vector_store,
+            model_provider=model_provider,
+        )
     return {
         "memory_repo": memory_repo,
         "evidence_repo": evidence_repo,
@@ -309,6 +808,7 @@ def _build_runtime_components(
         "v2_pipeline": v2_pipeline,
         "knowledge_first_retriever": knowledge_first_retriever,
         "conflict_evaluator": conflict_evaluator,
+        "assistant_pipeline": assistant_pipeline,
     }
 
 
@@ -371,6 +871,8 @@ def _create_lifespan(cfg_override: Settings | None = None):
             fastapi_app.state.knowledge_first_retriever = components["knowledge_first_retriever"]
         if getattr(fastapi_app.state, "conflict_evaluator", None) is None:
             fastapi_app.state.conflict_evaluator = components["conflict_evaluator"]
+        if getattr(fastapi_app.state, "assistant_pipeline", None) is None:
+            fastapi_app.state.assistant_pipeline = components["assistant_pipeline"]
 
         try:
             yield
@@ -592,16 +1094,29 @@ def create_app(
             from app.rag.events import RagEvent as CanonicalRagEvent
 
             async def _assistant_event_generator() -> AsyncIterator[str]:
+                user_token = _ACTIVE_ASSISTANT_USER_ID.set(str(body.user_id))
                 try:
-                    stream_iter = assistant_pipeline.stream(
-                        workspace_id=body.workspace_id,
-                        user_id=body.user_id,
-                        query=body.query,
-                        history=history_dicts,
-                        request_id=resolved_request_id,
-                        model_profile=resolved_model_profile,
-                        effort=normalized_effort,
-                    )
+                    if isinstance(assistant_pipeline, KnowledgeAssistantPipeline):
+                        stream_iter = assistant_pipeline.stream(
+                            AssistantRequest(
+                                request_id=resolved_request_id,
+                                workspace_id=str(body.workspace_id),
+                                user_id=str(body.user_id),
+                                query=body.query,
+                                history=tuple(history_dicts),
+                                conversation_id=body.conversation_id,
+                            )
+                        )
+                    else:
+                        stream_iter = assistant_pipeline.stream(
+                            workspace_id=body.workspace_id,
+                            user_id=body.user_id,
+                            query=body.query,
+                            history=history_dicts,
+                            request_id=resolved_request_id,
+                            model_profile=resolved_model_profile,
+                            effort=normalized_effort,
+                        )
                     try:
                         async for event in stream_iter:
                             if await request.is_disconnected():
@@ -628,6 +1143,8 @@ def create_app(
                 except asyncio.CancelledError:
                     logger.info("Assistant SSE stream cancelled cleanly.")
                     raise
+                finally:
+                    _ACTIVE_ASSISTANT_USER_ID.reset(user_token)
 
             return StreamingResponse(
                 _assistant_event_generator(),
