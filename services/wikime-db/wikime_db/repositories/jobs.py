@@ -32,6 +32,7 @@ def compute_backoff_seconds(
 def _row_to_job(row: asyncpg.Record) -> dict[str, Any]:
     data = dict(row)
     data["payload"] = decode_jsonb(data.get("payload"), default={})
+    data["checkpoint_json"] = decode_jsonb(data.get("checkpoint_json"), default={})
     return data
 
 
@@ -52,37 +53,79 @@ class JobRepository:
         max_attempts: int = 5,
         payload: Mapping[str, Any] | None = None,
         next_attempt_at: datetime | None = None,
+        source_revision_id: uuid.UUID | str | None = None,
+        build_id: uuid.UUID | str | None = None,
+        manifest_fingerprint: str | None = None,
+        checkpoint_json: dict[str, Any] | None = None,
+        idempotency_key: str | None = None,
         now: datetime | None = None,
         conn: asyncpg.Connection | None = None,
     ) -> dict[str, Any]:
-        """Enqueue a new knowledge_jobs task."""
+        """Enqueue a new knowledge_jobs task with optional v2 linkage and idempotency."""
         ts = utc_now(now)
         run_at = utc_now(next_attempt_at) if next_attempt_at is not None else ts
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        src_rev_id = as_uuid(source_revision_id) if source_revision_id is not None else None
+        bid = as_uuid(build_id) if build_id is not None else None
+        norm_idem_key = (
+            idempotency_key.strip() or None if idempotency_key is not None else None
+        )
         async with borrow_conn(self._pool, conn) as db:
             row = await db.fetchrow(
                 """
                 INSERT INTO knowledge_jobs (
                     ingest_id, workspace_id, user_id, job_type, status,
                     target_revision, attempt_count, max_attempts,
-                    next_attempt_at, payload, created_at, updated_at
+                    next_attempt_at, payload, source_revision_id, build_id,
+                    manifest_fingerprint, checkpoint_json, idempotency_key,
+                    created_at, updated_at
                 )
                 VALUES (
                     $1, $2, $3, $4, 'queued',
                     $5, 0, $6,
-                    $7, $8::jsonb, $9, $9
+                    $7, $8::jsonb, $9, $10,
+                    $11, $12::jsonb, $13,
+                    $14, $14
                 )
+                ON CONFLICT (workspace_id, user_id, job_type, idempotency_key)
+                    WHERE idempotency_key IS NOT NULL
+                    DO NOTHING
                 RETURNING *;
                 """,
                 as_uuid(ingest_id) if ingest_id is not None else None,
-                as_uuid(workspace_id),
-                as_uuid(user_id),
+                ws_id,
+                uid,
                 job_type,
                 int(target_revision),
                 max(1, int(max_attempts)),
                 run_at,
                 encode_jsonb(dict(payload) if payload is not None else {}, default={}),
+                src_rev_id,
+                bid,
+                manifest_fingerprint,
+                encode_jsonb(
+                    dict(checkpoint_json) if checkpoint_json is not None else {},
+                    default={},
+                ),
+                norm_idem_key,
                 ts,
             )
+            if row is None and norm_idem_key is not None:
+                row = await db.fetchrow(
+                    """
+                    SELECT * FROM knowledge_jobs
+                    WHERE workspace_id = $1
+                      AND user_id = $2
+                      AND job_type = $3
+                      AND idempotency_key = $4
+                    LIMIT 1;
+                    """,
+                    ws_id,
+                    uid,
+                    job_type,
+                    norm_idem_key,
+                )
             assert row is not None
             return _row_to_job(row)
 

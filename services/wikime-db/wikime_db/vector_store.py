@@ -26,6 +26,11 @@ PAYLOAD_INDEX_FIELDS: tuple[str, ...] = (
     "source_revision_id",
     "status",
     "vector_role",
+    "section_id",
+    "unit_id",
+    "subject_scope",
+    "publication_state",
+    "tags",
 )
 
 REQUIRED_PAYLOAD_FIELDS: tuple[str, ...] = (
@@ -1058,3 +1063,107 @@ class QdrantVectorStore:
                 wait=True,
             )
         )
+
+    async def verify_build_vector_parity(
+        self,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        build_id: uuid.UUID | str,
+        expected_point_ids: Sequence[uuid.UUID | str],
+        *,
+        expected_status: str | None = None,
+        expected_section_ids: Mapping[str, str] | Sequence[str] | set[str] | None = None,
+    ) -> dict[str, Any]:
+        """Verify Qdrant count, point presence, tenant/build payload, status, and section linkage."""
+        ws_id = _require_non_empty_id(workspace_id, "workspace_id")
+        uid = _require_non_empty_id(user_id, "user_id")
+        bid = _require_non_empty_id(build_id, "build_id")
+        exp_status = (
+            _require_non_empty_id(expected_status, "expected_status")
+            if expected_status is not None
+            else None
+        )
+
+        expected_ids = list(
+            dict.fromkeys(_require_non_empty_id(pid, "expected_point_ids[]") for pid in expected_point_ids)
+        )
+        expected_count = len(expected_ids)
+        actual_count = await self.count_build_points(
+            workspace_id=ws_id,
+            user_id=uid,
+            build_id=bid,
+            status=exp_status,
+        )
+
+        retrieved_by_id: dict[str, VectorSearchHit] = {}
+        batch_size = 256
+        for start in range(0, len(expected_ids), batch_size):
+            batch = expected_ids[start : start + batch_size]
+            hits = await self.retrieve_points_by_ids(
+                point_ids=batch,
+                with_payload=True,
+                with_vectors=False,
+            )
+            for hit in hits:
+                retrieved_by_id[str(hit.point_id)] = hit
+
+        missing_ids = [pid for pid in expected_ids if pid not in retrieved_by_id]
+        payload_mismatches: list[dict[str, Any]] = []
+        seen_section_ids: set[str] = set()
+
+        for pid in expected_ids:
+            hit = retrieved_by_id.get(pid)
+            if hit is None:
+                continue
+            payload = hit.payload or {}
+            issues: list[str] = []
+            if str(payload.get("workspace_id") or "") != ws_id:
+                issues.append("workspace_id mismatch")
+            if str(payload.get("user_id") or "") != uid:
+                issues.append("user_id mismatch")
+            if str(payload.get("build_id") or "") != bid:
+                issues.append("build_id mismatch")
+            if exp_status is not None and str(payload.get("status") or "") != exp_status:
+                issues.append(
+                    f"status mismatch: expected {exp_status}, got {payload.get('status')}"
+                )
+            sec_val = payload.get("section_id")
+            if sec_val is not None and str(sec_val).strip():
+                seen_section_ids.add(str(sec_val).strip())
+
+            if isinstance(expected_section_ids, Mapping) and pid in expected_section_ids:
+                want_sec = str(expected_section_ids[pid]).strip()
+                got_sec = str(sec_val or "").strip()
+                if got_sec != want_sec:
+                    issues.append(
+                        f"section_id mismatch: expected {want_sec}, got {got_sec or None}"
+                    )
+            elif (
+                expected_section_ids is not None
+                and not isinstance(expected_section_ids, Mapping)
+                and not (sec_val is not None and str(sec_val).strip())
+            ):
+                issues.append("missing section_id in payload")
+
+            if issues:
+                payload_mismatches.append({"point_id": pid, "issues": issues})
+
+        if expected_section_ids is not None and not isinstance(expected_section_ids, Mapping):
+            for want_sec in dict.fromkeys(str(s).strip() for s in expected_section_ids if str(s).strip()):
+                if want_sec not in seen_section_ids:
+                    payload_mismatches.append(
+                        {"point_id": None, "issues": [f"expected section_id absent: {want_sec}"]}
+                    )
+
+        ok = (
+            actual_count == expected_count
+            and not missing_ids
+            and not payload_mismatches
+        )
+        return {
+            "ok": ok,
+            "expected_count": expected_count,
+            "actual_count": actual_count,
+            "missing_ids": missing_ids,
+            "payload_mismatches": payload_mismatches,
+        }

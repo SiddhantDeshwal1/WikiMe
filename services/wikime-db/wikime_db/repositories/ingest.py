@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import re
 import uuid
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
@@ -37,6 +38,35 @@ ACTIVE_DRAFT_STATUSES: tuple[str, ...] = (
     "INDEXING",
 )
 
+VALID_SOURCE_STATES: frozenset[str] = frozenset(
+    {"received", "source_searchable", "organizing", "needs_review", "failed"}
+)
+VALID_ENRICHMENT_STATUSES: frozenset[str] = frozenset(
+    {"pending", "running", "completed", "degraded_unknown", "skipped", "failed"}
+)
+VALID_EXTRACTION_COMPLETENESS: frozenset[str] = frozenset(
+    {"complete", "partial", "failed"}
+)
+MAX_SUGGESTED_TAGS = 10
+_WS_RE = re.compile(r"\s+")
+
+
+def _normalize_suggested_tags(tags: Sequence[str]) -> list[str]:
+    """Strip, collapse whitespace, lowercase, dedupe preserving order, and cap at 10."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for raw in tags:
+        if not isinstance(raw, str):
+            raise TypeError("Suggested tags must be strings.")
+        cleaned = _WS_RE.sub(" ", raw.strip()).lower()
+        if not cleaned or cleaned in seen:
+            continue
+        seen.add(cleaned)
+        out.append(cleaned)
+        if len(out) >= MAX_SUGGESTED_TAGS:
+            break
+    return out
+
 
 class InvalidDraftTransitionError(ValueError):
     """Raised when an ingest_drafts status transition violates the state machine."""
@@ -57,8 +87,11 @@ def _row_to_draft(row: asyncpg.Record) -> dict[str, Any]:
         ("proposed_entities", []),
         ("proposed_claims", []),
         ("warnings", []),
+        ("needs_review_reasons", []),
     ):
         data[json_field] = decode_jsonb(data.get(json_field), default=fallback)
+    raw_tags = data.get("suggested_tags")
+    data["suggested_tags"] = list(raw_tags) if raw_tags is not None else []
     return data
 
 
@@ -66,6 +99,12 @@ def _row_to_source(row: asyncpg.Record) -> dict[str, Any]:
     data = dict(row)
     data["extraction_metadata"] = decode_jsonb(
         data.get("extraction_metadata"), default={}
+    )
+    data["unreadable_pages"] = decode_jsonb(
+        data.get("unreadable_pages"), default=[]
+    )
+    data["extraction_warnings"] = decode_jsonb(
+        data.get("extraction_warnings"), default=[]
     )
     return data
 
@@ -176,6 +215,297 @@ class IngestRepository:
 
             draft["sources"] = inserted_sources
             return draft
+
+    async def create_batch_with_separate_sources(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        sources: Sequence[Mapping[str, Any]],
+        conversation_id: uuid.UUID | str | None = None,
+        rejected_files: Sequence[Any] = (),
+        expires_in_days: int = 7,
+        now: datetime | None = None,
+        conn: asyncpg.Connection | None = None,
+    ) -> dict[str, Any]:
+        """Create one ingest_batches row and N independent ingest_drafts (never concatenating sources)."""
+        ts = utc_now(now)
+        expires_at = ts + timedelta(days=expires_in_days)
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        conv_id = as_uuid(conversation_id) if conversation_id is not None else None
+
+        async with borrow_conn(self._pool, conn) as db:
+            tx = contextlib.nullcontext() if db.is_in_transaction() else db.transaction()
+            async with tx:
+                batch_row = await db.fetchrow(
+                    """
+                    INSERT INTO ingest_batches (
+                        workspace_id, user_id, conversation_id,
+                        source_count, rejected_files_json,
+                        created_at, updated_at
+                    )
+                    VALUES ($1, $2, $3, $4, $5::jsonb, $6, $6)
+                    RETURNING id;
+                    """,
+                    ws_id,
+                    uid,
+                    conv_id,
+                    len(sources),
+                    encode_jsonb(list(rejected_files), default=[]),
+                    ts,
+                )
+                assert batch_row is not None
+                batch_id: uuid.UUID = batch_row["id"]
+
+                drafts: list[dict[str, Any]] = []
+                for src in sources:
+                    source_kind = src.get("source_kind") or (
+                        "file" if src.get("original_filename") or src.get("storage_key") else "pasted_text"
+                    )
+                    raw_text = src.get("raw_text_input")
+                    suggested_tags = (
+                        _normalize_suggested_tags(src["suggested_tags"])
+                        if src.get("suggested_tags") is not None
+                        else []
+                    )
+                    src_rev_id = (
+                        as_uuid(src["source_revision_id"])
+                        if src.get("source_revision_id") is not None
+                        else None
+                    )
+                    draft_row = await db.fetchrow(
+                        """
+                        INSERT INTO ingest_drafts (
+                            workspace_id, user_id, batch_id, status, review_revision,
+                            source_state, enrichment_status, suggested_tags,
+                            raw_text_input, source_revision_id, conversation_id,
+                            expires_at, created_at, updated_at
+                        )
+                        VALUES (
+                            $1, $2, $3, 'QUEUED', 1,
+                            'received', 'pending', $4::text[],
+                            $5, $6, $7,
+                            $8, $9, $9
+                        )
+                        RETURNING *;
+                        """,
+                        ws_id,
+                        uid,
+                        batch_id,
+                        suggested_tags,
+                        raw_text,
+                        src_rev_id,
+                        conv_id,
+                        expires_at,
+                        ts,
+                    )
+                    assert draft_row is not None
+                    draft = _row_to_draft(draft_row)
+
+                    inserted_sources: list[dict[str, Any]] = []
+                    if src.get("sha256_hash") is not None:
+                        completeness = src.get("extraction_completeness", "complete")
+                        if completeness not in VALID_EXTRACTION_COMPLETENESS:
+                            raise ValueError(
+                                f"Invalid extraction_completeness: {completeness}"
+                            )
+                        src_row = await db.fetchrow(
+                            """
+                            INSERT INTO upload_sources (
+                                ingest_id, workspace_id, user_id, source_kind,
+                                original_filename, declared_mime, detected_mime,
+                                byte_size, sha256_hash, storage_key,
+                                page_count, char_count, extraction_status,
+                                extraction_completeness, extracted_page_count,
+                                unreadable_pages, extraction_warnings,
+                                extractor_engine, extraction_metadata,
+                                expires_at, created_at
+                            )
+                            VALUES (
+                                $1, $2, $3, $4,
+                                $5, $6, $7,
+                                $8, $9, $10,
+                                $11, $12, $13,
+                                $14, $15,
+                                $16::jsonb, $17::jsonb,
+                                $18, $19::jsonb,
+                                $20, $21
+                            )
+                            RETURNING *;
+                            """,
+                            draft["id"],
+                            ws_id,
+                            uid,
+                            source_kind,
+                            src.get("original_filename"),
+                            src.get("declared_mime"),
+                            src.get("detected_mime"),
+                            int(src.get("byte_size", 0)),
+                            src["sha256_hash"],
+                            src.get("storage_key"),
+                            src.get("page_count"),
+                            int(src.get("char_count", len(raw_text) if isinstance(raw_text, str) else 0)),
+                            src.get("extraction_status", "PENDING"),
+                            completeness,
+                            src.get("extracted_page_count"),
+                            encode_jsonb(list(src.get("unreadable_pages") or ()), default=[]),
+                            encode_jsonb(list(src.get("extraction_warnings") or ()), default=[]),
+                            src.get("extractor_engine"),
+                            encode_jsonb(src.get("extraction_metadata"), default={}),
+                            src.get("expires_at", expires_at),
+                            ts,
+                        )
+                        if src_row is not None:
+                            inserted_sources.append(_row_to_source(src_row))
+                    elif source_kind == "file":
+                        raise ValueError(
+                            "File sources in create_batch_with_separate_sources require sha256_hash."
+                        )
+
+                    draft["sources"] = inserted_sources
+                    drafts.append(draft)
+
+                return {"batch_id": batch_id, "drafts": drafts}
+
+    async def transition_source_state(
+        self,
+        ingest_id: uuid.UUID | str,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        source_state: str,
+        *,
+        enrichment_status: str | None = None,
+        needs_review_reasons: Sequence[Any] | None = None,
+        suggested_tags: Sequence[str] | None = None,
+        now: datetime | None = None,
+        conn: asyncpg.Connection | None = None,
+    ) -> dict[str, Any] | None:
+        """Update three-layer UX source_state and optional enrichment/review/tag fields."""
+        if source_state not in VALID_SOURCE_STATES:
+            raise ValueError(f"Invalid source_state: {source_state}")
+        if enrichment_status is not None and enrichment_status not in VALID_ENRICHMENT_STATUSES:
+            raise ValueError(f"Invalid enrichment_status: {enrichment_status}")
+
+        iid = as_uuid(ingest_id)
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        ts = utc_now(now)
+        reasons_json = (
+            encode_jsonb(list(needs_review_reasons), default=[])
+            if needs_review_reasons is not None
+            else None
+        )
+        norm_tags = (
+            _normalize_suggested_tags(suggested_tags)
+            if suggested_tags is not None
+            else None
+        )
+
+        async with borrow_conn(self._pool, conn) as db:
+            row = await db.fetchrow(
+                """
+                UPDATE ingest_drafts
+                SET source_state = $4,
+                    enrichment_status = COALESCE($5, enrichment_status),
+                    needs_review_reasons = COALESCE($6::jsonb, needs_review_reasons),
+                    suggested_tags = COALESCE($7::text[], suggested_tags),
+                    updated_at = $8
+                WHERE id = $1 AND workspace_id = $2 AND user_id = $3
+                RETURNING *;
+                """,
+                iid,
+                ws_id,
+                uid,
+                source_state,
+                enrichment_status,
+                reasons_json,
+                norm_tags,
+                ts,
+            )
+            return _row_to_draft(row) if row is not None else None
+
+    async def update_draft_suggested_tags(
+        self,
+        ingest_id: uuid.UUID | str,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        tags: Sequence[str],
+        *,
+        now: datetime | None = None,
+        conn: asyncpg.Connection | None = None,
+    ) -> dict[str, Any] | None:
+        """Replace editable suggested_tags (deduped, lowercased, stripped, max 10)."""
+        iid = as_uuid(ingest_id)
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        ts = utc_now(now)
+        norm_tags = _normalize_suggested_tags(tags)
+
+        async with borrow_conn(self._pool, conn) as db:
+            row = await db.fetchrow(
+                """
+                UPDATE ingest_drafts
+                SET suggested_tags = $4::text[],
+                    updated_at = $5
+                WHERE id = $1 AND workspace_id = $2 AND user_id = $3
+                RETURNING *;
+                """,
+                iid,
+                ws_id,
+                uid,
+                norm_tags,
+                ts,
+            )
+            return _row_to_draft(row) if row is not None else None
+
+    async def update_source_completeness(
+        self,
+        source_id: uuid.UUID | str,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        *,
+        extraction_completeness: str,
+        extracted_page_count: int | None = None,
+        unreadable_pages: Sequence[Any] = (),
+        extraction_warnings: Sequence[Any] = (),
+        extractor_engine: str | None = None,
+        conn: asyncpg.Connection | None = None,
+    ) -> dict[str, Any] | None:
+        """Update per-source extraction completeness and page-level warnings (tenant-scoped)."""
+        if extraction_completeness not in VALID_EXTRACTION_COMPLETENESS:
+            raise ValueError(
+                f"Invalid extraction_completeness: {extraction_completeness}"
+            )
+        if extracted_page_count is not None and int(extracted_page_count) < 0:
+            raise ValueError("extracted_page_count must be >= 0.")
+
+        sid = as_uuid(source_id)
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+
+        async with borrow_conn(self._pool, conn) as db:
+            row = await db.fetchrow(
+                """
+                UPDATE upload_sources
+                SET extraction_completeness = $4,
+                    extracted_page_count = COALESCE($5, extracted_page_count),
+                    unreadable_pages = $6::jsonb,
+                    extraction_warnings = $7::jsonb,
+                    extractor_engine = COALESCE($8, extractor_engine)
+                WHERE id = $1 AND workspace_id = $2 AND user_id = $3
+                RETURNING *;
+                """,
+                sid,
+                ws_id,
+                uid,
+                extraction_completeness,
+                int(extracted_page_count) if extracted_page_count is not None else None,
+                encode_jsonb(list(unreadable_pages), default=[]),
+                encode_jsonb(list(extraction_warnings), default=[]),
+                extractor_engine,
+            )
+            return _row_to_source(row) if row is not None else None
 
     async def get_draft(
         self,
@@ -881,12 +1211,14 @@ class IngestRepository:
                     failure_code = NULL,
                     failure_message = NULL,
                     retryable = FALSE,
+                    expires_at = $3,
                     updated_at = $2
                 WHERE id = $1
                 RETURNING *;
                 """,
                 iid,
                 ts,
+                ts + timedelta(days=7),
             )
             assert row is not None
             return _row_to_draft(row)
@@ -1052,51 +1384,90 @@ class IngestRepository:
         limit: int = 100,
         conn: asyncpg.Connection | None = None,
     ) -> list[dict[str, Any]]:
-        """Mark expired unindexed drafts as DISCARDED and soft-delete their upload_sources."""
+        """Mark expired drafts DISCARDED, collect storage_keys, soft-delete sources, and cancel jobs."""
         ts = utc_now(now)
         async with borrow_conn(self._pool, conn) as db:
-            rows = await db.fetch(
-                """
-                WITH target AS (
-                    SELECT id
-                    FROM ingest_drafts
-                    WHERE expires_at IS NOT NULL
-                      AND expires_at <= $1
-                      AND status IN ('QUEUED', 'AWAITING_REVIEW', 'FAILED')
-                    ORDER BY expires_at ASC
-                    LIMIT $2
-                    FOR UPDATE SKIP LOCKED
+            tx = contextlib.nullcontext() if db.is_in_transaction() else db.transaction()
+            async with tx:
+                rows = await db.fetch(
+                    """
+                    WITH target AS (
+                        SELECT id
+                        FROM ingest_drafts
+                        WHERE expires_at IS NOT NULL
+                          AND expires_at <= $1
+                          AND status IN ('QUEUED', 'AWAITING_REVIEW', 'FAILED')
+                        ORDER BY expires_at ASC
+                        LIMIT $2
+                        FOR UPDATE SKIP LOCKED
+                    )
+                    UPDATE ingest_drafts d
+                    SET status = 'DISCARDED',
+                        updated_at = $1
+                    FROM target
+                    WHERE d.id = target.id
+                    RETURNING d.*;
+                    """,
+                    ts,
+                    max(1, int(limit)),
                 )
-                UPDATE ingest_drafts d
-                SET status = 'DISCARDED',
-                    updated_at = $1
-                FROM target
-                WHERE d.id = target.id
-                RETURNING d.*;
-                """,
-                ts,
-                max(1, int(limit)),
-            )
-            if not rows:
-                return []
-            expired_ids = [r["id"] for r in rows]
-            await db.execute(
-                """
-                UPDATE upload_sources
-                SET deleted_at = $2
-                WHERE ingest_id = ANY($1::uuid[]) AND deleted_at IS NULL;
-                """,
-                expired_ids,
-                ts,
-            )
-            await db.execute(
-                """
-                UPDATE conflicts
-                SET resolution_status = 'DISCARDED',
-                    updated_at = $2
-                WHERE ingest_id = ANY($1::uuid[]) AND resolution_status = 'PENDING';
-                """,
-                expired_ids,
-                ts,
-            )
-            return [_row_to_draft(r) for r in rows]
+                if not rows:
+                    return []
+                expired_ids = [r["id"] for r in rows]
+
+                key_rows = await db.fetch(
+                    """
+                    SELECT ingest_id, storage_key
+                    FROM upload_sources
+                    WHERE ingest_id = ANY($1::uuid[])
+                      AND deleted_at IS NULL
+                      AND storage_key IS NOT NULL
+                    ORDER BY created_at ASC;
+                    """,
+                    expired_ids,
+                )
+                storage_keys_by_ingest: dict[uuid.UUID, list[str]] = {}
+                for kr in key_rows:
+                    key = kr["storage_key"]
+                    if key:
+                        storage_keys_by_ingest.setdefault(kr["ingest_id"], []).append(
+                            str(key)
+                        )
+
+                await db.execute(
+                    """
+                    UPDATE upload_sources
+                    SET deleted_at = $2
+                    WHERE ingest_id = ANY($1::uuid[]) AND deleted_at IS NULL;
+                    """,
+                    expired_ids,
+                    ts,
+                )
+                await db.execute(
+                    """
+                    UPDATE conflicts
+                    SET resolution_status = 'DISCARDED',
+                        updated_at = $2
+                    WHERE ingest_id = ANY($1::uuid[]) AND resolution_status = 'PENDING';
+                    """,
+                    expired_ids,
+                    ts,
+                )
+                await db.execute(
+                    """
+                    UPDATE knowledge_jobs
+                    SET status = 'cancelled',
+                        lease_expires_at = NULL,
+                        updated_at = $2
+                    WHERE ingest_id = ANY($1::uuid[])
+                      AND status IN ('queued', 'failed');
+                    """,
+                    expired_ids,
+                    ts,
+                )
+                result: list[dict[str, Any]] = []
+                for r in rows:
+                    draft = _row_to_draft(r)
+                    draft["storage_keys"] = storage_keys_by_ingest.get(r["id"], [])
+                    result.append(draft)
+                return result
