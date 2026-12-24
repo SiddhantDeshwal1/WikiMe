@@ -550,7 +550,7 @@ def create_app(
 
         if not active_cfg.AI_ENABLED:
             async def _disabled_stream() -> AsyncIterator[str]:
-                from app.rag.pipeline import RagEvent
+                from app.rag.events import RagEvent
 
                 yield RagEvent(
                     "error",
@@ -571,20 +571,80 @@ def create_app(
                 },
             )
 
-        if pipeline is None and chat_model is None:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="RAG pipeline dependencies (PostgreSQL/Qdrant) are not initialized.",
-            )
-
-        history_dicts = [t.model_dump() for t in body.history]
+        assistant_pipeline = getattr(request.app.state, "assistant_pipeline", None)
         resolved_request_id = (
             (body.request_id or "").strip()
             or (request.headers.get("x-request-id") or "").strip()
             or str(uuid.uuid4())
         )
+        history_dicts = [t.model_dump() for t in body.history]
         normalized_effort = normalize_effort(body.effort, body.think_mode)
         resolved_model_profile = normalize_model_profile(body.model_profile)
+
+        # Single-entry-point KnowledgeAssistantPipeline (fail-loud; zero silent fallthrough!)
+        if active_cfg.ASSISTANT_PIPELINE_ENABLED or assistant_pipeline is not None:
+            if assistant_pipeline is None:
+                raise HTTPException(
+                    status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    detail="KNOWLEDGE_RUNTIME_UNAVAILABLE: KnowledgeAssistantPipeline is not initialized.",
+                )
+            from app.rag.assistant_pipeline import KnowledgeRuntimeUnavailableError
+            from app.rag.events import RagEvent as CanonicalRagEvent
+
+            async def _assistant_event_generator() -> AsyncIterator[str]:
+                try:
+                    stream_iter = assistant_pipeline.stream(
+                        workspace_id=body.workspace_id,
+                        user_id=body.user_id,
+                        query=body.query,
+                        history=history_dicts,
+                        request_id=resolved_request_id,
+                        model_profile=resolved_model_profile,
+                        effort=normalized_effort,
+                    )
+                    try:
+                        async for event in stream_iter:
+                            if await request.is_disconnected():
+                                logger.info(
+                                    "Client disconnected during assistant stream; cancelling."
+                                )
+                                break
+                            yield event.to_sse_frame()
+                    finally:
+                        aclose = getattr(stream_iter, "aclose", None)
+                        if callable(aclose):
+                            with contextlib.suppress(Exception):
+                                await aclose()
+                except KnowledgeRuntimeUnavailableError as exc:
+                    yield CanonicalRagEvent(
+                        "error",
+                        {
+                            "code": exc.code,
+                            "message": str(exc),
+                            "retryable": False,
+                            "request_id": resolved_request_id,
+                        },
+                    ).to_sse_frame()
+                except asyncio.CancelledError:
+                    logger.info("Assistant SSE stream cancelled cleanly.")
+                    raise
+
+            return StreamingResponse(
+                _assistant_event_generator(),
+                media_type="text/event-stream",
+                headers={
+                    "Cache-Control": "no-cache",
+                    "Connection": "keep-alive",
+                    "X-Accel-Buffering": "no",
+                    "X-Request-Id": resolved_request_id,
+                },
+            )
+
+        if pipeline is None and chat_model is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="RAG pipeline dependencies (PostgreSQL/Qdrant) are not initialized.",
+            )
         if active_cfg.KNOWLEDGE_ACCURACY_V2_ENABLED:
             v2_enabled_for_req = active_cfg.is_accuracy_v2_enabled_for_workspace(
                 body.workspace_id

@@ -103,6 +103,11 @@ class Settings(BaseSettings):
     KNOWLEDGE_ACCURACY_V2_ALLOWED_WORKSPACES: str = ""
     KNOWLEDGE_FIRST_ENABLED: bool = True
     KNOWLEDGE_DETERMINISTIC_INGEST_ENABLED: bool = True
+    ASSISTANT_PIPELINE_ENABLED: bool = False
+    DOCLING_ENABLED: bool = False
+    QUERY_PLANNER_MODE: Literal["off", "conditional"] = "conditional"
+    RERANK_CANDIDATE_POOL_SIZE: int = Field(default=30, ge=1, le=200)
+    MAX_EVIDENCE_SECTIONS: int = Field(default=8, ge=1, le=40)
     V2_TELEMETRY_ENABLED: bool = True
     V2_DIAGNOSTIC_LOGGING_ENABLED: bool = True
 
@@ -160,17 +165,17 @@ class Settings(BaseSettings):
         if self.MAX_EVIDENCE_PASSAGES > self.MAX_RERANK_CANDIDATES:
             raise ValueError("MAX_EVIDENCE_PASSAGES must be <= MAX_RERANK_CANDIDATES.")
 
-        self.QUERY_MODEL = self.QUERY_MODEL.strip() or self.ANSWER_MODEL
-        self.VERIFY_MODEL = self.VERIFY_MODEL.strip() or self.ANSWER_MODEL
+        self.QUERY_MODEL = self.QUERY_MODEL.strip() or self.EVERYDAY_MODEL
+        self.VERIFY_MODEL = self.VERIFY_MODEL.strip() or self.REASONING_MODEL
         return self
 
     @property
     def resolved_query_model(self) -> str:
-        return self.QUERY_MODEL.strip() or self.ANSWER_MODEL
+        return self.QUERY_MODEL.strip() or self.EVERYDAY_MODEL
 
     @property
     def resolved_verify_model(self) -> str:
-        return self.VERIFY_MODEL.strip() or self.ANSWER_MODEL
+        return self.VERIFY_MODEL.strip() or self.REASONING_MODEL
 
     @property
     def knowledge_accuracy_v2_allowed_workspace_set(self) -> frozenset[uuid.UUID]:

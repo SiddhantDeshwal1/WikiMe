@@ -11,7 +11,7 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel, Field
 from wikime_db.vector_store import VectorIndex, VectorSearchHit
 
-from app.chunking.summarizer import wrap_document_evidence
+from app.rag.safety import wrap_document_evidence
 from app.conflicts.rules import (
     MandatoryConflictKind,
     OverlapDecisionKind,

@@ -28,7 +28,7 @@ from app.nvidia.protocols import ChatModel
 from app.rag.knowledge_first_retriever import ResolvedSection
 from app.rag.model_routing import invoke_stream_chat_with_routing
 from app.rag.prompts import escape_evidence_tags
-from app.rag.v2_answer_verifier import detect_prompt_injection_patterns
+from app.rag.safety import detect_prompt_injection_patterns
 
 logger = logging.getLogger(__name__)
 
