@@ -642,11 +642,11 @@ export function useChatStream(): UseChatStreamResult {
           parsed.conversation_id &&
           !isIncognitoMode
         ) {
-          const doneChatId =
+          const explicitDoneChatId =
             typeof parsed.chat_id === 'string' && /^[a-f0-9]{32}$/i.test(parsed.chat_id)
               ? parsed.chat_id.toLowerCase()
-              : toChatRouteId(parsed.conversation_id);
-          setConversationId(parsed.conversation_id, doneChatId);
+              : undefined;
+          setConversationId(parsed.conversation_id, explicitDoneChatId);
         }
 
         const rawMeta =
@@ -700,10 +700,14 @@ export function useChatStream(): UseChatStreamResult {
             }
             markTurnAccepted(requestId, serverUserMessageId);
             if (nextConversationId && !isIncognitoMode) {
-              const resolvedChatId = /^[a-f0-9]{32}$/i.test(chatId)
+              const explicitChatId = /^[a-f0-9]{32}$/i.test(chatId)
                 ? chatId.toLowerCase()
-                : toChatRouteId(nextConversationId);
-              setConversationId(nextConversationId, resolvedChatId);
+                : undefined;
+              setConversationId(nextConversationId, explicitChatId);
+              const resolvedChatId =
+                explicitChatId ??
+                useChatStore.getState().chatId ??
+                toChatRouteId(nextConversationId);
               if (/^[a-f0-9]{32}$/.test(resolvedChatId) && typeof window !== 'undefined') {
                 const targetPath = `/chat/${resolvedChatId}`;
                 if (window.location.pathname !== targetPath) {
@@ -918,11 +922,11 @@ export function useChatStream(): UseChatStreamResult {
               parsed.conversation_id &&
               !isIncognitoMode
             ) {
-              const doneChatId =
+              const explicitDoneChatId =
                 typeof parsed?.chat_id === 'string' && /^[a-f0-9]{32}$/i.test(parsed.chat_id)
                   ? parsed.chat_id.toLowerCase()
-                  : toChatRouteId(parsed.conversation_id);
-              setConversationId(parsed.conversation_id, doneChatId);
+                  : undefined;
+              setConversationId(parsed.conversation_id, explicitDoneChatId);
             }
             const rawMeta =
               parsed?.retrieval_metadata &&
