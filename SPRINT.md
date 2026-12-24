@@ -3,10 +3,12 @@
 - **Author/Assignee:** @siddhantdeshwal1
 - **Task:** V1_053 - Knowledge-First Assistant & Three-Layer Ingestion Rebuilds
 - **Started:** 2026-12-24 15:15:00
-- **Branch:** `feat/v1-053-knowledge-first-rebuild`
+- **Branch:** `main` (merged from `feat/v1-053-knowledge-first-rebuild`)
 - **Active Plans (only 2 open):**
   - `docs/plans/ongoing/plan_v1_053_knowledge_first_assistant_rebuild.md`
   - `docs/plans/ongoing/plan_v1_053_ingestion_rebuild.md`
+- **Cutover Runbook:** `docs/deployment/v1-053-cutover-and-rollback.md` (production rollout NOT executed; gated on approval).
+- **Local Full-Suite Verification (2026-12-24):** DB `172/172`, Backend `263/263`, AI `750/750` (`2` expected xfails), Web Vitest `278/278` (`35/35` files), Playwright Chromium `16/16`, `pnpm build` (`18/18` routes), Infra/Governance `42/42`.
 - **Archived:** `docs/plans/completed/plan_v1_053_master_execution.md` (superseded; unclosed live `V1_046` observation notes preserved inside it).
 
 ## Sprint Checklist (`V1_053` — Active Rebuild Plans)

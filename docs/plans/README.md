@@ -10,8 +10,10 @@ Move a plan when its status changes and update links that point to it. Keep plan
 
 The two active plans in [`ongoing/`](ongoing/) are:
 
-- [`plan_v1_053_knowledge_first_assistant_rebuild.md`](ongoing/plan_v1_053_knowledge_first_assistant_rebuild.md) — Knowledge-First Assistant Rebuild (`V1_053`, branch `feat/v1-053-knowledge-first-rebuild`).
-- [`plan_v1_053_ingestion_rebuild.md`](ongoing/plan_v1_053_ingestion_rebuild.md) — Three-Layer Source-Preserving Ingestion Rebuild (`V1_053`, interlocking migrations `0012` + `0013` and single Qdrant generation `wikime_memories_kf_bge_m3_1024`).
+- [`plan_v1_053_knowledge_first_assistant_rebuild.md`](ongoing/plan_v1_053_knowledge_first_assistant_rebuild.md) — Knowledge-First Assistant Rebuild (`V1_053`, local implementation & full monorepo tests verified; live-key evals, authorized `alpha-home-01` canary, and post-soak cleanup remain open).
+- [`plan_v1_053_ingestion_rebuild.md`](ongoing/plan_v1_053_ingestion_rebuild.md) — Three-Layer Source-Preserving Ingestion Rebuild (`V1_053`, interlocking migrations `0012` + `0013` and single Qdrant generation `wikime_memories_kf_bge_m3_1024`; local implementation & `12/12` fixtures verified; ARM64 Docling benchmark, authorized canary, and post-soak retirement remain open).
+
+Production cutover and rollback procedure: [`docs/deployment/v1-053-cutover-and-rollback.md`](../deployment/v1-053-cutover-and-rollback.md).
 
 The former [`plan_v1_053_master_execution.md`](completed/plan_v1_053_master_execution.md) is archived as superseded by these two active plans (its prior history and unclosed live operational notes for `V1_046` remain preserved inside it). The approved [knowledge design](../architecture/text-knowledge-design.md) and [prompt contracts](../architecture/text-knowledge-prompts.md) remain separate specifications.
 

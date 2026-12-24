@@ -14,10 +14,13 @@ The former multimodal blueprint, high-level specifications, and PHASE/STEP check
 
 # Roadmap & Tasks
 
-- [ ] **V1_053: Knowledge-First Assistant & Three-Layer Ingestion Rebuilds** ([assistant plan](plans/ongoing/plan_v1_053_knowledge_first_assistant_rebuild.md), [ingestion plan](plans/ongoing/plan_v1_053_ingestion_rebuild.md))
-  - [x] Archive superseded [master plan](plans/completed/plan_v1_053_master_execution.md) and activate only the two rebuild plans on `feat/v1-053-knowledge-first-rebuild`.
-  - [ ] Execute assistant rebuild Phases 0–6 (single `KnowledgeAssistantPipeline`, `knowledge_sections` + parity, conditional planner + corrective round, semantic verifier + labeled general fallback, browser message lifecycle, eval/canary).
-  - [ ] Execute ingestion rebuild Phases 0–6 (12 synthetic fixtures, `0013` 3-layer schema, hardened multi-source ingress, structural PDF/DOCX extraction, two-stage indexing + bounded enrichment, 5-state review UI, eval/backfill/canary).
+- [ ] **V1_053: Knowledge-First Assistant & Three-Layer Ingestion Rebuilds** ([assistant plan](plans/ongoing/plan_v1_053_knowledge_first_assistant_rebuild.md), [ingestion plan](plans/ongoing/plan_v1_053_ingestion_rebuild.md), [cutover runbook](deployment/v1-053-cutover-and-rollback.md))
+  - [x] Archive superseded [master plan](plans/completed/plan_v1_053_master_execution.md) and activate only the two rebuild plans.
+  - [x] Implement & verify assistant rebuild locally (`KnowledgeAssistantPipeline`, migration `0012`, Layer-2 `knowledge_units` search, 4-layer verification gate, automatic labeled general fallback, all 6 disappearing-message fixes + `chatId` preservation fix, `e2e/chat-message-lifecycle.spec.ts` `10/10`, `test_v1_053_full_pipeline_e2e.py` `33/33`).
+  - [x] Implement & verify ingestion rebuild locally (12 synthetic fixtures `12/12`, migration `0013`, hardened ingress & idempotency fixes, XXE/lossless extractors, 3-layer worker handlers, resumable backfill CLI, 5-state review UI + `validateIngestFilesPartial`, `e2e/ingestion-rebuild.spec.ts` `6/6`).
+  - [x] Pass full local monorepo verification: DB `172/172`, Backend `263/263`, AI `750/750` (`2` expected xfails), Web Vitest `278/278`, Playwright Chromium `16/16`, `pnpm build` (`18/18`), Infra/Governance `42/42`.
+  - [ ] Remaining external/gated steps: live-provider `dev_150` & `obs.md` `20+25+controls+browser` runs, ARM64 Docling benchmark (`DOCLING_ENABLED=False` default), authorized `alpha-home-01` expand/backfill/canary (`wikime_memories_kf_bge_m3_1024`, rollback `wikime_memories_cf_bge_m3_1024` intact), and post-soak legacy module retirement.
+  - NOTE: Unclosed `V1_046` live operational observation items (24–48h Neon sleep confirmation, signed Resend webhook event, 3 historical `needs_reconciliation` welcome IDs) remain documented in archived `plan_v1_053_master_execution.md`.
 
 - [x] **V1_054: Chat Composer, Sidebar, Model Menu, and Usage Gauge Polish** ([completed plan](plans/completed/plan_v1_054_chat_ui_polish.md))
   - [x] Clear the chat composer as soon as a query is accepted for submission.
