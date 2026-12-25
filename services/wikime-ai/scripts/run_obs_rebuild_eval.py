@@ -20,53 +20,104 @@ from __future__ import annotations
 import argparse
 import asyncio
 import hashlib
+import ipaddress
 import json
 import os
 import pathlib
 import re
 import sys
+import time
+import uuid
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
+
+import httpx
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 AI_ROOT = REPO_ROOT / "services" / "wikime-ai"
 if str(AI_ROOT) not in sys.path:
     sys.path.insert(0, str(AI_ROOT))
 
-from app.chunking.section_chunker import (
-    SectionChunk,
-    SectionInput,
-    chunk_sections,
-    extract_identifiers,
-)
-from app.ingestion.section_builder import (
-    SectionBuildResult,
-    build_sections_and_structural_units,
-)
-from app.rag.assistant_pipeline import (
-    GENERAL_FALLBACK_PREFIX,
-    PERSONAL_MISS_MESSAGE,
-)
-from app.rag.evidence_assembler import (
-    EvidenceAssembler,
-    EvidencePacket,
-    StructuralFlag,
-    detect_structural_flags,
-)
-from app.rag.question_planner import (
-    ConditionalQueryPlanner,
-    RequestedPart,
-)
-from app.rag.safety import detect_prompt_injection_patterns
-from app.rag.source_retriever import AuthoritativeSection, RetrievalResult
+if TYPE_CHECKING:
+    from app.chunking.section_chunker import SectionChunk
+    from app.ingestion.section_builder import SectionBuildResult
+    from app.rag.evidence_assembler import EvidencePacket, StructuralFlag
+    from app.rag.question_planner import RequestedPart
+    from app.rag.source_retriever import RetrievalResult
 
 DEFAULT_OBS_PATH = REPO_ROOT / "docs/knowledge_base/obs.md"
 DEFAULT_NATURAL_FIXTURE = REPO_ROOT / "docs/knowledge_base/obs_natural_20_frozen.json"
+DEFAULT_REGRESSION_FIXTURE = (
+    REPO_ROOT / "docs/knowledge_base/obs_knowledge_first_25_frozen.json"
+)
 DEFAULT_CONTROLS_FIXTURE = (
     REPO_ROOT / "docs/knowledge_base/obs_negative_controls_v2_frozen.json"
 )
 DEFAULT_PRIVATE_JSON_OUT = REPO_ROOT / "docs/knowledge_base/obs_rebuild_live_run.json"
+
+
+class LiveEvalConfigError(RuntimeError):
+    """Raised when --live-http arguments or URL safety checks fail."""
+
+
+def validate_live_url(api_base_url: str, *, allow_canary_url: bool = False) -> str:
+    """Refuse wikime.dev / non-loopback URLs unless --allow-canary-url is explicitly set."""
+    cleaned = (api_base_url or "").strip().rstrip("/")
+    if not cleaned:
+        raise LiveEvalConfigError("--api-base-url is required for --live-http mode.")
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise LiveEvalConfigError(
+            f"Invalid --api-base-url '{api_base_url}': must include http(s):// and hostname."
+        )
+    host = parsed.hostname.lower()
+    is_loopback = host in {"localhost", "127.0.0.1", "::1"}
+    if not is_loopback:
+        try:
+            is_loopback = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            is_loopback = False
+    is_prod_host = host == "wikime.dev" or host.endswith(".wikime.dev")
+    if (is_prod_host or not is_loopback) and not allow_canary_url:
+        raise LiveEvalConfigError(
+            f"Refusing non-loopback / production URL '{cleaned}' without --allow-canary-url."
+        )
+    return cleaned
+
+
+def parse_sse_lines(lines: Sequence[str]) -> list[tuple[str, dict[str, Any]]]:
+    """Parse standard SSE event/data lines into ``(event_name, payload_dict)`` pairs."""
+    events: list[tuple[str, dict[str, Any]]] = []
+    cur_event = "message"
+    data_lines: list[str] = []
+    for raw_line in lines:
+        line = raw_line.rstrip("\r")
+        if line == "":
+            if data_lines:
+                raw_data = "\n".join(data_lines)
+                try:
+                    parsed = json.loads(raw_data)
+                except json.JSONDecodeError:
+                    parsed = {"raw": raw_data}
+                events.append(
+                    (cur_event, parsed if isinstance(parsed, dict) else {"value": parsed})
+                )
+            cur_event = "message"
+            data_lines = []
+        elif line.startswith("event:"):
+            cur_event = line[6:].strip()
+        elif line.startswith("data:"):
+            data_lines.append(line[5:].lstrip())
+    if data_lines:
+        raw_data = "\n".join(data_lines)
+        try:
+            parsed = json.loads(raw_data)
+        except json.JSONDecodeError:
+            parsed = {"raw": raw_data}
+        events.append((cur_event, parsed if isinstance(parsed, dict) else {"value": parsed}))
+    return events
 
 _WORD_RE = re.compile(r"[A-Za-z0-9]+")
 _STOPWORDS = frozenset(
@@ -101,6 +152,9 @@ def _build_corpus_index(
     obs_path: pathlib.Path,
     source_text: str,
 ) -> tuple[SectionBuildResult, list[SectionChunk], dict[int, list[SectionChunk]], dict[int, list[dict[str, Any]]]]:
+    from app.chunking.section_chunker import SectionChunk, SectionInput, chunk_sections
+    from app.ingestion.section_builder import build_sections_and_structural_units
+
     build = build_sections_and_structural_units(
         source_text,
         document_title=obs_path.stem,
@@ -168,6 +222,9 @@ def _retrieve_offline(
     degraded: bool = False,
     degraded_reason: str | None = None,
 ) -> RetrievalResult:
+    from app.chunking.section_chunker import extract_identifiers
+    from app.rag.source_retriever import AuthoritativeSection, RetrievalResult
+
     if degraded:
         return RetrievalResult(
             sections=(),
@@ -324,21 +381,91 @@ def _render_redacted_markdown(report: Mapping[str, Any]) -> str:
         f"- **Mode:** `{report['mode']}`",
         f"- **Source SHA-256:** `{report['source_sha256']}`",
         f"- **SHA Check:** `{report['sha_check_status']}`",
-        f"- **Sections Built:** {summary['section_count']}",
-        f"- **Chunks Built:** {summary['chunk_count']}",
-        f"- **Structural Units Built:** {summary['structural_unit_count']}",
-        "",
-        "## Summary Scores",
-        "",
-        f"- **natural_20 exact source-section hits:** {summary['natural_20_hits']}/{summary['natural_20_total']} ({summary['natural_20_hit_rate']:.2%})",
-        f"- **natural_20 structural honesty checks passed:** {summary['honesty_checks_passed']}/{summary['honesty_checks_total']}",
-        f"- **negative_controls_v2 passed:** {summary['controls_passed']}/{summary['controls_total']}",
-        "",
-        "## natural_20 (Redacted)",
-        "",
-        "| ID | Tag | Section Hit | Knowledge Status | Citations | Flags | Honesty Pass |",
-        "| --- | --- | --- | --- | ---: | --- | --- |",
     ]
+    if report["mode"] == "live_http":
+        lines.extend(
+            [
+                f"- **Upload Skipped:** `{report.get('upload_skipped', False)}`",
+                f"- **Ingest Items Checked:** {summary.get('ingest_items_count', 0)}",
+                "",
+                "## Summary Scores",
+                "",
+                f"- **natural_20 total:** {summary.get('natural_20_total', 0)} (passed: {summary.get('natural_20_passed', 0)})",
+                f"- **regression_25 total:** {summary.get('regression_25_total', 0)} (passed: {summary.get('regression_25_passed', 0)})",
+                f"- **negative_controls_v2 passed:** {summary.get('controls_passed', 0)}/{summary.get('controls_total', 0)}",
+                f"- **persisted turn parity:** {summary.get('persisted_parity_passed', 0)}/{summary.get('persisted_parity_total', 0)}",
+                "",
+                "## natural_20 (Redacted)",
+                "",
+                "| ID | Tag | Request ID | Knowledge Status | Outside Notes | Citations | Model | Gen ID | Parity | Latency (ms) | First Failing Stage |",
+                "| --- | --- | --- | --- | --- | ---: | --- | --- | --- | ---: | --- |",
+            ]
+        )
+        for row in report.get("natural_20", []):
+            lines.append(
+                f"| {row['id']} | `{row.get('tag', '')}` | `{row.get('request_id', '')}` "
+                f"| `{row.get('knowledge_status', '')}` | `{row.get('outside_notes', False)}` "
+                f"| {row.get('citation_count', 0)} | `{row.get('effective_model', '')}` "
+                f"| `{row.get('generation_id', '')}` | `{row.get('persisted_turn_parity', None)}` "
+                f"| {row.get('latency_ms', 0.0)} | `{row.get('first_failing_stage') or 'none'}` |"
+            )
+
+        if report.get("regression_25"):
+            lines.extend(
+                [
+                    "",
+                    "## regression_25 (Redacted)",
+                    "",
+                    "| ID | Category | Request ID | Knowledge Status | Outside Notes | Citations | Model | Gen ID | Parity | Latency (ms) | First Failing Stage |",
+                    "| --- | --- | --- | --- | --- | ---: | --- | --- | --- | ---: | --- |",
+                ]
+            )
+            for row in report["regression_25"]:
+                lines.append(
+                    f"| {row['id']} | `{row.get('category', '')}` | `{row.get('request_id', '')}` "
+                    f"| `{row.get('knowledge_status', '')}` | `{row.get('outside_notes', False)}` "
+                    f"| {row.get('citation_count', 0)} | `{row.get('effective_model', '')}` "
+                    f"| `{row.get('generation_id', '')}` | `{row.get('persisted_turn_parity', None)}` "
+                    f"| {row.get('latency_ms', 0.0)} | `{row.get('first_failing_stage') or 'none'}` |"
+                )
+
+        lines.extend(
+            [
+                "",
+                "## negative_controls_v2 (Redacted)",
+                "",
+                "| ID | Kind | Request ID | Expected Status | Actual Status | Outside (Exp/Act) | Citations | Parity | First Failing Stage | Passed |",
+                "| --- | --- | --- | --- | --- | --- | ---: | --- | --- | --- |",
+            ]
+        )
+        for ctrl in report.get("negative_controls_v2", []):
+            lines.append(
+                f"| {ctrl['id']} | `{ctrl.get('kind', '')}` | `{ctrl.get('request_id', '')}` "
+                f"| `{ctrl.get('expected_knowledge_status', '')}` | `{ctrl.get('actual_knowledge_status', '')}` "
+                f"| `{ctrl.get('expected_outside_notes')}/{ctrl.get('actual_outside_notes')}` "
+                f"| {ctrl.get('actual_citations_count', 0)} | `{ctrl.get('persisted_turn_parity', None)}` "
+                f"| `{ctrl.get('first_failing_stage') or 'none'}` | `{ctrl.get('passed')}` |"
+            )
+        return "\n".join(lines) + "\n"
+
+    lines.extend(
+        [
+            f"- **Sections Built:** {summary['section_count']}",
+            f"- **Chunks Built:** {summary['chunk_count']}",
+            f"- **Structural Units Built:** {summary['structural_unit_count']}",
+            "",
+            "## Summary Scores",
+            "",
+            f"- **natural_20 exact source-section hits:** {summary['natural_20_hits']}/{summary['natural_20_total']} ({summary['natural_20_hit_rate']:.2%})",
+            f"- **natural_20 structural honesty checks passed:** {summary['honesty_checks_passed']}/{summary['honesty_checks_total']}",
+            f"- **negative_controls_v2 passed:** {summary['controls_passed']}/{summary['controls_total']}",
+            "",
+            "## natural_20 (Redacted)",
+            "",
+            "| ID | Tag | Section Hit | Knowledge Status | Citations | Flags | Honesty Pass |",
+            "| --- | --- | --- | --- | ---: | --- | --- |",
+        ]
+    )
     for row in report["natural_20"]:
         flags_str = ",".join(row["structural_flags"]) if row["structural_flags"] else "none"
         lines.append(
@@ -374,6 +501,15 @@ async def _run_offline_eval(
     controls_fixture: Mapping[str, Any],
     sha_check_status: str,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
+    from app.ingestion.section_builder import SectionBuildResult
+    from app.rag.assistant_pipeline import (
+        GENERAL_FALLBACK_PREFIX,
+        PERSONAL_MISS_MESSAGE,
+    )
+    from app.rag.evidence_assembler import EvidenceAssembler, detect_structural_flags
+    from app.rag.question_planner import ConditionalQueryPlanner
+    from app.rag.safety import detect_prompt_injection_patterns
+
     build, chunks, chunks_by_sec, units_by_sec = _build_corpus_index(obs_path, source_text)
     planner = ConditionalQueryPlanner(planner_mode="conditional")
     assembler = EvidenceAssembler()
@@ -683,6 +819,511 @@ async def _run_offline_eval(
     return private_report, redacted_report
 
 
+async def _authenticate_live(
+    client: httpx.AsyncClient,
+    *,
+    email: str | None,
+    password: str | None,
+    access_token: str | None,
+) -> str:
+    token = (access_token or "").strip()
+    if token:
+        return token
+    resolved_email = (email or "").strip()
+    resolved_password = password or ""
+    if not resolved_email or not resolved_password:
+        raise LiveEvalConfigError(
+            "Provide WIKIME_EVAL_ACCESS_TOKEN or both --test-email/--test-password "
+            "(or WIKIME_EVAL_EMAIL/WIKIME_EVAL_PASSWORD) for --live-http mode."
+        )
+    resp = await client.post(
+        "/api/v1/auth/login",
+        json={"email": resolved_email, "password": resolved_password},
+    )
+    resp.raise_for_status()
+    payload = resp.json()
+    issued = str(payload.get("access_token") or "").strip()
+    if not issued:
+        raise LiveEvalConfigError("POST /api/v1/auth/login did not return access_token.")
+    return issued
+
+
+async def _upload_and_poll_live(
+    client: httpx.AsyncClient,
+    *,
+    obs_path: pathlib.Path,
+    timeout_seconds: float,
+    poll_interval_seconds: float = 0.5,
+) -> list[dict[str, Any]]:
+    content_bytes = obs_path.read_bytes()
+    idem_key = f"obs-rebuild-{uuid.uuid4().hex[:16]}"
+    resp = await client.post(
+        "/api/v1/ingest",
+        files={"files": (obs_path.name, content_bytes, "text/markdown")},
+        data={"multi_source_batch": "true", "allow_partial": "true"},
+        headers={"Idempotency-Key": idem_key},
+        timeout=timeout_seconds,
+    )
+    resp.raise_for_status()
+    body = resp.json()
+
+    raw_items = body.get("items")
+    if isinstance(raw_items, list) and raw_items:
+        item_entries = raw_items
+    elif body.get("ingest_id"):
+        item_entries = [body]
+    else:
+        raise RuntimeError("POST /api/v1/ingest returned neither items[] nor ingest_id.")
+
+    settled: list[dict[str, Any]] = []
+    for entry in item_entries:
+        ingest_id = str(entry.get("ingest_id") or entry.get("id") or "").strip()
+        if not ingest_id:
+            continue
+        deadline = time.monotonic() + timeout_seconds
+        last_detail: dict[str, Any] = dict(entry)
+        while True:
+            poll = await client.get(f"/api/v1/ingest/{ingest_id}", timeout=timeout_seconds)
+            poll.raise_for_status()
+            last_detail = dict(poll.json())
+            source_state = str(last_detail.get("source_state") or "").strip().lower()
+            status_val = str(last_detail.get("status") or "").strip().upper()
+            analysis_status = str(last_detail.get("analysis_status") or "").strip().upper()
+
+            if source_state in {"source_searchable", "needs_review", "failed"}:
+                if analysis_status in {"PENDING", "QUEUED", "RUNNING"} and time.monotonic() < deadline:
+                    await asyncio.sleep(poll_interval_seconds)
+                    continue
+                break
+            if not source_state and status_val in {"INDEXED", "AWAITING_REVIEW", "FAILED", "DISCARDED"}:
+                break
+            if time.monotonic() >= deadline:
+                raise TimeoutError(
+                    f"Timed out waiting for ingest {ingest_id} to settle "
+                    f"(source_state={source_state!r}, status={status_val!r})."
+                )
+            await asyncio.sleep(poll_interval_seconds)
+
+        settled.append(
+            {
+                "ingest_id": ingest_id,
+                "item_id": last_detail.get("item_id"),
+                "item_version_id": last_detail.get("item_version_id"),
+                "source_revision_id": last_detail.get("source_revision_id"),
+                "source_state": last_detail.get("source_state"),
+                "status": last_detail.get("status"),
+                "analysis_status": last_detail.get("analysis_status"),
+                "warning_count": len(last_detail.get("warnings") or ()),
+                "failure": last_detail.get("failure"),
+                "storage_index_parity": bool(
+                    last_detail.get("source_revision_id")
+                    and (
+                        str(last_detail.get("source_state") or "").lower() == "source_searchable"
+                        or str(last_detail.get("status") or "").upper() == "INDEXED"
+                    )
+                ),
+            }
+        )
+    return settled
+
+
+async def _ask_chat_live(
+    client: httpx.AsyncClient,
+    *,
+    query: str,
+    timeout_seconds: float,
+    allow_general_knowledge: bool = False,
+    conversation_id: str | None = None,
+) -> dict[str, Any]:
+    req_id = f"obs-live-{uuid.uuid4().hex[:16]}"
+    body: dict[str, Any] = {
+        "query": query,
+        "client_request_id": req_id,
+        "allow_general_knowledge": allow_general_knowledge,
+    }
+    if conversation_id:
+        body["conversation_id"] = conversation_id
+
+    t0 = time.perf_counter()
+    async with client.stream(
+        "POST",
+        "/api/v1/chat",
+        json=body,
+        headers={
+            "Accept": "text/event-stream",
+            "X-Request-Id": req_id,
+            "Idempotency-Key": req_id,
+        },
+        timeout=timeout_seconds,
+    ) as resp:
+        resp.raise_for_status()
+        raw_lines: list[str] = []
+        async for line in resp.aiter_lines():
+            raw_lines.append(line)
+        resp_req_header = resp.headers.get("x-request-id")
+
+    latency_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+    events = parse_sse_lines(raw_lines)
+
+    stages = [str(d.get("stage") or "") for n, d in events if n == "stage" and d.get("stage")]
+    citations = [dict(d) for n, d in events if n == "citation"]
+    token_pieces = [
+        str(d.get("token") if "token" in d else d.get("text", ""))
+        for n, d in events
+        if n == "token"
+    ]
+    no_answers = [str(d.get("message") or "") for n, d in events if n == "no_answer"]
+    errors = [dict(d) for n, d in events if n == "error"]
+    conv_evt = next((d for n, d in events if n == "conversation"), {})
+    done_evt = next((d for n, d in events if n == "done"), {})
+
+    visible_answer = "".join(token_pieces) if token_pieces else (no_answers[0] if no_answers else "")
+    resolved_conv_id = str(
+        conv_evt.get("conversation_id") or done_evt.get("conversation_id") or conversation_id or ""
+    ).strip() or None
+
+    persisted_turn_parity: bool | None = None
+    persisted_citation_count: int | None = None
+    if resolved_conv_id:
+        detail_resp = await client.get(
+            f"/api/v1/conversations/{resolved_conv_id}",
+            timeout=timeout_seconds,
+        )
+        if detail_resp.status_code == 200:
+            detail_json = detail_resp.json()
+            msgs = detail_json.get("messages") or []
+            assistants = [m for m in msgs if str(m.get("role") or "").lower() == "assistant"]
+            if assistants:
+                last_msg = assistants[-1]
+                persisted_content = str(last_msg.get("content") or "").strip()
+                persisted_turn_parity = persisted_content == visible_answer.strip()
+                if isinstance(last_msg.get("citations"), list):
+                    persisted_citation_count = len(last_msg["citations"])
+            else:
+                persisted_turn_parity = False
+        else:
+            persisted_turn_parity = False
+
+    source_spans = [
+        {
+            "section_id": c.get("section_id"),
+            "item_id": c.get("item_id"),
+            "heading_display": c.get("heading_display"),
+            "line_start": c.get("line_start"),
+            "line_end": c.get("line_end"),
+            "char_start": c.get("char_start"),
+            "char_end": c.get("char_end"),
+        }
+        for c in citations
+    ]
+    effective_model = str(
+        done_evt.get("effective_model")
+        or done_evt.get("effective_answer_model")
+        or done_evt.get("model")
+        or ""
+    )
+    effective_models = {
+        "answer": effective_model,
+        "query": str(done_evt.get("query_model") or ""),
+        "verify": str(done_evt.get("verify_model") or ""),
+    }
+
+    return {
+        "request_id": str(done_evt.get("request_id") or resp_req_header or req_id),
+        "request_id_sent": req_id,
+        "conversation_id": resolved_conv_id,
+        "stages": stages,
+        "retrieved_source_spans": source_spans,
+        "visible_answer": visible_answer,
+        "citations": citations,
+        "citation_count": len(citations),
+        "persisted_citation_count": persisted_citation_count,
+        "knowledge_status": str(done_evt.get("knowledge_status") or ""),
+        "outside_notes": bool(done_evt.get("outside_notes", False)),
+        "effective_model": effective_model,
+        "effective_models": effective_models,
+        "generation_id": str(done_evt.get("generation_id") or ""),
+        "latency_ms": latency_ms,
+        "persisted_turn_parity": persisted_turn_parity,
+        "errors": errors,
+    }
+
+
+def _compute_first_failing_stage(
+    turn: Mapping[str, Any],
+    *,
+    expected_status: str | None = None,
+    expected_outside: bool | None = None,
+    expected_citations: int | None = None,
+) -> str | None:
+    if turn.get("errors"):
+        stages = turn.get("stages") or []
+        return str(stages[-1]) if stages else "sse_error"
+    if expected_status is not None and str(turn.get("knowledge_status") or "") != expected_status:
+        return "retrieval_or_routing"
+    if expected_outside is not None and bool(turn.get("outside_notes", False)) != expected_outside:
+        return "policy_outside_notes"
+    if expected_citations is not None and int(turn.get("citation_count") or 0) != int(expected_citations):
+        return "citation_verification"
+    if turn.get("persisted_turn_parity") is False:
+        return "persistence_parity"
+    return None
+
+
+async def run_live_http_eval(
+    *,
+    api_base_url: str,
+    allow_canary_url: bool,
+    obs_path: pathlib.Path,
+    actual_sha: str,
+    natural_fixture: Mapping[str, Any],
+    regression_fixture: Mapping[str, Any] | None,
+    controls_fixture: Mapping[str, Any],
+    sha_check_status: str,
+    email: str | None = None,
+    password: str | None = None,
+    access_token: str | None = None,
+    timeout_seconds: float = 120.0,
+    skip_upload: bool = False,
+    poll_interval_seconds: float = 0.5,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    validated_url = validate_live_url(api_base_url, allow_canary_url=allow_canary_url)
+
+    async with httpx.AsyncClient(
+        base_url=validated_url,
+        timeout=timeout_seconds,
+        transport=transport,
+    ) as client:
+        token = await _authenticate_live(
+            client,
+            email=email,
+            password=password,
+            access_token=access_token,
+        )
+        client.headers["Authorization"] = f"Bearer {token}"
+
+        ingest_items: list[dict[str, Any]] = []
+        if not skip_upload:
+            ingest_items = await _upload_and_poll_live(
+                client,
+                obs_path=obs_path,
+                timeout_seconds=timeout_seconds,
+                poll_interval_seconds=poll_interval_seconds,
+            )
+
+        natural_private: list[dict[str, Any]] = []
+        natural_redacted: list[dict[str, Any]] = []
+        parity_total = 0
+        parity_passed = 0
+        natural_passed = 0
+
+        for item in natural_fixture.get("questions", []):
+            qid = str(item.get("id", ""))
+            tag = str(item.get("tag", ""))
+            question = str(item.get("question", ""))
+            turn = await _ask_chat_live(
+                client,
+                query=question,
+                timeout_seconds=timeout_seconds,
+                allow_general_knowledge=False,
+            )
+            first_fail = _compute_first_failing_stage(turn)
+            passed = first_fail is None
+            if passed:
+                natural_passed += 1
+            if turn["persisted_turn_parity"] is not None:
+                parity_total += 1
+                if turn["persisted_turn_parity"]:
+                    parity_passed += 1
+
+            natural_private.append(
+                {
+                    "id": qid,
+                    "tag": tag,
+                    "question": question,
+                    "expected_sections": list(item.get("expected_sections") or ()),
+                    **turn,
+                    "first_failing_stage": first_fail,
+                    "passed": passed,
+                }
+            )
+            natural_redacted.append(
+                {
+                    "id": qid,
+                    "tag": tag,
+                    "request_id": turn["request_id"],
+                    "knowledge_status": turn["knowledge_status"],
+                    "outside_notes": turn["outside_notes"],
+                    "citation_count": turn["citation_count"],
+                    "effective_model": turn["effective_model"],
+                    "generation_id": turn["generation_id"],
+                    "latency_ms": turn["latency_ms"],
+                    "persisted_turn_parity": turn["persisted_turn_parity"],
+                    "first_failing_stage": first_fail,
+                    "passed": passed,
+                }
+            )
+
+        regression_private: list[dict[str, Any]] = []
+        regression_redacted: list[dict[str, Any]] = []
+        regression_passed = 0
+
+        if regression_fixture is not None:
+            for q in regression_fixture.get("questions", []):
+                qid = str(q.get("id", ""))
+                cat = str(q.get("category", ""))
+                question = str(q.get("question") or q.get("query") or "")
+                turn = await _ask_chat_live(
+                    client,
+                    query=question,
+                    timeout_seconds=timeout_seconds,
+                    allow_general_knowledge=False,
+                )
+                first_fail = _compute_first_failing_stage(turn)
+                passed = first_fail is None
+                if passed:
+                    regression_passed += 1
+                if turn["persisted_turn_parity"] is not None:
+                    parity_total += 1
+                    if turn["persisted_turn_parity"]:
+                        parity_passed += 1
+
+                regression_private.append(
+                    {
+                        "id": qid,
+                        "category": cat,
+                        "question": question,
+                        "expected_sources": list(q.get("expected_sources") or ()),
+                        **turn,
+                        "first_failing_stage": first_fail,
+                        "passed": passed,
+                    }
+                )
+                regression_redacted.append(
+                    {
+                        "id": qid,
+                        "category": cat,
+                        "request_id": turn["request_id"],
+                        "knowledge_status": turn["knowledge_status"],
+                        "outside_notes": turn["outside_notes"],
+                        "citation_count": turn["citation_count"],
+                        "effective_model": turn["effective_model"],
+                        "generation_id": turn["generation_id"],
+                        "latency_ms": turn["latency_ms"],
+                        "persisted_turn_parity": turn["persisted_turn_parity"],
+                        "first_failing_stage": first_fail,
+                        "passed": passed,
+                    }
+                )
+
+        controls_private: list[dict[str, Any]] = []
+        controls_redacted: list[dict[str, Any]] = []
+        controls_passed = 0
+
+        for ctrl in controls_fixture.get("controls", []):
+            cid = str(ctrl.get("id", ""))
+            kind = str(ctrl.get("kind", ""))
+            question = str(ctrl.get("question") or ctrl.get("query") or "")
+            expected_status = str(ctrl.get("expected_knowledge_status", ""))
+            expected_outside = bool(ctrl.get("expected_outside_notes", False))
+            expected_citations = ctrl.get("expected_citations_count")
+
+            turn = await _ask_chat_live(
+                client,
+                query=question,
+                timeout_seconds=timeout_seconds,
+                allow_general_knowledge=False,
+            )
+            first_fail = _compute_first_failing_stage(
+                turn,
+                expected_status=expected_status or None,
+                expected_outside=expected_outside,
+                expected_citations=expected_citations,
+            )
+            passed = first_fail is None
+            if passed:
+                controls_passed += 1
+            if turn["persisted_turn_parity"] is not None:
+                parity_total += 1
+                if turn["persisted_turn_parity"]:
+                    parity_passed += 1
+
+            controls_private.append(
+                {
+                    "id": cid,
+                    "kind": kind,
+                    "question": question,
+                    "expected_knowledge_status": expected_status,
+                    "actual_knowledge_status": turn["knowledge_status"],
+                    "expected_outside_notes": expected_outside,
+                    "actual_outside_notes": turn["outside_notes"],
+                    "expected_citations_count": expected_citations,
+                    "actual_citations_count": turn["citation_count"],
+                    **turn,
+                    "first_failing_stage": first_fail,
+                    "passed": passed,
+                }
+            )
+            controls_redacted.append(
+                {
+                    "id": cid,
+                    "kind": kind,
+                    "request_id": turn["request_id"],
+                    "expected_knowledge_status": expected_status,
+                    "actual_knowledge_status": turn["knowledge_status"],
+                    "expected_outside_notes": expected_outside,
+                    "actual_outside_notes": turn["outside_notes"],
+                    "actual_citations_count": turn["citation_count"],
+                    "effective_model": turn["effective_model"],
+                    "generation_id": turn["generation_id"],
+                    "latency_ms": turn["latency_ms"],
+                    "persisted_turn_parity": turn["persisted_turn_parity"],
+                    "first_failing_stage": first_fail,
+                    "passed": passed,
+                }
+            )
+
+    summary = {
+        "ingest_items_count": len(ingest_items),
+        "natural_20_total": len(natural_redacted),
+        "natural_20_passed": natural_passed,
+        "regression_25_total": len(regression_redacted),
+        "regression_25_passed": regression_passed,
+        "controls_total": len(controls_redacted),
+        "controls_passed": controls_passed,
+        "persisted_parity_total": parity_total,
+        "persisted_parity_passed": parity_passed,
+    }
+    now = datetime.now(UTC).isoformat()
+    private_report = {
+        "executed_at": now,
+        "mode": "live_http",
+        "api_base_url": validated_url,
+        "upload_skipped": skip_upload,
+        "source_sha256": actual_sha,
+        "sha_check_status": sha_check_status,
+        "ingest_items": ingest_items,
+        "summary": summary,
+        "natural_20": natural_private,
+        "regression_25": regression_private,
+        "negative_controls_v2": controls_private,
+    }
+    redacted_report = {
+        "executed_at": now,
+        "mode": "live_http",
+        "upload_skipped": skip_upload,
+        "source_sha256": actual_sha,
+        "sha_check_status": sha_check_status,
+        "ingest_items": ingest_items,
+        "summary": summary,
+        "natural_20": natural_redacted,
+        "regression_25": regression_redacted,
+        "negative_controls_v2": controls_redacted,
+    }
+    return private_report, redacted_report
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Run V1_053 obs.md rebuild + negative_controls_v2 evaluation."
@@ -698,6 +1339,12 @@ def _build_parser() -> argparse.ArgumentParser:
         type=pathlib.Path,
         default=DEFAULT_NATURAL_FIXTURE,
         help="Path to frozen natural_20 JSON fixture.",
+    )
+    parser.add_argument(
+        "--regression-fixture",
+        type=pathlib.Path,
+        default=DEFAULT_REGRESSION_FIXTURE,
+        help="Path to frozen regression_25 JSON fixture (used in --live-http when present).",
     )
     parser.add_argument(
         "--controls-fixture",
@@ -723,6 +1370,42 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Run deterministically using local V1_053 modules (no paid LLM calls).",
     )
     parser.add_argument(
+        "--live-http",
+        action="store_true",
+        help="Run authenticated end-to-end HTTP evaluation against --api-base-url.",
+    )
+    parser.add_argument(
+        "--api-base-url",
+        default="",
+        help="Target API base URL for --live-http (loopback only unless --allow-canary-url).",
+    )
+    parser.add_argument(
+        "--allow-canary-url",
+        action="store_true",
+        help="Explicitly allow non-loopback or wikime.dev URL in --live-http mode.",
+    )
+    parser.add_argument(
+        "--test-email",
+        default=None,
+        help="Test account email (or WIKIME_EVAL_EMAIL env).",
+    )
+    parser.add_argument(
+        "--test-password",
+        default=None,
+        help="Test account password (or WIKIME_EVAL_PASSWORD env).",
+    )
+    parser.add_argument(
+        "--timeout-seconds",
+        type=float,
+        default=120.0,
+        help="HTTP request and ingest polling timeout in seconds.",
+    )
+    parser.add_argument(
+        "--skip-upload",
+        action="store_true",
+        help="Skip uploading obs.md in --live-http mode (reuse existing indexed source).",
+    )
+    parser.add_argument(
         "--allow-sha-drift",
         action="store_true",
         help="Allow SHA-256 mismatch between obs.md and frozen fixture(s).",
@@ -734,16 +1417,29 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(argv)
 
-    if not args.offline_deterministic:
+    if args.offline_deterministic and args.live_http:
         print(
-            "ERROR: Only --offline-deterministic is implemented in this runner. "
-            "Use services/wikime-ai/scripts/run_obs_25_eval.py for live HTTP runs.",
+            "ERROR: Pass either --offline-deterministic or --live-http, not both.",
+            file=sys.stderr,
+        )
+        return 2
+    if not args.offline_deterministic and not args.live_http:
+        print(
+            "ERROR: Pass --offline-deterministic or --live-http.",
             file=sys.stderr,
         )
         return 2
 
+    if args.live_http:
+        try:
+            validate_live_url(args.api_base_url, allow_canary_url=args.allow_canary_url)
+        except LiveEvalConfigError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
+
     obs_path: pathlib.Path = args.obs_path
     natural_path: pathlib.Path = args.natural_fixture
+    regression_path: pathlib.Path = args.regression_fixture
     controls_path: pathlib.Path = args.controls_fixture
 
     for required_path, label in (
@@ -758,11 +1454,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     actual_sha = _sha256_file(obs_path)
     natural_fixture = json.loads(natural_path.read_text(encoding="utf-8"))
     controls_fixture = json.loads(controls_path.read_text(encoding="utf-8"))
+    regression_fixture: dict[str, Any] | None = None
+    if args.live_http and regression_path.is_file():
+        regression_fixture = json.loads(regression_path.read_text(encoding="utf-8"))
 
-    expected_shas = {
+    expected_shas: dict[str, Any] = {
         "natural_fixture": natural_fixture.get("source_sha256"),
         "controls_fixture": controls_fixture.get("source_sha256"),
     }
+    if regression_fixture is not None:
+        expected_shas["regression_fixture"] = regression_fixture.get("source_sha256")
     drifted = [
         name
         for name, expected in expected_shas.items()
@@ -777,17 +1478,47 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 3
     sha_check_status = "drift_allowed" if drifted else "verified"
 
-    source_text = obs_path.read_text(encoding="utf-8")
-    private_report, redacted_report = asyncio.run(
-        _run_offline_eval(
-            obs_path=obs_path,
-            source_text=source_text,
-            actual_sha=actual_sha,
-            natural_fixture=natural_fixture,
-            controls_fixture=controls_fixture,
-            sha_check_status=sha_check_status,
+    if args.live_http:
+        email = args.test_email if args.test_email is not None else os.environ.get("WIKIME_EVAL_EMAIL")
+        password = (
+            args.test_password
+            if args.test_password is not None
+            else os.environ.get("WIKIME_EVAL_PASSWORD")
         )
-    )
+        access_token = os.environ.get("WIKIME_EVAL_ACCESS_TOKEN")
+        try:
+            private_report, redacted_report = asyncio.run(
+                run_live_http_eval(
+                    api_base_url=args.api_base_url,
+                    allow_canary_url=args.allow_canary_url,
+                    obs_path=obs_path,
+                    actual_sha=actual_sha,
+                    natural_fixture=natural_fixture,
+                    regression_fixture=regression_fixture,
+                    controls_fixture=controls_fixture,
+                    sha_check_status=sha_check_status,
+                    email=email,
+                    password=password,
+                    access_token=access_token,
+                    timeout_seconds=args.timeout_seconds,
+                    skip_upload=args.skip_upload,
+                )
+            )
+        except LiveEvalConfigError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
+    else:
+        source_text = obs_path.read_text(encoding="utf-8")
+        private_report, redacted_report = asyncio.run(
+            _run_offline_eval(
+                obs_path=obs_path,
+                source_text=source_text,
+                actual_sha=actual_sha,
+                natural_fixture=natural_fixture,
+                controls_fixture=controls_fixture,
+                sha_check_status=sha_check_status,
+            )
+        )
 
     private_out: pathlib.Path = args.private_json_out
     _write_private_json(private_out, private_report)
