@@ -14,7 +14,7 @@ The former multimodal blueprint, high-level specifications, and PHASE/STEP check
 
 # Roadmap & Tasks
 
-- [ ] **V1_053: Knowledge-First Assistant & Three-Layer Ingestion Rebuilds** ([assistant plan](plans/ongoing/plan_v1_053_knowledge_first_assistant_rebuild.md), [ingestion plan](plans/ongoing/plan_v1_053_ingestion_rebuild.md), [cutover runbook](deployment/v1-053-cutover-and-rollback.md))
+- [ ] **V1_053: Knowledge-First Assistant & Three-Layer Ingestion Rebuilds** ([assistant plan](plans/ongoing/plan_v1_053_knowledge_first_assistant_rebuild.md), [ingestion plan](plans/ongoing/plan_v1_053_ingestion_rebuild.md), [repair and release plan](plans/ongoing/plan_v1_053_repair_and_release.md), [cutover runbook](deployment/v1-053-cutover-and-rollback.md))
   - [x] Archive superseded [master plan](plans/completed/plan_v1_053_master_execution.md) and activate only the two rebuild plans.
   - [x] Implement & verify assistant rebuild locally (`KnowledgeAssistantPipeline`, migration `0012`, Layer-2 `knowledge_units` search, 4-layer verification gate, automatic labeled general fallback, all 6 disappearing-message fixes + `chatId` preservation fix, `e2e/chat-message-lifecycle.spec.ts` `10/10`, `test_v1_053_full_pipeline_e2e.py` `33/33`).
   - [x] Implement & verify ingestion rebuild locally (12 synthetic fixtures `12/12`, migration `0013`, hardened ingress & idempotency fixes, XXE/lossless extractors, 3-layer worker handlers, resumable backfill CLI, 5-state review UI + `validateIngestFilesPartial`, `e2e/ingestion-rebuild.spec.ts` `6/6`).

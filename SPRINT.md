@@ -4,14 +4,25 @@
 - **Task:** V1_053 - Knowledge-First Assistant & Three-Layer Ingestion Rebuilds
 - **Started:** 2026-12-24 15:15:00
 - **Branch:** `main` (merged from `feat/v1-053-knowledge-first-rebuild`)
-- **Active Plans (only 2 open):**
+- **Active Plans:**
   - `docs/plans/ongoing/plan_v1_053_knowledge_first_assistant_rebuild.md`
   - `docs/plans/ongoing/plan_v1_053_ingestion_rebuild.md`
+  - `docs/plans/ongoing/plan_v1_053_repair_and_release.md`
 - **Cutover Runbook:** `docs/deployment/v1-053-cutover-and-rollback.md` (production rollout NOT executed; gated on approval).
 - **Local Full-Suite Verification (2026-12-24):** DB `172/172`, Backend `263/263`, AI `750/750` (`2` expected xfails), Web Vitest `278/278` (`35/35` files), Playwright Chromium `16/16`, `pnpm build` (`18/18` routes), Infra/Governance `42/42`.
 - **Archived:** `docs/plans/completed/plan_v1_053_master_execution.md` (superseded; unclosed live `V1_046` observation notes preserved inside it).
+- **PG16 + Qdrant `1.21.0` full-suite verification (2026-12-25):** DB `180/180`, Backend `264/264`, AI `788 passed, 2 xfailed` (`0` failed), `run_ingestion_eval.py --with-postgres --with-qdrant` `12/12` fixtures (`25/25` builds, `100.0%` parity & span accuracy, `0` invented dates), `test_v1_053_generation_routing.py` `6/6`, `test_v1_053_backend_worker_handoff.py` `2/2`, Web Vitest `280/280`, Chromium E2E `19/19`, `pnpm build` `18/18`. Fixed 3 real generation-routing bugs caught by Phase 2 tests (primary build target collection, primary manifest recording, and supersession of prior `item_version_id` rows on edit). Synthetic containers removed. Live-provider `dev_150`, authenticated `obs.md` `20+25+8`, legacy-item inventory/reconstruction, and authorized canary remain open.
 
 ## Sprint Checklist (`V1_053` — Active Rebuild Plans)
+
+### Audit Repair and Release (`plan_v1_053_repair_and_release.md`)
+- [x] Phase 0: Read-only baseline, frozen expectations, and reproducible defects (Vault 11/11, Neon/Qdrant counts, backup healthy, private 20+25+8 fixtures, ten source-level defect reproductions).
+- [ ] Phase 1: Ingestion and publication repairs (1.1–1.3 & 1.5 verified on PG16 + Qdrant `1.21.0`; 1.4 overlap verified, live-provider `obs.md` summary lift measurement remains open).
+- [ ] Phase 2: Reversible index generation and backfill (2.1, 2.3, 2.4 verified on PG16 + Qdrant `1.21.0` incl. pre-`0014` upgrade, dual-index soak new/edit + supersession, CAS switch/rollback, cross-user isolation; 2.2 live-embedder production backfill & legacy-item inventory remain open).
+- [ ] Phase 3: Retrieval, grounding, and model-routing repairs (local PG16 + Qdrant `1.21.0` suites passed; live-provider accuracy check remains open in Phase 5).
+- [x] Phase 4: Chat lifecycle verification (`router.replace` in `useIngest.ts` & `ChatMessage.tsx`, Vitest `280/280`, lint, typecheck, build `18/18`, Chromium E2E `19/19`).
+- [ ] Phase 5: Live quality evaluation and full local gates (all local DB/Backend/AI/Web/12-fixture gates green; live-provider `dev_150`, authenticated `obs.md` `20+25+8`, and human span review remain open).
+- [ ] Phase 6: Authorized canary, rollback drill, rollout, and closeout.
 
 ### Assistant Rebuild (`plan_v1_053_knowledge_first_assistant_rebuild.md`)
 - [x] Phase 0.1, 0.3, 0.4: Activate plan in `ongoing/`, archive master plan, cut `feat/v1-053-knowledge-first-rebuild`, freeze private `0600` `obs_natural_20_frozen.json` & `obs_negative_controls_v2_frozen.json`.
