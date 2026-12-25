@@ -253,11 +253,14 @@ async def submit_ingest(
         multi_source_batch = raw_multi_source_batch
     elif "multipart/form-data" in content_type:
         _guard_ingest_content_length(request, is_multipart=True, cfg=cfg)
+        # Allow excess files past the parser ceiling so partial/batch mode can report per-file TOO_MANY_FILES;
+        # non-partial uploads still enforce cfg.MAX_UPLOAD_FILES in stream_and_validate_uploads().
+        max_form_files = max(cfg.MAX_UPLOAD_FILES * 2, 20)
         max_form_fields = max(16, cfg.MAX_UPLOAD_FILES + 10)
         max_form_part_bytes = max(1024 * 1024, cfg.MAX_SOURCE_CHARS * 4)
         try:
             form = await request.form(
-                max_files=max(1, cfg.MAX_UPLOAD_FILES),
+                max_files=max_form_files,
                 max_fields=max_form_fields,
                 max_part_size=max_form_part_bytes,
             )

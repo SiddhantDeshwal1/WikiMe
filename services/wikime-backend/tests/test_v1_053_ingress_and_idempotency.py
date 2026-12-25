@@ -821,3 +821,30 @@ async def test_chat_hydration_hides_empty_streaming_and_clears_fallback_citation
         elif line.startswith("data:"):
             cur_data.append(line[5:].lstrip())
     assert not any(name == "citation" for name, _ in events)
+
+
+@pytest.mark.asyncio
+async def test_partial_multi_source_batch_rejects_excess_files_per_file(
+    client: AsyncClient,
+    seeded_user: dict[str, Any],
+    knowledge_harness: KnowledgeTestHarness,
+) -> None:
+    headers = _auth_headers(knowledge_harness, seeded_user)
+    max_files = knowledge_harness.cfg.MAX_UPLOAD_FILES
+    files = [
+        ("files", (f"note_{i}.txt", f"Valid note {i}".encode(), "text/plain"))
+        for i in range(max_files + 1)
+    ]
+
+    resp = await client.post(
+        "/api/v1/ingest",
+        headers=headers,
+        data={"multi_source_batch": "true", "allow_partial": "true"},
+        files=files,
+    )
+    assert resp.status_code == 202
+    body = resp.json()
+    assert len(body["items"]) == max_files
+    assert len(body["rejected_files"]) == 1
+    assert body["rejected_files"][0]["filename"] == f"note_{max_files}.txt"
+    assert body["rejected_files"][0]["code"] == "TOO_MANY_FILES"
