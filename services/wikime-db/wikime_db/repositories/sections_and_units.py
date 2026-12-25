@@ -61,6 +61,31 @@ def _build_or_fts_query(query_text: str) -> str:
     return " OR ".join(deduped)
 
 
+def _build_active_gate_sql(alias: str | None, gen_param: int | None) -> str:
+    """Build either legacy active-build SQL predicates or generation-manifest EXISTS predicates."""
+    if gen_param is None:
+        lines = [
+            "b.state = 'ACTIVE'",
+            "AND i.active_knowledge_build_id = b.id",
+            "AND b.item_version_id = i.current_version_id",
+        ]
+        if alias is not None:
+            lines.append(f"AND {alias}.item_version_id = i.current_version_id")
+        return "\n                  ".join(lines)
+    return (
+        "b.state IN ('VALIDATED', 'ACTIVE')\n"
+        "                  AND EXISTS (\n"
+        "                      SELECT 1\n"
+        "                      FROM knowledge_generation_builds kgb\n"
+        f"                      WHERE kgb.generation_id = ${gen_param}\n"
+        "                        AND kgb.build_id = b.id\n"
+        "                        AND kgb.workspace_id = $1\n"
+        "                        AND kgb.user_id = $2\n"
+        "                        AND kgb.is_active = TRUE\n"
+        "                  )"
+    )
+
+
 def _row_to_section(row: asyncpg.Record) -> dict[str, Any]:
     data = dict(row)
     for field_name in (
@@ -245,6 +270,7 @@ class KnowledgeSectionsRepository:
         query_text: str,
         *,
         limit: int = 20,
+        generation_id: uuid.UUID | str | None = None,
         conn: asyncpg.Connection | None = None,
     ) -> list[dict[str, Any]]:
         """Dual simple/english heading FTS restricted strictly to active, non-deleted, tenant-owned builds."""
@@ -255,10 +281,15 @@ class KnowledgeSectionsRepository:
         ws_id = as_uuid(workspace_id)
         uid = as_uuid(user_id)
         or_query = _build_or_fts_query(cleaned)
+        gen_id = as_uuid(generation_id) if generation_id is not None else None
+        active_gate = _build_active_gate_sql("ks", 6 if gen_id is not None else None)
+        params: list[Any] = [ws_id, uid, cleaned, or_query, max(1, int(limit))]
+        if gen_id is not None:
+            params.append(gen_id)
 
         async with borrow_conn(self._pool, conn) as db:
             rows = await db.fetch(
-                """
+                f"""
                 WITH qt AS (
                     SELECT
                         websearch_to_tsquery('simple', $3::text) AS strict_simple,
@@ -300,10 +331,7 @@ class KnowledgeSectionsRepository:
                 CROSS JOIN qt
                 WHERE ks.workspace_id = $1
                   AND ks.user_id = $2
-                  AND b.state = 'ACTIVE'
-                  AND i.active_knowledge_build_id = b.id
-                  AND b.item_version_id = i.current_version_id
-                  AND ks.item_version_id = i.current_version_id
+                  AND {active_gate}
                   AND i.deleted_at IS NULL
                   AND i.lifecycle_status = 'INDEXED'
                   AND ksr.deleted_at IS NULL
@@ -322,11 +350,7 @@ class KnowledgeSectionsRepository:
                 ORDER BY fts_score DESC, ks.section_order ASC, ks.id ASC
                 LIMIT $5;
                 """,
-                ws_id,
-                uid,
-                cleaned,
-                or_query,
-                max(1, int(limit)),
+                *params,
             )
             return [_row_to_section(r) for r in rows]
 
@@ -336,6 +360,7 @@ class KnowledgeSectionsRepository:
         user_id: uuid.UUID | str,
         section_ids: Sequence[uuid.UUID | str],
         *,
+        generation_id: uuid.UUID | str | None = None,
         conn: asyncpg.Connection | None = None,
     ) -> list[dict[str, Any]]:
         """Authoritatively batch-fetch active, non-deleted, tenant-scoped sections by ID."""
@@ -345,10 +370,15 @@ class KnowledgeSectionsRepository:
         ws_id = as_uuid(workspace_id)
         uid = as_uuid(user_id)
         ids = [as_uuid(sid) for sid in section_ids]
+        gen_id = as_uuid(generation_id) if generation_id is not None else None
+        active_gate = _build_active_gate_sql("ks", 4 if gen_id is not None else None)
+        params: list[Any] = [ws_id, uid, ids]
+        if gen_id is not None:
+            params.append(gen_id)
 
         async with borrow_conn(self._pool, conn) as db:
             rows = await db.fetch(
-                """
+                f"""
                 SELECT
                     ks.*,
                     i.title AS item_title,
@@ -373,10 +403,7 @@ class KnowledgeSectionsRepository:
                 WHERE ks.workspace_id = $1
                   AND ks.user_id = $2
                   AND ks.id = ANY($3::uuid[])
-                  AND b.state = 'ACTIVE'
-                  AND i.active_knowledge_build_id = b.id
-                  AND b.item_version_id = i.current_version_id
-                  AND ks.item_version_id = i.current_version_id
+                  AND {active_gate}
                   AND i.deleted_at IS NULL
                   AND i.lifecycle_status = 'INDEXED'
                   AND ksr.deleted_at IS NULL
@@ -388,11 +415,121 @@ class KnowledgeSectionsRepository:
                   )
                 ORDER BY ks.section_order ASC, ks.id ASC;
                 """,
-                ws_id,
-                uid,
-                ids,
+                *params,
             )
             return [_row_to_section(r) for r in rows]
+
+    async def search_section_summaries_fts(
+        self,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        query_text: str,
+        *,
+        limit: int = 20,
+        generation_id: uuid.UUID | str | None = None,
+        conn: asyncpg.Connection | None = None,
+    ) -> list[dict[str, Any]]:
+        """Dual simple/english FTS over retrieval-only section summaries (is_retrieval_aid=TRUE)."""
+        cleaned = (query_text or "").strip()
+        if not cleaned:
+            return []
+
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        or_query = _build_or_fts_query(cleaned)
+        gen_id = as_uuid(generation_id) if generation_id is not None else None
+        active_gate = _build_active_gate_sql(None, 6 if gen_id is not None else None)
+        params: list[Any] = [ws_id, uid, cleaned, or_query, max(1, int(limit))]
+        if gen_id is not None:
+            params.append(gen_id)
+
+        async with borrow_conn(self._pool, conn) as db:
+            rows = await db.fetch(
+                f"""
+                WITH qt AS (
+                    SELECT
+                        websearch_to_tsquery('simple', $3::text) AS strict_simple,
+                        websearch_to_tsquery('english', $3::text) AS strict_english,
+                        websearch_to_tsquery('simple', $4::text) AS or_simple,
+                        websearch_to_tsquery('english', $4::text) AS or_english
+                ),
+                docs AS (
+                    SELECT
+                        kss.id,
+                        kss.section_id,
+                        kss.item_id,
+                        kss.summary_text,
+                        kss.source_spans,
+                        kss.created_at,
+                        to_tsvector('simple', COALESCE(kss.summary_text, '')) AS tsv_simple,
+                        to_tsvector('english', COALESCE(kss.summary_text, '')) AS tsv_english
+                    FROM knowledge_section_summaries kss
+                    JOIN knowledge_index_builds b
+                      ON b.id = kss.build_id
+                     AND b.workspace_id = kss.workspace_id
+                     AND b.user_id = kss.user_id
+                    JOIN items i
+                      ON i.id = kss.item_id
+                     AND i.workspace_id = kss.workspace_id
+                     AND i.user_id = kss.user_id
+                    JOIN knowledge_source_revisions ksr
+                      ON ksr.id = kss.source_revision_id
+                     AND ksr.workspace_id = kss.workspace_id
+                     AND ksr.user_id = kss.user_id
+                    WHERE kss.workspace_id = $1
+                      AND kss.user_id = $2
+                      AND kss.is_retrieval_aid = TRUE
+                      AND {active_gate}
+                      AND i.deleted_at IS NULL
+                      AND i.lifecycle_status = 'INDEXED'
+                      AND ksr.deleted_at IS NULL
+                      AND EXISTS (
+                          SELECT 1
+                          FROM workspace_members wm
+                          WHERE wm.workspace_id = kss.workspace_id
+                            AND wm.user_id = kss.user_id
+                      )
+                )
+                SELECT
+                    docs.section_id,
+                    docs.item_id,
+                    docs.summary_text,
+                    docs.source_spans,
+                    (
+                        (CASE WHEN qt.strict_simple <> ''::tsquery AND docs.tsv_simple @@ qt.strict_simple
+                              THEN ts_rank_cd(docs.tsv_simple, qt.strict_simple) ELSE 0.0 END) * 2.0
+                        + (CASE WHEN qt.strict_english <> ''::tsquery AND docs.tsv_english @@ qt.strict_english
+                                THEN ts_rank_cd(docs.tsv_english, qt.strict_english) ELSE 0.0 END) * 1.5
+                        + (CASE WHEN qt.or_simple <> ''::tsquery AND docs.tsv_simple @@ qt.or_simple
+                                THEN ts_rank_cd(docs.tsv_simple, qt.or_simple) ELSE 0.0 END) * 1.0
+                        + (CASE WHEN qt.or_english <> ''::tsquery AND docs.tsv_english @@ qt.or_english
+                                THEN ts_rank_cd(docs.tsv_english, qt.or_english) ELSE 0.0 END) * 0.8
+                    )::float8 AS fts_score
+                FROM docs
+                CROSS JOIN qt
+                WHERE (
+                    (qt.strict_simple <> ''::tsquery AND docs.tsv_simple @@ qt.strict_simple)
+                    OR (qt.strict_english <> ''::tsquery AND docs.tsv_english @@ qt.strict_english)
+                    OR (qt.or_simple <> ''::tsquery AND docs.tsv_simple @@ qt.or_simple)
+                    OR (qt.or_english <> ''::tsquery AND docs.tsv_english @@ qt.or_english)
+                )
+                ORDER BY fts_score DESC, docs.created_at DESC, docs.id ASC
+                LIMIT $5;
+                """,
+                *params,
+            )
+            results: list[dict[str, Any]] = []
+            for r in rows:
+                results.append(
+                    {
+                        "section_id": r["section_id"],
+                        "item_id": r["item_id"],
+                        "summary_text": r["summary_text"],
+                        "source_spans": decode_jsonb(r["source_spans"], default=[]),
+                        "fts_score": float(r["fts_score"] or 0.0),
+                    }
+                )
+            return results
 
     async def verify_build_parity_pg(
         self,
@@ -1245,6 +1382,7 @@ class KnowledgeUnitsRepository:
         query_text: str,
         *,
         limit: int = 20,
+        generation_id: uuid.UUID | str | None = None,
         conn: asyncpg.Connection | None = None,
     ) -> list[dict[str, Any]]:
         """Dual simple/english FTS over AUTO_PUBLISHED/USER_CONFIRMED units on active builds."""
@@ -1255,10 +1393,22 @@ class KnowledgeUnitsRepository:
         ws_id = as_uuid(workspace_id)
         uid = as_uuid(user_id)
         or_query = _build_or_fts_query(cleaned)
+        gen_id = as_uuid(generation_id) if generation_id is not None else None
+        active_gate = _build_active_gate_sql("ku", 7 if gen_id is not None else None)
+        params: list[Any] = [
+            ws_id,
+            uid,
+            cleaned,
+            or_query,
+            list(ACTIVE_UNIT_PUBLICATION_STATES),
+            max(1, int(limit)),
+        ]
+        if gen_id is not None:
+            params.append(gen_id)
 
         async with borrow_conn(self._pool, conn) as db:
             rows = await db.fetch(
-                """
+                f"""
                 WITH qt AS (
                     SELECT
                         websearch_to_tsquery('simple', $3::text) AS strict_simple,
@@ -1301,10 +1451,7 @@ class KnowledgeUnitsRepository:
                 WHERE ku.workspace_id = $1
                   AND ku.user_id = $2
                   AND ku.publication_state = ANY($5::text[])
-                  AND b.state = 'ACTIVE'
-                  AND i.active_knowledge_build_id = b.id
-                  AND b.item_version_id = i.current_version_id
-                  AND ku.item_version_id = i.current_version_id
+                  AND {active_gate}
                   AND i.deleted_at IS NULL
                   AND i.lifecycle_status = 'INDEXED'
                   AND ksr.deleted_at IS NULL
@@ -1323,11 +1470,6 @@ class KnowledgeUnitsRepository:
                 ORDER BY fts_score DESC, ku.created_at DESC, ku.id ASC
                 LIMIT $6;
                 """,
-                ws_id,
-                uid,
-                cleaned,
-                or_query,
-                list(ACTIVE_UNIT_PUBLICATION_STATES),
-                max(1, int(limit)),
+                *params,
             )
             return [_row_to_unit(r) for r in rows]

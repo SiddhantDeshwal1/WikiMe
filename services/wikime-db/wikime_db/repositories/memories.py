@@ -59,10 +59,11 @@ class MemoryRepository:
         target_item_id: uuid.UUID | str | None = None,
         created_from_version_id: uuid.UUID | str | None = None,
         canonical_url: str | None = None,
+        publish_immediately: bool = True,
         now: datetime | None = None,
         conn: asyncpg.Connection | None = None,
     ) -> dict[str, Any]:
-        """Atomically create or version an item, insert memory_chunks, and mark INDEXED."""
+        """Create a version; optionally keep it staged until index parity passes."""
         ts = utc_now(now)
         ws_id = as_uuid(workspace_id)
         uid = as_uuid(user_id)
@@ -80,8 +81,8 @@ class MemoryRepository:
                     )
                     VALUES (
                         $1, $2, $3, $4,
-                        $5, 'indexed', $6, $7,
-                        'INDEXED', $8,
+                        $5, CASE WHEN $10 THEN 'indexed' ELSE 'pending' END, $6, $7,
+                        CASE WHEN $10 THEN 'INDEXED' ELSE 'INDEXING' END, $8,
                         $9, $9
                     )
                     RETURNING *;
@@ -95,6 +96,7 @@ class MemoryRepository:
                     source_kind,
                     normalized_content_hash,
                     ts,
+                    publish_immediately,
                 )
                 assert item_row is not None
                 item_id = item_row["id"]
@@ -131,7 +133,7 @@ class MemoryRepository:
                 )
                 version_number = int(max_ver) + 1
 
-                if prev_version_id is not None:
+                if prev_version_id is not None and publish_immediately:
                     await db.execute(
                         """
                         UPDATE item_versions
@@ -153,7 +155,9 @@ class MemoryRepository:
                     $1, $2, $3, $4,
                     $5, $6, $7::jsonb, $8::jsonb, $9::jsonb,
                     $10, $11, $12::jsonb,
-                    'INDEXED', $13, $14, $14, $14
+                    CASE WHEN $15 THEN 'INDEXED' ELSE 'INDEXING' END,
+                    $13, $14, $14,
+                    CASE WHEN $15::boolean THEN $14::timestamptz ELSE NULL::timestamptz END
                 )
                 RETURNING *;
                 """,
@@ -174,32 +178,34 @@ class MemoryRepository:
                 ),
                 prev_version_id,
                 ts,
+                publish_immediately,
             )
             assert version_row is not None
             version_id = version_row["id"]
 
-            await db.execute(
-                """
-                UPDATE items
-                SET title = $2,
-                    summary = $3,
-                    status = 'indexed',
-                    source_kind = COALESCE($4, source_kind),
-                    lifecycle_status = 'INDEXED',
-                    current_version_id = $5,
-                    normalized_content_hash = COALESCE($6, normalized_content_hash),
-                    deleted_at = NULL,
-                    updated_at = $7
-                WHERE id = $1;
-                """,
-                item_id,
-                title,
-                summary,
-                source_kind,
-                version_id,
-                normalized_content_hash,
-                ts,
-            )
+            if publish_immediately:
+                await db.execute(
+                    """
+                    UPDATE items
+                    SET title = $2,
+                        summary = $3,
+                        status = 'indexed',
+                        source_kind = COALESCE($4, source_kind),
+                        lifecycle_status = 'INDEXED',
+                        current_version_id = $5,
+                        normalized_content_hash = COALESCE($6, normalized_content_hash),
+                        deleted_at = NULL,
+                        updated_at = $7
+                    WHERE id = $1;
+                    """,
+                    item_id,
+                    title,
+                    summary,
+                    source_kind,
+                    version_id,
+                    normalized_content_hash,
+                    ts,
+                )
 
             inserted_chunks: list[dict[str, Any]] = []
             for idx, chunk in enumerate(chunks):
@@ -264,6 +270,87 @@ class MemoryRepository:
                 "chunks": inserted_chunks,
                 "previous_version_id": prev_version_id,
             }
+
+    async def activate_staged_item_version(
+        self,
+        *,
+        item_id: uuid.UUID | str,
+        item_version_id: uuid.UUID | str,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        source_kind: str,
+        now: datetime | None = None,
+        conn: asyncpg.Connection | None = None,
+    ) -> None:
+        """Publish a staged version only after its derived index has passed parity."""
+        iid = as_uuid(item_id)
+        vid = as_uuid(item_version_id)
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        ts = utc_now(now)
+        async with borrow_conn(self._pool, conn) as db:
+            item = await db.fetchrow(
+                "SELECT current_version_id FROM items WHERE id = $1 AND workspace_id = $2 AND user_id = $3 FOR UPDATE;",
+                iid, ws_id, uid,
+            )
+            version = await db.fetchrow(
+                "SELECT * FROM item_versions WHERE id = $1 AND item_id = $2 AND workspace_id = $3 AND user_id = $4 AND status = 'INDEXING' FOR UPDATE;",
+                vid, iid, ws_id, uid,
+            )
+            if item is None or version is None:
+                raise LookupError("Staged item version was not found or is no longer indexing.")
+            previous_id = version["created_from_version_id"]
+            if item["current_version_id"] != previous_id:
+                raise ValueError("Active item version changed while the new index was building.")
+            if previous_id is not None:
+                await db.execute(
+                    "UPDATE item_versions SET status = 'SUPERSEDED' WHERE id = $1 AND status = 'INDEXED';",
+                    previous_id,
+                )
+            await db.execute(
+                "UPDATE item_versions SET status = 'INDEXED', indexed_at = $2 WHERE id = $1;",
+                vid, ts,
+            )
+            await db.execute(
+                """
+                UPDATE items SET title = $2, summary = $3, status = 'indexed',
+                    source_kind = $4, lifecycle_status = 'INDEXED',
+                    current_version_id = $5, normalized_content_hash = $6,
+                    deleted_at = NULL, updated_at = $7
+                WHERE id = $1;
+                """,
+                iid, version["title"], version["summary"], source_kind,
+                vid, version["normalized_content_hash"], ts,
+            )
+
+    async def fail_staged_item_version(
+        self,
+        *,
+        item_id: uuid.UUID | str,
+        item_version_id: uuid.UUID | str,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        now: datetime | None = None,
+        conn: asyncpg.Connection | None = None,
+    ) -> None:
+        """Hide a failed staged version while retaining any previous active version."""
+        iid = as_uuid(item_id)
+        vid = as_uuid(item_version_id)
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        ts = utc_now(now)
+        async with borrow_conn(self._pool, conn) as db:
+            await db.execute(
+                "UPDATE item_versions SET status = 'FAILED' WHERE id = $1 AND item_id = $2 AND workspace_id = $3 AND user_id = $4 AND status = 'INDEXING';",
+                vid, iid, ws_id, uid,
+            )
+            await db.execute(
+                """
+                UPDATE items SET status = 'failed', lifecycle_status = 'FAILED', updated_at = $4
+                WHERE id = $1 AND workspace_id = $2 AND user_id = $3 AND current_version_id IS NULL;
+                """,
+                iid, ws_id, uid, ts,
+            )
 
     async def verify_indexed_chunks(
         self,

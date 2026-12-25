@@ -32,6 +32,9 @@ SAMPLE_ARGON2ID_HASH_B = (
 
 ALL_MANAGED_TABLES = (
     "schema_migrations",
+    "workspace_generation_routes",
+    "knowledge_generation_builds",
+    "knowledge_generations",
     "knowledge_section_summaries",
     "knowledge_units",
     "knowledge_sections",
@@ -144,6 +147,7 @@ async def test_run_migrations_applies_initial_schema_and_records_version(
         "0011_v1_049_chat_ingest_preferences.sql",
         "0012_knowledge_sections_and_parity.sql",
         "0013_ingestion_three_layer_model.sql",
+        "0014_generation_manifest.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -162,6 +166,7 @@ async def test_run_migrations_applies_initial_schema_and_records_version(
             "0011_v1_049_chat_ingest_preferences.sql",
             "0012_knowledge_sections_and_parity.sql",
             "0013_ingestion_three_layer_model.sql",
+            "0014_generation_manifest.sql",
         "0012_knowledge_sections_and_parity.sql",
         "0013_ingestion_three_layer_model.sql",
         ):
@@ -229,6 +234,9 @@ async def test_run_migrations_applies_initial_schema_and_records_version(
             "knowledge_sections",
             "knowledge_units",
             "knowledge_section_summaries",
+            "knowledge_generations",
+            "knowledge_generation_builds",
+            "workspace_generation_routes",
         }.issubset(table_names)
     finally:
         await conn.close()
@@ -257,6 +265,7 @@ async def test_run_migrations_is_idempotent(clean_pg_url: str) -> None:
         "0011_v1_049_chat_ingest_preferences.sql",
         "0012_knowledge_sections_and_parity.sql",
         "0013_ingestion_three_layer_model.sql",
+        "0014_generation_manifest.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -625,6 +634,7 @@ async def test_migration_0002_preserves_pre_existing_users_and_sessions_and_back
         "0011_v1_049_chat_ingest_preferences.sql",
         "0012_knowledge_sections_and_parity.sql",
         "0013_ingestion_three_layer_model.sql",
+        "0014_generation_manifest.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -1161,6 +1171,9 @@ async def test_canonical_schema_sql_executes_idempotently(clean_pg_url: str) -> 
             "knowledge_sections",
             "knowledge_units",
             "knowledge_section_summaries",
+            "knowledge_generations",
+            "knowledge_generation_builds",
+            "workspace_generation_routes",
         }.issubset(table_names)
 
         user_columns = {
@@ -1375,6 +1388,7 @@ async def test_migration_0003_preserves_existing_outbox_and_owner_rows_and_backf
         "0011_v1_049_chat_ingest_preferences.sql",
         "0012_knowledge_sections_and_parity.sql",
         "0013_ingestion_three_layer_model.sql",
+        "0014_generation_manifest.sql",
     ]
 
     reapplied = await run_migrations(
@@ -1737,6 +1751,7 @@ async def test_migration_0004_preserves_pre_existing_users_items_and_audit_logs(
         "0011_v1_049_chat_ingest_preferences.sql",
         "0012_knowledge_sections_and_parity.sql",
         "0013_ingestion_three_layer_model.sql",
+        "0014_generation_manifest.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -1847,6 +1862,7 @@ async def test_migration_0005_user_preferences_and_token_usage_constraints(
         "0011_v1_049_chat_ingest_preferences.sql",
         "0012_knowledge_sections_and_parity.sql",
         "0013_ingestion_three_layer_model.sql",
+        "0014_generation_manifest.sql",
     ]
 
     conn = await asyncpg.connect(clean_pg_url)
@@ -2093,6 +2109,7 @@ async def test_migration_0007_v2_source_evidence_and_builds(
         "0011_v1_049_chat_ingest_preferences.sql",
         "0012_knowledge_sections_and_parity.sql",
         "0013_ingestion_three_layer_model.sql",
+        "0014_generation_manifest.sql",
     ]
 
     reapplied_0007 = await run_migrations(
@@ -2963,6 +2980,7 @@ async def test_migration_0009_v2_embedding_generations(
         "0011_v1_049_chat_ingest_preferences.sql",
         "0012_knowledge_sections_and_parity.sql",
         "0013_ingestion_three_layer_model.sql",
+        "0014_generation_manifest.sql",
     ]
     assert (
         await run_migrations(
@@ -3130,6 +3148,7 @@ async def test_migration_0010_webhook_inbox_and_email_reconcile(
         "0011_v1_049_chat_ingest_preferences.sql",
         "0012_knowledge_sections_and_parity.sql",
         "0013_ingestion_three_layer_model.sql",
+        "0014_generation_manifest.sql",
     ]
     assert (
         await run_migrations(
@@ -3315,6 +3334,7 @@ async def test_migration_0011_v1_049_chat_ingest_preferences(
         "0011_v1_049_chat_ingest_preferences.sql",
         "0012_knowledge_sections_and_parity.sql",
         "0013_ingestion_three_layer_model.sql",
+        "0014_generation_manifest.sql",
     ]
     assert (
         await run_migrations(

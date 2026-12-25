@@ -198,6 +198,35 @@ _V2_ACTIVE_CHUNK_WHERE = """
       )
 """
 
+
+def _build_v2_active_chunk_where(gen_param: int | None = None) -> str:
+    """Return legacy active-chunk WHERE or generation-manifest-scoped WHERE."""
+    if gen_param is None:
+        return _V2_ACTIVE_CHUNK_WHERE
+    return f"""
+    kc.workspace_id = $1
+      AND kc.user_id = $2
+      AND b.state IN ('VALIDATED', 'ACTIVE')
+      AND EXISTS (
+          SELECT 1
+          FROM knowledge_generation_builds kgb
+          WHERE kgb.generation_id = ${gen_param}
+            AND kgb.build_id = b.id
+            AND kgb.workspace_id = $1
+            AND kgb.user_id = $2
+            AND kgb.is_active = TRUE
+      )
+      AND i.deleted_at IS NULL
+      AND i.lifecycle_status = 'INDEXED'
+      AND ksr.deleted_at IS NULL
+      AND EXISTS (
+          SELECT 1
+          FROM workspace_members wm
+          WHERE wm.workspace_id = kc.workspace_id
+            AND wm.user_id = kc.user_id
+      )
+"""
+
 # Optional canonical tag requirement (AND semantics). Tags live in PostgreSQL; any vector payload is only a hint.
 _V2_REQUIRED_TAGS_SQL = """
       AND (
@@ -3284,6 +3313,7 @@ class KnowledgeEvidenceRepository:
                           i.current_version_id IS NOT NULL
                           AND b.item_version_id <> i.current_version_id
                           AND b.id IS DISTINCT FROM i.active_knowledge_build_id
+                          AND iv.status <> 'INDEXING'
                       )
                   )
                 ORDER BY b.created_at ASC, b.id ASC;
@@ -3310,7 +3340,7 @@ class KnowledgeEvidenceRepository:
                  AND iv.user_id = b.user_id
                 WHERE b.workspace_id = $1
                   AND b.user_id = $2
-                  AND b.state IN ('PENDING', 'BUILDING', 'FAILED')
+                  AND b.state IN ('PENDING', 'BUILDING', 'VALIDATED', 'FAILED')
                   AND b.id IS DISTINCT FROM i.active_knowledge_build_id
                   AND i.deleted_at IS NULL
                   AND i.lifecycle_status NOT IN ('SUPERSEDED', 'DELETED', 'DISCARDED')
@@ -3318,6 +3348,7 @@ class KnowledgeEvidenceRepository:
                   AND (
                       i.current_version_id IS NULL
                       OR b.item_version_id = i.current_version_id
+                      OR iv.status = 'INDEXING'
                   )
                   AND ($3::timestamptz IS NULL OR b.updated_at <= $3)
                 ORDER BY b.created_at ASC, b.id ASC;
@@ -4039,6 +4070,7 @@ class KnowledgeEvidenceRepository:
         query_text: str,
         limit: int = 40,
         required_tags: Sequence[str] | None = None,
+        generation_id: uuid.UUID | str | None = None,
         conn: asyncpg.Connection | None = None,
     ) -> list[dict[str, Any]]:
         """Execute dual simple+english FTS (strict AND + relaxed OR) on active v2 chunks."""
@@ -4051,6 +4083,18 @@ class KnowledgeEvidenceRepository:
         uid = as_uuid(user_id)
         clamped_limit = max(1, int(limit))
         rank_sql = _weighted_chunk_rank_sql()
+        gen_id = as_uuid(generation_id) if generation_id is not None else None
+        active_where = _build_v2_active_chunk_where(7 if gen_id is not None else None)
+        params: list[Any] = [
+            ws_id,
+            uid,
+            cleaned,
+            relaxed_or,
+            clamped_limit,
+            _normalize_required_tags(required_tags),
+        ]
+        if gen_id is not None:
+            params.append(gen_id)
 
         sql = f"""
             WITH qt AS (
@@ -4069,7 +4113,7 @@ class KnowledgeEvidenceRepository:
                 {rank_sql} AS fts_score
             {_V2_ACTIVE_CHUNK_JOINS}
             CROSS JOIN qt
-            WHERE {_V2_ACTIVE_CHUNK_WHERE}{_V2_REQUIRED_TAGS_SQL.replace("{n}", "6")}
+            WHERE {active_where}{_V2_REQUIRED_TAGS_SQL.replace("{n}", "6")}
               AND (
                   (qt.strict_simple <> ''::tsquery AND kc.tsv_simple @@ qt.strict_simple)
                   OR (qt.strict_english <> ''::tsquery AND kc.tsv_english @@ qt.strict_english)
@@ -4081,15 +4125,7 @@ class KnowledgeEvidenceRepository:
         """
 
         async with borrow_conn(self._pool, conn) as db:
-            rows = await db.fetch(
-                sql,
-                ws_id,
-                uid,
-                cleaned,
-                relaxed_or,
-                clamped_limit,
-                _normalize_required_tags(required_tags),
-            )
+            rows = await db.fetch(sql, *params)
             results: list[dict[str, Any]] = []
             for row in rows:
                 item = _row_to_chunk(row)
@@ -4352,6 +4388,7 @@ class KnowledgeEvidenceRepository:
         terms: Sequence[str],
         limit: int = 20,
         required_tags: Sequence[str] | None = None,
+        generation_id: uuid.UUID | str | None = None,
         conn: asyncpg.Connection | None = None,
     ) -> list[dict[str, Any]]:
         """Search exact and case-folded identifiers on active v2 chunks, preferring exact matches."""
@@ -4367,6 +4404,18 @@ class KnowledgeEvidenceRepository:
         ws_id = as_uuid(workspace_id)
         uid = as_uuid(user_id)
         clamped_limit = max(1, int(limit))
+        gen_id = as_uuid(generation_id) if generation_id is not None else None
+        active_where = _build_v2_active_chunk_where(7 if gen_id is not None else None)
+        params: list[Any] = [
+            ws_id,
+            uid,
+            exact_terms,
+            folded_terms,
+            clamped_limit,
+            _normalize_required_tags(required_tags),
+        ]
+        if gen_id is not None:
+            params.append(gen_id)
 
         sql = f"""
             SELECT
@@ -4397,7 +4446,7 @@ class KnowledgeEvidenceRepository:
               ON ksr.id = kc.source_revision_id
              AND ksr.workspace_id = kc.workspace_id
              AND ksr.user_id = kc.user_id
-            WHERE {_V2_ACTIVE_CHUNK_WHERE}{_V2_REQUIRED_TAGS_SQL.replace("{n}", "6")}
+            WHERE {active_where}{_V2_REQUIRED_TAGS_SQL.replace("{n}", "6")}
               AND (
                   kci.exact_identifier = ANY($3::text[])
                   OR kci.folded_identifier = ANY($4::text[])
@@ -4416,15 +4465,7 @@ class KnowledgeEvidenceRepository:
         """
 
         async with borrow_conn(self._pool, conn) as db:
-            rows = await db.fetch(
-                sql,
-                ws_id,
-                uid,
-                exact_terms,
-                folded_terms,
-                clamped_limit,
-                _normalize_required_tags(required_tags),
-            )
+            rows = await db.fetch(sql, *params)
             results: list[dict[str, Any]] = []
             for row in rows:
                 item = _row_to_chunk(row)
@@ -4435,6 +4476,53 @@ class KnowledgeEvidenceRepository:
                 )
                 results.append(item)
             return results
+
+    async def fetch_chunks_by_ids(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        chunk_ids: Sequence[uuid.UUID | str],
+        generation_id: uuid.UUID | str | None = None,
+        conn: asyncpg.Connection | None = None,
+    ) -> list[dict[str, Any]]:
+        """Batch-fetch tenant-scoped active chunks by ID (optionally scoped to a generation manifest)."""
+        parsed_chunk_ids = list(dict.fromkeys(as_uuid(cid) for cid in chunk_ids))
+        if not parsed_chunk_ids:
+            return []
+
+        ws_id = as_uuid(workspace_id)
+        uid = as_uuid(user_id)
+        gen_id = as_uuid(generation_id) if generation_id is not None else None
+        active_where = _build_v2_active_chunk_where(4 if gen_id is not None else None)
+        params: list[Any] = [ws_id, uid, parsed_chunk_ids]
+        if gen_id is not None:
+            params.append(gen_id)
+
+        sql = f"""
+            SELECT
+                kc.id,
+                kc.item_id,
+                kc.item_version_id,
+                kc.source_revision_id,
+                kc.section_id,
+                kc.chunk_index,
+                kc.section_heading_path,
+                kc.exact_text,
+                kc.retrieval_text,
+                kc.source_spans,
+                kc.qdrant_point_id,
+                i.title AS item_title,
+                i.source_kind
+            {_V2_ACTIVE_CHUNK_JOINS}
+            WHERE {active_where}
+              AND kc.id = ANY($3::uuid[])
+            ORDER BY kc.item_id ASC, kc.chunk_index ASC, kc.id ASC;
+        """
+
+        async with borrow_conn(self._pool, conn) as db:
+            rows = await db.fetch(sql, *params)
+            return [_row_to_chunk(r) for r in rows]
 
     async def search_child_chunks_for_versions(
         self,
@@ -5208,11 +5296,13 @@ class KnowledgeEvidenceRepository:
         user_id: uuid.UUID | str,
         evidence_refs: Sequence[Mapping[str, Any]],
         expected_knowledge_revision: int | None = None,
+        generation_id: uuid.UUID | str | None = None,
         conn: asyncpg.Connection | None = None,
     ) -> dict[str, Any]:
         """Lock-free read-only pre-release check verifying evidence revisions against PostgreSQL."""
         ws_id = as_uuid(workspace_id)
         uid = as_uuid(user_id)
+        gen_id = as_uuid(generation_id) if generation_id is not None else None
 
         normalized_refs: list[dict[str, Any]] = []
         source_rev_ids: list[uuid.UUID] = []
@@ -5426,6 +5516,33 @@ class KnowledgeEvidenceRepository:
                 )
                 chunks_by_id = {row["id"]: dict(row) for row in chunk_rows}
 
+            gen_builds_by_id: dict[uuid.UUID, dict[str, Any]] = {}
+            gen_item_versions: set[tuple[uuid.UUID, uuid.UUID]] = set()
+            gen_version_ids: set[uuid.UUID] = set()
+            if gen_id is not None:
+                gen_rows = await db.fetch(
+                    """
+                    SELECT kgb.build_id, kgb.item_id, kgb.item_version_id, kgb.source_revision_id,
+                           b.state AS build_state
+                    FROM knowledge_generation_builds kgb
+                    JOIN knowledge_index_builds b
+                      ON b.id = kgb.build_id
+                     AND b.workspace_id = kgb.workspace_id
+                     AND b.user_id = kgb.user_id
+                    WHERE kgb.generation_id = $1
+                      AND kgb.workspace_id = $2
+                      AND kgb.user_id = $3
+                      AND kgb.is_active = TRUE;
+                    """,
+                    gen_id,
+                    ws_id,
+                    uid,
+                )
+                for grow in gen_rows:
+                    gen_builds_by_id[grow["build_id"]] = dict(grow)
+                    gen_item_versions.add((grow["item_id"], grow["item_version_id"]))
+                    gen_version_ids.add(grow["item_version_id"])
+
         for ref in normalized_refs:
             src_rev_id = ref["source_revision_id"]
             item_uuid = ref["item_id"]
@@ -5456,6 +5573,37 @@ class KnowledgeEvidenceRepository:
                                 "item_id": str(item_uuid),
                             }
                         )
+                    elif gen_id is not None:
+                        if (
+                            item_ver_uuid is not None
+                            and (item_uuid, item_ver_uuid) not in gen_item_versions
+                        ):
+                            stale_reasons.append(
+                                {
+                                    "reason": "ITEM_VERSION_CHANGED",
+                                    "item_id": str(item_uuid),
+                                    "expected_item_version_id": str(item_ver_uuid),
+                                    "actual_item_version_id": None,
+                                }
+                            )
+                        if build_uuid is not None:
+                            g_row = gen_builds_by_id.get(build_uuid)
+                            if (
+                                g_row is None
+                                or g_row["item_id"] != item_uuid
+                                or g_row["build_state"] not in ("VALIDATED", "ACTIVE")
+                            ):
+                                stale_reasons.append(
+                                    {
+                                        "reason": "BUILD_CHANGED",
+                                        "item_id": str(item_uuid),
+                                        "expected_build_id": str(build_uuid),
+                                        "actual_build_id": None,
+                                        "actual_build_state": (
+                                            g_row["build_state"] if g_row is not None else None
+                                        ),
+                                    }
+                                )
                     else:
                         if (
                             item_ver_uuid is not None
@@ -5497,12 +5645,17 @@ class KnowledgeEvidenceRepository:
                 else:
                     if item_ver_uuid is not None:
                         ver_row = versions_by_id.get(item_ver_uuid)
-                        if (
-                            ver_row is None
-                            or ver_row["item_deleted_at"] is not None
-                            or ver_row["item_lifecycle_status"] != "INDEXED"
-                            or ver_row["item_current_version_id"] != item_ver_uuid
-                        ):
+                        ver_ok = (
+                            ver_row is not None
+                            and ver_row["item_deleted_at"] is None
+                            and ver_row["item_lifecycle_status"] == "INDEXED"
+                            and (
+                                (item_ver_uuid in gen_version_ids)
+                                if gen_id is not None
+                                else (ver_row["item_current_version_id"] == item_ver_uuid)
+                            )
+                        )
+                        if not ver_ok:
                             actual_ver = (
                                 ver_row["item_current_version_id"]
                                 if ver_row is not None
@@ -5521,17 +5674,27 @@ class KnowledgeEvidenceRepository:
                             )
                     if build_uuid is not None:
                         b_row = builds_by_id.get(build_uuid)
-                        if (
-                            b_row is None
-                            or b_row["state"] != "ACTIVE"
-                            or b_row["active_knowledge_build_id"] != build_uuid
-                            or b_row["item_deleted_at"] is not None
-                            or b_row["item_lifecycle_status"] != "INDEXED"
-                            or (
-                                item_ver_uuid is not None
-                                and b_row["item_version_id"] != item_ver_uuid
+                        build_ok = (
+                            b_row is not None
+                            and b_row["item_deleted_at"] is None
+                            and b_row["item_lifecycle_status"] == "INDEXED"
+                            and (
+                                item_ver_uuid is None
+                                or b_row["item_version_id"] == item_ver_uuid
                             )
-                        ):
+                            and (
+                                (
+                                    build_uuid in gen_builds_by_id
+                                    and b_row["state"] in ("VALIDATED", "ACTIVE")
+                                )
+                                if gen_id is not None
+                                else (
+                                    b_row["state"] == "ACTIVE"
+                                    and b_row["active_knowledge_build_id"] == build_uuid
+                                )
+                            )
+                        )
+                        if not build_ok:
                             actual_bid = (
                                 b_row["active_knowledge_build_id"]
                                 if b_row is not None
@@ -5554,14 +5717,27 @@ class KnowledgeEvidenceRepository:
 
                 if chunk_uuid is not None:
                     c_row = chunks_by_id.get(chunk_uuid)
+                    chunk_build_ok = (
+                        c_row is not None
+                        and (
+                            (
+                                c_row["build_id"] in gen_builds_by_id
+                                and c_row["build_state"] in ("VALIDATED", "ACTIVE")
+                            )
+                            if gen_id is not None
+                            else (
+                                c_row["build_state"] == "ACTIVE"
+                                and c_row["item_active_build_id"] == c_row["build_id"]
+                                and c_row["item_current_version_id"] == c_row["item_version_id"]
+                            )
+                        )
+                    )
                     chunk_ok = (
                         c_row is not None
                         and c_row["source_deleted_at"] is None
                         and c_row["item_deleted_at"] is None
                         and c_row["item_lifecycle_status"] == "INDEXED"
-                        and c_row["build_state"] == "ACTIVE"
-                        and c_row["item_active_build_id"] == c_row["build_id"]
-                        and c_row["item_current_version_id"] == c_row["item_version_id"]
+                        and chunk_build_ok
                         and (src_rev_id is None or c_row["source_revision_id"] == src_rev_id)
                         and (item_uuid is None or c_row["item_id"] == item_uuid)
                         and (
