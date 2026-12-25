@@ -61,6 +61,7 @@ from app.extraction.runner import (
 )
 from app.extraction.text_md import parse_structured_paragraphs
 from app.ingestion.bounded_enricher import BoundedUnitEnricher, estimate_tokens
+from app.ingestion.overlap_detector import detect_overlaps
 from app.ingestion.retrieval_aids import (
     build_section_summary_record,
     extract_deterministic_tags,
@@ -100,6 +101,7 @@ DEFAULT_LEASE_SECONDS = 120
 DEFAULT_POLL_SECONDS = 2.0
 DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 30.0
 EMBED_BATCH_SIZE = 16
+CHUNK_VECTOR_ROLE = "chunk"
 KNOWLEDGE_WAKE_CHANNEL = "wikime:wake:knowledge"
 DEFAULT_REDIS_BACKOFF_BASE_SECONDS = 1.0
 DEFAULT_REDIS_BACKOFF_MAX_SECONDS = 30.0
@@ -1787,6 +1789,8 @@ class KnowledgeWorkerRunner:
         user_id: uuid.UUID | str,
         exclude_ingest_id: uuid.UUID | str | None,
         exact_sha256: str,
+        exclude_source_revision_id: uuid.UUID | str | None = None,
+        exclude_item_id: uuid.UUID | str | None = None,
     ) -> dict[str, Any] | None:
         """Return an existing active source revision matching exact_sha256 for this tenant."""
         if self._pool is None:
@@ -1794,6 +1798,12 @@ class KnowledgeWorkerRunner:
         ws_id = uuid.UUID(str(workspace_id))
         uid = uuid.UUID(str(user_id))
         excl_id = uuid.UUID(str(exclude_ingest_id)) if exclude_ingest_id is not None else None
+        excl_rev_id = (
+            uuid.UUID(str(exclude_source_revision_id))
+            if exclude_source_revision_id is not None
+            else None
+        )
+        excl_item_id = uuid.UUID(str(exclude_item_id)) if exclude_item_id is not None else None
         async with self._pool.acquire() as conn:
             row = await conn.fetchrow(
                 """
@@ -1804,6 +1814,7 @@ class KnowledgeWorkerRunner:
                   AND ksr.deleted_at IS NULL
                   AND ksr.exact_sha256 = $3
                   AND ($4::uuid IS NULL OR ksr.ingest_id IS NULL OR ksr.ingest_id <> $4::uuid)
+                  AND ($5::uuid IS NULL OR ksr.id <> $5::uuid)
                   AND (
                       NOT EXISTS (
                           SELECT 1
@@ -1818,6 +1829,7 @@ class KnowledgeWorkerRunner:
                           WHERE mvs.source_revision_id = ksr.id
                             AND i.deleted_at IS NULL
                             AND i.lifecycle_status = 'INDEXED'
+                            AND ($6::uuid IS NULL OR i.id <> $6::uuid)
                       )
                   )
                 ORDER BY ksr.created_at ASC
@@ -1827,6 +1839,8 @@ class KnowledgeWorkerRunner:
                 uid,
                 exact_sha256,
                 excl_id,
+                excl_rev_id,
+                excl_item_id,
             )
             return dict(row) if row is not None else None
 
@@ -1843,6 +1857,9 @@ class KnowledgeWorkerRunner:
         exact_sha256: str,
         target_store: VectorIndex,
         generation_label: str | None = None,
+        activate_staged_version: bool = False,
+        activate_in_pg: bool = True,
+        source_kind: str = "file",
         suggested_tags: Sequence[str] = (),
         now: datetime,
     ) -> dict[str, Any]:
@@ -2021,7 +2038,7 @@ class KnowledgeWorkerRunner:
             for chunk, vec in zip(section_chunks, chunk_vectors):
                 pid = make_v2_point_id(
                     build_id,
-                    "chunk",
+                    CHUNK_VECTOR_ROLE,
                     source_revision_id,
                     chunk.chunk_index,
                 )
@@ -2070,6 +2087,7 @@ class KnowledgeWorkerRunner:
                             "section_heading_path": heading_path,
                             "title": title,
                             "tags": list(suggested_tags),
+                            "embedding_fingerprint": fp.generation_fingerprint,
                         },
                     }
                 )
@@ -2171,8 +2189,12 @@ class KnowledgeWorkerRunner:
             expected_unit_count=len(units_to_insert),
             expected_identifier_count=len(ident_rows),
             expected_point_ids=tuple(expected_point_ids),
+            expected_embedding_fingerprint=fp.generation_fingerprint,
+            require_sample_search=True,
             collection_name=target_store.collection_name,
         )
+
+        expected_point_id_set = set(expected_point_ids)
 
         async def _stage_points(_spec: IndexBuildSpec, staged: list[dict[str, Any]]) -> None:
             vec_points = [
@@ -2181,7 +2203,7 @@ class KnowledgeWorkerRunner:
                     item_version_id=item_version_id,
                     workspace_id=workspace_id,
                     user_id=user_id,
-                    vector_role="chunk",
+                    vector_role=CHUNK_VECTOR_ROLE,
                     chunk_index=pt["chunk_index"],
                     vector=pt["vector"],
                     status="BUILDING",
@@ -2205,11 +2227,25 @@ class KnowledgeWorkerRunner:
             errors = list(pg_res.get("errors") or [])
             if not pg_res.get("ok") and not errors:
                 errors.append("pg_parity_failed")
+            stored_fp: str | None = fp.generation_fingerprint
+            if self._pool is not None:
+                async with self._pool.acquire() as conn:
+                    stored_fp = await conn.fetchval(
+                        """
+                        SELECT embedding_fingerprint
+                        FROM knowledge_index_builds
+                        WHERE id = $1 AND workspace_id = $2 AND user_id = $3;
+                        """,
+                        uuid.UUID(str(build_id)),
+                        uuid.UUID(str(workspace_id)),
+                        uuid.UUID(str(user_id)),
+                    )
             return {
                 "section_count": int(counts.get("sections", 0)),
                 "chunk_count": int(counts.get("chunks", 0)),
                 "unit_count": int(counts.get("units", 0)),
                 "identifier_count": int(counts.get("identifiers", 0)),
+                "embedding_fingerprint": stored_fp,
                 "mismatches": errors,
             }
 
@@ -2227,11 +2263,30 @@ class KnowledgeWorkerRunner:
             mismatches = list(q_res.get("payload_mismatches") or [])
             if not q_res.get("ok") and not mismatches and not q_res.get("missing_ids"):
                 mismatches.append("qdrant_parity_failed")
+            fp_mismatches: list[str] = []
+            observed_fp: str | None = None
+            retrieve_fn = getattr(target_store, "retrieve_points_by_ids", None)
+            if expected_point_ids and callable(retrieve_fn):
+                retrieved = await retrieve_fn(
+                    point_ids=expected_point_ids,
+                    with_payload=True,
+                    with_vectors=False,
+                )
+                for hit in retrieved:
+                    got_fp = (hit.payload or {}).get("embedding_fingerprint")
+                    if got_fp is None or str(got_fp).strip() != fp.generation_fingerprint:
+                        fp_mismatches.append(str(hit.point_id))
+                    elif observed_fp is None:
+                        observed_fp = str(got_fp).strip()
+            elif not expected_point_ids:
+                observed_fp = fp.generation_fingerprint
             return {
                 "point_count": int(q_res.get("actual_count", 0)),
                 "missing_point_ids": list(q_res.get("missing_ids") or []),
                 "mismatches": mismatches,
                 "status": "BUILDING",
+                "embedding_fingerprint": observed_fp if not fp_mismatches else None,
+                "embedding_fingerprint_mismatches": fp_mismatches,
             }
 
         async def _promote_points(_spec: IndexBuildSpec) -> None:
@@ -2242,6 +2297,59 @@ class KnowledgeWorkerRunner:
                     build_id=build_id,
                     status="INDEXED",
                 )
+
+        async def _sample_search(_spec: IndexBuildSpec) -> dict[str, Any]:
+            if not point_specs:
+                return {"ok": True, "hit_count": 0}
+            hits = await target_store.search(
+                query_vector=point_specs[0]["vector"],
+                workspace_id=workspace_id,
+                user_id=user_id,
+                build_id=build_id,
+                status="BUILDING",
+                vector_roles=(CHUNK_VECTOR_ROLE,),
+                limit=5,
+            )
+            if not hits:
+                return {"ok": False, "hit_count": 0}
+
+            first_payload = dict(getattr(hits[0], "payload", None) or {})
+            for hit in hits:
+                pl = dict(getattr(hit, "payload", None) or {})
+                pid = str(getattr(hit, "point_id", "") or "")
+                fp_val = pl.get("embedding_fingerprint")
+                fp_ok = fp_val is None or str(fp_val).strip() == fp.generation_fingerprint
+                if (
+                    str(pl.get("build_id") or "") == str(build_id)
+                    and str(pl.get("item_id") or "") == str(item_id)
+                    and str(pl.get("item_version_id") or "") == str(item_version_id)
+                    and str(pl.get("source_revision_id") or "") == str(source_revision_id)
+                    and (not expected_point_id_set or pid in expected_point_id_set)
+                    and fp_ok
+                ):
+                    return {
+                        "ok": True,
+                        "hit_count": len(hits),
+                        "matched_build_id": str(pl.get("build_id") or ""),
+                        "matched_item_id": str(pl.get("item_id") or ""),
+                        "matched_item_version_id": str(pl.get("item_version_id") or ""),
+                        "matched_source_revision_id": str(pl.get("source_revision_id") or ""),
+                        "matched_point_id": pid,
+                        "fingerprint_matched": fp_ok,
+                    }
+
+            first_fp = first_payload.get("embedding_fingerprint")
+            first_fp_ok = first_fp is None or str(first_fp).strip() == fp.generation_fingerprint
+            return {
+                "ok": False,
+                "hit_count": len(hits),
+                "matched_build_id": str(first_payload.get("build_id") or ""),
+                "matched_item_id": str(first_payload.get("item_id") or ""),
+                "matched_item_version_id": str(first_payload.get("item_version_id") or ""),
+                "matched_source_revision_id": str(first_payload.get("source_revision_id") or ""),
+                "matched_point_id": str(getattr(hits[0], "point_id", "") or ""),
+                "fingerprint_matched": first_fp_ok,
+            }
 
         async def _activate_build(_spec: IndexBuildSpec) -> None:
             async with self._transaction() as conn:
@@ -2255,13 +2363,24 @@ class KnowledgeWorkerRunner:
                     now=now,
                     conn=conn,
                 )
-                await self._evidence_repo.activate_build(
-                    build_id=build_id,
-                    workspace_id=workspace_id,
-                    user_id=user_id,
-                    now=now,
-                    conn=conn,
-                )
+                if activate_in_pg:
+                    if activate_staged_version:
+                        await self._memory_repo.activate_staged_item_version(
+                            item_id=item_id,
+                            item_version_id=item_version_id,
+                            workspace_id=workspace_id,
+                            user_id=user_id,
+                            source_kind=source_kind,
+                            now=now,
+                            conn=conn,
+                        )
+                    await self._evidence_repo.activate_build(
+                        build_id=build_id,
+                        workspace_id=workspace_id,
+                        user_id=user_id,
+                        now=now,
+                        conn=conn,
+                    )
 
         async def _mark_build_failed(
             _spec: IndexBuildSpec,
@@ -2283,6 +2402,14 @@ class KnowledgeWorkerRunner:
                 failure_message=json.dumps(details, default=str)[:1000],
                 now=now,
             )
+            if activate_staged_version:
+                await self._memory_repo.fail_staged_item_version(
+                    item_id=item_id,
+                    item_version_id=item_version_id,
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    now=now,
+                )
 
         publisher = StagedIndexPublisher(
             stage_points=_stage_points,
@@ -2291,6 +2418,7 @@ class KnowledgeWorkerRunner:
             promote_points=_promote_points,
             activate_build=_activate_build,
             mark_build_failed=_mark_build_failed,
+            sample_search=_sample_search,
         )
         publish_res = await publisher.publish(spec, point_specs)
         return {
@@ -2305,7 +2433,450 @@ class KnowledgeWorkerRunner:
             "promoted_point_count": publish_res.promoted_point_count,
             "parity": publish_res.parity,
             "sections": inserted_sections,
+            "embedding_fingerprint": fp.generation_fingerprint,
+            "representative_vector": list(point_specs[0]["vector"]) if point_specs else None,
         }
+
+    def _get_generations_repo(self) -> Any | None:
+        """Lazily construct KnowledgeGenerationsRepository when available."""
+        if self._pool is None:
+            return None
+        try:
+            from wikime_db.repositories.generations import KnowledgeGenerationsRepository
+        except Exception:  # noqa: BLE001 - optional until 0014 repo is installed
+            return None
+        try:
+            return KnowledgeGenerationsRepository(self._pool)
+        except Exception:  # noqa: BLE001
+            return None
+
+    async def _is_build_route_protected(
+        self,
+        gens_repo: Any | None,
+        *,
+        build_id: uuid.UUID | str,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+    ) -> bool:
+        """Return True if build_id is protected by any workspace generation route."""
+        if gens_repo is None or not hasattr(gens_repo, "is_build_referenced_by_route"):
+            return False
+        try:
+            return bool(
+                await gens_repo.is_build_referenced_by_route(
+                    build_id=build_id,
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                )
+            )
+        except asyncpg.UndefinedTableError:
+            return False
+        except Exception as exc:  # noqa: BLE001 - fail safe: keep protected on lookup error
+            logger.warning(
+                "Route protection check failed for build=%s (%s); preserving build",
+                build_id,
+                exc.__class__.__name__,
+            )
+            return True
+
+    async def _detect_and_record_overlaps(
+        self,
+        *,
+        ingest_id: uuid.UUID | str,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        item_id: uuid.UUID | str,
+        review_revision: int,
+        approx_fingerprint: str | None,
+        representative_vector: Sequence[float] | None,
+        now: datetime,
+    ) -> list[str]:
+        """Run tenant-scoped overlap detection and persist review-only conflict suggestions."""
+        if representative_vector is None:
+            return []
+        try:
+            hits = await self._vector_store.search(
+                query_vector=representative_vector,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                limit=10,
+                vector_roles=(CHUNK_VECTOR_ROLE,),
+                status="INDEXED",
+                exclude_item_ids=[item_id],
+            )
+        except Exception as exc:  # noqa: BLE001 - overlap check must not abort Stage 1 searchability
+            logger.warning(
+                "Overlap candidate search skipped for item=%s (%s)",
+                item_id,
+                exc.__class__.__name__,
+            )
+            return []
+
+        if not hits:
+            return []
+
+        # Fetch raw vectors for exact cosine similarity when underlying Qdrant client supports it.
+        vectors_by_pid: dict[str, list[float]] = {}
+        raw_client = getattr(self._vector_store, "_client", None)
+        col_name = getattr(self._vector_store, "collection_name", None)
+        if raw_client is not None and col_name and hasattr(raw_client, "retrieve"):
+            try:
+                recs = await raw_client.retrieve(
+                    collection_name=col_name,
+                    ids=[str(h.point_id) for h in hits],
+                    with_payload=False,
+                    with_vectors=True,
+                )
+                for rec in recs or []:
+                    vec = getattr(rec, "vector", None)
+                    if isinstance(vec, Mapping):
+                        vec = next(iter(vec.values()), None)
+                    if isinstance(vec, Sequence) and not isinstance(vec, (str, bytes)):
+                        vectors_by_pid[str(getattr(rec, "id", ""))] = [float(v) for v in vec]
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "Overlap raw vector fetch skipped for item=%s (%s)",
+                    item_id,
+                    exc.__class__.__name__,
+                )
+
+        existing_fp_by_item: dict[str, str] = {}
+        cand_item_ids: list[uuid.UUID] = []
+        for h in hits:
+            raw_iid = (h.payload or {}).get("item_id")
+            if raw_iid:
+                with contextlib.suppress(ValueError):
+                    cand_item_ids.append(uuid.UUID(str(raw_iid)))
+        if self._pool is not None and cand_item_ids:
+            try:
+                async with self._pool.acquire() as conn:
+                    rows = await conn.fetch(
+                        """
+                        SELECT i.id AS item_id, ksr.approx_fingerprint
+                        FROM items i
+                        JOIN memory_version_sources mvs
+                          ON mvs.item_version_id = i.current_version_id
+                         AND mvs.workspace_id = i.workspace_id
+                         AND mvs.user_id = i.user_id
+                        JOIN knowledge_source_revisions ksr
+                          ON ksr.id = mvs.source_revision_id
+                         AND ksr.workspace_id = i.workspace_id
+                         AND ksr.user_id = i.user_id
+                        WHERE i.workspace_id = $1
+                          AND i.user_id = $2
+                          AND i.id = ANY($3::uuid[])
+                          AND i.deleted_at IS NULL
+                          AND i.lifecycle_status = 'INDEXED'
+                          AND ksr.deleted_at IS NULL
+                          AND ksr.approx_fingerprint IS NOT NULL;
+                        """,
+                        uuid.UUID(str(workspace_id)),
+                        uuid.UUID(str(user_id)),
+                        list(dict.fromkeys(cand_item_ids)),
+                    )
+                    for row in rows:
+                        existing_fp_by_item[str(row["item_id"])] = str(row["approx_fingerprint"])
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "Overlap fingerprint lookup skipped for item=%s (%s)",
+                    item_id,
+                    exc.__class__.__name__,
+                )
+
+        existing_items: list[dict[str, Any]] = []
+        for h in hits:
+            pl = h.payload or {}
+            cand_iid = str(pl.get("item_id") or "")
+            if not cand_iid or cand_iid == str(item_id):
+                continue
+            vec = vectors_by_pid.get(str(h.point_id))
+            fp_val = existing_fp_by_item.get(cand_iid)
+            if vec is None and fp_val is None:
+                continue
+            existing_items.append(
+                {
+                    "id": cand_iid,
+                    "item_version_id": pl.get("item_version_id"),
+                    "approx_fingerprint": fp_val,
+                    "embedding": vec,
+                }
+            )
+
+        if not existing_items:
+            return []
+
+        findings = detect_overlaps(
+            approx_fingerprint,
+            representative_vector,
+            existing_items,
+        )
+        # Keep highest-priority finding per existing item_id
+        deduped: list[Any] = []
+        seen_existing: set[str] = set()
+        for f in findings:
+            if f.kind not in {"NEAR_DUPLICATE", "SIMILARITY_WARNING"}:
+                continue
+            if not f.existing_id or f.existing_id in seen_existing:
+                continue
+            seen_existing.add(f.existing_id)
+            deduped.append(f)
+
+        reasons: list[str] = []
+        ver_by_item = {
+            e["id"]: e.get("item_version_id") for e in existing_items if e.get("id")
+        }
+        for f in deduped:
+            if f.kind not in reasons:
+                reasons.append(f.kind)
+            if self._conflict_repo is None:
+                continue
+            try:
+                existing_uuid = uuid.UUID(str(f.existing_id))
+            except ValueError:
+                continue
+            raw_ver = ver_by_item.get(f.existing_id)
+            existing_ver_id: uuid.UUID | None = None
+            if raw_ver:
+                with contextlib.suppress(ValueError):
+                    existing_ver_id = uuid.UUID(str(raw_ver))
+            try:
+                await self._conflict_repo.create_conflict(
+                    ingest_id=ingest_id,
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    existing_item_id=existing_uuid,
+                    existing_version_id=existing_ver_id,
+                    review_revision=review_revision,
+                    conflict_scope="upload_review",
+                    match_kind=f.kind,
+                    similarity_score=float(f.similarity_score),
+                    requires_resolution=(f.kind == "NEAR_DUPLICATE"),
+                    claim_comparison={
+                        "auto_merge_allowed": False,
+                        "exact_hash_match": bool(f.exact_hash_match),
+                        "allow_duplicate_vectors": bool(f.allow_duplicate_vectors),
+                        "reason": f.reason,
+                        "existing_id": f.existing_id,
+                    },
+                    now=now,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "Overlap conflict record insert skipped for ingest=%s (%s)",
+                    ingest_id,
+                    exc.__class__.__name__,
+                )
+        return reasons
+
+    async def reconcile_interrupted_builds(
+        self,
+        *,
+        workspace_id: uuid.UUID | str | None = None,
+        user_id: uuid.UUID | str | None = None,
+        stale_before: datetime | None = None,
+    ) -> dict[str, Any]:
+        """Reconcile orphaned unactivated builds and unprotected superseded build vectors."""
+        summary: dict[str, Any] = {
+            "workspaces_scanned": 0,
+            "orphaned_reconciled": 0,
+            "superseded_cleaned": 0,
+            "skipped_route_protected": 0,
+            "drafts_marked_failed": 0,
+            "errors": 0,
+        }
+        if self._evidence_repo is None:
+            return summary
+
+        now = self._now_fn()
+        grace_seconds = float(getattr(self._cfg, "INTERRUPTED_BUILD_GRACE_SECONDS", 300.0))
+        effective_stale_before = (
+            stale_before
+            if stale_before is not None
+            else (now - timedelta(seconds=grace_seconds))
+        )
+
+        scopes: list[tuple[uuid.UUID, uuid.UUID]] = []
+        if workspace_id is not None and user_id is not None:
+            scopes.append((uuid.UUID(str(workspace_id)), uuid.UUID(str(user_id))))
+        elif self._pool is not None:
+            async with self._pool.acquire() as conn:
+                rows = await conn.fetch(
+                    """
+                    SELECT DISTINCT b.workspace_id, b.user_id
+                    FROM knowledge_index_builds b
+                    JOIN items i
+                      ON i.id = b.item_id
+                     AND i.workspace_id = b.workspace_id
+                     AND i.user_id = b.user_id
+                    JOIN item_versions iv
+                      ON iv.id = b.item_version_id
+                     AND iv.workspace_id = b.workspace_id
+                     AND iv.user_id = b.user_id
+                    WHERE (
+                        b.state IN ('PENDING', 'BUILDING', 'VALIDATED')
+                        AND b.id IS DISTINCT FROM i.active_knowledge_build_id
+                    ) OR (
+                        b.state = 'FAILED'
+                        AND iv.status = 'INDEXING'
+                        AND b.id IS DISTINCT FROM i.active_knowledge_build_id
+                    ) OR (
+                        i.deleted_at IS NOT NULL
+                        OR i.lifecycle_status IN ('SUPERSEDED', 'DELETED', 'DISCARDED')
+                        OR iv.status IN ('SUPERSEDED', 'DELETED', 'DISCARDED')
+                        OR (
+                            i.current_version_id IS NOT NULL
+                            AND b.item_version_id <> i.current_version_id
+                            AND b.id IS DISTINCT FROM i.active_knowledge_build_id
+                        )
+                    );
+                    """
+                )
+                scopes = [(row["workspace_id"], row["user_id"]) for row in rows]
+        else:
+            return summary
+
+        gens_repo = self._get_generations_repo()
+        for ws_id, uid in scopes:
+            summary["workspaces_scanned"] += 1
+            try:
+                report = await self._evidence_repo.list_orphaned_or_superseded_builds(
+                    workspace_id=ws_id,
+                    user_id=uid,
+                    stale_before=effective_stale_before,
+                )
+            except Exception as exc:  # noqa: BLE001
+                summary["errors"] += 1
+                logger.warning(
+                    "Interrupted build scan failed for workspace=%s (%s)",
+                    ws_id,
+                    exc.__class__.__name__,
+                )
+                continue
+
+            for build in report.get("orphaned_inactive") or []:
+                bid = build["id"]
+                b_state = str(build.get("state") or "").upper()
+                if b_state not in {"PENDING", "BUILDING", "VALIDATED", "FAILED"}:
+                    continue
+                if build.get("item_active_knowledge_build_id") is not None and str(bid) == str(
+                    build.get("item_active_knowledge_build_id")
+                ):
+                    continue
+                if await self._is_build_route_protected(
+                    gens_repo,
+                    build_id=bid,
+                    workspace_id=ws_id,
+                    user_id=uid,
+                ):
+                    summary["skipped_route_protected"] += 1
+                    continue
+
+                try:
+                    # Deletes both BUILDING and accidentally promoted INDEXED points for this build_id.
+                    delete_fn = getattr(self._vector_store, "delete_build_vectors", None)
+                    if callable(delete_fn):
+                        await delete_fn(
+                            workspace_id=ws_id,
+                            user_id=uid,
+                            build_id=bid,
+                        )
+                    if b_state != "FAILED":
+                        await self._evidence_repo.transition_build_state(
+                            build_id=bid,
+                            workspace_id=ws_id,
+                            user_id=uid,
+                            to_state="FAILED",
+                            failure_code="INTERRUPTED_BUILD_RECONCILED",
+                            failure_message=(
+                                f"Reconciled interrupted {b_state} build that was never activated."
+                            ),
+                            now=now,
+                        )
+                    if build.get("item_version_status") == "INDEXING":
+                        await self._memory_repo.fail_staged_item_version(
+                            item_id=build["item_id"],
+                            item_version_id=build["item_version_id"],
+                            workspace_id=ws_id,
+                            user_id=uid,
+                            now=now,
+                        )
+
+                    if self._pool is not None:
+                        async with self._pool.acquire() as conn:
+                            draft_rows = await conn.fetch(
+                                """
+                                SELECT d.id
+                                FROM ingest_drafts d
+                                WHERE d.workspace_id = $1
+                                  AND d.user_id = $2
+                                  AND d.source_state IN ('received', 'organizing')
+                                  AND (d.item_version_id = $3 OR d.item_id = $4)
+                                  AND NOT EXISTS (
+                                      SELECT 1
+                                      FROM knowledge_jobs j
+                                      WHERE j.ingest_id = d.id
+                                        AND j.workspace_id = d.workspace_id
+                                        AND j.user_id = d.user_id
+                                        AND j.status IN ('queued', 'running')
+                                  );
+                                """,
+                                ws_id,
+                                uid,
+                                build["item_version_id"],
+                                build["item_id"],
+                            )
+                        for d_row in draft_rows:
+                            await self._ingest_repo.transition_source_state(
+                                ingest_id=d_row["id"],
+                                workspace_id=ws_id,
+                                user_id=uid,
+                                source_state="failed",
+                                enrichment_status="failed",
+                                needs_review_reasons=["INTERRUPTED_BUILD_RECONCILED"],
+                                now=now,
+                            )
+                            summary["drafts_marked_failed"] += 1
+                    summary["orphaned_reconciled"] += 1
+                except Exception as exc:  # noqa: BLE001
+                    summary["errors"] += 1
+                    logger.warning(
+                        "Failed reconciling orphaned build=%s (%s: %s)",
+                        bid,
+                        exc.__class__.__name__,
+                        exc,
+                    )
+
+            for build in report.get("superseded_builds") or []:
+                bid = build["id"]
+                if build.get("item_active_knowledge_build_id") is not None and str(bid) == str(
+                    build.get("item_active_knowledge_build_id")
+                ):
+                    continue
+                if await self._is_build_route_protected(
+                    gens_repo,
+                    build_id=bid,
+                    workspace_id=ws_id,
+                    user_id=uid,
+                ):
+                    summary["skipped_route_protected"] += 1
+                    continue
+                try:
+                    delete_fn = getattr(self._vector_store, "delete_build_vectors", None)
+                    if callable(delete_fn):
+                        await delete_fn(
+                            workspace_id=ws_id,
+                            user_id=uid,
+                            build_id=bid,
+                        )
+                    summary["superseded_cleaned"] += 1
+                except Exception as exc:  # noqa: BLE001
+                    summary["errors"] += 1
+                    logger.warning(
+                        "Failed cleaning superseded build=%s (%s)",
+                        bid,
+                        exc.__class__.__name__,
+                    )
+        return summary
 
     async def _handle_ingest_source_index(
         self,
@@ -2492,6 +3063,8 @@ class KnowledgeWorkerRunner:
                 user_id=user_id,
                 exclude_ingest_id=ingest_id,
                 exact_sha256=exact_sha256,
+                exclude_source_revision_id=draft.get("source_revision_id"),
+                exclude_item_id=draft.get("item_id"),
             )
 
         async def _persist_stage1(payload: Stage1PersistPayload) -> dict[str, Any]:
@@ -2500,80 +3073,175 @@ class KnowledgeWorkerRunner:
                 [s.get("heading_path") or [] for s in payload.build_result.sections]
             )
             source_kind_db = "file" if is_file else "pasted_text"
+            incomplete_build_ids_to_clean: list[uuid.UUID] = []
             async with self._transaction() as conn:
                 if conn is not None:
                     await acquire_workspace_lock(conn, workspace_id, user_id)
 
-                published = await self._memory_repo.publish_item_version(
-                    workspace_id=workspace_id,
-                    user_id=user_id,
-                    title=title,
-                    summary="",
-                    extracted_text=payload.request.source_text,
-                    source_kind=source_kind_db,
-                    normalized_content_hash=payload.hashes.normalized_content_hash,
-                    topics=suggested_tags,
-                    model_metadata={
-                        "pipeline": "v1_053_three_layer",
-                        "embedding_model": self._cfg.EMBEDDING_MODEL,
-                        "embedding_dimension": self._cfg.EMBEDDING_DIMENSION,
-                        "exact_source_sha256": payload.hashes.exact_sha256,
-                    },
-                    chunks=(),
-                    target_item_id=draft.get("item_id"),
-                    now=now,
-                    conn=conn,
-                )
-                item_id = published["item"]["id"]
-                item_version_id = published["version"]["id"]
-
-                src_rev = await self._evidence_repo.create_source_revision(
-                    workspace_id=workspace_id,
-                    user_id=user_id,
-                    source_kind=source_kind_db,
-                    exact_text=payload.request.source_text,
-                    exact_sha256=payload.hashes.exact_sha256,
-                    approx_fingerprint=payload.hashes.approx_fingerprint,
-                    ingest_id=ingest_id,
-                    provenance_quality="extracted_file" if is_file else "exact_original",
-                    metadata={
-                        **({"original_filename": filename} if filename else {}),
-                        "extractor_engine": extractor_engine,
-                    },
-                    ingested_at=now,
-                    conn=conn,
-                )
-                source_revision_id = src_rev["id"]
-                if conn is not None:
-                    await conn.execute(
+                reused_item_id: uuid.UUID | None = None
+                reused_version_id: uuid.UUID | None = None
+                reused_source_rev_id: uuid.UUID | None = None
+                if conn is not None and draft.get("item_id") and draft.get("item_version_id"):
+                    cand_ver = await conn.fetchrow(
                         """
-                        UPDATE knowledge_source_revisions
-                        SET extraction_completeness = $2,
-                            unreadable_pages = $3::jsonb,
-                            is_partial_source = $4
-                        WHERE id = $1 AND workspace_id = $5 AND user_id = $6;
+                        SELECT iv.id, iv.item_id
+                        FROM item_versions iv
+                        WHERE iv.id = $1
+                          AND iv.item_id = $2
+                          AND iv.workspace_id = $3
+                          AND iv.user_id = $4
+                          AND iv.status = 'INDEXING'
+                        FOR UPDATE;
                         """,
-                        source_revision_id,
-                        payload.request.extraction_completeness,
-                        json.dumps(list(payload.unreadable_pages)),
-                        bool(payload.is_partial_source),
+                        uuid.UUID(str(draft["item_version_id"])),
+                        uuid.UUID(str(draft["item_id"])),
                         uuid.UUID(str(workspace_id)),
                         uuid.UUID(str(user_id)),
                     )
+                    if cand_ver is not None:
+                        reused_item_id = cand_ver["item_id"]
+                        reused_version_id = cand_ver["id"]
+                        if draft.get("source_revision_id"):
+                            cand_rev = await conn.fetchrow(
+                                """
+                                SELECT id, exact_sha256
+                                FROM knowledge_source_revisions
+                                WHERE id = $1
+                                  AND workspace_id = $2
+                                  AND user_id = $3
+                                  AND deleted_at IS NULL;
+                                """,
+                                uuid.UUID(str(draft["source_revision_id"])),
+                                uuid.UUID(str(workspace_id)),
+                                uuid.UUID(str(user_id)),
+                            )
+                            if cand_rev is not None and str(cand_rev["exact_sha256"]) == payload.hashes.exact_sha256:
+                                reused_source_rev_id = cand_rev["id"]
 
-                await self._evidence_repo.record_memory_version_sources(
-                    item_version_id=item_version_id,
-                    workspace_id=workspace_id,
-                    user_id=user_id,
-                    sources=[
-                        {
-                            "source_revision_id": source_revision_id,
-                            "source_role": "primary",
-                        }
-                    ],
-                    now=now,
-                    conn=conn,
-                )
+                        stale_builds = await conn.fetch(
+                            """
+                            SELECT id, state
+                            FROM knowledge_index_builds
+                            WHERE item_version_id = $1
+                              AND workspace_id = $2
+                              AND user_id = $3
+                              AND state IN ('PENDING', 'BUILDING', 'VALIDATED', 'FAILED');
+                            """,
+                            reused_version_id,
+                            uuid.UUID(str(workspace_id)),
+                            uuid.UUID(str(user_id)),
+                        )
+                        for sb in stale_builds:
+                            incomplete_build_ids_to_clean.append(sb["id"])
+                            if str(sb["state"]).upper() != "FAILED":
+                                await self._evidence_repo.transition_build_state(
+                                    build_id=sb["id"],
+                                    workspace_id=workspace_id,
+                                    user_id=user_id,
+                                    to_state="FAILED",
+                                    failure_code="INTERRUPTED_BUILD_RECONCILED",
+                                    failure_message="Cleaned stale incomplete build before retry.",
+                                    now=now,
+                                    conn=conn,
+                                )
+
+                if reused_item_id is not None and reused_version_id is not None:
+                    item_id = reused_item_id
+                    item_version_id = reused_version_id
+                else:
+                    published = await self._memory_repo.publish_item_version(
+                        workspace_id=workspace_id,
+                        user_id=user_id,
+                        title=title,
+                        summary="",
+                        extracted_text=payload.request.source_text,
+                        source_kind=source_kind_db,
+                        normalized_content_hash=payload.hashes.normalized_content_hash,
+                        topics=suggested_tags,
+                        model_metadata={
+                            "pipeline": "v1_053_three_layer",
+                            "embedding_model": self._cfg.EMBEDDING_MODEL,
+                            "embedding_dimension": self._cfg.EMBEDDING_DIMENSION,
+                            "exact_source_sha256": payload.hashes.exact_sha256,
+                        },
+                        chunks=(),
+                        publish_immediately=False,
+                        target_item_id=draft.get("item_id"),
+                        now=now,
+                        conn=conn,
+                    )
+                    item_id = published["item"]["id"]
+                    item_version_id = published["version"]["id"]
+
+                if reused_source_rev_id is not None:
+                    source_revision_id = reused_source_rev_id
+                else:
+                    src_rev = await self._evidence_repo.create_source_revision(
+                        workspace_id=workspace_id,
+                        user_id=user_id,
+                        source_kind=source_kind_db,
+                        exact_text=payload.request.source_text,
+                        exact_sha256=payload.hashes.exact_sha256,
+                        approx_fingerprint=payload.hashes.approx_fingerprint,
+                        ingest_id=ingest_id,
+                        provenance_quality="extracted_file" if is_file else "exact_original",
+                        metadata={
+                            **({"original_filename": filename} if filename else {}),
+                            "extractor_engine": extractor_engine,
+                        },
+                        ingested_at=now,
+                        conn=conn,
+                    )
+                    source_revision_id = src_rev["id"]
+                    if conn is not None:
+                        await conn.execute(
+                            """
+                            UPDATE knowledge_source_revisions
+                            SET extraction_completeness = $2,
+                                unreadable_pages = $3::jsonb,
+                                is_partial_source = $4
+                            WHERE id = $1 AND workspace_id = $5 AND user_id = $6;
+                            """,
+                            source_revision_id,
+                            payload.request.extraction_completeness,
+                            json.dumps(list(payload.unreadable_pages)),
+                            bool(payload.is_partial_source),
+                            uuid.UUID(str(workspace_id)),
+                            uuid.UUID(str(user_id)),
+                        )
+
+                    await self._evidence_repo.record_memory_version_sources(
+                        item_version_id=item_version_id,
+                        workspace_id=workspace_id,
+                        user_id=user_id,
+                        sources=[
+                            {
+                                "source_revision_id": source_revision_id,
+                                "source_role": "primary",
+                            }
+                        ],
+                        now=now,
+                        conn=conn,
+                    )
+
+                if conn is not None:
+                    await conn.execute(
+                        """
+                        UPDATE ingest_drafts
+                        SET item_id = $2,
+                            item_version_id = $3,
+                            source_revision_id = $4,
+                            updated_at = $5
+                        WHERE id = $1 AND workspace_id = $6 AND user_id = $7;
+                        """,
+                        uuid.UUID(str(ingest_id)),
+                        uuid.UUID(str(item_id)),
+                        uuid.UUID(str(item_version_id)),
+                        uuid.UUID(str(source_revision_id)),
+                        now,
+                        uuid.UUID(str(workspace_id)),
+                        uuid.UUID(str(user_id)),
+                    )
 
                 if single_src is not None:
                     await self._ingest_repo.update_upload_source_extraction(
@@ -2586,10 +3254,52 @@ class KnowledgeWorkerRunner:
                         conn=conn,
                     )
 
+            for stale_bid in incomplete_build_ids_to_clean:
+                with contextlib.suppress(Exception):
+                    await primary_store.delete_build_vectors(
+                        workspace_id=workspace_id,
+                        user_id=user_id,
+                        build_id=stale_bid,
+                    )
+                if primary_store is not self._vector_store:
+                    with contextlib.suppress(Exception):
+                        await self._vector_store.delete_build_vectors(
+                            workspace_id=workspace_id,
+                            user_id=user_id,
+                            build_id=stale_bid,
+                        )
+
             staged_holder["item_id"] = item_id
             staged_holder["item_version_id"] = item_version_id
             staged_holder["source_revision_id"] = source_revision_id
             return staged_holder
+
+        # Phase 2: resolve workspace route snapshot BEFORE publishing so primary builds
+        # always target the active generation's collection and record into its manifest.
+        gens_repo = self._get_generations_repo()
+        route_snapshot = None
+        if gens_repo is not None:
+            try:
+                route_snapshot = await gens_repo.get_workspace_route_snapshot(
+                    workspace_id=workspace_id
+                )
+            except asyncpg.UndefinedTableError:
+                route_snapshot = None
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "Workspace route lookup failed for workspace=%s (%s)",
+                    workspace_id,
+                    exc.__class__.__name__,
+                )
+                route_snapshot = None
+
+        primary_store = self._vector_store
+        primary_gen_label: str | None = None
+        if route_snapshot is not None and getattr(route_snapshot, "collection_name", None):
+            primary_store = await self._resolve_target_vector_store(
+                str(route_snapshot.collection_name)
+            )
+            primary_gen_label = str(getattr(route_snapshot, "generation_label", "") or "") or None
 
         async def _publish_and_verify(payload: Stage1PersistPayload, ref: Any) -> int:
             res = await self._stage_and_publish_three_layer_build(
@@ -2601,7 +3311,10 @@ class KnowledgeWorkerRunner:
                 title=title,
                 build_result=payload.build_result,
                 exact_sha256=payload.hashes.exact_sha256,
-                target_store=self._vector_store,
+                target_store=primary_store,
+                generation_label=primary_gen_label,
+                activate_staged_version=True,
+                source_kind="file" if is_file else "pasted_text",
                 suggested_tags=suggested_tags,
                 now=now,
             )
@@ -2693,33 +3406,118 @@ class KnowledgeWorkerRunner:
             return "NEEDS_REVIEW"
 
         ref = stage1_res.persistence_ref or {}
-        if self._pool is not None and ref.get("item_id") is not None:
-            async with self._pool.acquire() as conn:
-                await conn.execute(
-                    """
-                    UPDATE ingest_drafts
-                    SET item_id = $2,
-                        item_version_id = $3,
-                        source_revision_id = $4,
-                        updated_at = $5
-                    WHERE id = $1 AND workspace_id = $6 AND user_id = $7;
-                    """,
-                    uuid.UUID(str(ingest_id)),
-                    uuid.UUID(str(ref["item_id"])),
-                    uuid.UUID(str(ref["item_version_id"])),
-                    uuid.UUID(str(ref["source_revision_id"])),
-                    now,
-                    uuid.UUID(str(workspace_id)),
-                    uuid.UUID(str(user_id)),
+
+        # Phase 2: record primary build in the active generation manifest AND mirror into
+        # the dual-index generation's collection during soak (superseding prior versions).
+        if (
+            gens_repo is not None
+            and route_snapshot is not None
+            and ref.get("source_revision_id") is not None
+            and ref.get("build_id") is not None
+        ):
+            try:
+                await gens_repo.record_generation_build(
+                    generation_id=route_snapshot.generation_id,
+                    build_id=ref["build_id"],
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    item_id=ref["item_id"],
+                    item_version_id=ref["item_version_id"],
+                    source_revision_id=ref["source_revision_id"],
+                    is_active=True,
+                    supersede_prior_versions=True,
+                    now=now,
                 )
+            except Exception as exc:  # noqa: BLE001 - primary manifest failure must surface loudly
+                logger.exception(
+                    "Primary generation manifest record failed for ingest=%s generation=%s",
+                    ingest_id,
+                    route_snapshot.generation_id,
+                )
+                raise _JobStageError(
+                    stage="PARITY_CHECK",
+                    code="GENERATION_MANIFEST_RECORD_FAILED",
+                    message=f"Failed to record build in active generation manifest: {exc}",
+                    retryable=True,
+                ) from exc
+
+            dual_gen_id = getattr(route_snapshot, "dual_index_generation_id", None)
+            if dual_gen_id is not None:
+                try:
+                    dual_gen = await gens_repo.get_generation(generation_id=dual_gen_id)
+                    if dual_gen and dual_gen.get("collection_name"):
+                        dual_store = await self._resolve_target_vector_store(
+                            str(dual_gen["collection_name"])
+                        )
+                        dual_build = await self._stage_and_publish_three_layer_build(
+                            workspace_id=workspace_id,
+                            user_id=user_id,
+                            item_id=ref["item_id"],
+                            item_version_id=ref["item_version_id"],
+                            source_revision_id=ref["source_revision_id"],
+                            title=title,
+                            build_result=build_sections_and_structural_units(
+                                extracted_text,
+                                document_title=title,
+                                file_extension=file_ext,
+                            ),
+                            exact_sha256=stage1_res.exact_sha256,
+                            target_store=dual_store,
+                            generation_label=str(dual_gen.get("generation_label") or ""),
+                            activate_staged_version=False,
+                            activate_in_pg=False,
+                            source_kind="file" if is_file else "pasted_text",
+                            suggested_tags=suggested_tags,
+                            now=now,
+                        )
+                        await gens_repo.record_generation_build(
+                            generation_id=dual_gen_id,
+                            build_id=dual_build["build_id"],
+                            workspace_id=workspace_id,
+                            user_id=user_id,
+                            item_id=ref["item_id"],
+                            item_version_id=ref["item_version_id"],
+                            source_revision_id=ref["source_revision_id"],
+                            is_active=True,
+                            supersede_prior_versions=True,
+                            now=now,
+                        )
+                except Exception as exc:  # noqa: BLE001 - soak dual-index must not break primary write
+                    logger.warning(
+                        "Dual-index soak build failed for ingest=%s generation=%s (%s: %s)",
+                        ingest_id,
+                        dual_gen_id,
+                        exc.__class__.__name__,
+                        exc,
+                    )
+
+        # Phase 1.4 near-duplicate / similarity warning detection (never auto-merged).
+        final_source_state = stage1_res.source_state
+        final_reasons = list(stage1_res.reasons)
+        if ref.get("item_id") is not None and ref.get("representative_vector") is not None:
+            overlap_reasons = await self._detect_and_record_overlaps(
+                ingest_id=ingest_id,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                item_id=ref["item_id"],
+                review_revision=int(draft.get("review_revision") or 1),
+                approx_fingerprint=stage1_res.approx_fingerprint,
+                representative_vector=ref.get("representative_vector"),
+                now=now,
+            )
+            for reason in overlap_reasons:
+                if reason not in final_reasons:
+                    final_reasons.append(reason)
+            if "NEAR_DUPLICATE" in overlap_reasons:
+                final_source_state = "needs_review"
 
         await self._ingest_repo.transition_source_state(
             ingest_id=ingest_id,
             workspace_id=workspace_id,
             user_id=user_id,
-            source_state=stage1_res.source_state,
+            source_state=final_source_state,
             enrichment_status=stage1_res.enrichment_status,
-            needs_review_reasons=list(stage1_res.reasons),
+            needs_review_reasons=final_reasons,
             suggested_tags=suggested_tags,
             now=now,
         )
@@ -2746,7 +3544,7 @@ class KnowledgeWorkerRunner:
 
         return (
             "NEEDS_REVIEW"
-            if stage1_res.source_state == "needs_review"
+            if final_source_state == "needs_review"
             else "SOURCE_SEARCHABLE"
         )
 
@@ -2867,10 +3665,12 @@ class KnowledgeWorkerRunner:
                     uuid.UUID(str(user_id)),
                 )
 
-        # Layer 3 selective retrieval-only section summaries
+        # Layer 3 selective retrieval-only section summaries (gated by ENABLE_SECTION_SUMMARIES)
         summary_count = 0
         total_tokens = estimate_tokens(source_text)
-        if should_generate_section_summary(total_tokens, len(sections)):
+        if getattr(self._cfg, "ENABLE_SECTION_SUMMARIES", False) and should_generate_section_summary(
+            total_tokens, len(sections)
+        ):
             summaries_to_insert: list[dict[str, Any]] = []
             for sec in sections:
                 sec_text = str(sec.get("exact_text") or "").strip()
@@ -3670,6 +4470,15 @@ class KnowledgeWorkerRunner:
             self._daily_recovery_hour_utc,
         )
         self.touch_heartbeat()
+        try:
+            startup_reconcile = await self.reconcile_interrupted_builds()
+            if startup_reconcile.get("orphaned_reconciled") or startup_reconcile.get("superseded_cleaned"):
+                logger.info("Startup interrupted-build reconciliation: %s", startup_reconcile)
+        except Exception as exc:  # noqa: BLE001 - non-fatal on startup if pool/table unavailable
+            logger.warning(
+                "Startup interrupted-build reconciliation skipped (%s)",
+                exc.__class__.__name__,
+            )
         redis_task: asyncio.Task[None] | None = None
         if redis_enabled:
             redis_task = asyncio.create_task(self._redis_wake_loop())
@@ -3705,6 +4514,15 @@ class KnowledgeWorkerRunner:
                 wake_reason = await self._wait_for_next_wakeup()
                 if wake_reason == "stopped":
                     break
+                if wake_reason == "daily_recovery":
+                    try:
+                        recovery_res = await self.reconcile_interrupted_builds()
+                        logger.info("Daily interrupted-build reconciliation: %s", recovery_res)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning(
+                            "Daily interrupted-build reconciliation skipped (%s)",
+                            exc.__class__.__name__,
+                        )
         finally:
             if redis_task is not None:
                 redis_task.cancel()

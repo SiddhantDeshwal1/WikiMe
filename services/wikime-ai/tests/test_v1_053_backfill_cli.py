@@ -257,7 +257,9 @@ async def test_backfill_dry_run_makes_zero_writes(
 async def test_backfill_real_pg_qdrant_parity_rollback_safe_and_checkpoint_resume(
     pg_pool: asyncpg.Pool,
     tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setenv("WIKIME_ALLOW_FAKE_EMBEDDER", "1")
     target_col = f"wikime_memories_kf_bge_m3_1024_{uuid.uuid4().hex[:8]}"
     rollback_col = f"wikime_memories_cf_bge_m3_1024_{uuid.uuid4().hex[:8]}"
     checkpoint_path = tmp_path / "checkpoint.json"
@@ -403,12 +405,25 @@ async def test_backfill_real_pg_qdrant_parity_rollback_safe_and_checkpoint_resum
         async with pg_pool.acquire() as conn:
             for item in (item1, item2):
                 item_uuid = uuid.UUID(item["item_id"])
+                # Shadow-only invariant: active_knowledge_build_id MUST remain untouched (None here).
                 active_build_id = await conn.fetchval(
                     "SELECT active_knowledge_build_id FROM items WHERE id = $1;", item_uuid
                 )
-                assert active_build_id is not None
+                assert active_build_id is None
+                shadow_build_id = await conn.fetchval(
+                    """
+                    SELECT id FROM knowledge_index_builds
+                    WHERE item_id = $1
+                      AND generation_label = 'kf_bge_m3_1024'
+                      AND state = 'VALIDATED'
+                    ORDER BY created_at DESC
+                    LIMIT 1;
+                    """,
+                    item_uuid,
+                )
+                assert shadow_build_id is not None
                 pg_parity = await sections_repo.verify_build_parity_pg(
-                    build_id=active_build_id,
+                    build_id=shadow_build_id,
                     workspace_id=ws_id,
                     user_id=user_id,
                     conn=conn,
@@ -420,7 +435,7 @@ async def test_backfill_real_pg_qdrant_parity_rollback_safe_and_checkpoint_resum
 
                 chunk_rows = await conn.fetch(
                     "SELECT qdrant_point_id, section_id FROM knowledge_chunks WHERE build_id = $1;",
-                    active_build_id,
+                    shadow_build_id,
                 )
                 expected_pids = [str(r["qdrant_point_id"]) for r in chunk_rows]
                 expected_secs = {
@@ -431,12 +446,16 @@ async def test_backfill_real_pg_qdrant_parity_rollback_safe_and_checkpoint_resum
                 q_parity = await target_store.verify_build_vector_parity(
                     workspace_id=ws_id,
                     user_id=user_id,
-                    build_id=active_build_id,
+                    build_id=shadow_build_id,
                     expected_point_ids=expected_pids,
                     expected_status="INDEXED",
                     expected_section_ids=expected_secs,
                 )
                 assert q_parity["ok"] is True, q_parity
+                pts = await target_store.retrieve_points_by_ids(
+                    point_ids=expected_pids, with_payload=True, with_vectors=False
+                )
+                assert all(p.payload.get("vector_role") == "chunk" for p in pts)
 
         # Verify rollback collection sentinel point is completely untouched.
         rb_records = await client.retrieve(
@@ -537,3 +556,209 @@ async def test_run_ingestion_eval_with_real_pg_and_qdrant(_ensure_migrated: None
     assert fs["builds_checked"] >= 12
     assert fs["builds_passed"] == fs["builds_checked"]
     assert fs["parity_pct"] == 100.0
+
+
+def test_backfill_rejects_fake_embedder_without_env_guard(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("WIKIME_ALLOW_FAKE_EMBEDDER", raising=False)
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(_BACKFILL_SCRIPT),
+            "--target-collection",
+            "wikime_memories_target_1024",
+            "--rollback-collection",
+            "wikime_memories_rollback_1024",
+            "--postgres-url",
+            TEST_PG_URL,
+            "--qdrant-url",
+            TEST_QDRANT_URL,
+            "--fake-embedder",
+        ],
+        capture_output=True,
+        text=True,
+        env={k: v for k, v in os.environ.items() if k != "WIKIME_ALLOW_FAKE_EMBEDDER"},
+        check=False,
+    )
+    assert proc.returncode == 2
+    payload = json.loads(proc.stdout)
+    assert payload["error"] == "FAKE_EMBEDDER_REFUSED"
+
+
+@pytest.mark.asyncio
+async def test_backfill_processes_all_revisions_shadow_only_chunk_role_and_verify_only(
+    pg_pool: asyncpg.Pool,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import hashlib
+
+    monkeypatch.setenv("WIKIME_ALLOW_FAKE_EMBEDDER", "1")
+    target_col = f"wikime_test_multi_target_{uuid.uuid4().hex[:8]}"
+    rollback_col = f"wikime_test_multi_rb_{uuid.uuid4().hex[:8]}"
+    checkpoint_path = tmp_path / "multi_checkpoint.json"
+    gen_label = f"gen_multi_{uuid.uuid4().hex[:6]}"
+    org_id: uuid.UUID | None = None
+    client = AsyncQdrantClient(url=TEST_QDRANT_URL)
+    try:
+        async with pg_pool.acquire() as conn:
+            org_id = await conn.fetchval(
+                "INSERT INTO organizations (name) VALUES ($1) RETURNING id;",
+                f"multi-org-{uuid.uuid4().hex[:8]}",
+            )
+            ws_id = await conn.fetchval(
+                "INSERT INTO workspaces (org_id, name) VALUES ($1, $2) RETURNING id;",
+                org_id,
+                f"multi-ws-{uuid.uuid4().hex[:8]}",
+            )
+            user_id = await conn.fetchval(
+                "INSERT INTO users (email, display_name) VALUES ($1, $2) RETURNING id;",
+                f"multi-{uuid.uuid4().hex[:8]}@example.test",
+                "Multi Rev User",
+            )
+            await conn.execute(
+                "INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'owner');",
+                ws_id,
+                user_id,
+            )
+            seeded = await _seed_indexed_item(
+                conn,
+                org_id=org_id,
+                ws_id=ws_id,
+                user_id=user_id,
+                title="Multi Rev Doc",
+                source_text="# Primary\n\nPrimary revision text.\n",
+            )
+            corr_text = "# Correction\n\nCorrection revision text.\n"
+            corr_rev_id = await conn.fetchval(
+                """
+                INSERT INTO knowledge_source_revisions (
+                    workspace_id, user_id, source_kind, exact_text, exact_sha256, metadata
+                )
+                VALUES ($1, $2, 'pasted_text', $3, $4, '{}'::jsonb)
+                RETURNING id;
+                """,
+                ws_id,
+                user_id,
+                corr_text,
+                hashlib.sha256(corr_text.encode("utf-8")).hexdigest(),
+            )
+            await conn.execute(
+                """
+                INSERT INTO memory_version_sources (
+                    item_version_id, source_revision_id, workspace_id, user_id, source_role
+                )
+                VALUES ($1, $2, $3, $4, 'correction');
+                """,
+                uuid.UUID(seeded["item_version_id"]),
+                corr_rev_id,
+                ws_id,
+                user_id,
+            )
+            # Also seed a legacy INDEXED item lacking knowledge_source_revisions
+            legacy_item_id = await conn.fetchval(
+                """
+                INSERT INTO items (org_id, workspace_id, user_id, title, source_kind, lifecycle_status)
+                VALUES ($1, $2, $3, 'Legacy No Rev', 'pasted_text', 'INDEXED')
+                RETURNING id;
+                """,
+                org_id,
+                ws_id,
+                user_id,
+            )
+            legacy_ver_id = await conn.fetchval(
+                """
+                INSERT INTO item_versions (item_id, workspace_id, user_id, version_number, title, summary, extracted_text, status)
+                VALUES ($1, $2, $3, 1, 'Legacy No Rev', 's', 'Legacy text', 'INDEXED')
+                RETURNING id;
+                """,
+                legacy_item_id,
+                ws_id,
+                user_id,
+            )
+            await conn.execute(
+                "UPDATE items SET current_version_id = $2 WHERE id = $1;",
+                legacy_item_id,
+                legacy_ver_id,
+            )
+
+        summary = await backfill_mod.run_backfill(
+            postgres_url=TEST_PG_URL,
+            qdrant_url=TEST_QDRANT_URL,
+            target_collection=target_col,
+            rollback_collection=rollback_col,
+            generation_label=gen_label,
+            embedding_dim=1024,
+            checkpoint_file=checkpoint_path,
+            workspace_id=str(ws_id),
+            fake_embedder=True,
+        )
+        assert summary.items_scanned == 2
+        assert summary.items_backfilled == 2
+        assert summary.items_failed == 0
+        assert summary.parity_ok is True
+        assert any(s["item_id"] == str(legacy_item_id) for s in summary.skipped_legacy_items)
+
+        ckpt = json.loads(checkpoint_path.read_text(encoding="utf-8"))
+        assert len(ckpt["completed_item_ids"]) == 2
+        assert all(key.count(":") == 2 for key in ckpt["completed_item_ids"])
+
+        async with pg_pool.acquire() as conn:
+            active_bid = await conn.fetchval(
+                "SELECT active_knowledge_build_id FROM items WHERE id = $1;",
+                uuid.UUID(seeded["item_id"]),
+            )
+            assert active_bid is None
+            builds = await conn.fetch(
+                """
+                SELECT id, state, embedding_fingerprint
+                FROM knowledge_index_builds
+                WHERE item_id = $1 AND generation_label = $2;
+                """,
+                uuid.UUID(seeded["item_id"]),
+                gen_label,
+            )
+            assert len(builds) == 2
+            assert all(b["state"] == "VALIDATED" for b in builds)
+            assert all(b["embedding_fingerprint"] == summary.embedding_fingerprint for b in builds)
+
+        target_store = QdrantVectorStore(
+            collection_name=target_col, dimension=1024, client=client
+        )
+        for b in builds:
+            async with pg_pool.acquire() as conn:
+                pids = [
+                    str(r["qdrant_point_id"])
+                    for r in await conn.fetch(
+                        "SELECT qdrant_point_id FROM knowledge_chunks WHERE build_id = $1;",
+                        b["id"],
+                    )
+                ]
+            pts = await target_store.retrieve_points_by_ids(
+                point_ids=pids, with_payload=True, with_vectors=False
+            )
+            assert len(pts) == len(pids)
+            assert all(p.payload.get("vector_role") == "chunk" for p in pts)
+            assert all(p.payload.get("embedding_fingerprint") == summary.embedding_fingerprint for p in pts)
+
+        verify_report = await backfill_mod.run_verify_only(
+            postgres_url=TEST_PG_URL,
+            qdrant_url=TEST_QDRANT_URL,
+            target_collection=target_col,
+            rollback_collection=rollback_col,
+            generation_label=gen_label,
+            embedding_dim=1024,
+            workspace_id=str(ws_id),
+            fake_embedder=True,
+        )
+        assert verify_report["passed"] is True, verify_report
+        assert verify_report["revisions_expected"] == 2
+        assert verify_report["revisions_verified"] == 2
+        assert verify_report["cross_tenant_hits"] == 0
+    finally:
+        if org_id is not None:
+            async with pg_pool.acquire() as conn:
+                await conn.execute("DELETE FROM organizations WHERE id = $1;", org_id)
+        for col in (target_col, rollback_col):
+            if await client.collection_exists(col):
+                await client.delete_collection(col)
+        await client.close()

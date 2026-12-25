@@ -45,6 +45,8 @@ class IndexBuildSpec:
     expected_unit_count: int = 0
     expected_identifier_count: int = 0
     expected_point_ids: tuple[str, ...] = ()
+    expected_embedding_fingerprint: str | None = None
+    require_sample_search: bool = True
     sample_query: str | None = None
     collection_name: str | None = None
 
@@ -117,6 +119,16 @@ def _evaluate_pg_parity(
         if extras:
             mismatches.append(f"pg.{list_key}:{len(extras)}")
 
+    if spec.expected_embedding_fingerprint:
+        if "embedding_fingerprint" not in pg_result or pg_result["embedding_fingerprint"] is None:
+            mismatches.append("pg.missing_metric:embedding_fingerprint")
+        else:
+            actual_fp = str(pg_result["embedding_fingerprint"]).strip()
+            if actual_fp != spec.expected_embedding_fingerprint:
+                mismatches.append(
+                    f"pg.embedding_fingerprint:expected={spec.expected_embedding_fingerprint},actual={actual_fp}"
+                )
+
     return counts, mismatches
 
 
@@ -161,6 +173,19 @@ def _evaluate_qdrant_parity(
 
     if qdrant_result.get("mismatches"):
         mismatches.append(f"qdrant.mismatches:{len(qdrant_result['mismatches'])}")
+
+    if spec.expected_embedding_fingerprint and expected_point_count > 0:
+        fp_mismatches = qdrant_result.get("embedding_fingerprint_mismatches")
+        if fp_mismatches:
+            mismatches.append(f"qdrant.embedding_fingerprint_mismatches:{len(fp_mismatches)}")
+        elif "embedding_fingerprint" not in qdrant_result or qdrant_result["embedding_fingerprint"] is None:
+            mismatches.append("qdrant.missing_metric:embedding_fingerprint")
+        else:
+            actual_fp = str(qdrant_result["embedding_fingerprint"]).strip()
+            if actual_fp != spec.expected_embedding_fingerprint:
+                mismatches.append(
+                    f"qdrant.embedding_fingerprint:expected={spec.expected_embedding_fingerprint},actual={actual_fp}"
+                )
 
     return counts, mismatches
 
@@ -233,7 +258,13 @@ class StagedIndexPublisher:
 
         sample_search_ok = True
         sample_details: dict[str, Any] = {}
-        if self._sample_search is not None:
+        sample_mismatches: list[str] = []
+        if self._sample_search is None:
+            if spec.require_sample_search and spec.expected_chunk_count > 0:
+                sample_search_ok = False
+                sample_details = {"error": "sample_search callback required"}
+                sample_mismatches.append("sample_search.missing")
+        else:
             try:
                 sample_raw = await _invoke(self._sample_search, spec)
                 if isinstance(sample_raw, bool):
@@ -244,13 +275,53 @@ class StagedIndexPublisher:
                         sample_search_ok = bool(sample_raw["ok"])
                     elif "hit_count" in sample_raw and spec.expected_chunk_count > 0:
                         sample_search_ok = int(sample_raw["hit_count"]) > 0
+                    if (
+                        "matched_build_id" in sample_raw
+                        and sample_raw["matched_build_id"] is not None
+                        and str(sample_raw["matched_build_id"]) != spec.build_id
+                    ):
+                        sample_search_ok = False
+                        sample_mismatches.append("sample_search.build_id_mismatch")
+                    if (
+                        "matched_item_id" in sample_raw
+                        and sample_raw["matched_item_id"] is not None
+                        and str(sample_raw["matched_item_id"]) != spec.item_id
+                    ):
+                        sample_search_ok = False
+                        sample_mismatches.append("sample_search.item_id_mismatch")
+                    if (
+                        "matched_item_version_id" in sample_raw
+                        and sample_raw["matched_item_version_id"] is not None
+                        and str(sample_raw["matched_item_version_id"]) != spec.item_version_id
+                    ):
+                        sample_search_ok = False
+                        sample_mismatches.append("sample_search.item_version_id_mismatch")
+                    if (
+                        "matched_source_revision_id" in sample_raw
+                        and sample_raw["matched_source_revision_id"] is not None
+                        and str(sample_raw["matched_source_revision_id"]) != spec.source_revision_id
+                    ):
+                        sample_search_ok = False
+                        sample_mismatches.append("sample_search.source_revision_id_mismatch")
+                    if (
+                        "matched_point_id" in sample_raw
+                        and sample_raw["matched_point_id"] is not None
+                        and spec.expected_point_ids
+                        and str(sample_raw["matched_point_id"]) not in set(spec.expected_point_ids)
+                    ):
+                        sample_search_ok = False
+                        sample_mismatches.append("sample_search.point_id_mismatch")
+                    if sample_raw.get("fingerprint_matched") is False:
+                        sample_search_ok = False
+                        sample_mismatches.append("sample_search.fingerprint_mismatch")
                 else:
                     sample_search_ok = bool(sample_raw)
             except Exception as exc:  # noqa: BLE001 - sample search failure fails the parity gate loudly
                 sample_search_ok = False
                 sample_details = {"error": f"{type(exc).__name__}: {exc}"}
-            if not sample_search_ok:
-                mismatches.append("sample_search.failed")
+        if not sample_search_ok:
+            mismatches.append("sample_search.failed")
+            mismatches.extend(sample_mismatches)
 
         report = ParityReport(
             passed=(len(mismatches) == 0),

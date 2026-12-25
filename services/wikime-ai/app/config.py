@@ -110,6 +110,9 @@ class Settings(BaseSettings):
     MAX_EVIDENCE_SECTIONS: int = Field(default=8, ge=1, le=40)
     V2_TELEMETRY_ENABLED: bool = True
     V2_DIAGNOSTIC_LOGGING_ENABLED: bool = True
+    ENABLE_SECTION_SUMMARIES: bool = False
+    INTERRUPTED_BUILD_GRACE_SECONDS: float = Field(default=300.0, gt=0.0)
+    ALLOW_FAKE_EMBEDDER: bool = False
 
     MAX_SOURCE_CHARS: int = Field(default=200_000, ge=1, le=10_000_000)
     CHUNK_TARGET_TOKENS: int = Field(default=400, ge=1, le=8_192)
