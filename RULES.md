@@ -60,5 +60,15 @@ All staging, pre-commit task verification against `docs/PROGRESS.md`, `GIT.md` c
   - `scripts/`: Authentication and OCI Vault mapping/naming validation and host verification scripts (`scripts/authentication/`) alongside deployment and runtime scripts in `infra/scripts/`.
   - `.agents/skills/`: Single canonical directory for progressive agent skills (`manage-secrets`, `manage-database`, `deploy-service`, `git-commit`, `interviewready-low-level-design`).
 
+## 6. Pre-Push CI Parity & Failure Prevention
+Every change pushed to `origin/main` must pass the matching local parity checks before pushing (`bash scripts/ci/pre-push-check.sh`):
+- **Run the full affected test suite:** Whenever shared code changes (hooks, stores, API clients, repositories, `app/config.py`, `app/main.py`, `app/worker.py`), run the **entire** affected service test suite — never only targeted files (prevents regressions like missing `useRouter` mocks or downstream contract drift).
+- **Respect CI dependency boundaries:** Tests in `services/wikime-ai/tests/` must skip cleanly when `wikime-backend`-only packages (`argon2`, `PyJWT`, `cryptography`, `email-validator`, `resend`) are absent. Test-only env flags (e.g., `WIKIME_ALLOW_FAKE_EMBEDDER=1`) must be set per-test via `monkeypatch.setenv`, never assumed from the caller's shell.
+- **Deterministic tests & isolated E2E ports:** Never assert against unseeded randomness or fragile wall-clock timing; synchronize Playwright tests on explicit DOM/network readiness (`expect.poll`, web-first assertions) before driving SSE/stream events. Never rely on `reuseExistingServer` hitting a stale background dev server — run local E2E against a fresh build using `PLAYWRIGHT_PORT` / `PLAYWRIGHT_REUSE_SERVER=0` (or `PLAYWRIGHT_BASE_URL`).
+- **Web Docker build parity:** Never add runtime `next/font/google` imports (self-host `.woff2` under `services/wikime-web/app/fonts/` only). Verify exact case-sensitive import paths and `.dockerignore` exclusions. Run `pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build` before pushing web changes.
+- **Governance file parity:** Any edit to `AGENTS.md` or `GEMINI.md` must keep both files byte-for-byte identical (`diff -u AGENTS.md GEMINI.md` exits `0`).
+- **No silent green-washing:** If a local gate cannot run (e.g., missing PG16/Qdrant container or provider key), explicitly list it as unrun rather than claiming a full pass.
+- **CI resilience & container probes:** Retry transient GHCR/registry operations (`docker buildx imagetools create/inspect`), keep minimal container service health checks on pure-shell `/dev/tcp` probes (never assume `curl`/`wget` exist), and never weaken tests or security gates to hide real failures.
+
 
 

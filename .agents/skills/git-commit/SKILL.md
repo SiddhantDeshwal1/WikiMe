@@ -17,6 +17,12 @@ Do not blindly run `git commit`. Every commit must be validated against `docs/PR
 
 ## Step-by-Step Procedure
 
+### 0. Pre-Push CI Parity Gate
+Before staging or pushing (per `RULES.md` §6):
+- Run `bash scripts/ci/pre-push-check.sh` (pass `--with-e2e` when web chat, routing, upload, or E2E files changed, or `--all` for cross-service changes).
+- Never push with unverified formatting, lint, typecheck, or failing full service test suites; explicitly report any check skipped locally due to missing containers or credentials.
+- Confirm `diff -u AGENTS.md GEMINI.md` exits `0` whenever either file is modified.
+
 ### 1. Pre-Commit Verification & Guardrails
 Before staging any files:
 - **Check Task ID Registration:** Inspect `docs/PROGRESS.md` to identify the Task ID(s) (e.g., `V1_001`, `V1_005`) corresponding to the changes made.
@@ -74,6 +80,7 @@ GENAI=YES/NO <type>(<scope>): [<TASK_ID>] <description>
    ```bash
    git push origin <branch>
    ```
+   When pushing to `origin/main`, monitor the resulting GitHub Actions run to completion with `gh run watch <run_id> --exit-status` and fix any failure before closing the task.
 
 ### 6. Archive Post-Commit Artifacts
 Once the commit is confirmed:

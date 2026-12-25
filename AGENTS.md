@@ -88,6 +88,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 5. **Post-Task Completion & Commits:**
    - Once all checkboxes in `plan_*.md` are verified, notify the user of successful completion.
    - When the user requests to stage, commit, or push changes, invoke the `git-commit` skill to handle task ID validation against `docs/PROGRESS.md`, sprint timestamps in `SPRINT.md`, `GIT.md` change summary generation, strict commit formatting (`GENAI=YES/NO`), committing, and archiving.
+   - Before any `git push`, follow `RULES.md` §6 and run `bash scripts/ci/pre-push-check.sh` (add `--with-e2e` for web chat/routing/upload/E2E changes, or `--all` for cross-service changes). Keep `AGENTS.md` and `GEMINI.md` byte-identical (`diff -u AGENTS.md GEMINI.md`). After pushing to `origin/main`, monitor CI to completion via `gh run watch --exit-status`.
 
 ## 6. Secrets, Naming & OCI Vault Guardrails
 
@@ -107,6 +108,7 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 | Deployment & Infrastructure | [`docs/deployment/README.md`](docs/deployment/README.md), [`infra/README.md`](infra/README.md), [`.github/workflows/ci-deploy.yml`](.github/workflows/ci-deploy.yml) |
 | Service Docs | `services/wikime-web/docs/`, `services/wikime-backend/docs/`, `services/wikime-ai/docs/`, `services/wikime-db/docs/` |
 | Auth & Secret Scripts | `scripts/authentication/` |
+| Pre-Push CI Parity Gate | `scripts/ci/pre-push-check.sh` |
 | Progressive Skills | [`.agents/skills/manage-secrets/SKILL.md`](.agents/skills/manage-secrets/SKILL.md), [`.agents/skills/manage-database/SKILL.md`](.agents/skills/manage-database/SKILL.md), [`.agents/skills/deploy-service/SKILL.md`](.agents/skills/deploy-service/SKILL.md), [`.agents/skills/git-commit/SKILL.md`](.agents/skills/git-commit/SKILL.md), [`.agents/skills/interviewready-low-level-design/SKILL.md`](.agents/skills/interviewready-low-level-design/SKILL.md) |
 
 ---
