@@ -13,7 +13,7 @@ import inspect
 import re
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from app.rag.events import RagEvent
 from app.rag.evidence_assembler import EvidenceAssembler, EvidencePacket
@@ -61,6 +61,9 @@ class AssistantRequest:
     history: tuple[Mapping[str, str], ...] = ()
     user_id: str | None = None
     conversation_id: str | None = None
+    model_profile: Literal["everyday", "reasoning"] = "everyday"
+    effort: Literal["low", "medium", "high"] = "low"
+    think_mode: bool = False
 
 
 async def _invoke(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
@@ -119,6 +122,7 @@ class KnowledgeAssistantPipeline:
         answerer: GroundedAnswerer | None = None,
         verifier: VerificationGate | None = None,
         general_answer_model: Callable[[str, str], Any] | None = None,
+        trace_context: Callable[[], Mapping[str, Any]] | None = None,
     ) -> None:
         self._planner = planner
         self._retriever = retriever
@@ -126,6 +130,21 @@ class KnowledgeAssistantPipeline:
         self._answerer = answerer
         self._verifier = verifier
         self._general_answer_model = general_answer_model
+        self._trace_context = trace_context
+
+    def _trace_extra(self, request: AssistantRequest, extra: dict[str, Any] | None = None) -> dict[str, Any]:
+        merged: dict[str, Any] = {
+            "model_profile": request.model_profile,
+            "effort": request.effort,
+        }
+        if self._trace_context is not None:
+            ctx = self._trace_context()
+            if isinstance(ctx, Mapping):
+                for key, val in ctx.items():
+                    merged[str(key)] = val
+        if extra:
+            merged.update(extra)
+        return merged
 
     def _assert_ready(self) -> tuple[
         ConditionalQueryPlanner,
@@ -199,6 +218,7 @@ class KnowledgeAssistantPipeline:
                 outside_notes=False,
                 route_counts=empty_counts,
                 verification_status="skipped",
+                extra=self._trace_extra(request),
             )
             return
 
@@ -218,6 +238,7 @@ class KnowledgeAssistantPipeline:
                 outside_notes=False,
                 route_counts=empty_counts,
                 verification_status="skipped",
+                extra=self._trace_extra(request),
             )
             return
 
@@ -236,6 +257,7 @@ class KnowledgeAssistantPipeline:
                 outside_notes=False,
                 route_counts=empty_counts,
                 verification_status="skipped",
+                extra=self._trace_extra(request),
             )
             return
 
@@ -254,6 +276,7 @@ class KnowledgeAssistantPipeline:
                 outside_notes=False,
                 route_counts=empty_counts,
                 verification_status="skipped",
+                extra=self._trace_extra(request),
             )
             return
 
@@ -277,6 +300,7 @@ class KnowledgeAssistantPipeline:
                 outside_notes=False,
                 route_counts=empty_counts,
                 verification_status="error",
+                extra=self._trace_extra(request),
             )
             return
 
@@ -329,10 +353,13 @@ class KnowledgeAssistantPipeline:
                     outside_notes=False,
                     route_counts=packet.route_counts,
                     verification_status="safe_extract",
-                    extra={
-                        "degraded_reason": packet.degraded_reason,
-                        "structural_flags": list(packet.structural_flags),
-                    },
+                    extra=self._trace_extra(
+                        request,
+                        {
+                            "degraded_reason": packet.degraded_reason,
+                            "structural_flags": list(packet.structural_flags),
+                        },
+                    ),
                 )
             else:
                 yield RagEvent(
@@ -354,7 +381,7 @@ class KnowledgeAssistantPipeline:
                     outside_notes=False,
                     route_counts=packet.route_counts,
                     verification_status="not_applicable",
-                    extra={"degraded_reason": packet.degraded_reason},
+                    extra=self._trace_extra(request, {"degraded_reason": packet.degraded_reason}),
                 )
             return
 
@@ -378,7 +405,7 @@ class KnowledgeAssistantPipeline:
                     outside_notes=False,
                     route_counts=packet.route_counts,
                     verification_status="not_applicable",
-                    extra={"citations": []},
+                    extra=self._trace_extra(request, {"citations": []}),
                 )
                 return
 
@@ -397,7 +424,7 @@ class KnowledgeAssistantPipeline:
                 outside_notes=True,
                 route_counts=packet.route_counts,
                 verification_status="outside_notes",
-                extra={"citations": []},
+                extra=self._trace_extra(request, {"citations": []}),
             )
             return
 
@@ -428,6 +455,7 @@ class KnowledgeAssistantPipeline:
                 draft_text=draft.text,
                 packet=packet,
                 repair_fn=_repair_fn,
+                requested_parts=plan.requested_parts,
             )
         except KnowledgeChangedError as exc:
             yield RagEvent(
@@ -440,6 +468,7 @@ class KnowledgeAssistantPipeline:
                 outside_notes=False,
                 route_counts=packet.route_counts,
                 verification_status="knowledge_changed",
+                extra=self._trace_extra(request),
             )
             return
 
@@ -460,12 +489,15 @@ class KnowledgeAssistantPipeline:
             outside_notes=False,
             route_counts=packet.route_counts,
             verification_status=ver_result.verification_status,
-            extra={
-                "citations": emitted_citations,
-                "structural_flags": list(packet.structural_flags),
-                "repairs_used": ver_result.repairs_used,
-                "used_safe_extract": ver_result.used_safe_extract,
-            },
+            extra=self._trace_extra(
+                request,
+                {
+                    "citations": emitted_citations,
+                    "structural_flags": list(packet.structural_flags),
+                    "repairs_used": ver_result.repairs_used,
+                    "used_safe_extract": ver_result.used_safe_extract,
+                },
+            ),
         )
 
 

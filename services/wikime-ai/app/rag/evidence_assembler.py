@@ -189,10 +189,120 @@ def _content_tokens(text: str) -> set[str]:
     }
 
 
-def _assess_part(
+def _normalize_ws(text: str) -> str:
+    return " ".join((text or "").split())
+
+
+def _parse_answerability_result(
+    raw: Any,
+    matched: Sequence[CitationEntry],
+) -> PartCoverage | None:
+    """Validate span-grounded answerability output; return ``None`` if malformed."""
+    if raw is None:
+        return None
+    if isinstance(raw, dict):
+        status = raw.get("status")
+        supporting_eids = raw.get("supporting_eids")
+        exact_quotes = raw.get("exact_quotes")
+        reason = raw.get("reason", "")
+    else:
+        status = getattr(raw, "status", None)
+        supporting_eids = getattr(raw, "supporting_eids", None)
+        exact_quotes = getattr(raw, "exact_quotes", None)
+        reason = getattr(raw, "reason", "")
+
+    if not isinstance(status, str):
+        return None
+    norm_status = status.strip().lower()
+    if norm_status not in ("covered", "partial", "missing"):
+        return None
+    if not isinstance(supporting_eids, (list, tuple)) or not isinstance(exact_quotes, (list, tuple)):
+        return None
+
+    matched_map = {e.eid: e for e in matched}
+    corpus_by_eid = {
+        e.eid: _normalize_ws(f"{e.heading_display}\n{e.exact_text}")
+        for e in matched
+    }
+    valid_eids: list[str] = []
+    seen_eids: set[str] = set()
+    invalid_eid_seen = False
+    for raw_eid in supporting_eids:
+        eid = str(raw_eid or "").strip()
+        if eid in matched_map:
+            if eid not in seen_eids:
+                valid_eids.append(eid)
+                seen_eids.add(eid)
+        else:
+            invalid_eid_seen = True
+
+    if norm_status == "missing":
+        return PartCoverage(
+            part_id="",
+            query="",
+            status="missing",
+            matched_eids=(),
+            reason=str(reason or "answerability_missing").strip() or "answerability_missing",
+        )
+
+    # For covered / partial, supporting_eids and verbatim exact_quotes are strictly required.
+    cleaned_quotes = [str(q or "").strip() for q in exact_quotes if str(q or "").strip()]
+    if not valid_eids or not cleaned_quotes:
+        return PartCoverage(
+            part_id="",
+            query="",
+            status="missing",
+            matched_eids=(),
+            reason="answerability_missing_quotes",
+        )
+
+    verified_eids: list[str] = []
+    verified_count = 0
+    for quote in cleaned_quotes:
+        norm_quote = _normalize_ws(quote)
+        matched_quote_eids = [eid for eid in valid_eids if norm_quote in corpus_by_eid[eid]]
+        if matched_quote_eids:
+            verified_count += 1
+            for eid in matched_quote_eids:
+                if eid not in verified_eids:
+                    verified_eids.append(eid)
+
+    all_quotes_verified = verified_count == len(cleaned_quotes)
+    if all_quotes_verified and not invalid_eid_seen:
+        return PartCoverage(
+            part_id="",
+            query="",
+            status=norm_status,  # type: ignore[arg-type]
+            matched_eids=tuple(valid_eids),
+            reason=str(reason or norm_status).strip() or norm_status,
+        )
+
+    # Fail closed: preserve partial ONLY if at least one verbatim quote was verified.
+    if verified_count > 0 and verified_eids:
+        return PartCoverage(
+            part_id="",
+            query="",
+            status="partial",
+            matched_eids=tuple(verified_eids),
+            reason="answerability_unverified_quote_partial",
+        )
+
+    return PartCoverage(
+        part_id="",
+        query="",
+        status="missing",
+        matched_eids=(),
+        reason="answerability_quote_verification_failed",
+    )
+
+
+async def _assess_part(
+    original_query: str,
     part: RequestedPart,
     citations: Sequence[CitationEntry],
     section_part_map: dict[str, set[str]],
+    *,
+    assess_answerability: Callable[[str, RequestedPart, Sequence[CitationEntry]], Any] | None = None,
 ) -> PartCoverage:
     part_tokens = _content_tokens(part.query)
     required_ids = list(part.exact_identifiers) or [
@@ -210,13 +320,15 @@ def _assess_part(
         overlap = (len(part_tokens & sec_tokens) / len(part_tokens)) if part_tokens else 0.0
 
         if part.part_id in section_part_map.get(entry.section_id, set()):
-            if part_tokens and overlap == 0.0 and not has_id_match:
+            # When span-grounded answerability is enabled, allow paraphrased retrieved sections through.
+            if assess_answerability is None and part_tokens and overlap == 0.0 and not has_id_match:
                 continue
             matched.append(entry)
             best_overlap = max(best_overlap, overlap)
             continue
 
-        if (part_tokens and overlap >= 0.35) or has_id_match:
+        overlap_threshold = 0.25 if assess_answerability is not None else 0.35
+        if (part_tokens and overlap >= overlap_threshold) or has_id_match:
             matched.append(entry)
             best_overlap = max(best_overlap, overlap)
 
@@ -256,13 +368,42 @@ def _assess_part(
             reason="partial_source_unreadable_pages",
         )
 
+    if assess_answerability is not None:
+        try:
+            raw_verdict = await _invoke(assess_answerability, original_query, part, tuple(matched))
+        except Exception as exc:  # noqa: BLE001 - preserve citations and surface outage cleanly
+            return PartCoverage(
+                part_id=part.part_id,
+                query=part.query,
+                status="partial",
+                matched_eids=matched_eids,
+                reason=f"answerability_error:{type(exc).__name__}",
+            )
+        parsed = _parse_answerability_result(raw_verdict, matched)
+        if parsed is None:
+            return PartCoverage(
+                part_id=part.part_id,
+                query=part.query,
+                status="missing",
+                matched_eids=(),
+                reason="answerability_malformed",
+            )
+        return PartCoverage(
+            part_id=part.part_id,
+            query=part.query,
+            status=parsed.status,
+            matched_eids=parsed.matched_eids,
+            reason=parsed.reason,
+        )
+
+    # Backward-compatible conservative heuristic fallback when assess_answerability is None.
     if part_tokens and combined_overlap < 0.75 and max(best_overlap, combined_overlap) < 0.75:
         return PartCoverage(
             part_id=part.part_id,
             query=part.query,
             status="partial",
             matched_eids=matched_eids,
-            reason="incomplete_lexical_coverage",
+            reason="heuristic_fallback:incomplete_lexical_coverage",
         )
 
     return PartCoverage(
@@ -270,7 +411,7 @@ def _assess_part(
         query=part.query,
         status="covered",
         matched_eids=matched_eids,
-        reason="covered",
+        reason="heuristic_fallback:covered",
     )
 
 
@@ -321,13 +462,16 @@ class EvidenceAssembler:
         *,
         corrective_budget: CorrectiveRoundBudget | None = None,
         max_sections: int = 8,
+        assess_answerability: Callable[[str, RequestedPart, Sequence[CitationEntry]], Any] | None = None,
     ) -> None:
         self._budget = corrective_budget or CorrectiveRoundBudget()
         self._max_sections = max(1, max_sections)
+        self._assess_answerability = assess_answerability
 
-    def _evaluate(
+    async def _evaluate(
         self,
         *,
+        original_query: str,
         sections: Sequence[AuthoritativeSection],
         parts: Sequence[RequestedPart],
         degraded: bool,
@@ -341,9 +485,18 @@ class EvidenceAssembler:
             sec.section_id: set(sec.matched_part_ids) for sec in sections[: self._max_sections]
         }
 
-        coverages = tuple(
-            _assess_part(part, citations, section_part_map) for part in parts
-        )
+        coverages_list: list[PartCoverage] = []
+        for part in parts:
+            coverages_list.append(
+                await _assess_part(
+                    original_query,
+                    part,
+                    citations,
+                    section_part_map,
+                    assess_answerability=self._assess_answerability,
+                )
+            )
+        coverages = tuple(coverages_list)
         missing_parts = tuple(cov.part_id for cov in coverages if cov.status == "missing")
         all_flags: list[StructuralFlag] = []
         for entry in citations:
@@ -392,7 +545,8 @@ class EvidenceAssembler:
         corrective_rounds_used = 0
         corrective_queries_used = 0
 
-        packet = self._evaluate(
+        packet = await self._evaluate(
+            original_query=original_query,
             sections=sections,
             parts=parts,
             degraded=degraded,
@@ -447,7 +601,8 @@ class EvidenceAssembler:
                     seen_ids.add(sec.section_id)
 
             route_counts["selected"] = min(len(sections), self._max_sections)
-            packet = self._evaluate(
+            packet = await self._evaluate(
+                original_query=original_query,
                 sections=sections,
                 parts=parts,
                 degraded=degraded,

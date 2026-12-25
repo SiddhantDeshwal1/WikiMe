@@ -606,10 +606,19 @@ async def test_verification_gate_semantic_not_supported_repairs_then_safe_extrac
             {
                 "claims": [
                     {
+                        "unit_index": 0,
                         "claim": "User prefers espresso.",
                         "verdict": "NOT_SUPPORTED",
                         "cited_eids": ["E1"],
+                        "supporting_quote": "Coffee preference is pour-over.",
                         "reason": "Evidence says pour-over.",
+                    }
+                ],
+                "part_verdicts": [
+                    {
+                        "part_id": "P1",
+                        "status": "ANSWERED",
+                        "reason": "Addressed coffee preference.",
                     }
                 ],
                 "coverage_omissions": [],

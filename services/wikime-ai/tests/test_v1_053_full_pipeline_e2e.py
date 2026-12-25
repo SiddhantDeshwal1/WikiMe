@@ -223,17 +223,71 @@ class _FakeE2EModelProvider:
         usr_prompt = str(messages[1]["content"]) if len(messages) > 1 else ""
         self.chat_calls.append({"model": model, "system": sys_prompt, "user": usr_prompt})
 
+        # EvidenceAssembler span-grounded answerability assessor
+        if "strict span-grounded evidence answerability assessor" in sys_prompt:
+            requested_part = usr_prompt.split("<requested_part>", 1)[-1].split(
+                "</requested_part>", 1
+            )[0]
+            if "helios" in requested_part.casefold() and "HELIOS-77" in usr_prompt:
+                yield json.dumps(
+                    {
+                        "status": "covered",
+                        "supporting_eids": ["E1"],
+                        "exact_quotes": [
+                            "The Helios API gateway runs under tracking ticket HELIOS-77 on port 8443."
+                        ],
+                        "reason": "Evidence E1 directly specifies ticket HELIOS-77 and port 8443.",
+                    }
+                )
+            else:
+                yield json.dumps(
+                    {
+                        "status": "missing",
+                        "supporting_eids": [],
+                        "exact_quotes": [],
+                        "reason": "Evidence does not answer the requested part.",
+                    }
+                )
+            return
+
         # VerificationGate Layer 4 semantic entailment check
         if "strict factual entailment verifier" in sys_prompt:
+            part_ids: list[str] = []
+            if "<requested_parts>" in usr_prompt and "</requested_parts>" in usr_prompt:
+                parts_section = usr_prompt.split("<requested_parts>", 1)[1].split(
+                    "</requested_parts>", 1
+                )[0]
+                for line in parts_section.splitlines():
+                    stripped = line.strip()
+                    if stripped.startswith("- ") and ":" in stripped:
+                        pid = stripped[2:].split(":", 1)[0].strip()
+                        if pid:
+                            part_ids.append(pid)
+            if not part_ids:
+                part_ids = ["P1"]
+
             yield json.dumps(
                 {
                     "claims": [
                         {
-                            "claim": "Helios API gateway uses HELIOS-77 on port 8443.",
+                            "unit_index": 0,
+                            "claim": "The Helios API gateway runs under tracking ticket HELIOS-77 on port 8443 [E1].",
                             "verdict": "SUPPORTED",
                             "cited_eids": ["E1"],
+                            "supporting_quote": (
+                                "The Helios API gateway runs under tracking ticket "
+                                "HELIOS-77 on port 8443."
+                            ),
                             "reason": "Exact match in cited evidence E1.",
                         }
+                    ],
+                    "part_verdicts": [
+                        {
+                            "part_id": pid,
+                            "status": "ANSWERED",
+                            "reason": "Answered directly by E1.",
+                        }
+                        for pid in part_ids
                     ],
                     "coverage_omissions": [],
                 }
