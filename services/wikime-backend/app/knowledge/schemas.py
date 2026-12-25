@@ -96,6 +96,9 @@ class IngestSubmitResponse(BaseModel):
     can_retry: bool = False
     conversation_id: uuid.UUID | None = None
     chat_id: str | None = None
+    source_kind: str | None = None
+    source_filename: str | None = None
+    source_byte_size: int | None = None
 
 
 class IngestBatchSubmitResponse(BaseModel):

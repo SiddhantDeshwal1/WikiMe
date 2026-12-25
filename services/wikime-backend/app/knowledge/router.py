@@ -212,6 +212,7 @@ async def submit_ingest(
         raw_title = raw_body.get("title")
         raw_conv_id = raw_body.get("conversation_id")
         raw_chat_origin = raw_body.get("chat_origin", False)
+        raw_multi_source_batch = raw_body.get("multi_source_batch", False)
         if raw_text is not None and not isinstance(raw_text, str):
             raise ApiError(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
@@ -239,10 +240,17 @@ async def submit_ingest(
                 code="INVALID_CHAT_ORIGIN",
                 detail="'chat_origin' must be a boolean.",
             )
+        if not isinstance(raw_multi_source_batch, bool):
+            raise ApiError(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                code="INVALID_MULTI_SOURCE_BATCH",
+                detail="'multi_source_batch' must be a boolean.",
+            )
         validate_pasted_text_limit(raw_text, max_chars=cfg.MAX_SOURCE_CHARS)
         text = raw_text
         title = raw_title
         chat_origin = raw_chat_origin
+        multi_source_batch = raw_multi_source_batch
     elif "multipart/form-data" in content_type:
         _guard_ingest_content_length(request, is_multipart=True, cfg=cfg)
         max_form_fields = max(16, cfg.MAX_UPLOAD_FILES + 10)

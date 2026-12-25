@@ -25,6 +25,8 @@ Session refresh continuity uses the opaque CSPRNG cookie `wikime_refresh` (`Http
 #### `POST /api/v1/ingest`
 Accepts bounded Text, Markdown (`.txt`, `.md`), PDF (`.pdf`, <=100 pages), or DOCX (`.docx`) uploads (`multipart/form-data` with `text`, `files[]`, OR `application/json` `{ text }`). Limits: `<= 5` files, `<= 10 MiB` per file, `<= 25 MiB` total.
 
+V1_053 web uploads send `multi_source_batch=true` (boolean for JSON, string for multipart) and `allow_partial=true` for multipart. Each accepted text/file source gets its own draft. The `202` batch response is `{ "batch_id": "...", "items": [IngestSubmitResponse...], "rejected_files": [...] }`; each item includes `source_kind`, `source_filename`, and `source_byte_size` for draft presentation. Requests without the batch flag keep the legacy single-draft response during rollout.
+
 - **Response (`202 Accepted`)**:
   ```json
   {

@@ -1441,6 +1441,17 @@ class IngestService:
                                 can_retry=can_retry,
                                 conversation_id=resolved_conv_id,
                                 chat_id=resolved_conv_id.hex if resolved_conv_id else None,
+                                source_kind=src_kind,
+                                source_filename=(
+                                    str(src_list[0]["original_filename"])
+                                    if src_list and src_list[0].get("original_filename")
+                                    else None
+                                ),
+                                source_byte_size=(
+                                    int(src_list[0]["byte_size"])
+                                    if src_list and src_list[0].get("byte_size") is not None
+                                    else None
+                                ),
                             )
                         )
 

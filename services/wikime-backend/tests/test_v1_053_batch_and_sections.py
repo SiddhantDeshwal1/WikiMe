@@ -19,6 +19,66 @@ from wikime_db.repositories import (
 from tests.conftest import KnowledgeTestHarness
 
 
+@pytest.mark.asyncio
+async def test_staged_item_version_is_invisible_until_index_activation(
+    db_pool: asyncpg.Pool,
+    seeded_user: dict[str, Any],
+) -> None:
+    repo = MemoryRepository()
+    identity = {
+        "workspace_id": seeded_user["workspace_id"],
+        "user_id": seeded_user["user_id"],
+    }
+    async with db_pool.acquire() as conn, conn.transaction():
+        staged = await repo.publish_item_version(
+            **identity,
+            title="Staged source",
+            summary="",
+            extracted_text="A source that must wait for vector parity.",
+            publish_immediately=False,
+            conn=conn,
+        )
+        item_id = staged["item"]["id"]
+        version_id = staged["version"]["id"]
+        state = await conn.fetchrow(
+            "SELECT lifecycle_status, current_version_id FROM items WHERE id = $1;", item_id
+        )
+        assert state["lifecycle_status"] == "INDEXING"
+        assert state["current_version_id"] is None
+        assert await conn.fetchval(
+            "SELECT status FROM item_versions WHERE id = $1;", version_id
+        ) == "INDEXING"
+
+        await repo.activate_staged_item_version(
+            **identity, item_id=item_id, item_version_id=version_id,
+            source_kind="file", conn=conn,
+        )
+        current = await conn.fetchrow(
+            "SELECT lifecycle_status, current_version_id FROM items WHERE id = $1;", item_id
+        )
+        assert current["lifecycle_status"] == "INDEXED"
+        assert current["current_version_id"] == version_id
+
+        correction = await repo.publish_item_version(
+            **identity, title="Correction", summary="",
+            extracted_text="A corrected source pending vector parity.",
+            target_item_id=item_id, publish_immediately=False, conn=conn,
+        )
+        correction_id = correction["version"]["id"]
+        assert await conn.fetchval(
+            "SELECT current_version_id FROM items WHERE id = $1;", item_id
+        ) == version_id
+        await repo.fail_staged_item_version(
+            **identity, item_id=item_id, item_version_id=correction_id, conn=conn,
+        )
+        assert await conn.fetchval(
+            "SELECT status FROM item_versions WHERE id = $1;", correction_id
+        ) == "FAILED"
+        assert await conn.fetchval(
+            "SELECT current_version_id FROM items WHERE id = $1;", item_id
+        ) == version_id
+
+
 def _auth_headers(harness: KnowledgeTestHarness, user: dict[str, Any]) -> dict[str, str]:
     token = harness.issue_token(
         user_id=user["user_id"],
@@ -211,6 +271,12 @@ async def test_multi_source_batch_creates_separate_drafts_sources_and_jobs(
     assert len(body["rejected_files"]) == 1
     assert body["rejected_files"][0]["filename"] == "disguised.txt"
     assert body["rejected_files"][0]["code"] == "BINARY_CONTENT_IN_TEXT_FILE"
+    assert [item["source_kind"] for item in body["items"]] == [
+        "pasted_text", "file", "file"
+    ]
+    assert [item["source_filename"] for item in body["items"]] == [
+        None, "hotel.txt", "itinerary.md"
+    ]
 
     batch_id = uuid.UUID(body["batch_id"])
     ingest_ids = [uuid.UUID(item["ingest_id"]) for item in body["items"]]
@@ -279,6 +345,15 @@ async def test_multi_source_batch_creates_separate_drafts_sources_and_jobs(
     )
     assert replay.status_code == 202
     assert replay.json() == body
+
+    json_batch = await client.post(
+        "/api/v1/ingest",
+        headers=headers,
+        json={"multi_source_batch": True, "text": "Independent JSON note"},
+    )
+    assert json_batch.status_code == 202
+    assert len(json_batch.json()["items"]) == 1
+    assert json_batch.json()["items"][0]["source_kind"] == "pasted_text"
 
     # 3. Default legacy POST /api/v1/ingest remains 100% backward compatible
     legacy = await client.post(

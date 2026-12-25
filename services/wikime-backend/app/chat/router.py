@@ -708,6 +708,12 @@ _VERIFIED_DELIVERY_METADATA_KEYS = (
     "route_counts",
     "degraded",
     "degraded_reason",
+    "effective_answer_model",
+    "query_model",
+    "verify_model",
+    "generation_id",
+    "route_version",
+    "collection_name",
 )
 
 
@@ -1581,7 +1587,9 @@ async def stream_chat(
                         effective_model_value = None
                     else:
                         done_effective_model = _clean_short_telemetry_str(
-                            evt_data.get("effective_model")
+                            evt_data.get("effective_answer_model")
+                            or retrieval_metadata.get("effective_answer_model")
+                            or evt_data.get("effective_model")
                             or retrieval_metadata.get("effective_model"),
                             max_len=160,
                         )
