@@ -44,7 +44,7 @@ jobs:
           python3 infra/scripts/test_fetch_oci_secrets.py
           bash infra/scripts/test_pull_deploy.sh
           bash infra/scripts/test_deploy_oci_vault.sh
-          shellcheck infra/scripts/deploy.sh infra/scripts/pull-deploy.sh infra/scripts/healthcheck.sh scripts/authentication/check-host-secrets.sh
+          shellcheck scripts/ci/pre-push-check.sh infra/scripts/deploy.sh infra/scripts/pull-deploy.sh infra/scripts/healthcheck.sh scripts/authentication/check-host-secrets.sh
           ansible-playbook -i infra/ansible/inventory/hosts.example.yml infra/ansible/playbooks/bootstrap.yml --syntax-check
 
   prepare-source:
@@ -114,6 +114,12 @@ jobs:
 
       - name: Check formatting
         run: pnpm format:check
+      - name: Forbid runtime next/font/google imports
+        run: |
+          if git grep -n "next/font/google" -- services/wikime-web/ ':!services/wikime-web/vitest.setup.ts'; then
+            echo "Use self-hosted .woff2 fonts under app/fonts/ instead of next/font/google." >&2
+            exit 1
+          fi
 
       - name: Lint
         run: pnpm lint
@@ -397,12 +403,25 @@ jobs:
               exit 1
             fi
 
-            docker buildx imagetools create \
-              -t "ghcr.io/${OWNER}/${svc}:sha-${COMMIT_SHA}" \
-              -t "ghcr.io/${OWNER}/${svc}:production" \
-              -t "ghcr.io/${OWNER}/${svc}:latest" \
-              "ghcr.io/${OWNER}/${svc}@${amd64_digest}" \
-              "ghcr.io/${OWNER}/${svc}@${arm64_digest}"
+            local created=0
+            for attempt in 1 2 3 4; do
+              if docker buildx imagetools create \
+                -t "ghcr.io/${OWNER}/${svc}:sha-${COMMIT_SHA}" \
+                -t "ghcr.io/${OWNER}/${svc}:production" \
+                -t "ghcr.io/${OWNER}/${svc}:latest" \
+                "ghcr.io/${OWNER}/${svc}@${amd64_digest}" \
+                "ghcr.io/${OWNER}/${svc}@${arm64_digest}"; then
+                created=1
+                break
+              fi
+              echo "Retrying manifest merge for ${svc} (attempt ${attempt}/4)..." >&2
+              sleep $((attempt * 4))
+            done
+
+            if [ "${created}" -ne 1 ]; then
+              echo "Failed to merge multi-arch manifest for ${svc} after 4 attempts." >&2
+              exit 1
+            fi
 
             multi_digest=""
             for attempt in 1 2 3 4 5 6; do
