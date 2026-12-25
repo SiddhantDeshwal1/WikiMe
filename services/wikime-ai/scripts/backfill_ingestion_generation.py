@@ -46,7 +46,6 @@ from app.publication.index_publisher import (
     StagedIndexPublisher,
 )
 from qdrant_client import AsyncQdrantClient
-from qdrant_client.http import models as qmodels
 from wikime_db.repositories.evidence import KnowledgeEvidenceRepository
 from wikime_db.repositories.sections_and_units import (
     KnowledgeSectionsRepository,

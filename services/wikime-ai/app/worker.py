@@ -2442,7 +2442,9 @@ class KnowledgeWorkerRunner:
         if self._pool is None:
             return None
         try:
-            from wikime_db.repositories.generations import KnowledgeGenerationsRepository
+            from wikime_db.repositories.generations import (
+                KnowledgeGenerationsRepository,
+            )
         except Exception:  # noqa: BLE001 - optional until 0014 repo is installed
             return None
         try:
@@ -3428,7 +3430,7 @@ class KnowledgeWorkerRunner:
                     supersede_prior_versions=True,
                     now=now,
                 )
-            except Exception as exc:  # noqa: BLE001 - primary manifest failure must surface loudly
+            except Exception as exc:
                 logger.exception(
                     "Primary generation manifest record failed for ingest=%s generation=%s",
                     ingest_id,
@@ -4162,6 +4164,41 @@ class KnowledgeWorkerRunner:
             durations[active_stage] = round(durations.get(active_stage, 0.0) + elapsed_ms, 3)
         return durations
 
+    async def _mark_ingest_source_failed_if_terminal(
+        self,
+        job: Mapping[str, Any],
+        *,
+        error_code: str,
+        retryable: bool,
+        failed_job: Mapping[str, Any] | None = None,
+        now: datetime,
+    ) -> None:
+        if job.get("job_type") != "INGEST_SOURCE_INDEX":
+            return
+        ingest_id = job.get("ingest_id")
+        if ingest_id is None:
+            return
+        is_dead_letter = (
+            isinstance(failed_job, Mapping)
+            and failed_job.get("status") == "dead_letter"
+        )
+        attempt_val = job.get("attempt_count")
+        if attempt_val is None:
+            attempt_val = job.get("attempts")
+        attempts_exhausted = int(attempt_val or 0) >= int(job.get("max_attempts") or 1)
+        if not (not retryable or is_dead_letter or attempts_exhausted):
+            return
+        with contextlib.suppress(Exception):
+            await self._ingest_repo.transition_source_state(
+                ingest_id=ingest_id,
+                workspace_id=job["workspace_id"],
+                user_id=job["user_id"],
+                source_state="failed",
+                enrichment_status="failed",
+                needs_review_reasons=[error_code],
+                now=now,
+            )
+
     async def process_job(self, job: Mapping[str, Any]) -> str:
         """Execute a single claimed knowledge_jobs record with bounded tasks, lane isolation, and metrics."""
         job_id = job["id"]
@@ -4197,14 +4234,22 @@ class KnowledgeWorkerRunner:
                 stage_durations = self._finalize_stage_timing(job_key, stage_ref[0])
                 self._metrics.record_job_deadline_exceeded(job_type=job_type)
                 self._metrics.record_job_failed("JOB_DEADLINE_EXCEEDED", job_type=job_type)
-                await self._job_repo.fail_job(
+                now = self._now_fn()
+                failed_job = await self._job_repo.fail_job(
                     job_id=job_id,
                     worker_id=self._claim_owner,
                     error_code="JOB_DEADLINE_EXCEEDED",
                     error_message=f"Worker job exceeded deadline ({self._job_deadline_seconds:.1f}s).",
                     retryable=True,
                     stage=stage_ref[0],
-                    now=self._now_fn(),
+                    now=now,
+                )
+                await self._mark_ingest_source_failed_if_terminal(
+                    job,
+                    error_code="JOB_DEADLINE_EXCEEDED",
+                    retryable=True,
+                    failed_job=failed_job,
+                    now=now,
                 )
                 self._emit_job_diagnostic(
                     job=job,
@@ -4233,14 +4278,22 @@ class KnowledgeWorkerRunner:
                     job_type=job_type,
                     is_provider_failure=is_provider,
                 )
-                await self._job_repo.fail_job(
+                now = self._now_fn()
+                failed_job = await self._job_repo.fail_job(
                     job_id=job_id,
                     worker_id=self._claim_owner,
                     error_code=exc.code,
                     error_message=exc.message,
                     retryable=exc.retryable,
                     stage=exc.stage,
-                    now=self._now_fn(),
+                    now=now,
+                )
+                await self._mark_ingest_source_failed_if_terminal(
+                    job,
+                    error_code=exc.code,
+                    retryable=exc.retryable,
+                    failed_job=failed_job,
+                    now=now,
                 )
                 self._emit_job_diagnostic(
                     job=job,
@@ -4258,14 +4311,22 @@ class KnowledgeWorkerRunner:
                     job_type=job_type,
                     is_provider_failure=isinstance(exc, NvidiaProviderError),
                 )
-                await self._job_repo.fail_job(
+                now = self._now_fn()
+                failed_job = await self._job_repo.fail_job(
                     job_id=job_id,
                     worker_id=self._claim_owner,
                     error_code=code,
                     error_message=str(exc)[:1000] or exc.__class__.__name__,
                     retryable=retryable,
                     stage=stage_ref[0],
-                    now=self._now_fn(),
+                    now=now,
+                )
+                await self._mark_ingest_source_failed_if_terminal(
+                    job,
+                    error_code=code,
+                    retryable=retryable,
+                    failed_job=failed_job,
+                    now=now,
                 )
                 self._emit_job_diagnostic(
                     job=job,

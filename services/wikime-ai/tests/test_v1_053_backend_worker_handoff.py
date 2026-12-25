@@ -53,7 +53,12 @@ from app.extraction.runner import SubprocessExtractionRunner
 from app.nvidia.schemas import RerankResult
 from app.publication.index_publisher import ParityCheckError
 from app.worker import KnowledgeWorkerRunner
-from wikime_db import QdrantVectorStore, close_pool, compute_exact_source_sha256, create_pool
+from wikime_db import (
+    QdrantVectorStore,
+    close_pool,
+    compute_exact_source_sha256,
+    create_pool,
+)
 from wikime_db.repositories import (
     IngestRepository,
     JobRepository,
@@ -980,7 +985,15 @@ async def test_batch_sibling_isolation_on_parity_failure_and_worker_crash(
             ids_b[2],
         )
         assert crash_job is not None
+        assert crash_job["status"] == "failed"
         assert crash_job["last_error_code"] == "RUNTIMEERROR"
+
+        crash_draft_retryable = await conn.fetchrow(
+            "SELECT source_state FROM ingest_drafts WHERE id = $1;",
+            ids_b[2],
+        )
+        assert crash_draft_retryable is not None
+        assert crash_draft_retryable["source_state"] == "received"
 
         for ok_id in (ids_b[0], ids_b[1]):
             ok_row = await conn.fetchrow(
@@ -1007,3 +1020,50 @@ async def test_batch_sibling_isolation_on_parity_failure_and_worker_crash(
                 expected_source_revision_id=ok_row["source_revision_id"],
                 expected_sha256=ok_row["exact_sha256"],
             )
+
+        # Exhaust final attempt on crash_me.txt so the next crash is terminal.
+        await conn.execute(
+            """
+            UPDATE knowledge_jobs
+            SET max_attempts = attempt_count + 1,
+                next_attempt_at = NOW()
+            WHERE ingest_id = $1 AND job_type = 'INGEST_SOURCE_INDEX';
+            """,
+            ids_b[2],
+        )
+
+    terminal_step = await worker.run_once()
+    assert terminal_step is not None
+    assert terminal_step["job_type"] == "INGEST_SOURCE_INDEX"
+    assert terminal_step["outcome"].startswith("FAILED:")
+
+    async with pg_pool.acquire() as conn:
+        terminal_job = await conn.fetchrow(
+            """
+            SELECT status, last_error_code
+            FROM knowledge_jobs
+            WHERE ingest_id = $1 AND job_type = 'INGEST_SOURCE_INDEX';
+            """,
+            ids_b[2],
+        )
+        assert terminal_job is not None
+        assert terminal_job["status"] == "dead_letter"
+        assert terminal_job["last_error_code"] == "RUNTIMEERROR"
+
+        terminal_draft = await conn.fetchrow(
+            """
+            SELECT source_state, enrichment_status, needs_review_reasons
+            FROM ingest_drafts
+            WHERE id = $1;
+            """,
+            ids_b[2],
+        )
+        assert terminal_draft is not None
+        assert terminal_draft["source_state"] == "failed"
+        assert terminal_draft["enrichment_status"] == "failed"
+        terminal_reasons = (
+            json.loads(terminal_draft["needs_review_reasons"])
+            if isinstance(terminal_draft["needs_review_reasons"], str)
+            else list(terminal_draft["needs_review_reasons"] or [])
+        )
+        assert "RUNTIMEERROR" in terminal_reasons

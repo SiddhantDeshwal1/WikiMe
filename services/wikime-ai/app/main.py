@@ -16,7 +16,17 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Request, UploadFile, status
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    Form,
+    Header,
+    HTTPException,
+    Request,
+    UploadFile,
+    status,
+)
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from wikime_db import QdrantVectorStore, close_pool, create_pool
@@ -187,7 +197,7 @@ class _TenantScopedAssistantPipeline(KnowledgeAssistantPipeline):
                     route_snapshot = await generations_repo.get_workspace_route_snapshot(
                         request.workspace_id
                     )
-                except Exception as exc:  # noqa: BLE001 - pre-0014 compatibility only
+                except Exception as exc:
                     if (
                         getattr(exc, "sqlstate", None) == "42P01"
                         or type(exc).__name__ == "UndefinedTableError"

@@ -152,7 +152,7 @@ def _build_corpus_index(
     obs_path: pathlib.Path,
     source_text: str,
 ) -> tuple[SectionBuildResult, list[SectionChunk], dict[int, list[SectionChunk]], dict[int, list[dict[str, Any]]]]:
-    from app.chunking.section_chunker import SectionChunk, SectionInput, chunk_sections
+    from app.chunking.section_chunker import SectionInput, chunk_sections
     from app.ingestion.section_builder import build_sections_and_structural_units
 
     build = build_sections_and_structural_units(
