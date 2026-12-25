@@ -243,7 +243,7 @@ export interface AuthCapabilitiesDTO {
 
 ### 3.1 Ingestion & Draft Review (`/api/v1/ingest*`)
 
-- **`POST /api/v1/ingest`**: `multipart/form-data` (`text`, `files[]`, max 5 files, 10 MiB/file, 25 MiB total for `.txt`, `.md`, `.pdf`, `.docx`) OR `application/json` `{ text }` -> `202 Accepted` `IngestQueuedResponseDTO` (`"Upload received—processing."`).
+- **`POST /api/v1/ingest`**: Web uploads send `multi_source_batch=true` and multipart `allow_partial=true`; text and each accepted file receive separate drafts. `202 Accepted` returns `{ batch_id, items: IngestSubmitResponseDTO[], rejected_files: RejectedFileDTO[] }`. The client wraps a legacy single-draft response for mixed-version rollout. Older clients without the flag retain the single-draft contract.
 - **`GET /api/v1/ingest?status=active|failed|all`**: `200 OK` `{ items: IngestDraftDTO[] }`.
 - **`GET /api/v1/ingest/{ingest_id}`**: `200 OK` `IngestDraftDTO`.
 - **`PATCH /api/v1/ingest/{ingest_id}`**: `{ review_revision, title?, summary? }` -> `200 OK` `IngestDraftDTO` (or `409` with `latest_draft`).

@@ -13,14 +13,14 @@ import {
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { ApiError, listConversations, listMemories, submitIngest } from '@/lib/apiClient';
+import { ApiError, listConversations, listMemories } from '@/lib/apiClient';
+import { useIngest } from '@/hooks/useIngest';
 import { formatFileSize, validateIngestFilesPartial } from '@/lib/commands';
 import { INGEST_LIMITS } from '@/lib/constants';
 import { getIngestDisplay } from '@/lib/ingestDisplay';
-import type { IngestDraftDTO, IngestSubmitResponseDTO } from '@/lib/dtos';
+import type { IngestBatchSubmitResponseDTO } from '@/lib/dtos';
 import { cn } from '@/lib/utils';
 import { useAuthStore } from '@/stores/authStore';
-import { useIngestStore } from '@/stores/ingestStore';
 
 const cardClass =
   'rounded-2xl border border-[var(--border-hairline)] bg-[var(--bg-card)] p-5 sm:p-6';
@@ -36,7 +36,7 @@ interface ExportSummary {
 }
 
 interface UploadSummary {
-  response: IngestSubmitResponseDTO;
+  response: IngestBatchSubmitResponseDTO;
   fileCount: number;
 }
 
@@ -64,8 +64,7 @@ export function DataTransferView() {
   const workspaceId = useAuthStore((s) => s.workspaceId);
   const workspaceName = useAuthStore((s) => s.workspaceName) || 'Personal';
 
-  const upsertDraft = useIngestStore((s) => s.upsertDraft);
-  const setActiveDraftId = useIngestStore((s) => s.setActiveDraftId);
+  const { submitIngest } = useIngest({ autoHydrate: false });
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -166,38 +165,8 @@ export function DataTransferView() {
     setIsUploading(true);
     try {
       const response = await submitIngest({ files: selectedFiles });
-      const now = new Date().toISOString();
-      const initialDraft: IngestDraftDTO = {
-        ingest_id: response.ingest_id,
-        status: response.status,
-        review_revision: response.review_revision,
-        title: null,
-        summary: null,
-        topics: [],
-        entities: [],
-        claims: [],
-        sources: selectedFiles.map((file, idx) => ({
-          source_id: `pending_${idx}_${file.name}`,
-          source_kind: 'file',
-          original_filename: file.name,
-          byte_size: file.size,
-          page_count: null,
-          char_count: null,
-          extraction_status: 'PENDING',
-        })),
-        extracted_text_preview: null,
-        warnings: [],
-        conflicts: [],
-        failure: null,
-        created_at: now,
-        updated_at: now,
-      };
-      upsertDraft(initialDraft);
-      setActiveDraftId(response.ingest_id);
-
       setUploadSummary({ response, fileCount: selectedFiles.length });
       setSelectedFiles([]);
-      toast.success(response.message || 'Files accepted for ingestion.');
     } catch (err) {
       const message =
         err instanceof ApiError
@@ -500,22 +469,22 @@ export function DataTransferView() {
                   />
                   <div className="space-y-0.5">
                     <p className="font-medium">
-                      {uploadSummary.response.message ||
-                        `Accepted ${uploadSummary.fileCount} file(s) for processing.`}
+                      Accepted {uploadSummary.response.items.length} of {uploadSummary.fileCount}{' '}
+                      file(s) for processing.
                     </p>
                     <p className="text-[var(--text-secondary)] tabular-nums">
                       Status:{' '}
                       {
                         getIngestDisplay({
-                          status: uploadSummary.response.status,
-                          display_stage: uploadSummary.response.display_stage,
-                          display_message: uploadSummary.response.display_message,
+                          status: uploadSummary.response.items[0]?.status ?? 'QUEUED',
+                          display_stage: uploadSummary.response.items[0]?.display_stage,
+                          display_message: uploadSummary.response.items[0]?.display_message,
                           failure: null,
                         }).displayStage
                       }{' '}
                       · Batch{' '}
-                      {uploadSummary.fileCount === 1
-                        ? '1 file'
+                      {uploadSummary.response.rejected_files.length > 0
+                        ? `${uploadSummary.response.rejected_files.length} rejected`
                         : `${uploadSummary.fileCount} files`}
                     </p>
                   </div>

@@ -32,6 +32,7 @@ import type {
   IngestDraftDTO,
   IngestListResponseDTO,
   IngestSubmitResponseDTO,
+  IngestBatchSubmitResponseDTO,
   LoginRequestDTO,
   MemoryCorrectionPayloadDTO,
   MemoryCorrectionResponseDTO,
@@ -829,9 +830,10 @@ export async function submitIngest(
     asJson?: boolean;
   },
   options?: MutationRequestOptions,
-): Promise<IngestSubmitResponseDTO> {
+): Promise<IngestBatchSubmitResponseDTO> {
   const trimmedText = input.text?.trim() ?? '';
   const hasFiles = (input.files?.length ?? 0) > 0;
+  const idempotencyKey = options?.idempotencyKey ?? crypto.randomUUID();
 
   let response: Response;
   if (input.asJson && !hasFiles) {
@@ -839,13 +841,11 @@ export async function submitIngest(
     if (trimmedText) jsonBody.text = trimmedText;
     if (input.conversationId) jsonBody.conversation_id = input.conversationId;
     if (input.chatOrigin !== undefined) jsonBody.chat_origin = input.chatOrigin;
+    jsonBody.multi_source_batch = true;
 
     response = await apiFetch(API_ENDPOINTS.INGEST, {
       method: 'POST',
-      headers: withIdempotencyHeaders(
-        { 'Content-Type': 'application/json' },
-        options?.idempotencyKey,
-      ),
+      headers: withIdempotencyHeaders({ 'Content-Type': 'application/json' }, idempotencyKey),
       body: JSON.stringify(jsonBody),
       signal: options?.signal,
     });
@@ -863,10 +863,12 @@ export async function submitIngest(
     if (input.chatOrigin !== undefined) {
       formData.append('chat_origin', input.chatOrigin ? 'true' : 'false');
     }
+    formData.append('multi_source_batch', 'true');
+    formData.append('allow_partial', 'true');
 
     response = await apiFetch(API_ENDPOINTS.INGEST, {
       method: 'POST',
-      headers: withIdempotencyHeaders(undefined, options?.idempotencyKey),
+      headers: withIdempotencyHeaders(undefined, idempotencyKey),
       body: formData,
       signal: options?.signal,
     });
@@ -876,7 +878,18 @@ export async function submitIngest(
     throw await parseApiErrorResponse(response, `Upload failed with status ${response.status}.`);
   }
 
-  return (await response.json()) as IngestSubmitResponseDTO;
+  const payload = (await response.json()) as IngestBatchSubmitResponseDTO | IngestSubmitResponseDTO;
+  if ('items' in payload) {
+    if (!Array.isArray(payload.items)) {
+      throw new Error('Upload returned an invalid batch response.');
+    }
+    return payload;
+  }
+  return {
+    batch_id: payload.batch_id ?? null,
+    items: [payload],
+    rejected_files: payload.rejected_files ?? [],
+  };
 }
 
 export async function listIngests(

@@ -6,6 +6,11 @@ import { ChatMessage } from '@/components/chat/ChatMessage';
 import { StreamingMessage } from '@/components/chat/StreamingMessage';
 import type { ChatMessageDTO } from '@/lib/dtos';
 
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn(), prefetch: vi.fn() }),
+  usePathname: () => '/chat',
+}));
+
 describe('Knowledge-first automatic labeled fallback & status badges', () => {
   it('removes the manual general-knowledge checkbox and submits without allowGeneralKnowledge', async () => {
     const onSubmit = vi.fn().mockResolvedValue(true);

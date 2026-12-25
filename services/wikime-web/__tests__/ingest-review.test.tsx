@@ -9,6 +9,11 @@ import type { IngestDraftDTO } from '@/lib/dtos';
 import { useAuthStore } from '@/stores/authStore';
 import { useIngestStore } from '@/stores/ingestStore';
 
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn(), prefetch: vi.fn() }),
+  usePathname: () => '/chat',
+}));
+
 vi.mock('sonner', () => ({
   toast: {
     success: vi.fn(),

@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo } from 'react';
+import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
 import {
   ApiError,
@@ -24,11 +25,11 @@ import { toChatRouteId } from '@/lib/ingestDisplay';
 import type {
   ConfirmIngestPayloadDTO,
   IngestAssertionListResponseDTO,
+  IngestBatchSubmitResponseDTO,
   IngestConflictAction,
   IngestCorrectionPayloadDTO,
   IngestCorrectionResponseDTO,
   IngestDraftDTO,
-  IngestSubmitResponseDTO,
   PatchIngestPayloadDTO,
   UnitDecisionPayloadDTO,
   UnitDecisionResponseDTO,
@@ -237,6 +238,7 @@ export interface UseIngestOptions {
 
 export function useIngest(options: UseIngestOptions = {}) {
   const { autoHydrate = true } = options;
+  const router = useRouter();
 
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const draftsMap = useIngestStore((s) => s.drafts);
@@ -348,61 +350,69 @@ export function useIngest(options: UseIngestOptions = {}) {
         chatOrigin?: boolean;
       },
       mutationOptions?: MutationRequestOptions,
-    ): Promise<IngestSubmitResponseDTO> => {
+    ): Promise<IngestBatchSubmitResponseDTO> => {
       setSubmitting(true);
       setLastError(null);
       try {
         const res = await apiSubmitIngest(input, mutationOptions);
+        const first = res.items[0];
+        if (!first) throw new Error('Upload returned no drafts. Please try again.');
         const now = new Date().toISOString();
-        const resolvedConvId = res.conversation_id ?? input.conversationId ?? null;
+        const resolvedConvId = first.conversation_id ?? input.conversationId ?? null;
         const resolvedChatId =
-          res.chat_id ?? (resolvedConvId ? toChatRouteId(resolvedConvId) : null);
+          first.chat_id ?? (resolvedConvId ? toChatRouteId(resolvedConvId) : null);
 
-        const initialDraft: IngestDraftDTO = {
-          ingest_id: res.ingest_id,
-          status: res.status,
-          review_revision: res.review_revision,
-          display_stage: res.display_stage,
-          display_message: res.display_message,
-          can_review: res.can_review,
-          can_retry: res.can_retry,
-          conversation_id: resolvedConvId,
-          chat_id: resolvedChatId,
-          batch_id: res.batch_id ?? null,
-          source_state: res.source_state ?? null,
-          enrichment_status: res.enrichment_status ?? null,
-          rejected_files: res.rejected_files,
-          title: null,
-          summary: null,
-          topics: [],
-          entities: [],
-          claims: [],
-          sources: (input.files ?? []).map((file, idx) => ({
-            source_id: `pending_${idx}_${file.name}`,
-            source_kind: 'file',
-            original_filename: file.name,
-            byte_size: file.size,
-            page_count: null,
-            char_count: null,
-            extraction_status: 'PENDING',
-          })),
-          extracted_text_preview: input.text?.trim() || null,
-          warnings: [],
-          conflicts: [],
-          failure: null,
-          created_at: now,
-          updated_at: now,
-        };
-
-        upsertDraft(initialDraft);
-        setActiveDraftId(res.ingest_id);
-        if (res.batch_id !== undefined || res.rejected_files !== undefined) {
-          setBatchMeta({
-            batchId: res.batch_id ?? null,
-            rejectedFiles: res.rejected_files ?? [],
-          });
+        for (const item of res.items) {
+          const filename = item.source_filename ?? null;
+          const file = filename
+            ? input.files?.find((candidate) => candidate.name === filename)
+            : null;
+          const legacyFiles =
+            !item.source_kind && res.items.length === 1 ? (input.files ?? []) : [];
+          const initialDraft: IngestDraftDTO = {
+            ingest_id: item.ingest_id,
+            status: item.status,
+            review_revision: item.review_revision,
+            display_stage: item.display_stage,
+            display_message: item.display_message,
+            can_review: item.can_review,
+            can_retry: item.can_retry,
+            conversation_id: item.conversation_id ?? resolvedConvId,
+            chat_id: item.chat_id ?? resolvedChatId,
+            batch_id: res.batch_id ?? null,
+            source_state: item.source_state ?? null,
+            enrichment_status: item.enrichment_status ?? null,
+            rejected_files: res.rejected_files,
+            title: null,
+            summary: null,
+            topics: [],
+            entities: [],
+            claims: [],
+            sources: (filename
+              ? [{ name: filename, size: item.source_byte_size ?? file?.size ?? null }]
+              : legacyFiles.map((legacyFile) => ({ name: legacyFile.name, size: legacyFile.size }))
+            ).map((source, index) => ({
+              source_id: `pending_${item.ingest_id}_${index}`,
+              source_kind: 'file',
+              original_filename: source.name,
+              byte_size: source.size,
+              page_count: null,
+              char_count: null,
+              extraction_status: 'PENDING',
+            })),
+            extracted_text_preview:
+              item.source_kind === 'pasted_text' ? input.text?.trim() || null : null,
+            warnings: [],
+            conflicts: [],
+            failure: null,
+            created_at: now,
+            updated_at: now,
+          };
+          upsertDraft(initialDraft);
+          notifyLifecycleMilestones(initialDraft);
         }
-        notifyLifecycleMilestones(initialDraft);
+        setActiveDraftId(first.ingest_id);
+        setBatchMeta({ batchId: res.batch_id ?? null, rejectedFiles: res.rejected_files });
 
         if (input.chatOrigin && resolvedConvId && !useChatStore.getState().conversationId) {
           useChatStore.getState().setConversationId(resolvedConvId, resolvedChatId);
@@ -413,14 +423,16 @@ export function useIngest(options: UseIngestOptions = {}) {
           ) {
             const targetPath = `/chat/${resolvedChatId}`;
             if (window.location.pathname !== targetPath) {
-              window.history.replaceState(window.history.state, '', targetPath);
+              router.replace(targetPath, { scroll: false });
             }
           }
         }
 
         consecutivePollErrors = 0;
         scheduleNextPoll();
-        toast.success(res.message || 'Upload received—processing.');
+        toast.success(
+          `${res.items.length} source${res.items.length === 1 ? '' : 's'} received for processing.`,
+        );
         return res;
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Upload failed. Please try again.';
@@ -431,7 +443,7 @@ export function useIngest(options: UseIngestOptions = {}) {
         setSubmitting(false);
       }
     },
-    [setActiveDraftId, setBatchMeta, setLastError, setSubmitting, upsertDraft],
+    [router, setActiveDraftId, setBatchMeta, setLastError, setSubmitting, upsertDraft],
   );
 
   const refreshDraftOnConflict = useCallback(

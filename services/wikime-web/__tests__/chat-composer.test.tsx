@@ -14,6 +14,11 @@ import { useAuthStore } from '@/stores/authStore';
 import { useIngestStore } from '@/stores/ingestStore';
 import { useUIStore } from '@/stores/uiStore';
 
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: vi.fn(), push: vi.fn(), prefetch: vi.fn() }),
+  usePathname: () => '/chat',
+}));
+
 vi.mock('sonner', () => ({
   toast: {
     success: vi.fn(),
@@ -458,7 +463,7 @@ describe('ChatComposer', () => {
     await waitFor(() => {
       expect(input).toHaveValue('');
     });
-    expect(toast.success).toHaveBeenCalledWith('Upload received—processing.');
+    expect(toast.success).toHaveBeenCalledWith('1 source received for processing.');
     expect(onSubmit).not.toHaveBeenCalled();
 
     // 503 failure retains draft text

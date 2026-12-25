@@ -121,6 +121,9 @@ export interface IngestSubmitResponseDTO {
   source_state?: SourceLifecycleState | null;
   enrichment_status?: string | null;
   rejected_files?: RejectedFileDTO[];
+  source_kind?: string | null;
+  source_filename?: string | null;
+  source_byte_size?: number | null;
 }
 
 export interface IngestBatchSubmitResponseDTO {

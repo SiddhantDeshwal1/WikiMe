@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
   AlertTriangle,
@@ -196,6 +197,7 @@ export function ChatMessage({
   canSelectClarificationOptions = true,
   isStreaming = false,
 }: ChatMessageProps) {
+  const router = useRouter();
   const isUser = message.role === 'user';
   const isError = message.status === 'error' || message.status === 'failed';
   const isUserFailed = isUser && (message.delivery_state === 'failed' || isError);
@@ -251,7 +253,7 @@ export function ChatMessage({
       } else {
         const isIncognitoMode = useUIStore.getState().isIncognitoMode;
         const conversationId = useChatStore.getState().conversationId;
-        const res = await apiSubmitIngest(
+        const batch = await apiSubmitIngest(
           {
             text: saveProposal.text,
             conversationId: !isIncognitoMode ? conversationId : undefined,
@@ -259,11 +261,15 @@ export function ChatMessage({
           },
           { idempotencyKey: `save_proposal:${saveProposal.request_id}` },
         );
+        const res = batch.items[0];
+        if (!res) throw new Error('Upload returned no draft. Please try again.');
         const now = new Date().toISOString();
         useIngestStore.getState().upsertDraft({
           ingest_id: res.ingest_id,
           status: res.status,
           review_revision: res.review_revision,
+          batch_id: batch.batch_id ?? null,
+          rejected_files: batch.rejected_files,
           display_stage: res.display_stage,
           display_message: res.display_message,
           can_review: res.can_review,
@@ -288,7 +294,7 @@ export function ChatMessage({
           const nextChatId = res.chat_id || toChatRouteId(res.conversation_id);
           useChatStore.getState().setConversationId(res.conversation_id, nextChatId);
           if (/^[a-f0-9]{32}$/.test(nextChatId) && typeof window !== 'undefined') {
-            window.history.replaceState(window.history.state, '', `/chat/${nextChatId}`);
+            router.replace(`/chat/${nextChatId}`, { scroll: false });
           }
         }
         toast.success(res.message || 'Ready to review and save.');

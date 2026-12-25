@@ -149,10 +149,18 @@ describe('V1_042 Settings routes, Profile cleanup, SettingsSidebarShell, and Dro
       { id: 'conv_1', title: 'First chat', updated_at: '2026-12-13T10:00:00Z' },
     ]);
     mockSubmitIngest.mockResolvedValue({
-      ingest_id: 'ing_1',
-      status: 'processing',
-      review_revision: 1,
-      message: 'Queued 1 file for processing.',
+      batch_id: 'batch_1',
+      rejected_files: [],
+      items: [
+        {
+          ingest_id: 'ing_1',
+          status: 'QUEUED',
+          review_revision: 1,
+          message: 'Queued 1 file for processing.',
+          source_kind: 'file',
+          source_filename: 'notes.md',
+        },
+      ],
     });
   });
 
@@ -267,9 +275,9 @@ describe('V1_042 Settings routes, Profile cleanup, SettingsSidebarShell, and Dro
 
     await userEvent.click(screen.getByRole('button', { name: /upload to queue/i }));
     await waitFor(() => {
-      expect(mockSubmitIngest).toHaveBeenCalledWith({ files: [noteFile] });
+      expect(mockSubmitIngest).toHaveBeenCalledWith({ files: [noteFile] }, undefined);
     });
-    expect(await screen.findByText(/queued 1 file for processing/i)).toBeInTheDocument();
+    expect(await screen.findByText(/accepted 1 of 1 file/i)).toBeInTheDocument();
   });
 
   it('ProfileView (/profile) omits Personal · owner badge and calendar helper line', async () => {

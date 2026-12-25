@@ -810,4 +810,321 @@ test.describe('V1_053 Chat Message Lifecycle E2E (Real Chromium)', () => {
     await expect(chatLog.getByText('Hidden Source')).toHaveCount(0);
     await expect(chatLog.getByText('Verified response')).toHaveCount(0);
   });
+
+  test('retains user bubble and partial reply on mid-stream interruption and allows retry', async ({
+    page,
+  }) => {
+    await installBaseRoutes(page);
+
+    await page.addInitScript(() => {
+      const originalFetch = window.fetch.bind(window);
+      let attempt = 0;
+
+      Object.assign(window, {
+        __streamInterruptAttempts: () => attempt,
+      });
+
+      window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        const method = (
+          init?.method ?? (input instanceof Request ? input.method : 'GET')
+        ).toUpperCase();
+
+        if (url.includes('/api/v1/chat') && method === 'POST' && !url.includes('/capabilities')) {
+          attempt += 1;
+          if (attempt === 1) {
+            const stream = new ReadableStream<Uint8Array>({
+              start(controller) {
+                controller.enqueue(
+                  new TextEncoder().encode(
+                    'event: conversation\ndata: {"conversation_id":"conv_int_1","chat_id":"44444444444444444444444444444444"}\n\n',
+                  ),
+                );
+                controller.enqueue(
+                  new TextEncoder().encode('event: token\ndata: {"token":"Partial chunk "}\n\n'),
+                );
+                setTimeout(() => {
+                  controller.error(new TypeError('network error: stream interrupted'));
+                }, 40);
+              },
+            });
+            return new Response(stream, {
+              status: 200,
+              headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+            });
+          }
+
+          const sse = [
+            'event: conversation\ndata: {"conversation_id":"conv_int_1","chat_id":"44444444444444444444444444444444"}\n\n',
+            'event: token\ndata: {"token":"Recovered full answer after interruption."}\n\n',
+            'event: done\ndata: {"conversation_id":"conv_int_1","chat_id":"44444444444444444444444444444444","status":"completed"}\n\n',
+          ].join('');
+          return new Response(sse, {
+            status: 200,
+            headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+          });
+        }
+
+        return originalFetch(input, init);
+      };
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/chat');
+
+    await page.getByLabel('Prompt').fill('Interrupt me mid-stream');
+    await page.getByRole('button', { name: 'Send prompt' }).click();
+
+    const chatLog = page.getByRole('log');
+    await expect(chatLog.getByText('Interrupt me mid-stream')).toBeVisible();
+    await expect(chatLog.getByText('Partial chunk')).toBeVisible();
+    await expect(chatLog.getByTestId('user-turn-error')).toContainText(
+      'network error: stream interrupted',
+    );
+    await expect(page.getByRole('button', { name: 'Stop generation' })).toHaveCount(0);
+
+    await chatLog.getByRole('button', { name: /Retry/i }).click();
+    await expect(chatLog.getByText('Recovered full answer after interruption.')).toBeVisible();
+    await expect(chatLog.getByTestId('user-turn-error')).toHaveCount(0);
+
+    const attempts = await page.evaluate(() =>
+      (
+        window as unknown as { __streamInterruptAttempts: () => number }
+      ).__streamInterruptAttempts(),
+    );
+    expect(attempts).toBe(2);
+  });
+
+  test('upload in chat transitions /chat -> /chat/[id] via router.replace and keeps user bubble and draft visible', async ({
+    page,
+  }) => {
+    const uploadConvUuid = '55555555-5555-5555-5555-555555555555';
+    const uploadChatId = '55555555555555555555555555555555';
+    const draftId = 'ing_chat_transition_1';
+    let conversationGetCalls = 0;
+
+    await installBaseRoutes(page);
+
+    await page.route(`**/api/v1/conversations/${uploadChatId}`, async (route) => {
+      conversationGetCalls += 1;
+      await route.fulfill({
+        json: {
+          id: uploadConvUuid,
+          chat_id: uploadChatId,
+          title: 'Upload transition chat',
+          timestamp: '2026-12-25T10:00:00Z',
+          messages: [],
+          ingests: [],
+        },
+      });
+    });
+
+    await page.route('**/api/v1/ingest', async (route) => {
+      if (route.request().method() === 'POST') {
+        await route.fulfill({
+          status: 202,
+          json: {
+            batch_id: 'batch_transition_1',
+            rejected_files: [],
+            items: [
+              {
+                ingest_id: draftId,
+                job_id: 'job_transition_1',
+                status: 'AWAITING_REVIEW',
+                review_revision: 1,
+                display_stage: 'Review',
+                display_message: 'Review extracted details before saving',
+                can_review: true,
+                can_retry: false,
+                conversation_id: uploadConvUuid,
+                chat_id: uploadChatId,
+                source_kind: 'pasted_text',
+                source_filename: null,
+              },
+            ],
+          },
+        });
+        return;
+      }
+      await route.fulfill({ json: { items: [] } });
+    });
+
+    await page.route(`**/api/v1/ingest/${draftId}`, async (route) => {
+      await route.fulfill({
+        json: {
+          ingest_id: draftId,
+          status: 'AWAITING_REVIEW',
+          review_revision: 1,
+          conversation_id: uploadConvUuid,
+          chat_id: uploadChatId,
+          display_stage: 'Review',
+          display_message: 'Review extracted details before saving',
+          can_review: true,
+          can_retry: false,
+          title: 'Architecture Note Draft',
+          summary: 'Draft summary kept visible after transition.',
+          topics: ['routing'],
+          entities: [],
+          claims: ['Router replace preserves live state.'],
+          sources: [],
+          extracted_text_preview: 'Important architecture note',
+          warnings: [],
+          conflicts: [],
+          failure: null,
+          created_at: '2026-12-25T10:00:00Z',
+          updated_at: '2026-12-25T10:00:00Z',
+        },
+      });
+    });
+
+    // Hold Turn 1 SSE open without emitting `conversation` yet so user bubble is live during upload transition
+    await page.addInitScript(() => {
+      const originalFetch = window.fetch.bind(window);
+      window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        const method = (
+          init?.method ?? (input instanceof Request ? input.method : 'GET')
+        ).toUpperCase();
+
+        if (url.includes('/api/v1/chat') && method === 'POST' && !url.includes('/capabilities')) {
+          const stream = new ReadableStream<Uint8Array>({
+            start() {
+              // Keep open until after upload transition completes
+            },
+          });
+          return new Response(stream, {
+            status: 200,
+            headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+          });
+        }
+        return originalFetch(input, init);
+      };
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/chat');
+
+    const promptInput = page.getByRole('textbox', { name: 'Prompt' });
+    await promptInput.fill('Pending user bubble before upload');
+    await page.getByRole('button', { name: 'Send prompt' }).click();
+    await expect(
+      page.getByRole('log').getByText('Pending user bubble before upload'),
+    ).toBeVisible();
+
+    // Submit an upload note in the same chat before Turn 1 returns a conversation ID
+    await promptInput.fill('/upload Important architecture note');
+    await promptInput.press('Enter');
+
+    await expect(page).toHaveURL(new RegExp(`/chat/${uploadChatId}$`));
+    await expect(
+      page.getByRole('log').getByText('Pending user bubble before upload'),
+    ).toBeVisible();
+    await expect(page.getByText('Important architecture note')).toBeVisible();
+    expect(conversationGetCalls).toBe(0);
+  });
+
+  test('supports back/forward navigation across conversations and avoids duplicate /chat history entry', async ({
+    page,
+  }) => {
+    const convAId = '66666666-6666-6666-6666-666666666666';
+    const chatAId = '66666666666666666666666666666666';
+    const convBId = '77777777-7777-7777-7777-777777777777';
+    const chatBId = '77777777777777777777777777777777';
+    const convNewId = '88888888-8888-8888-8888-888888888888';
+    const chatNewId = '88888888888888888888888888888888';
+
+    await installBaseRoutes(page, {
+      conversations: [
+        {
+          id: convAId,
+          chat_id: chatAId,
+          title: 'Thread Alpha',
+          timestamp: '2026-12-25T09:00:00Z',
+          messages: [
+            {
+              id: 'a1',
+              role: 'user',
+              content: 'Alpha question',
+              timestamp: '2026-12-25T09:00:00Z',
+            },
+            {
+              id: 'a2',
+              role: 'assistant',
+              content: 'Alpha answer',
+              timestamp: '2026-12-25T09:00:01Z',
+            },
+          ],
+        },
+        {
+          id: convBId,
+          chat_id: chatBId,
+          title: 'Thread Beta',
+          timestamp: '2026-12-25T09:10:00Z',
+          messages: [
+            {
+              id: 'b1',
+              role: 'user',
+              content: 'Beta question',
+              timestamp: '2026-12-25T09:10:00Z',
+            },
+            {
+              id: 'b2',
+              role: 'assistant',
+              content: 'Beta answer',
+              timestamp: '2026-12-25T09:10:01Z',
+            },
+          ],
+        },
+      ],
+    });
+
+    await page.route('**/api/v1/chat', async (route) => {
+      const sse = [
+        `event: conversation\ndata: {"conversation_id":"${convNewId}","chat_id":"${chatNewId}"}\n\n`,
+        'event: token\ndata: {"token":"Replaced history answer"}\n\n',
+        `event: done\ndata: {"conversation_id":"${convNewId}","chat_id":"${chatNewId}","status":"completed"}\n\n`,
+      ].join('');
+      await route.fulfill({
+        status: 200,
+        headers: { 'Content-Type': 'text/event-stream; charset=utf-8' },
+        body: sse,
+      });
+    });
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('/triage');
+    await page.getByRole('link', { name: 'New chat' }).click();
+    await expect(page).toHaveURL(/\/chat$/);
+
+    // Turn 1 uses router.replace so /chat should NOT remain as an extra entry before /chat/<chatNewId>
+    await page.getByLabel('Prompt').fill('Check replace history');
+    await page.getByRole('button', { name: 'Send prompt' }).click();
+    await expect(page).toHaveURL(new RegExp(`/chat/${chatNewId}$`));
+    await expect(page.getByRole('log').getByText('Replaced history answer')).toBeVisible();
+
+    await page.goBack();
+    await expect(page).toHaveURL(/\/triage$/);
+
+    // Navigate between two persisted threads and verify back/forward restores each thread cleanly
+    await page.goto(`/chat/${chatAId}`);
+    await expect(page.getByRole('log').getByText('Alpha answer')).toBeVisible();
+
+    const expandBtn = page.getByRole('button', { name: 'Expand sidebar' });
+    if (await expandBtn.isVisible().catch(() => false)) {
+      await expandBtn.click();
+    }
+    await page.getByText('Thread Beta').click();
+    await expect(page).toHaveURL(new RegExp(`/chat/${chatBId}$`));
+    await expect(page.getByRole('log').getByText('Beta answer')).toBeVisible();
+
+    await page.goBack();
+    await expect(page).toHaveURL(new RegExp(`/chat/${chatAId}$`));
+    await expect(page.getByRole('log').getByText('Alpha answer')).toBeVisible();
+
+    await page.goForward();
+    await expect(page).toHaveURL(new RegExp(`/chat/${chatBId}$`));
+    await expect(page.getByRole('log').getByText('Beta answer')).toBeVisible();
+  });
 });

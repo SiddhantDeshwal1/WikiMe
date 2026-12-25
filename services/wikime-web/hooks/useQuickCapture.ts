@@ -2,11 +2,11 @@
 
 import { useCallback, useState } from 'react';
 import { useIngest } from '@/hooks/useIngest';
-import type { IngestSubmitResponseDTO } from '@/lib/dtos';
+import type { IngestBatchSubmitResponseDTO } from '@/lib/dtos';
 import { isValidUrl } from '@/lib/utils';
 
 export interface UseQuickCaptureOptions {
-  onSuccess?: (data: IngestSubmitResponseDTO) => void;
+  onSuccess?: (data: IngestBatchSubmitResponseDTO) => void;
   onError?: (error: unknown) => void;
 }
 
@@ -26,7 +26,7 @@ export function useQuickCapture(options?: UseQuickCaptureOptions) {
   const [error, setError] = useState<Error | null>(null);
 
   const capture = useCallback(
-    async (rawInput: string, files?: File[]): Promise<IngestSubmitResponseDTO | null> => {
+    async (rawInput: string, files?: File[]): Promise<IngestBatchSubmitResponseDTO | null> => {
       const trimmed = rawInput.trim();
       const hasFiles = (files?.length ?? 0) > 0;
       if (!trimmed && !hasFiles) return null;
