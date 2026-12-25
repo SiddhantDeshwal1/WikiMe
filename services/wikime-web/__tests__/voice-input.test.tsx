@@ -10,6 +10,14 @@ import { GlyphMoundVoiceInput } from '@/components/ui/glyph-mound-voice-input';
 import { transcribeAudio } from '@/lib/apiClient';
 import { useAuthStore } from '@/stores/authStore';
 
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({
+    replace: vi.fn(),
+    push: vi.fn(),
+    prefetch: vi.fn(),
+  }),
+}));
+
 vi.mock('sonner', () => ({
   toast: {
     success: vi.fn(),
