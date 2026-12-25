@@ -235,9 +235,15 @@ test.describe('V1_053 Chat Message Lifecycle E2E (Real Chromium)', () => {
     await expect(page.getByRole('button', { name: 'Stop generation' })).toHaveCount(0);
 
     // Immediately send Turn 2 BEFORE Turn 1 stream closes
+    await expect(promptInput).toBeEnabled();
     await promptInput.fill('Turn 2 pre-EOF question');
     await promptInput.press('Enter');
     await expect(chatLog.getByText('Turn 2 pre-EOF question')).toBeVisible();
+    await expect
+      .poll(async () =>
+        page.evaluate(() => (window as unknown as { __chatCalls: () => number }).__chatCalls()),
+      )
+      .toBe(2);
 
     await page.evaluate(() => {
       const w = window as unknown as {
