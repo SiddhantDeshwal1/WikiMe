@@ -192,15 +192,25 @@ def compute_aggregate_summary(traces: Sequence[Mapping[str, Any]]) -> dict[str, 
     answered_covered = [
         t
         for t in answered_expected
-        if str(t.get("observed_outcome") or "") == "answered"
-        or str(t.get("knowledge_status") or "") in {"supported", "partial"}
+        if (
+            (t.get("expected_outcome") == "answered" and t.get("knowledge_status") == "supported")
+            or (t.get("expected_outcome") == "partial" and t.get("knowledge_status") == "partial")
+        )
+        and not bool(t.get("outside_notes"))
+        and int(t.get("citation_count") or 0) > 0
     ]
     answered_actual = [
         t for t in traces if str(t.get("observed_outcome") or "") == "answered"
     ]
-    faithful_actual = [
+    grounded_actual = [
         t
         for t in answered_actual
+        if str(t.get("knowledge_status") or "") in {"supported", "partial"}
+        and not bool(t.get("outside_notes"))
+    ]
+    faithful_actual = [
+        t
+        for t in grounded_actual
         if str(t.get("verification_status") or "") in {"verified", "repaired"}
         and int(t.get("citation_count") or 0) > 0
     ]
@@ -215,6 +225,7 @@ def compute_aggregate_summary(traces: Sequence[Mapping[str, Any]]) -> dict[str, 
         if str(t.get("observed_outcome") or "") == "no_answer"
         or str(t.get("knowledge_status") or "") in {"none", "general_fallback"}
     ]
+    clarification_expected = [t for t in traces if t.get("expected_outcome") == "clarification"]
     latencies = [
         float((t.get("stage_timings_ms") or {}).get("total_ms", 0.0))
         for t in traces
@@ -228,6 +239,10 @@ def compute_aggregate_summary(traces: Sequence[Mapping[str, Any]]) -> dict[str, 
     return {
         "question_count": len(traces),
         "answered_count": len(answered_actual),
+        "general_fallback_count": sum(1 for t in traces if t.get("knowledge_status") == "general_fallback"),
+        "false_general_fallback_count": sum(
+            1 for t in answered_expected if t.get("knowledge_status") == "general_fallback"
+        ),
         "abstained_count": sum(1 for t in traces if t.get("observed_outcome") == "no_answer"),
         "error_count": sum(1 for t in traces if t.get("observed_outcome") == "error"),
         "required_doc_recall": round(sum(recalls) / len(recalls), 4) if recalls else None,
@@ -237,14 +252,26 @@ def compute_aggregate_summary(traces: Sequence[Mapping[str, Any]]) -> dict[str, 
             else None
         ),
         "faithfulness_proxy": (
-            round(len(faithful_actual) / len(answered_actual), 4)
-            if answered_actual
+            round(len(faithful_actual) / len(grounded_actual), 4)
+            if grounded_actual
             else None
         ),
         "abstention_accuracy": (
             round(len(abstain_correct) / len(abstain_expected), 4)
             if abstain_expected
             else None
+        ),
+        "clarification_accuracy": (
+            round(
+                sum(1 for t in clarification_expected if t.get("observed_outcome") == "clarification")
+                / len(clarification_expected),
+                4,
+            )
+            if clarification_expected
+            else None
+        ),
+        "conflicting_questions_for_human_review": sum(
+            1 for t in traces if t.get("expected_outcome") == "conflicting"
         ),
         "latency_ms_p50": _percentile(latencies, 50.0),
         "latency_ms_p95": _percentile(latencies, 95.0),
@@ -290,8 +317,10 @@ async def run_live_benchmark(args: argparse.Namespace) -> dict[str, Any]:
     from app.config import Settings, embedding_fingerprint_from_settings
     from app.extraction.text_md import TextMarkdownExtractor
     from app.ingestion.section_builder import build_sections_and_structural_units
-    from app.nvidia import NvidiaModelProvider
+    from app.nvidia.schemas import NvidiaRateLimitError
+    from app.providers import build_model_provider
     from app.publication.v2_builder import make_v2_point_id
+    from app.rag.answerability_assessor import assess_answerability
     from app.rag.assistant_pipeline import AssistantRequest, KnowledgeAssistantPipeline
     from app.rag.evidence_assembler import CorrectiveRoundBudget, EvidenceAssembler
     from app.rag.grounded_answerer import GroundedAnswerer
@@ -313,7 +342,6 @@ async def run_live_benchmark(args: argparse.Namespace) -> dict[str, Any]:
         KnowledgeUnitsRepository,
         MemoryRepository,
     )
-
     cfg = Settings()
     updates: dict[str, Any] = {
         "QUERY_PLANNER_MODE": args.planner_mode,
@@ -324,6 +352,8 @@ async def run_live_benchmark(args: argparse.Namespace) -> dict[str, Any]:
     if args.qdrant_url:
         updates["QDRANT_URL"] = args.qdrant_url
     cfg = cfg.model_copy(update=updates)
+    if args.min_chat_interval_seconds < 0:
+        raise BenchmarkOptInError("--min-chat-interval-seconds must be non-negative.")
 
     disabled_routes: frozenset[str] = frozenset(args.disable_route or ())
 
@@ -343,11 +373,16 @@ async def run_live_benchmark(args: argparse.Namespace) -> dict[str, Any]:
     )
     docs = [d for d in corpus["documents"] if d["family_id"] in allowed_families]
     questions = split_data["questions"]
+    if args.question_id:
+        selected_ids = set(args.question_id)
+        questions = [q for q in questions if q["question_id"] in selected_ids]
+        if len(questions) != len(selected_ids):
+            raise BenchmarkOptInError("--question-id must exist in the selected split.")
     if args.limit is not None:
         questions = questions[: args.limit]
 
     tokenizer = OfflineTiktokenOrFallback()
-    provider = NvidiaModelProvider.from_settings(cfg)
+    provider = build_model_provider(cfg)
     pool = await create_pool(cfg.POSTGRES_URL)
     qdrant = QdrantVectorStore(
         url=cfg.QDRANT_URL,
@@ -383,6 +418,11 @@ async def run_live_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             user_id,
             f"bench-{user_id.hex[:8]}@example.invalid",
             "Benchmark Runner",
+        )
+        await conn.execute(
+            "INSERT INTO workspace_members (workspace_id, user_id, role) VALUES ($1, $2, 'owner');",
+            ws_id,
+            user_id,
         )
 
     extractor = TextMarkdownExtractor()
@@ -454,7 +494,7 @@ async def run_live_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                     src_rev = await evidence_repo.create_source_revision(
                         workspace_id=ws_id,
                         user_id=user_id,
-                        source_kind="text",
+                        source_kind="pasted_text",
                         exact_text=source_text,
                         exact_sha256=exact_sha256,
                         metadata={"title": doc["title"], "doc_id": doc["doc_id"]},
@@ -468,7 +508,7 @@ async def run_live_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                         title=doc["title"],
                         summary=summary,
                         extracted_text=source_text,
-                        source_kind="text",
+                        source_kind="pasted_text",
                         chunks=[],
                         conn=conn,
                     )
@@ -721,6 +761,8 @@ async def run_live_benchmark(args: argparse.Namespace) -> dict[str, Any]:
         active_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
         active_stage_ms: dict[str, float] = {}
         stage_started: dict[str, float] = {}
+        next_chat_at = 0.0
+        rate_limit_seen = False
 
         async def _call_chat_model(
             model_name: str,
@@ -729,19 +771,27 @@ async def run_live_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             *,
             temperature: float = 0.0,
         ) -> str:
+            nonlocal next_chat_at, rate_limit_seen
+            if args.min_chat_interval_seconds:
+                await asyncio.sleep(max(0.0, next_chat_at - time.monotonic()))
+                next_chat_at = time.monotonic() + args.min_chat_interval_seconds
             prompt_toks = tokenizer.count_tokens(system_prompt) + tokenizer.count_tokens(user_prompt)
             chunks: list[str] = []
-            async for piece in provider.stream_chat(
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-                model=model_name,
-                temperature=temperature,
-                enable_thinking=False,
-            ):
-                if piece:
-                    chunks.append(str(piece))
+            try:
+                async for piece in provider.stream_chat(
+                    messages=[
+                        {"role": "system", "content": system_prompt},
+                        {"role": "user", "content": user_prompt},
+                    ],
+                    model=model_name,
+                    temperature=temperature,
+                    enable_thinking=False,
+                ):
+                    if piece:
+                        chunks.append(str(piece))
+            except NvidiaRateLimitError:
+                rate_limit_seen = True
+                raise
             output = "".join(chunks)
             comp_toks = tokenizer.count_tokens(output)
             active_usage["prompt_tokens"] += prompt_toks
@@ -1060,6 +1110,12 @@ async def run_live_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                 max_queries=cfg.MAX_CORRECTIVE_QUERIES,
             ),
             max_sections=cfg.MAX_EVIDENCE_SECTIONS,
+            assess_answerability=lambda original_query, part, citations: assess_answerability(
+                original_query,
+                part,
+                citations,
+                query_model=_query_model,
+            ),
         )
         answerer = GroundedAnswerer(answer_model=_answer_model)
         verifier = VerificationGate(
@@ -1083,12 +1139,14 @@ async def run_live_benchmark(args: argparse.Namespace) -> dict[str, Any]:
 
         traces: list[dict[str, Any]] = []
         for q in questions:
+            if rate_limit_seen:
+                raise BenchmarkOptInError("Provider rate limit interrupted the benchmark; use the partial report to resume.")
             active_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
             active_stage_ms = {}
             stage_started = {}
             q_start = time.perf_counter()
             current_stage: str | None = None
-            observed_outcome = "error"
+            observed_outcome = ""
             knowledge_status = ""
             outside_notes = False
             verification_status = ""
@@ -1121,6 +1179,8 @@ async def run_live_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                     citations.append(dict(evt.data))
                 elif evt.event == "no_answer":
                     observed_outcome = "no_answer"
+                elif evt.event == "clarification":
+                    observed_outcome = "clarification"
                 elif evt.event == "error":
                     observed_outcome = "error"
                 elif evt.event == "done":
@@ -1133,10 +1193,12 @@ async def run_live_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                     eff_answer_model = str(evt.data.get("effective_answer_model") or eff_answer_model)
                     eff_query_model = str(evt.data.get("query_model") or eff_query_model)
                     eff_verify_model = str(evt.data.get("verify_model") or eff_verify_model)
-                    if observed_outcome != "no_answer" and verification_status != "error":
+                    if observed_outcome not in {"no_answer", "clarification", "error"} and verification_status != "error":
                         observed_outcome = "answered"
 
             end_pc = time.perf_counter()
+            if not observed_outcome:
+                observed_outcome = "error"
             if current_stage is not None and current_stage in stage_started:
                 active_stage_ms[f"{current_stage}_ms"] = round(
                     (end_pc - stage_started[current_stage]) * 1000.0, 2
@@ -1171,6 +1233,30 @@ async def run_live_benchmark(args: argparse.Namespace) -> dict[str, Any]:
                     usage=dict(active_usage),
                 )
             )
+            if args.output:
+                partial_path = Path(f"{args.output}.partial.json")
+                partial_path.parent.mkdir(parents=True, exist_ok=True)
+                partial_payload = {
+                    "split": args.split,
+                    "planner_mode": cfg.QUERY_PLANNER_MODE,
+                    "enable_section_summaries": bool(cfg.ENABLE_SECTION_SUMMARIES),
+                    "question_count": len(traces),
+                    "expected_question_count": len(questions),
+                    "summary": compute_aggregate_summary(traces),
+                    "traces": traces,
+                }
+                temp_path = Path(f"{partial_path}.tmp")
+                with os.fdopen(
+                    os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600),
+                    "w",
+                    encoding="utf-8",
+                ) as output_file:
+                    json.dump(partial_payload, output_file, ensure_ascii=False, indent=2)
+                    output_file.write("\n")
+                os.chmod(temp_path, 0o600)
+                temp_path.replace(partial_path)
+            if rate_limit_seen:
+                raise BenchmarkOptInError("Provider rate limit interrupted the benchmark; use the partial report to resume.")
 
         summary = compute_aggregate_summary(traces)
         return {
@@ -1202,7 +1288,7 @@ async def run_live_benchmark(args: argparse.Namespace) -> dict[str, Any]:
             "traces": traces,
         }
     finally:
-        await provider.aclose()
+        await provider.__aexit__(None, None, None)
         await qdrant.close()
         await close_pool(pool)
 
@@ -1241,6 +1327,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--qdrant-url", default="")
     parser.add_argument("--collection-name", default="")
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--question-id", action="append", default=[])
+    parser.add_argument("--min-chat-interval-seconds", type=float, default=0.0)
     parser.add_argument("--output", default="")
     return parser
 
@@ -1264,6 +1352,7 @@ def main(argv: list[str] | None = None) -> int:
         out_path = Path(args.output)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(rendered, encoding="utf-8")
+        Path(f"{out_path}.partial.json").unlink(missing_ok=True)
         print(f"Wrote redacted benchmark report ({report['question_count']} questions) to {out_path}")
     else:
         print(rendered)

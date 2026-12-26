@@ -5,14 +5,38 @@ from __future__ import annotations
 import ast
 import asyncio
 import hashlib
+import inspect
 import json
 import pathlib
 import stat
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import httpx
 import pytest
+from app.rag.answerability_assessor import assess_answerability
+
+
+@pytest.mark.asyncio
+async def test_shared_answerability_assessor_parses_span_grounded_verdict() -> None:
+    async def query_model(system_prompt: str, user_prompt: str) -> str:
+        assert "strict span-grounded evidence answerability assessor" in system_prompt
+        assert "the answer is 750" in user_prompt
+        return '```json\n{"status":"covered","supporting_eids":["E1"],"exact_quotes":["750"],"reason":"direct"}\n```'
+
+    result = await assess_answerability(
+        "What is the value?",
+        SimpleNamespace(part_id="P1", query="What is the value?"),
+        [SimpleNamespace(eid="E1", heading_display="Setting", exact_text="the answer is 750")],
+        query_model=query_model,
+    )
+    assert result == {
+        "status": "covered",
+        "supporting_eids": ["E1"],
+        "exact_quotes": ["750"],
+        "reason": "direct",
+    }
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 SCRIPTS_DIR = REPO_ROOT / "services" / "wikime-ai" / "scripts"
@@ -322,6 +346,10 @@ def test_run_benchmark_uses_knowledge_assistant_pipeline_and_cli_options() -> No
     assert "GroundedAnswerer" in imported_names
     assert "VerificationGate" in imported_names
     assert "ConditionalQueryPlanner" in imported_names
+    assert "build_model_provider" in imported_names
+    assert "build_model_provider" in called_names
+    assert "assess_answerability" in imported_names
+    assert "assess_answerability" in called_names
 
     # Preserve opt-in guards
     assert run_benchmark.main(["--split", "dev"]) == 2
@@ -369,6 +397,7 @@ def test_run_benchmark_uses_knowledge_assistant_pipeline_and_cli_options() -> No
     assert parsed.planner_mode == "off"
     assert parsed.enable_section_summaries is True
     assert parsed.disable_route == ["dense", "summary"]
+    assert run_benchmark.build_parser().parse_args(["--question-id", "Q222"]).question_id == ["Q222"]
 
     # Redacted trace & aggregate metrics
     t1 = run_benchmark.redact_retrieval_trace(
@@ -426,6 +455,22 @@ def test_run_benchmark_uses_knowledge_assistant_pipeline_and_cli_options() -> No
     assert agg["latency_ms_p50"] == 100.0
     assert agg["latency_ms_p95"] == 300.0
     assert agg["total_tokens"] == {"prompt_tokens": 60, "completion_tokens": 25, "total_tokens": 85}
+
+    missed_note = {
+        **t1,
+        "question_id": "Q3",
+        "knowledge_status": "general_fallback",
+        "outside_notes": True,
+        "verification_status": "outside_notes",
+        "citation_count": 0,
+        "cited_doc_ids": [],
+        "required_doc_recall": 0.0,
+    }
+    missed_agg = run_benchmark.compute_aggregate_summary([t1, missed_note])
+    assert missed_agg["coverage"] == 0.5
+    assert missed_agg["faithfulness_proxy"] == 1.0
+    assert missed_agg["false_general_fallback_count"] == 1
+    assert 'observed_outcome = ""' in inspect.getsource(run_benchmark.run_live_benchmark)
 
 
 def test_run_obs_rebuild_eval_refuses_prod_url_without_canary_flag(tmp_path: pathlib.Path) -> None:

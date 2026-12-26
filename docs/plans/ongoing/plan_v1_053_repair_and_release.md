@@ -52,7 +52,7 @@ Isolated source-level reproduction checked ten failing paths without contacting 
 
 ## Phase 5 — Live quality evaluation
 
-- [ ] Run `dev_150` on the replacement assistant and calibrate retrieval, grounding, latency, and cost against held-out questions. *(Runner migrated off legacy `HybridRetriever`/`RagPipeline` onto `KnowledgeAssistantPipeline` with route/planner ablation flags; mocked tests pass. Pending live provider keys & isolated PG16/Qdrant.)*
+- [ ] Run `dev_150` on the replacement assistant and calibrate retrieval, grounding, latency, and cost against held-out questions. *(2026-12-26: isolated PG16/Qdrant and Vault-backed providers are available; runner fixture/scoring defects and missing production answerability assessor were repaired. Corrected 8-question smoke passed 8/8, but the full corrected dev run is blocked by recurrent NVIDIA HTTP 429 even after cooldown and 5-second pacing. See `docs/history/ai-implementation/v1_053_stage1_provider_diagnostic_2026-12-26.md`. Heldout remains untouched.)*
 - [ ] Implement and run authenticated live `obs.md` upload and 20+25 sequential chat-question evaluation on an isolated account. *(`--live-http` mode implemented with prod-URL guard, batch upload polling, SSE chat, persisted-turn parity, `0600` private JSON, and redacted markdown; mocked unit tests pass. Pending live execution.)*
 - [ ] Run all negative/outage and browser controls; perform source-annotated human review and publish redacted results.
 - [ ] Pass full monorepo gates and freeze tested models, prompts, and thresholds.
