@@ -18,8 +18,6 @@ import {
 import { useAuthStore } from '@/stores/authStore';
 import { cn } from '@/lib/utils';
 
-const IDENTITIES_CACHE_FRESH_MS = 5 * 60 * 1000;
-
 export interface ConnectedAccountsSectionProps {
   active?: boolean;
   onNavigate?: (url: string) => void;
@@ -170,19 +168,13 @@ export function ConnectedAccountsSection({
 
     if (queryClient && identitiesQueryKey) {
       const cached = queryClient.getQueryData<AuthIdentitiesResponseDTO>(identitiesQueryKey);
-      const queryState = queryClient.getQueryState(identitiesQueryKey);
-      const updatedAt = queryState?.dataUpdatedAt ?? 0;
-      const isFresh = Boolean(
-        cached && updatedAt > 0 && Date.now() - updatedAt < IDENTITIES_CACHE_FRESH_MS,
-      );
 
       if (cached) {
         setIdentitiesData(cached);
         setLoadError(null);
         setIsLoading(false);
-        if (!isFresh) {
-          void loadIdentities(() => cancelled, true);
-        }
+        // Always revalidate connected sign-in methods silently in the background (SWR).
+        void loadIdentities(() => cancelled, true);
         return () => {
           cancelled = true;
         };
