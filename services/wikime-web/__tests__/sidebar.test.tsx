@@ -1,6 +1,6 @@
 import React from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Sidebar } from '@/components/layout/Sidebar';
@@ -136,7 +136,7 @@ describe('Sidebar', () => {
     useAuthStore.getState().clearAuth();
   });
 
-  it('shows live conversations, workspace group, and zero counts by default when expanded', async () => {
+  it('shows live conversations without Workspace section and zero counts by default when expanded', async () => {
     mockSidebarEndpoints({
       conversations: [
         {
@@ -156,7 +156,11 @@ describe('Sidebar', () => {
 
     const aside = screen.getByRole('complementary', { name: 'Navigation sidebar' });
     expect(aside).toHaveAttribute('data-state', 'expanded');
-    expect(screen.getByText('Workspace')).toBeInTheDocument();
+    expect(screen.queryByText('Workspace')).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: 'New workspace (coming soon)' }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Search' })).not.toBeInTheDocument();
     expect(screen.getAllByText('Research Lab').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('All')).toBeInTheDocument();
     expect(await screen.findByText('Architecture Patterns Deep Dive')).toBeInTheDocument();
@@ -191,8 +195,10 @@ describe('Sidebar', () => {
 
     renderWithQuery(<Sidebar />);
 
-    expect(await screen.findByText('2')).toBeInTheDocument();
-    expect(screen.getByText('1')).toBeInTheDocument();
+    const triageLink = screen.getByRole('link', { name: 'Dead reports triage' });
+    const conflictsLink = screen.getByRole('link', { name: 'Conflicts' });
+    expect(await within(triageLink).findByText('2')).toBeInTheDocument();
+    expect(within(conflictsLink).getByText('1')).toBeInTheDocument();
   });
 
   it('collapses to an icon rail that hides secondary sections', async () => {
@@ -243,12 +249,12 @@ describe('Sidebar', () => {
     expect(aside).toHaveAttribute('data-state', 'expanded');
   });
 
-  it('moves search into the header when expanded and opens the search modal', async () => {
+  it('omits the Search button in both expanded and collapsed sidebar states', async () => {
     mockSidebarEndpoints();
-    const user = userEvent.setup();
     renderWithQuery(<Sidebar />);
-    await user.click(screen.getByRole('button', { name: 'Search' }));
-    expect(useUIStore.getState().isSearchModalOpen).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Search' })).not.toBeInTheDocument();
+    useUIStore.setState({ isSidebarExpanded: false });
+    expect(screen.queryByRole('button', { name: 'Search' })).not.toBeInTheDocument();
   });
 
   it('filters the live conversation list by title and loads selected conversation via getConversation', async () => {
@@ -328,7 +334,8 @@ describe('Sidebar', () => {
     expect(usageButton.querySelector('[data-slot="gauge"] svg')).not.toBeNull();
     await waitFor(() => {
       expect(usageButton).toHaveAccessibleName('Usage limits, 1% used this week');
-      expect(usageButton.querySelector('[data-slot="gauge"]')).toHaveTextContent('1%');
+      expect(usageButton.querySelector('[data-slot="gauge"]')).toHaveTextContent('1');
+      expect(usageButton.querySelector('[data-slot="gauge"]')?.textContent).not.toContain('%');
     });
 
     await user.click(usageButton);
@@ -349,7 +356,6 @@ describe('Sidebar', () => {
     renderWithQuery(<Sidebar />);
     await screen.findByText('No conversations yet.');
 
-    const searchBtnSvg = screen.getByRole('button', { name: 'Search' }).querySelector('svg');
     const collapseBtnSvg = screen
       .getByRole('button', { name: 'Collapse sidebar' })
       .querySelector('svg');
@@ -359,7 +365,7 @@ describe('Sidebar', () => {
       .querySelector('svg');
     const conflictsSvg = screen.getByRole('link', { name: 'Conflicts' }).querySelector('svg');
 
-    for (const svg of [searchBtnSvg, collapseBtnSvg, newChatSvg, triageSvg, conflictsSvg]) {
+    for (const svg of [collapseBtnSvg, newChatSvg, triageSvg, conflictsSvg]) {
       expect(svg).not.toBeNull();
       expect(svg).toHaveClass('w-[22px]', 'h-[22px]');
       const strokeWidth = Number(svg?.getAttribute('stroke-width'));

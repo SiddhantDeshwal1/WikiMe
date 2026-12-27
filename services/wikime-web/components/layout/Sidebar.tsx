@@ -8,21 +8,17 @@ import { motion, useReducedMotion } from 'motion/react';
 import {
   CircleAlert,
   Filter,
-  Folder,
   GitMerge,
   History,
   Library,
   MessagesSquare,
   PanelLeftClose,
-  Plus,
-  Search,
   X,
   type LucideIcon,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Collapse } from '@/components/motion/Collapse';
 import { MotionDialog } from '@/components/motion/MotionDialog';
-import { WikiMeMark } from '@/components/brand/WikiMeMark';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -76,7 +72,6 @@ export function Sidebar({
   const router = useRouter();
   const pathname = usePathname();
 
-  const setSearchModalOpen = useUIStore((s) => s.setSearchModalOpen);
   const toggleHistoryDrawer = useUIStore((s) => s.toggleHistoryDrawer);
   const toggleLibraryDrawer = useUIStore((s) => s.toggleLibraryDrawer);
   const closeAllDrawers = useUIStore((s) => s.closeAllDrawers);
@@ -210,11 +205,6 @@ export function Sidebar({
     onMobileClose?.();
   };
 
-  const handleSearchClick = () => {
-    onMobileClose?.();
-    setSearchModalOpen(true);
-  };
-
   const handleHistoryClick = () => {
     onMobileClose?.();
     toggleHistoryDrawer();
@@ -254,14 +244,6 @@ export function Sidebar({
       onClick: handleNewChatClick,
       isActive: isNewChatActive,
       ariaCurrent: isNewChatActive ? 'page' : undefined,
-    },
-    {
-      id: 'search',
-      label: 'Search',
-      icon: Search,
-      onClick: handleSearchClick,
-      isActive: false,
-      railOnly: true,
     },
     {
       id: 'library',
@@ -328,32 +310,18 @@ export function Sidebar({
           prefetch
           onClick={handleNewChatClick}
           className={cn(
-            'flex items-center gap-3 rounded-md px-1 py-1 -ml-1 text-[var(--gx-text)] cursor-pointer',
+            'flex items-center rounded-md px-1 py-1 -ml-1 text-[var(--gx-text)] cursor-pointer',
             focusRing,
           )}
           aria-label="WikiMe Home - Reset chat"
           title="Return to WikiMe chat"
         >
-          <WikiMeMark size={22} />
-          <span className="text-[18px] font-medium whitespace-nowrap">WikiMe</span>
+          <span className="font-[family-name:var(--font-brand-serif)] italic text-[30px] leading-none font-medium tracking-[-0.025em] whitespace-nowrap">
+            WikiMe
+          </span>
         </Link>
 
         <div className="flex items-center gap-0.5">
-          <button
-            type="button"
-            onClick={handleSearchClick}
-            aria-label="Search"
-            title="Search"
-            className={iconButton}
-          >
-            <Search
-              className="w-[22px] h-[22px]"
-              strokeWidth={2.4}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            />
-          </button>
           {isMobile ? (
             <button
               ref={mobileCloseBtnRef}
@@ -403,7 +371,9 @@ export function Sidebar({
           title="WikiMe"
           className={cn('rounded-md text-[var(--gx-text)] cursor-pointer', focusRing)}
         >
-          <WikiMeMark size={22} />
+          <span className="font-[family-name:var(--font-brand-serif)] italic text-[30px] leading-none font-medium tracking-[-0.04em]">
+            W
+          </span>
         </Link>
       </div>
     );
@@ -474,38 +444,6 @@ export function Sidebar({
                 </button>
               );
             })}
-        </div>
-
-        <p className="mt-5 mb-1 px-3 text-xs font-medium text-[var(--gx-text-meta)]">Workspace</p>
-        <div className="flex flex-col gap-0.5">
-          <button
-            type="button"
-            disabled
-            className={cn(navRow(false), 'opacity-50 cursor-not-allowed')}
-            aria-label="New workspace (coming soon)"
-            title="Coming soon"
-          >
-            <span className="flex items-center gap-3 min-w-0">
-              <Plus
-                className={navIcon}
-                strokeWidth={2.4}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              />
-              <span className="truncate">New workspace</span>
-            </span>
-          </button>
-          <div className="h-10 px-3 flex items-center gap-3 text-[14px] text-[var(--gx-text-nav)]">
-            <Folder
-              className={navIcon}
-              strokeWidth={2.4}
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              aria-hidden="true"
-            />
-            <span className="truncate">{workspaceName}</span>
-          </div>
         </div>
 
         <div className="mt-5 mb-1 pl-3 pr-1 flex items-center justify-between">

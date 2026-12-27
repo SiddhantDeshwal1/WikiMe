@@ -163,7 +163,8 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
       await route.fulfill({ json: { items: [] } });
     });
     await page.goto('/chat');
-    const search = page.getByRole('button', { name: 'Search', exact: true }).first();
+    const newChatTrigger = page.getByRole('link', { name: 'New chat' }).first();
+    await newChatTrigger.focus();
     await page.evaluate(() => {
       const samples: number[] = [];
       const longTasks: number[] = [];
@@ -187,15 +188,15 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
         },
       });
     });
-    await search.click();
+    await page.keyboard.press('Control+k');
     const dialog = page.getByRole('dialog', { name: 'Universal Search' });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole('textbox')).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
-    await expect(search).toBeFocused();
+    await expect(newChatTrigger).toBeFocused();
     for (let i = 0; i < 3; i++) {
-      await search.click();
+      await page.keyboard.press('Control+k');
       await expect(dialog).toBeVisible();
       await page.keyboard.press('Escape');
       await expect(dialog).toHaveCount(0);
@@ -207,7 +208,7 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
       body: JSON.stringify(metrics),
       contentType: 'application/json',
     });
-    await search.click();
+    await page.keyboard.press('Control+k');
     await dialog.evaluate(async (element) => {
       await Promise.all(
         element.getAnimations().map((animation) => animation.finished.catch(() => {})),
