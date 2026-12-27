@@ -193,14 +193,17 @@ describe('V1_049 ChatWorkspace /upload lifecycle & /chat/[chatId] routing', () =
 
     render(<ChatWorkspace />, { wrapper });
 
-    const heroPrompt =
-      'Ask across your notes, links, and transcripts — every answer cites its source.';
-    expect(screen.getByText(heroPrompt)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
+    expect(
+      screen.queryByText(
+        'Ask across your notes, links, and transcripts — every answer cites its source.',
+      ),
+    ).not.toBeInTheDocument();
 
     const input = screen.getByRole('textbox', { name: 'Prompt' });
     await user.type(input, '/upload{Enter}');
 
-    expect(screen.queryByText(heroPrompt)).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).not.toBeInTheDocument();
     expect(screen.getByText('Drop files or type notes to save to your memory')).toBeInTheDocument();
     expect(screen.getAllByRole('textbox', { name: 'Prompt' })).toHaveLength(1);
     expect(
@@ -208,7 +211,7 @@ describe('V1_049 ChatWorkspace /upload lifecycle & /chat/[chatId] routing', () =
     ).toBe(false);
 
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(screen.getByText(heroPrompt)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
   });
 
   it('hydrates messages and conversation-scoped ingests on /chat/[chatId] and skips redundant fetch when already live', async () => {

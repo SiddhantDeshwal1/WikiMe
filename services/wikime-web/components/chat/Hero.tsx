@@ -136,9 +136,6 @@ export function Hero({ className = '' }: HeroProps) {
           )}
         </span>
       </h1>
-      <p className="mt-3 text-[15px] leading-6 text-[var(--gx-hero-sub)]">
-        Ask across your notes, links, and transcripts — every answer cites its source.
-      </p>
     </header>
   );
 }

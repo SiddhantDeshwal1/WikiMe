@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { EyeOff, FileUp, MessageSquareOff, X } from 'lucide-react';
+import { FileUp, MessageSquareOff, X } from 'lucide-react';
 import { ChatComposer, type ChatComposerSubmitPayload } from '@/components/chat/ChatComposer';
 import { ChatMessageList } from '@/components/chat/ChatMessageList';
 import { Hero } from '@/components/chat/Hero';
@@ -98,18 +98,6 @@ function ActiveIngestBanner({
       )}
 
       <IngestReviewCard draft={selectedDraft} />
-    </div>
-  );
-}
-
-function TemporaryChatBadge() {
-  return (
-    <div
-      role="status"
-      className="inline-flex items-center gap-1.5 rounded-full border border-dashed border-[var(--accent-border,rgba(124,166,248,0.4))] bg-[var(--accent-soft,rgba(75,131,242,0.12))] px-3 py-1 text-xs font-sans text-[var(--accent-ring,#7CA6F8)]"
-    >
-      <EyeOff className="w-3.5 h-3.5 shrink-0" strokeWidth={2} aria-hidden="true" />
-      <span>Temporary chat — not saved to history</span>
     </div>
   );
 }
@@ -475,15 +463,9 @@ export function ChatWorkspace({ routeChatId: propRouteChatId }: ChatWorkspacePro
       data-chat-id={storeChatId ?? undefined}
       className="relative flex flex-col h-full w-full overflow-hidden text-[var(--gx-text)] font-sans"
     >
-      <PlanetaryHorizonBg className="z-0" paused={isPlanetaryPaused} />
+      <PlanetaryHorizonBg className="z-0" paused={isPlanetaryPaused} incognito={isIncognitoMode} />
 
       <div className="relative z-10 flex flex-col h-full w-full justify-between overflow-hidden bg-transparent">
-        {isIncognitoMode && (
-          <div className="px-4 sm:px-6 pt-2 flex justify-center shrink-0">
-            <TemporaryChatBadge />
-          </div>
-        )}
-
         {showHero ? (
           <div className="flex-1 min-h-0 w-full overflow-y-auto flex flex-col items-center justify-center px-6 pt-12 pb-6">
             <Hero />

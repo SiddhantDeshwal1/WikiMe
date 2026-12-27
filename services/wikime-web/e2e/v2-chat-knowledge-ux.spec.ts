@@ -611,7 +611,11 @@ test.describe('Phase 11 Stage 11.1 — V2 Chat & Knowledge UX E2E (Mocked)', () 
     const tempChatBtn = page.getByRole('button', { name: 'Temporary chat' });
     await expect(tempChatBtn).toBeVisible();
     await tempChatBtn.click();
-    await expect(page.getByText('Temporary chat — not saved to history')).toBeVisible();
+    await expect(page.getByText('Temporary chat — not saved to history')).toHaveCount(0);
+    await expect(page.locator('[data-planetary-static="true"]')).toHaveAttribute(
+      'data-planetary-mode',
+      'temporary',
+    );
 
     // Submit ambiguous query in Temporary mode -> clarification prompt
     await promptInput.fill('Deployment kaise hota hai?');
