@@ -31,6 +31,24 @@ const ibmPlexMono = localFont({
   fallback: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
 });
 
+const brandNewsreader = localFont({
+  src: [
+    {
+      path: './fonts/newsreader-latin.woff2',
+      weight: '400 500',
+      style: 'normal',
+    },
+    {
+      path: './fonts/newsreader-italic-latin.woff2',
+      weight: '400 500',
+      style: 'italic',
+    },
+  ],
+  variable: '--font-brand-serif',
+  display: 'swap',
+  fallback: ['Georgia', 'serif'],
+});
+
 const siteUrl = process.env.PUBLIC_WEB_URL || 'https://wikime.dev';
 
 export const metadata: Metadata = {
@@ -59,7 +77,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html
       lang="en"
       suppressHydrationWarning
-      className={`${ibmPlexSans.variable} ${ibmPlexMono.variable}`}
+      className={`${ibmPlexSans.variable} ${ibmPlexMono.variable} ${brandNewsreader.variable}`}
     >
       <body
         suppressHydrationWarning

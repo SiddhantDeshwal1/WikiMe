@@ -2,7 +2,6 @@
 
 import React, { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import Link from 'next/link';
-import { WikiMeMark } from '@/components/brand/WikiMeMark';
 import { cn } from '@/lib/utils';
 
 export const AUTH_INPUT_CLASS =
@@ -61,14 +60,14 @@ export interface AuthCardLogoProps {
 
 export function AuthCardLogo({ className }: AuthCardLogoProps) {
   return (
-    <div
+    <span
       className={cn(
-        'w-11 h-11 rounded-full bg-[#111111] border border-[#333333] flex items-center justify-center mb-3 shrink-0',
+        'inline-block mb-4 font-[family-name:var(--font-brand-serif)] italic text-[36px] leading-none font-medium tracking-[-0.025em] text-white select-none',
         className,
       )}
     >
-      <WikiMeMark size={20} className="text-white" />
-    </div>
+      WikiMe
+    </span>
   );
 }
 

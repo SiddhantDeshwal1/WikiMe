@@ -224,7 +224,7 @@ describe('AuthDotBackground', () => {
 });
 
 describe('AuthCard, AuthCardLogo, and AuthCardFooter', () => {
-  it('renders max-w-[400px] #121212 card, WikiMeMark inside 44px circle, Back to WikiMe link, and no placeholder links', () => {
+  it('renders max-w-[400px] #121212 card, styled WikiMe wordmark without SVG logo, Back to WikiMe link, and no placeholder links', () => {
     const { container } = render(
       <AuthCard>
         <AuthCardLogo />
@@ -236,9 +236,8 @@ describe('AuthCard, AuthCardLogo, and AuthCardFooter', () => {
     const card = container.firstElementChild;
     expect(card).toHaveClass('max-w-[400px]', 'bg-[#121212]');
 
-    const svg = container.querySelector('svg');
-    expect(svg).toBeInTheDocument();
-    expect(svg?.parentElement).toHaveClass('w-11', 'h-11', 'rounded-full');
+    expect(container.querySelector('svg')).toBeNull();
+    expect(screen.getByText('WikiMe')).toBeInTheDocument();
 
     const backLink = screen.getByRole('link', { name: /back to wikime/i });
     expect(backLink).toHaveAttribute('href', '/');

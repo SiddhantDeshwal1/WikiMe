@@ -2,7 +2,6 @@
 
 import { useEffect, useRef } from 'react';
 import Link from 'next/link';
-import { WikiMeMark } from '@/components/brand/WikiMeMark';
 import { cn } from '@/lib/utils';
 import { HOME_NAV_ITEMS, scrollToHomeSection, type HomeSectionId } from './homeConfig';
 
@@ -41,8 +40,9 @@ export function HomeNav({
             FOCUS_RING_CLASS,
           )}
         >
-          <WikiMeMark size={20} className="text-[#121212]" />
-          <span className="text-[16px] font-semibold tracking-[-0.025em]">WikiMe</span>
+          <span className="font-[family-name:var(--font-brand-serif)] italic text-[30px] leading-none font-medium tracking-[-0.03em] text-[#121212]">
+            WikiMe
+          </span>
         </Link>
 
         <nav

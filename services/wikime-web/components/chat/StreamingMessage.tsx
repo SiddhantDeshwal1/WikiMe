@@ -4,7 +4,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import type { ChatResponseMode, CitationItemDTO } from '@/lib/dtos';
 import type { ThinkingStage } from '@/hooks/useChatStream';
-import { WikiMeMark } from '@/components/brand/WikiMeMark';
 import {
   ThoughtChain,
   ThoughtChainContent,
@@ -158,7 +157,13 @@ export function WikiMeAvatar({ size = 24 }: { size?: number }) {
       title="WikiMe"
       aria-label="WikiMe AI Avatar"
     >
-      <WikiMeMark size={isDefaultSize ? 16 : Math.round(size * 0.65)} />
+      <span
+        aria-hidden="true"
+        className="font-[family-name:var(--font-brand-serif)] italic font-medium leading-none"
+        style={{ fontSize: isDefaultSize ? 15 : Math.round(size * 0.62) }}
+      >
+        W
+      </span>
     </div>
   );
 }
