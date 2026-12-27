@@ -1,17 +1,45 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { usePathname } from 'next/navigation';
 import { CircleAlert, CircleCheck, Info, Menu, TriangleAlert, X } from 'lucide-react';
 import { Toaster } from 'sonner';
 import { useCanvasMotion } from '@/hooks/useCanvasMotion';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { TopActions } from '@/components/layout/TopActions';
-import { SettingsSidebarShell } from '@/components/settings/SettingsSidebarShell';
-import { HistoryDrawer, SearchModal, LibraryDrawer } from '@/components/panels';
-import { QuickCaptureBar } from '@/components/capture/QuickCaptureBar';
-import { PrivacyConsentModal } from '@/components/auth/PrivacyConsentModal';
+import { useAuthStore } from '@/stores/authStore';
 import { useUIStore } from '@/stores/uiStore';
+
+const SettingsSidebarShell = dynamic(
+  () => import('@/components/settings/SettingsSidebarShell').then((m) => m.SettingsSidebarShell),
+  { ssr: false },
+);
+
+const HistoryDrawer = dynamic(
+  () => import('@/components/panels/HistoryDrawer').then((m) => m.HistoryDrawer),
+  { ssr: false },
+);
+
+const SearchModal = dynamic(
+  () => import('@/components/panels/SearchModal').then((m) => m.SearchModal),
+  { ssr: false },
+);
+
+const LibraryDrawer = dynamic(
+  () => import('@/components/panels/LibraryDrawer').then((m) => m.LibraryDrawer),
+  { ssr: false },
+);
+
+const QuickCaptureBar = dynamic(
+  () => import('@/components/capture/QuickCaptureBar').then((m) => m.QuickCaptureBar),
+  { ssr: false },
+);
+
+const PrivacyConsentModal = dynamic(
+  () => import('@/components/auth/PrivacyConsentModal').then((m) => m.PrivacyConsentModal),
+  { ssr: false },
+);
 
 interface AppShellProps {
   children: React.ReactNode;
@@ -21,6 +49,24 @@ export function AppShell({ children }: AppShellProps) {
   const pathname = usePathname();
   const isSettingsShell = pathname === '/profile' || Boolean(pathname?.startsWith('/settings'));
   const expanded = useUIStore((state) => state.isSidebarExpanded);
+  const isHistoryDrawerOpen = useUIStore((state) => state.isHistoryDrawerOpen);
+  const isSearchModalOpen = useUIStore((state) => state.isSearchModalOpen);
+  const isLibraryDrawerOpen = useUIStore((state) => state.isLibraryDrawerOpen);
+  const isQuickCaptureOpen = useUIStore((state) => state.isQuickCaptureOpen);
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const privacyNoticeAcknowledged = useAuthStore((state) => state.privacyNoticeAcknowledged);
+  const shouldShowPrivacyConsent = isAuthenticated && !privacyNoticeAcknowledged;
+
+  const [hasOpenedHistory, setHasOpenedHistory] = useState(isHistoryDrawerOpen);
+  const [hasOpenedSearch, setHasOpenedSearch] = useState(isSearchModalOpen);
+  const [hasOpenedLibrary, setHasOpenedLibrary] = useState(isLibraryDrawerOpen);
+  const [hasOpenedQuickCapture, setHasOpenedQuickCapture] = useState(isQuickCaptureOpen);
+
+  if (isHistoryDrawerOpen && !hasOpenedHistory) setHasOpenedHistory(true);
+  if (isSearchModalOpen && !hasOpenedSearch) setHasOpenedSearch(true);
+  if (isLibraryDrawerOpen && !hasOpenedLibrary) setHasOpenedLibrary(true);
+  if (isQuickCaptureOpen && !hasOpenedQuickCapture) setHasOpenedQuickCapture(true);
+
   const canvasRef = useCanvasMotion(expanded);
   const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
   const mobileMenuTriggerRef = useRef<HTMLButtonElement>(null);
@@ -29,6 +75,32 @@ export function AppShell({ children }: AppShellProps) {
   useEffect(() => {
     void useUIStore.persist.rehydrate();
   }, []);
+
+  // Fallback Cmd/Ctrl+K listener until SearchModal mounts its own listener (prevents double-toggle).
+  useEffect(() => {
+    if (hasOpenedSearch) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        useUIStore.getState().toggleSearchModal();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [hasOpenedSearch]);
+
+  // Fallback Cmd/Ctrl+Shift+K listener until QuickCaptureBar mounts its own listener.
+  useEffect(() => {
+    if (hasOpenedQuickCapture) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        useUIStore.getState().toggleQuickCapture();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [hasOpenedQuickCapture]);
 
   useEffect(() => {
     const desktop = matchMedia('(min-width: 768px)');
@@ -87,12 +159,12 @@ export function AppShell({ children }: AppShellProps) {
         </>
       )}
 
-      {/* Global Interactive Drawers & Modals */}
-      <HistoryDrawer />
-      <SearchModal />
-      <LibraryDrawer />
-      <QuickCaptureBar />
-      <PrivacyConsentModal />
+      {/* Global Interactive Drawers & Modals (lazily mounted; stay mounted once opened for exit animations) */}
+      {hasOpenedHistory && <HistoryDrawer />}
+      {hasOpenedSearch && <SearchModal />}
+      {hasOpenedLibrary && <LibraryDrawer />}
+      {hasOpenedQuickCapture && <QuickCaptureBar />}
+      {shouldShowPrivacyConsent && <PrivacyConsentModal />}
 
       {/* Toast notifications */}
       <Toaster

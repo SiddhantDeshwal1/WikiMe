@@ -129,7 +129,8 @@ describe('V1_039 Phase 3 — Motion Principles', () => {
         <div>Dashboard</div>
       </DashboardTemplate>,
     );
-    expect(c3.firstElementChild).toHaveClass('wm-page-enter', 'h-full', 'w-full');
+    expect(c3.firstElementChild).toHaveClass('h-full', 'w-full');
+    expect(c3.firstElementChild).not.toHaveClass('wm-page-enter');
 
     const { container: c4 } = render(
       <AuthTemplate>

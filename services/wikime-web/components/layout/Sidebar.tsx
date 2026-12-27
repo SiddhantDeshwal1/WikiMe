@@ -4,7 +4,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { motion, useReducedMotion } from 'motion/react';
 import {
   CircleAlert,
   Filter,
@@ -117,10 +116,6 @@ export function Sidebar({
   }, [isFilterOpen]);
 
   const mobileCloseBtnRef = useRef<HTMLButtonElement>(null);
-  const shouldReduceMotion = useReducedMotion();
-  const sidebarTransition = shouldReduceMotion
-    ? { duration: 0.01 }
-    : { duration: 0.28, ease: [0.22, 1, 0.36, 1] as const };
 
   // Eagerly prefetch primary routes for instant client-side navigation
   useEffect(() => {
@@ -724,13 +719,11 @@ export function Sidebar({
 
   return (
     <>
-      {/* Desktop rail <-> sidebar (md+). Smoothly animates width at 60fps and pushes the canvas. */}
-      <motion.aside
+      {/* Desktop rail <-> sidebar (md+). Smoothly animates width via CSS and pushes the canvas. */}
+      <aside
         aria-label="Navigation sidebar"
         data-state={isSidebarExpanded ? 'expanded' : 'collapsed'}
-        initial={false}
-        animate={{ width: isSidebarExpanded ? 272 : 64 }}
-        transition={sidebarTransition}
+        style={{ width: isSidebarExpanded ? 272 : 64 }}
         onClick={(event) => {
           if (isSidebarExpanded) return;
           const target = event.target as HTMLElement | null;
@@ -745,7 +738,7 @@ export function Sidebar({
           useUIStore.getState().setSidebarExpanded(true);
         }}
         className={cn(
-          'hidden md:flex shrink-0 h-full flex-col select-none z-30 overflow-hidden bg-black border-r border-[var(--border)]',
+          'hidden md:flex shrink-0 h-full flex-col select-none z-30 overflow-hidden bg-black border-r border-[var(--border)] transition-[width] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none',
           !isSidebarExpanded && 'cursor-pointer',
         )}
       >
@@ -753,22 +746,13 @@ export function Sidebar({
           className="flex h-full min-h-0 flex-col"
           style={{ width: isSidebarExpanded ? 272 : 64 }}
         >
-          <motion.div
-            key={isSidebarExpanded ? 'expanded' : 'collapsed'}
-            initial={shouldReduceMotion ? false : { opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{
-              duration: shouldReduceMotion ? 0.01 : 0.18,
-              ease: [0.22, 1, 0.36, 1],
-            }}
-            className="flex flex-1 min-h-0 flex-col"
-          >
+          <div className="flex flex-1 min-h-0 flex-col">
             {renderHeader(isSidebarExpanded, false)}
             {renderNav(isSidebarExpanded)}
-          </motion.div>
+          </div>
           {renderFooter(isSidebarExpanded)}
         </div>
-      </motion.aside>
+      </aside>
 
       {/* Mobile Collapsible Drawer (< md viewports) */}
       <MotionDialog
