@@ -188,7 +188,7 @@ function getErrorPresentation(errorCode: string | null): ErrorPresentation | nul
   }
 }
 
-export function ChatMessage({
+export const ChatMessage = React.memo(function ChatMessage({
   message,
   className = '',
   onSelectClarificationOption,
@@ -310,8 +310,11 @@ export function ChatMessage({
   };
 
   if (isUser) {
+    const useUserContentVisibility = !isUserFailed && !isStreaming;
     return (
-      <div className={`flex flex-col items-end gap-1.5 w-full ${className}`}>
+      <div
+        className={`flex flex-col items-end gap-1.5 w-full ${useUserContentVisibility ? '[content-visibility:auto] [contain-intrinsic-size:auto_120px]' : ''} ${className}`}
+      >
         {/* User Message */}
         <div
           data-delivery-state={message.delivery_state ?? undefined}
@@ -347,8 +350,11 @@ export function ChatMessage({
   }
 
   // Assistant Message: Left-aligned with WikiMe icon on left
+  const useAssistantContentVisibility = !isError && !clarification && !saveProposal && !isStreaming;
   return (
-    <div className={`max-w-[760px] w-full flex items-start gap-3 bg-transparent ${className}`}>
+    <div
+      className={`max-w-[760px] w-full flex items-start gap-3 bg-transparent ${useAssistantContentVisibility ? '[content-visibility:auto] [contain-intrinsic-size:auto_120px]' : ''} ${className}`}
+    >
       {/* WikiMe Avatar (24px) on left */}
       <div className="pt-1 shrink-0">
         <WikiMeAvatar size={24} />
@@ -582,6 +588,6 @@ export function ChatMessage({
       </div>
     </div>
   );
-}
+});
 
 export default ChatMessage;

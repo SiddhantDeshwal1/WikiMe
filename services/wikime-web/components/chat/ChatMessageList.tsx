@@ -28,6 +28,24 @@ export interface ChatMessageListProps {
   className?: string;
 }
 
+const PIN_THRESHOLD_PX = 120;
+
+function findScrollableAncestor(el: HTMLElement | null): HTMLElement | null {
+  let current = el?.parentElement ?? null;
+  while (current) {
+    const overflowY = window.getComputedStyle(current).overflowY;
+    if (overflowY === 'auto' || overflowY === 'scroll') {
+      return current;
+    }
+    current = current.parentElement;
+  }
+  return null;
+}
+
+function isNearBottom(el: HTMLElement): boolean {
+  return el.scrollHeight - el.scrollTop - el.clientHeight < PIN_THRESHOLD_PX;
+}
+
 export function ChatMessageList({
   messages,
   isStreaming,
@@ -68,33 +86,104 @@ export function ChatMessageList({
 
   const containerRef = useRef<HTMLDivElement>(null);
   const bottomAnchorRef = useRef<HTMLDivElement>(null);
+  const scrollParentRef = useRef<HTMLElement | null>(null);
+  const isPinnedRef = useRef(true);
+  const rafIdRef = useRef<number | null>(null);
+  const prevMessageCountRef = useRef(0);
 
   useElasticOverscroll(containerRef);
 
-  // Pin scroll to bottom on message list updates, streaming chunks, or error banners
+  // Track nearest scrollable ancestor and whether the viewport is pinned near bottom
   useEffect(() => {
+    const scrollParent = findScrollableAncestor(containerRef.current);
+    scrollParentRef.current = scrollParent;
+    if (!scrollParent) {
+      isPinnedRef.current = true;
+      return;
+    }
+
+    isPinnedRef.current = isNearBottom(scrollParent);
+    const handleScroll = () => {
+      isPinnedRef.current = isNearBottom(scrollParent);
+    };
+    scrollParent.addEventListener('scroll', handleScroll, { passive: true });
+    return () => {
+      scrollParent.removeEventListener('scroll', handleScroll);
+      if (rafIdRef.current !== null) {
+        cancelAnimationFrame(rafIdRef.current);
+        rafIdRef.current = null;
+      }
+    };
+  }, []);
+
+  // Scroll smoothly once when message count changes or a stream error appears
+  const lastMessageRole = activeMessages[activeMessages.length - 1]?.role;
+  useEffect(() => {
+    const grew = activeMessages.length > prevMessageCountRef.current;
+    prevMessageCountRef.current = activeMessages.length;
+    const userJustSent = grew && lastMessageRole === 'user';
+
+    if (!isPinnedRef.current && !userJustSent) {
+      return;
+    }
+    if (userJustSent) {
+      isPinnedRef.current = true;
+    }
+
     const prefersReducedMotion =
       typeof window !== 'undefined' &&
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    bottomAnchorRef.current?.scrollIntoView({
-      behavior: prefersReducedMotion ? 'auto' : 'smooth',
+    const behavior: ScrollBehavior = prefersReducedMotion ? 'auto' : 'smooth';
+    const scrollParent = scrollParentRef.current;
+    if (scrollParent) {
+      if (typeof scrollParent.scrollTo === 'function') {
+        scrollParent.scrollTo({ top: scrollParent.scrollHeight, behavior });
+      } else {
+        scrollParent.scrollTop = scrollParent.scrollHeight;
+      }
+    } else {
+      bottomAnchorRef.current?.scrollIntoView?.({ behavior });
+    }
+  }, [activeMessages.length, lastMessageRole, streamError]);
+
+  // Coalesce streaming buffer scroll updates to one animation frame without smooth animation
+  useEffect(() => {
+    if (!activeIsStreaming || !activeStreamBuffer || !isPinnedRef.current) {
+      return;
+    }
+    const scrollParent = scrollParentRef.current;
+    if (!scrollParent) {
+      bottomAnchorRef.current?.scrollIntoView?.({ behavior: 'auto' });
+      return;
+    }
+    if (rafIdRef.current !== null) {
+      return;
+    }
+    rafIdRef.current = requestAnimationFrame(() => {
+      rafIdRef.current = null;
+      if (isPinnedRef.current) {
+        scrollParent.scrollTop = scrollParent.scrollHeight;
+      }
     });
-  }, [activeMessages.length, activeIsStreaming, activeStreamBuffer, streamError]);
+  }, [activeIsStreaming, activeStreamBuffer]);
 
   return (
     <div ref={containerRef} className={`w-full px-4 sm:px-6 pt-6 pb-8 ${className}`}>
       <div className="w-full max-w-[760px] mx-auto space-y-6" role="log" aria-live="polite">
         {/* Historical conversational turns */}
-        {activeMessages.map((msg, idx) => (
-          <ChatMessage
-            key={msg.client_request_id ?? msg.id}
-            message={msg}
-            isStreaming={activeIsStreaming}
-            canSelectClarificationOptions={idx === activeMessages.length - 1 && !activeIsStreaming}
-            onSelectClarificationOption={onSelectClarificationOption}
-            onRetryMessage={onRetryMessage}
-          />
-        ))}
+        {activeMessages.map((msg, idx) => {
+          const isLastMessage = idx === activeMessages.length - 1;
+          return (
+            <ChatMessage
+              key={msg.client_request_id ?? msg.id}
+              message={msg}
+              isStreaming={isLastMessage ? activeIsStreaming : false}
+              canSelectClarificationOptions={isLastMessage && !activeIsStreaming}
+              onSelectClarificationOption={onSelectClarificationOption}
+              onRetryMessage={onRetryMessage}
+            />
+          );
+        })}
 
         {/* In-flight streaming message */}
         {activeIsStreaming && (
