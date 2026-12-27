@@ -28,24 +28,17 @@ const ibmPlexMono = localFont({
   ],
   variable: '--font-ibm-plex-mono',
   display: 'swap',
+  preload: false,
   fallback: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
 });
 
 const brandNewsreader = localFont({
-  src: [
-    {
-      path: './fonts/newsreader-latin.woff2',
-      weight: '400 500',
-      style: 'normal',
-    },
-    {
-      path: './fonts/newsreader-italic-latin.woff2',
-      weight: '400 500',
-      style: 'italic',
-    },
-  ],
+  src: './fonts/newsreader-italic-latin.woff2',
+  weight: '400 500',
+  style: 'italic',
   variable: '--font-brand-serif',
   display: 'swap',
+  preload: false,
   fallback: ['Georgia', 'serif'],
 });
 

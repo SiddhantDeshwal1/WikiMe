@@ -358,6 +358,7 @@ export function OrbitHero() {
               height={1074}
               unoptimized
               priority
+              fetchPriority="high"
               draggable={false}
               className="h-auto w-full max-w-[270px] select-none object-contain"
             />
@@ -491,6 +492,7 @@ export function OrbitHero() {
                 height={1074}
                 unoptimized
                 priority
+                fetchPriority="high"
                 draggable={false}
                 className="wm-home-in-head h-full w-full select-none object-contain"
               />
