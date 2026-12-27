@@ -126,7 +126,8 @@ describe('Gauge & getUsageLimitColor', () => {
 
       const gauge = container.querySelector('[data-slot="gauge"]');
       expect(gauge).toHaveAttribute('data-value', String(value));
-      expect(screen.getByText(`${value}%`)).toBeInTheDocument();
+      expect(screen.getByText(String(value))).toBeInTheDocument();
+      expect(screen.queryByText(`${value}%`)).not.toBeInTheDocument();
 
       const svg = gauge?.querySelector('svg');
       expect(svg).not.toBeNull();

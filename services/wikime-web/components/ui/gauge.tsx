@@ -239,14 +239,19 @@ export function Gauge({
 
   const transitionStyle = `stroke-dasharray ${transitionLength}ms ease ${transitionDelay}ms, stroke ${transitionLength}ms ease ${transitionDelay}ms, transform ${transitionLength}ms ease ${transitionDelay}ms`;
 
+  const roundedPercent = Math.round(strokePercent);
   const valueFontSize =
     pixelSize <= 24
-      ? 'text-[8px]'
+      ? roundedPercent >= 100
+        ? 'text-[8px] leading-none'
+        : 'text-[10px] leading-none'
       : pixelSize <= 32
-        ? 'text-[10px]'
+        ? roundedPercent >= 100
+          ? 'text-[10px] leading-none'
+          : 'text-[13px] leading-none'
         : pixelSize <= 48
-          ? 'text-xs'
-          : 'text-sm';
+          ? 'text-base leading-none'
+          : 'text-xl leading-none';
 
   return (
     <div
@@ -308,11 +313,11 @@ export function Gauge({
       {showValue ? (
         <span
           className={cn(
-            'pointer-events-none absolute inset-0 flex items-center justify-center font-medium tabular-nums text-[var(--text-primary)]',
+            'pointer-events-none absolute inset-0 flex items-center justify-center font-semibold tabular-nums text-[var(--text-primary)]',
             valueFontSize,
           )}
         >
-          {Math.round(strokePercent)}%
+          {roundedPercent}
         </span>
       ) : null}
     </div>
