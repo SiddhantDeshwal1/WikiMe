@@ -139,18 +139,16 @@ if (typeof window !== 'undefined') {
       contextId: string,
       options?: unknown,
     ) {
+      if (contextId === '2d') {
+        // Return the lightweight 2D mock directly in jsdom to avoid stderr "Not implemented" noise.
+        return createCanvas2DContextMock(this);
+      }
       const existing = originalGetContext.call(
         this,
         contextId as '2d',
         options as CanvasRenderingContext2DSettings,
       );
-      if (existing !== null) {
-        return existing;
-      }
-      if (contextId === '2d') {
-        return createCanvas2DContextMock(this);
-      }
-      return null;
+      return existing ?? null;
     } as typeof HTMLCanvasElement.prototype.getContext;
   }
 }

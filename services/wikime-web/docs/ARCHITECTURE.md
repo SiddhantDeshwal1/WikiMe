@@ -151,3 +151,10 @@ Four resolution actions:
 | ✓ Calling `/api/v1/*` via authenticated fetch client | ✗ Direct NVIDIA API / LLM calls from browser |
 | ✓ Bounded multi-file selection (`.txt`, `.md`, `.pdf`, `.docx`) | ✗ Production mock fixture imports (`mockHistory`, `MOCK_*`) |
 | ✓ Markdown / LaTeX / Shiki rendering & citations | ✗ Storing Access JWTs in `localStorage` / `sessionStorage` |
+
+## V1_055 Internal Module Boundaries
+
+- `lib/apiClient.ts` (66 lines) is a pure barrel facade preserving all 47+ exports and existing `@/lib/apiClient` test mock boundaries, backed by domain modules under `lib/api/{http,auth,chat,ingest,memories,conflicts,usage,audio}.ts`.
+- `hooks/useChatStream.ts` (942 lines) preserves its public hook and re-exports, backed by `lib/sseParser.ts`, `lib/chatStreamStages.ts`, and `hooks/useTokenBatchBuffer.ts`.
+- `components/ingest/IngestReviewCard.tsx` (1,567 lines) preserves `IngestReviewCard`, `IngestReviewTray`, default export, and all DOM/ARIA/`data-testid` contracts, with pure formatters in `components/ingest/reviewHelpers.ts` and the persistent non-collapsible banner in `components/ingest/review/PartialExtractionBanner.tsx`.
+- All 94 DTO exports in `lib/dtos.ts`, routes, and UX remain unchanged.

@@ -24,231 +24,31 @@ import type {
   ModelProfileId,
 } from '@/lib/dtos';
 import { toChatRouteId } from '@/lib/ingestDisplay';
+import {
+  drainRemainingStream,
+  extractHttpErrorMessage,
+  parseJsonSafe,
+  type SseFrame,
+  SseFrameParser,
+} from '@/lib/sseParser';
+import {
+  EMPTY_STREAM_ERROR_MESSAGE,
+  NO_ANSWER_FALLBACK_MESSAGE,
+  resolveStatusStage,
+  STAGE_ORDER,
+  type ThinkingStage,
+} from '@/lib/chatStreamStages';
+import { useTokenBatchBuffer } from '@/hooks/useTokenBatchBuffer';
 import { useChatStore } from '@/stores/chatStore';
 import { useUIStore } from '@/stores/uiStore';
 
-export interface SseFrame {
-  event: string;
-  data: string;
-}
-
-/**
- * Stateful incremental parser for Server-Sent Events (SSE) over ReadableStream chunks.
- * Handles split lines across chunk boundaries, multi-line `data:` fields, and comment keep-alives.
- */
-export class SseFrameParser {
-  private buffer = '';
-  private currentEvent = 'message';
-  private currentDataLines: string[] = [];
-
-  feed(chunk: string): SseFrame[] {
-    if (!chunk) return [];
-    this.buffer += chunk.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-
-    const frames: SseFrame[] = [];
-    let newlineIdx = this.buffer.indexOf('\n');
-
-    while (newlineIdx !== -1) {
-      const line = this.buffer.slice(0, newlineIdx);
-      this.buffer = this.buffer.slice(newlineIdx + 1);
-      const emitted = this.processLine(line);
-      if (emitted) {
-        frames.push(emitted);
-      }
-      newlineIdx = this.buffer.indexOf('\n');
-    }
-
-    return frames;
-  }
-
-  flush(): SseFrame[] {
-    const frames: SseFrame[] = [];
-    if (this.buffer.length > 0) {
-      const emitted = this.processLine(this.buffer);
-      this.buffer = '';
-      if (emitted) {
-        frames.push(emitted);
-      }
-    }
-    const finalFrame = this.dispatchFrame();
-    if (finalFrame) {
-      frames.push(finalFrame);
-    }
-    return frames;
-  }
-
-  private processLine(line: string): SseFrame | null {
-    if (line === '') {
-      return this.dispatchFrame();
-    }
-
-    if (line.startsWith(':')) {
-      return null;
-    }
-
-    const colonIdx = line.indexOf(':');
-    const field = colonIdx === -1 ? line : line.slice(0, colonIdx);
-    let value = colonIdx === -1 ? '' : line.slice(colonIdx + 1);
-    if (value.startsWith(' ')) {
-      value = value.slice(1);
-    }
-
-    if (field === 'event') {
-      this.currentEvent = value || 'message';
-    } else if (field === 'data') {
-      this.currentDataLines.push(value);
-    }
-
-    return null;
-  }
-
-  private dispatchFrame(): SseFrame | null {
-    if (this.currentDataLines.length === 0 && this.currentEvent === 'message') {
-      return null;
-    }
-    const frame: SseFrame = {
-      event: this.currentEvent || 'message',
-      data: this.currentDataLines.join('\n'),
-    };
-    this.currentEvent = 'message';
-    this.currentDataLines = [];
-    return frame;
-  }
-}
-
-export const NO_ANSWER_FALLBACK_MESSAGE = 'Nothing found in your saved knowledge.';
-export const EMPTY_STREAM_ERROR_MESSAGE =
-  'The response ended unexpectedly before completing. Please retry.';
-
-function parseJsonSafe(raw: string): Record<string, unknown> | null {
-  if (!raw) return null;
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return parsed as Record<string, unknown>;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-async function extractHttpErrorMessage(response: Response): Promise<string> {
-  try {
-    const body = (await response.json()) as Record<string, unknown> | null;
-    if (body && typeof body === 'object') {
-      const detail = body.detail;
-      if (detail && typeof detail === 'object' && !Array.isArray(detail)) {
-        const msg = (detail as Record<string, unknown>).message;
-        if (typeof msg === 'string' && msg.trim()) return msg;
-      }
-      if (typeof detail === 'string' && detail.trim()) return detail;
-      if (typeof body.message === 'string' && body.message.trim()) return body.message;
-    }
-  } catch {
-    // Fallback to status message below
-  }
-  return `Chat request failed with status ${response.status}.`;
-}
-
-export type ThinkingStage =
-  | 'preparing'
-  | 'understanding'
-  | 'retrieving'
-  | 'checking_evidence'
-  | 'generating'
-  | 'verifying'
-  | 'unknown';
-
-const STAGE_ORDER: Record<Exclude<ThinkingStage, 'unknown'>, number> = {
-  preparing: 0,
-  understanding: 1,
-  retrieving: 2,
-  checking_evidence: 3,
-  generating: 4,
-  verifying: 5,
+export {
+  EMPTY_STREAM_ERROR_MESSAGE,
+  NO_ANSWER_FALLBACK_MESSAGE,
+  type SseFrame,
+  SseFrameParser,
+  type ThinkingStage,
 };
-
-function resolveStatusStage(parsed: Record<string, unknown> | null): ThinkingStage {
-  const rawStage = typeof parsed?.stage === 'string' ? parsed.stage.trim().toLowerCase() : '';
-  if (
-    rawStage === 'preparing' ||
-    rawStage === 'understanding' ||
-    rawStage === 'retrieving' ||
-    rawStage === 'checking_evidence' ||
-    rawStage === 'generating' ||
-    rawStage === 'verifying'
-  ) {
-    return rawStage;
-  }
-  if (rawStage) {
-    return 'unknown';
-  }
-
-  const rawMessage = typeof parsed?.message === 'string' ? parsed.message.trim().toLowerCase() : '';
-  if (rawMessage.startsWith('understanding')) {
-    return 'understanding';
-  }
-  if (rawMessage === 'retrieving saved knowledge...' || rawMessage.startsWith('retrieving')) {
-    return 'retrieving';
-  }
-  if (rawMessage.startsWith('checking evidence')) {
-    return 'checking_evidence';
-  }
-  if (
-    rawMessage === 'generating grounded answer...' ||
-    rawMessage === 'generating answer...' ||
-    rawMessage.startsWith('generating') ||
-    rawMessage.startsWith('drafting grounded answer')
-  ) {
-    return 'generating';
-  }
-  if (rawMessage.startsWith('verifying')) {
-    return 'verifying';
-  }
-
-  return 'unknown';
-}
-
-function drainRemainingStream(
-  reader: ReadableStreamDefaultReader<Uint8Array>,
-  parser: SseFrameParser,
-  decoder: TextDecoder,
-  isStale: () => boolean,
-  onTrailingDone: (frame: SseFrame) => void,
-): void {
-  void (async () => {
-    try {
-      while (true) {
-        if (isStale()) {
-          await reader.cancel().catch(() => {});
-          return;
-        }
-        const { value, done } = await reader.read();
-        if (isStale()) {
-          await reader.cancel().catch(() => {});
-          return;
-        }
-        if (done) {
-          const tail = decoder.decode();
-          for (const frame of parser.feed(tail)) {
-            if (frame.event === 'done') onTrailingDone(frame);
-          }
-          for (const frame of parser.flush()) {
-            if (frame.event === 'done') onTrailingDone(frame);
-          }
-          return;
-        }
-        const chunkText = decoder.decode(value, { stream: true });
-        for (const frame of parser.feed(chunkText)) {
-          if (frame.event === 'done') onTrailingDone(frame);
-        }
-      }
-    } catch {
-      // Trailing bytes after a terminal SSE event must never disrupt completed UI state.
-    }
-  })();
-}
 
 export interface SendMessageOptions {
   modelProfile?: ModelProfileId;
@@ -316,58 +116,8 @@ export function useChatStream(): UseChatStreamResult {
   const activeRequestIdRef = useRef<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const abortedByUserRef = useRef(false);
-  const pendingTokensRef = useRef('');
-  const flushScheduledRef = useRef<{ type: 'raf' | 'timeout'; id: number } | null>(null);
-
-  const cancelScheduledFlush = useCallback(() => {
-    const scheduled = flushScheduledRef.current;
-    if (!scheduled) return;
-    if (scheduled.type === 'raf' && typeof cancelAnimationFrame === 'function') {
-      cancelAnimationFrame(scheduled.id);
-    } else if (scheduled.type === 'timeout') {
-      clearTimeout(scheduled.id);
-    }
-    flushScheduledRef.current = null;
-  }, []);
-
-  const flushPendingTokens = useCallback(() => {
-    cancelScheduledFlush();
-    const chunk = pendingTokensRef.current;
-    if (chunk) {
-      pendingTokensRef.current = '';
-      appendTokenChunk(chunk);
-    }
-  }, [appendTokenChunk, cancelScheduledFlush]);
-
-  const scheduleTokenAppend = useCallback(
-    (token: string) => {
-      pendingTokensRef.current += token;
-      if (flushScheduledRef.current) return;
-
-      if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-        const id = window.requestAnimationFrame(() => {
-          flushScheduledRef.current = null;
-          const chunk = pendingTokensRef.current;
-          if (chunk) {
-            pendingTokensRef.current = '';
-            appendTokenChunk(chunk);
-          }
-        });
-        flushScheduledRef.current = { type: 'raf', id };
-      } else {
-        const id = setTimeout(() => {
-          flushScheduledRef.current = null;
-          const chunk = pendingTokensRef.current;
-          if (chunk) {
-            pendingTokensRef.current = '';
-            appendTokenChunk(chunk);
-          }
-        }, 16) as unknown as number;
-        flushScheduledRef.current = { type: 'timeout', id };
-      }
-    },
-    [appendTokenChunk],
-  );
+  const { scheduleTokenAppend, flushPendingTokens, cancelScheduledFlush, resetPendingTokens } =
+    useTokenBatchBuffer(appendTokenChunk);
 
   const clearThinkingState = useCallback(() => {
     thinkingStageRef.current = null;
@@ -411,8 +161,7 @@ export function useChatStream(): UseChatStreamResult {
       if (ownedManagerGen !== null) {
         abortActiveStream(ownedManagerGen);
       }
-      cancelScheduledFlush();
-      pendingTokensRef.current = '';
+      resetPendingTokens();
       isStreamingRef.current = false;
       clearThinkingState();
     });
@@ -481,8 +230,7 @@ export function useChatStream(): UseChatStreamResult {
         abortControllerRef.current.abort();
         abortControllerRef.current = null;
       }
-      cancelScheduledFlush();
-      pendingTokensRef.current = '';
+      resetPendingTokens();
       isStreamingRef.current = false;
       clearThinkingState();
       setStreamError(null);
@@ -544,8 +292,7 @@ export function useChatStream(): UseChatStreamResult {
 
       isStreamingRef.current = true;
       abortedByUserRef.current = false;
-      pendingTokensRef.current = '';
-      cancelScheduledFlush();
+      resetPendingTokens();
       setStreamError(null);
       setStreamErrorCode(null);
       thinkingStageRef.current = null;
@@ -809,8 +556,7 @@ export function useChatStream(): UseChatStreamResult {
               typeof parsed?.request_id === 'string' && parsed.request_id.trim()
                 ? parsed.request_id.trim()
                 : requestId;
-            cancelScheduledFlush();
-            pendingTokensRef.current = '';
+            resetPendingTokens();
             clearStreamBuffer();
             commitSaveProposal(
               {
@@ -825,8 +571,7 @@ export function useChatStream(): UseChatStreamResult {
             break;
           }
           case 'no_answer': {
-            cancelScheduledFlush();
-            pendingTokensRef.current = '';
+            resetPendingTokens();
             const msg =
               typeof parsed?.message === 'string' && parsed.message.trim()
                 ? parsed.message.trim()
@@ -858,8 +603,7 @@ export function useChatStream(): UseChatStreamResult {
               .map((opt) => opt.trim())
               .slice(0, 4);
 
-            cancelScheduledFlush();
-            pendingTokensRef.current = '';
+            resetPendingTokens();
             clearStreamBuffer();
             commitClarification(
               {
