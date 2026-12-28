@@ -4,14 +4,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
 import type { ChatResponseMode, CitationItemDTO } from '@/lib/dtos';
 import type { ThinkingStage } from '@/hooks/useChatStream';
-import {
-  ThoughtChain,
-  ThoughtChainContent,
-  ThoughtChainItem,
-  ThoughtChainStep,
-  ThoughtChainTrigger,
-  type ThoughtStepStatus,
-} from '@/components/ui/thought-chain';
 import { CitationCardsTray } from './CitationCardsTray';
 
 export interface StreamingMessageProps {
@@ -26,6 +18,8 @@ export interface StreamingMessageProps {
   thinkingStage?: ThinkingStage | null;
   className?: string;
 }
+
+type ThoughtStepStatus = 'pending' | 'active' | 'done';
 
 interface ResolvedThoughtStep {
   id: string;
@@ -159,8 +153,8 @@ export function WikiMeAvatar({ size = 24 }: { size?: number }) {
     >
       <span
         aria-hidden="true"
-        className="font-[family-name:var(--font-brand-serif)] italic font-medium leading-none"
-        style={{ fontSize: isDefaultSize ? 15 : Math.round(size * 0.62) }}
+        className="font-sans not-italic font-semibold leading-none tracking-[-0.03em]"
+        style={{ fontSize: isDefaultSize ? 14 : Math.round(size * 0.58) }}
       >
         W
       </span>
@@ -203,7 +197,6 @@ export function StreamingMessage({
   const hadAwaitedTokensRef = useRef(shouldDisplayThoughtChain);
   const [showThoughtChain, setShowThoughtChain] = useState(shouldDisplayThoughtChain);
   const [isExitingThoughtChain, setIsExitingThoughtChain] = useState(false);
-  const [userExpandedSteps, setUserExpandedSteps] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (!hasContent) {
@@ -248,6 +241,7 @@ export function StreamingMessage({
     () => resolveThoughtSteps(thinkingStage, streamingStatus, responseMode),
     [responseMode, streamingStatus, thinkingStage],
   );
+  const activeStep = steps.find((step) => step.status === 'active') ?? steps[0];
 
   const showNeutralPending = !hasContent && !showThoughtChain && isPendingIntent;
 
@@ -265,15 +259,19 @@ export function StreamingMessage({
             data-testid="chat-pending-intent"
             role="status"
             aria-label="Preparing reply"
-            className="inline-flex items-center gap-1.5 py-2 px-1"
+            className="inline-flex items-center gap-2 py-1.5 text-[13.5px] leading-5 text-[var(--text-secondary)]"
           >
-            <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-muted,#85858B)] animate-pulse motion-reduce:animate-none" />
-            <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-muted,#85858B)] animate-pulse [animation-delay:150ms] motion-reduce:animate-none" />
-            <span className="h-1.5 w-1.5 rounded-full bg-[var(--text-muted,#85858B)] animate-pulse [animation-delay:300ms] motion-reduce:animate-none" />
+            <span
+              className="inline-flex w-6 h-6 shrink-0 items-center justify-center text-[var(--text-primary)]"
+              aria-hidden="true"
+            >
+              <span className="loader scale-[0.42]" />
+            </span>
+            <span className="truncate">Preparing reply</span>
           </div>
         )}
 
-        {showThoughtChain && (
+        {showThoughtChain && activeStep && (
           <div
             role={isExitingThoughtChain ? undefined : 'status'}
             aria-live={isExitingThoughtChain ? undefined : 'polite'}
@@ -285,31 +283,19 @@ export function StreamingMessage({
             }`}
           >
             <div className="overflow-hidden min-h-0">
-              <ThoughtChain>
-                {steps.map((step, index) => {
-                  const isOpen = userExpandedSteps[step.id] ?? step.status === 'active';
-                  return (
-                    <ThoughtChainStep
-                      key={step.id}
-                      status={step.status}
-                      open={isOpen}
-                      defaultOpen={step.status === 'active'}
-                      onOpenChange={(nextOpen: boolean) => {
-                        setUserExpandedSteps((prev) => ({
-                          ...prev,
-                          [step.id]: nextOpen,
-                        }));
-                      }}
-                      isLast={index === steps.length - 1}
-                    >
-                      <ThoughtChainTrigger>{step.label}</ThoughtChainTrigger>
-                      <ThoughtChainContent>
-                        <ThoughtChainItem>{step.detail}</ThoughtChainItem>
-                      </ThoughtChainContent>
-                    </ThoughtChainStep>
-                  );
-                })}
-              </ThoughtChain>
+              <div
+                data-slot="streaming-status"
+                data-stage={activeStep.id}
+                className="inline-flex max-w-full items-center gap-2 py-1.5 text-[13.5px] leading-5 text-[var(--text-secondary)]"
+              >
+                <span
+                  className="inline-flex w-6 h-6 shrink-0 items-center justify-center text-[var(--text-primary)]"
+                  aria-hidden="true"
+                >
+                  <span className="loader scale-[0.42]" />
+                </span>
+                <span className="truncate">{activeStep.label}</span>
+              </div>
             </div>
           </div>
         )}

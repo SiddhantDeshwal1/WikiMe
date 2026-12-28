@@ -239,7 +239,10 @@ test.describe('WikiMe Knowledge Loop E2E (Mocked)', () => {
     await page.getByRole('button', { name: 'Dismiss completed upload' }).click();
 
     // 2. Verify newly indexed memory appears in Knowledge Library drawer and closes with Escape
-    await page.getByRole('button', { name: 'Library' }).click();
+    await expect(page.getByRole('button', { name: 'Library' })).toHaveCount(0);
+    await page.evaluate(() => {
+      window.dispatchEvent(new CustomEvent('wikime:open-memory', { detail: {} }));
+    });
     const libraryDialog = page.getByRole('dialog', { name: 'Knowledge Library' });
     await expect(libraryDialog).toBeVisible();
     await expect(libraryDialog.getByText('PgBouncer Architecture Revised')).toBeVisible();
@@ -462,46 +465,36 @@ test.describe('WikiMe Knowledge Loop E2E (Mocked)', () => {
     await page.getByRole('button', { name: 'Send prompt' }).click();
 
     const chatLog = page.getByRole('log');
-    const stepUnderstanding = chatLog
-      .locator('[data-slot="thought-chain-step"]')
-      .filter({ hasText: 'Understanding your question' });
-    const stepRetrieving = chatLog
-      .locator('[data-slot="thought-chain-step"]')
-      .filter({ hasText: 'Checking your saved knowledge' });
-    const stepGenerating = chatLog
-      .locator('[data-slot="thought-chain-step"]')
-      .filter({ hasText: 'Preparing your answer' });
+    const statusRow = chatLog.locator('[data-slot="streaming-status"]');
 
     // Initial neutral pending indicator before intent/status arrives
     await expect(chatLog.getByTestId('chat-pending-intent')).toBeVisible();
+    await expect(chatLog.locator('.loader')).toHaveCount(1);
     await expect(chatLog.locator('[data-slot="thought-chain"]')).toHaveCount(0);
 
     // Stage 1: Understanding your question (active)
     await page.evaluate(() => {
       (window as unknown as { __advanceStagedSse: () => void }).__advanceStagedSse();
     });
-    await expect(stepUnderstanding).toHaveAttribute('data-status', 'active');
-    await expect(stepRetrieving).toHaveAttribute('data-status', 'pending');
-    await expect(stepGenerating).toHaveAttribute('data-status', 'pending');
-    await expect(chatLog.locator('.wm-spin-750')).toHaveCount(1);
+    await expect(statusRow).toHaveAttribute('data-stage', 'understanding');
+    await expect(statusRow).toContainText('Understanding your question');
+    await expect(chatLog.locator('.loader')).toHaveCount(1);
 
     // Stage 2: Checking your saved knowledge (retrieving)
     await page.evaluate(() => {
       (window as unknown as { __advanceStagedSse: () => void }).__advanceStagedSse();
     });
-    await expect(stepUnderstanding).toHaveAttribute('data-status', 'done');
-    await expect(stepRetrieving).toHaveAttribute('data-status', 'active');
-    await expect(stepGenerating).toHaveAttribute('data-status', 'pending');
-    await expect(chatLog.locator('.wm-spin-750')).toHaveCount(1);
+    await expect(statusRow).toHaveAttribute('data-stage', 'retrieving');
+    await expect(statusRow).toContainText('Checking your saved knowledge');
+    await expect(chatLog.locator('.loader')).toHaveCount(1);
 
     // Stage 3: Preparing your answer (generating)
     await page.evaluate(() => {
       (window as unknown as { __advanceStagedSse: () => void }).__advanceStagedSse();
     });
-    await expect(stepUnderstanding).toHaveAttribute('data-status', 'done');
-    await expect(stepRetrieving).toHaveAttribute('data-status', 'done');
-    await expect(stepGenerating).toHaveAttribute('data-status', 'active');
-    await expect(chatLog.locator('.wm-spin-750')).toHaveCount(1);
+    await expect(statusRow).toHaveAttribute('data-stage', 'generating');
+    await expect(statusRow).toContainText('Preparing your answer');
+    await expect(chatLog.locator('.loader')).toHaveCount(1);
 
     // Final stage: token + citation + done
     await page.evaluate(() => {
@@ -512,9 +505,10 @@ test.describe('WikiMe Knowledge Loop E2E (Mocked)', () => {
     ).toBeVisible();
     await expect(chatLog.getByRole('button', { name: /PgBouncer Pooling/i })).toBeVisible();
 
-    // Verify ThoughtChain exits and zero spinners remain after completion
+    // Verify status loader exits and zero spinners remain after completion
+    await expect(chatLog.locator('[data-slot="streaming-status"]')).toHaveCount(0);
     await expect(chatLog.locator('[data-slot="thought-chain"]')).toHaveCount(0);
-    await expect(chatLog.locator('.wm-spin-750')).toHaveCount(0);
+    await expect(chatLog.locator('.loader')).toHaveCount(0);
   });
 
   test('supports /upload entry without empty chat creation, greeting without ThoughtChain flash, and /chat/[chatId] reload hydration', async ({

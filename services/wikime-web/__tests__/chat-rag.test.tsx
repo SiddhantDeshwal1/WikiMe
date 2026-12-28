@@ -535,14 +535,11 @@ describe('useChatStream & Chat RAG UI', () => {
       />,
     );
     expect(
-      screen.getByText('Understanding your question').closest('[data-slot="thought-chain-step"]'),
-    ).toHaveAttribute('data-status', 'done');
-    expect(
-      screen.getByText('Checking your saved knowledge').closest('[data-slot="thought-chain-step"]'),
-    ).toHaveAttribute('data-status', 'active');
-    expect(
-      screen.getByText('Preparing your answer').closest('[data-slot="thought-chain-step"]'),
-    ).toHaveAttribute('data-status', 'pending');
+      screen.getByText('Checking your saved knowledge').closest('[data-slot="streaming-status"]'),
+    ).toHaveAttribute('data-stage', 'retrieving');
+    expect(document.querySelector('.loader')).toBeInTheDocument();
+    expect(screen.queryByText('Understanding your question')).not.toBeInTheDocument();
+    expect(screen.queryByText('Preparing your answer')).not.toBeInTheDocument();
 
     // Duplicate retrieving event does not regress
     await act(async () => {
@@ -574,15 +571,10 @@ describe('useChatStream & Chat RAG UI', () => {
       />,
     );
     expect(
-      screen.getByText('Understanding your question').closest('[data-slot="thought-chain-step"]'),
-    ).toHaveAttribute('data-status', 'done');
-    expect(
-      screen.getByText('Checking your saved knowledge').closest('[data-slot="thought-chain-step"]'),
-    ).toHaveAttribute('data-status', 'done');
-    expect(
-      screen.getByText('Preparing your answer').closest('[data-slot="thought-chain-step"]'),
-    ).toHaveAttribute('data-status', 'active');
-    expect(screen.getByText('Drafting a clear response')).toBeInTheDocument();
+      screen.getByText('Preparing your answer').closest('[data-slot="streaming-status"]'),
+    ).toHaveAttribute('data-stage', 'generating');
+    expect(document.querySelector('.loader')).toBeInTheDocument();
+    expect(screen.queryByText('Drafting a clear response')).not.toBeInTheDocument();
 
     // Duplicate generating and out-of-order retrieving events must not regress stage
     await act(async () => {
@@ -829,11 +821,9 @@ describe('useChatStream & Chat RAG UI', () => {
     );
     expect(screen.getAllByText('Working on your request').length).toBeGreaterThanOrEqual(1);
     expect(
-      container.querySelectorAll('[data-slot="thought-chain-step"][data-status="done"]'),
-    ).toHaveLength(0);
-    expect(
-      container.querySelectorAll('[data-slot="thought-chain-step"][data-status="active"]'),
+      container.querySelectorAll('[data-slot="streaming-status"][data-stage="unknown"]'),
     ).toHaveLength(1);
+    expect(container.querySelector('.loader')).toBeInTheDocument();
 
     await act(async () => {
       controlled.push('event: done\ndata: {"conversation_id":"conv_fallback"}\n\n');
@@ -851,7 +841,7 @@ describe('useChatStream & Chat RAG UI', () => {
         streamingStatus="Searching saved knowledge..."
       />,
     );
-    expect(streamContainer.querySelector('.wm-spin-750')).toBeInTheDocument();
+    expect(streamContainer.querySelector('.loader')).toBeInTheDocument();
 
     rerender(
       <StreamingMessage

@@ -387,22 +387,8 @@ test.describe('Phase 11 Stage 11.1 — V2 Chat & Knowledge UX E2E (Mocked)', () 
     await expect(prodOptionBtn).toBeFocused();
     await page.keyboard.press('Enter');
 
-    // Progress sequentially through all 5 v2 pipeline stages
-    const stepUnderstanding = chatLog
-      .locator('[data-slot="thought-chain-step"]')
-      .filter({ hasText: 'Understanding your question' });
-    const stepRetrieving = chatLog
-      .locator('[data-slot="thought-chain-step"]')
-      .filter({ hasText: 'Checking your saved knowledge' });
-    const stepCheckingEvidence = chatLog
-      .locator('[data-slot="thought-chain-step"]')
-      .filter({ hasText: 'Checking evidence sufficiency' });
-    const stepGenerating = chatLog
-      .locator('[data-slot="thought-chain-step"]')
-      .filter({ hasText: 'Preparing your answer' });
-    const stepVerifying = chatLog
-      .locator('[data-slot="thought-chain-step"]')
-      .filter({ hasText: 'Verifying answer' });
+    // Progress sequentially through all 5 v2 pipeline stages via single-line status loader
+    const statusRow = chatLog.locator('[data-slot="streaming-status"]');
 
     const advance = async () => {
       await page.evaluate(() => {
@@ -411,26 +397,25 @@ test.describe('Phase 11 Stage 11.1 — V2 Chat & Knowledge UX E2E (Mocked)', () 
     };
 
     await advance();
-    await expect(stepUnderstanding).toHaveAttribute('data-status', 'active');
+    await expect(statusRow).toHaveAttribute('data-stage', 'understanding');
+    await expect(statusRow).toContainText('Understanding your question');
 
     await advance();
-    await expect(stepUnderstanding).toHaveAttribute('data-status', 'done');
-    await expect(stepRetrieving).toHaveAttribute('data-status', 'active');
+    await expect(statusRow).toHaveAttribute('data-stage', 'retrieving');
+    await expect(statusRow).toContainText('Checking your saved knowledge');
 
     await advance();
-    await expect(stepRetrieving).toHaveAttribute('data-status', 'done');
-    await expect(stepCheckingEvidence).toHaveAttribute('data-status', 'active');
+    await expect(statusRow).toHaveAttribute('data-stage', 'checking_evidence');
+    await expect(statusRow).toContainText('Checking evidence sufficiency');
 
     await advance();
-    await expect(stepCheckingEvidence).toHaveAttribute('data-status', 'done');
-    await expect(stepGenerating).toHaveAttribute('data-status', 'active');
+    await expect(statusRow).toHaveAttribute('data-stage', 'generating');
+    await expect(statusRow).toContainText('Preparing your answer');
 
     await advance();
-    await expect(stepGenerating).toHaveAttribute('data-status', 'done');
-    await expect(stepVerifying).toHaveAttribute('data-status', 'active');
-    await expect(
-      chatLog.getByText('Checking accuracy and citations before displaying'),
-    ).toBeVisible();
+    await expect(statusRow).toHaveAttribute('data-stage', 'verifying');
+    await expect(statusRow).toContainText('Verifying answer');
+    await expect(chatLog.locator('.loader')).toHaveCount(1);
 
     // Token arrival shows "Verified response" pill and approved answer text
     await advance();
@@ -439,8 +424,9 @@ test.describe('Phase 11 Stage 11.1 — V2 Chat & Knowledge UX E2E (Mocked)', () 
 
     // Citations + done event commit the turn with partial/conflict/snapshot callouts
     await advance();
+    await expect(chatLog.locator('[data-slot="streaming-status"]')).toHaveCount(0);
     await expect(chatLog.locator('[data-slot="thought-chain"]')).toHaveCount(0);
-    await expect(chatLog.locator('.wm-spin-750')).toHaveCount(0);
+    await expect(chatLog.locator('.loader')).toHaveCount(0);
 
     await expect(chatLog.getByText('Partial answer')).toBeVisible();
     await expect(chatLog.getByText('Missing from saved knowledge')).toBeVisible();
@@ -607,8 +593,14 @@ test.describe('Phase 11 Stage 11.1 — V2 Chat & Knowledge UX E2E (Mocked)', () 
     );
     await expect(chatLog).not.toContainText(/Nothing found in your saved knowledge/i);
 
-    // 2. Toggle Temporary chat (incognito) and verify temporary + history isolation
+    // 2. Temporary chat option hides once a chat has started; start a New chat to toggle it
     const tempChatBtn = page.getByRole('button', { name: 'Temporary chat' });
+    await expect(tempChatBtn).toHaveCount(0);
+    await page.getByRole('button', { name: 'Open navigation menu' }).click();
+    await page
+      .getByRole('dialog', { name: 'Mobile navigation drawer' })
+      .getByRole('link', { name: 'New chat' })
+      .click();
     await expect(tempChatBtn).toBeVisible();
     await tempChatBtn.click();
     await expect(page.getByText('Temporary chat — not saved to history')).toHaveCount(0);

@@ -215,13 +215,14 @@ describe('Phase 11 Stage 11.1 — V2 Chat UX, Verified Delivery & Evidence Inspe
         />,
       );
       expect(
-        screen.getByText(item.label).closest('[data-slot="thought-chain-step"]'),
-      ).toHaveAttribute('data-status', 'active');
+        screen.getByText(item.label).closest('[data-slot="streaming-status"]'),
+      ).toHaveAttribute('data-stage', item.stage);
+      expect(document.querySelector('.loader')).toBeInTheDocument();
     }
 
     expect(
-      screen.getByText('Checking accuracy and citations before displaying'),
-    ).toBeInTheDocument();
+      screen.queryByText('Checking accuracy and citations before displaying'),
+    ).not.toBeInTheDocument();
 
     // Unknown additive stage falls back cleanly without crashing
     await act(async () => {
