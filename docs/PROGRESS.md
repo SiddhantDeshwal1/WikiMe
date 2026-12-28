@@ -14,6 +14,12 @@ The former multimodal blueprint, high-level specifications, and PHASE/STEP check
 
 # Roadmap & Tasks
 
+- [ ] **V1_055: Four-Service Low Level Design Refactor** ([active plan](plans/ongoing/plan_v1_055_four_service_lld_refactor.md))
+  - [ ] Freeze behavior and contract baselines across database, backend, AI, and web.
+  - [ ] Refactor proven design hotspots behind stable public interfaces, one verified service at a time.
+  - [ ] Pass full affected suites and cross-service regression gates without changing user-visible behavior.
+  - NOTE: Added alongside active V1_053 at the user's explicit request; V1_053 release and cutover gates remain independent.
+
 - [ ] **V1_053: Knowledge-First Assistant & Three-Layer Ingestion Rebuilds** ([assistant plan](plans/ongoing/plan_v1_053_knowledge_first_assistant_rebuild.md), [ingestion plan](plans/ongoing/plan_v1_053_ingestion_rebuild.md), [repair and release plan](plans/ongoing/plan_v1_053_repair_and_release.md), [cutover runbook](deployment/v1-053-cutover-and-rollback.md))
   - [x] Archive superseded [master plan](plans/completed/plan_v1_053_master_execution.md) and activate only the two rebuild plans.
   - [x] Implement & verify assistant rebuild locally (`KnowledgeAssistantPipeline`, migration `0012`, Layer-2 `knowledge_units` search, 4-layer verification gate, automatic labeled general fallback, all 6 disappearing-message fixes + `chatId` preservation fix, `e2e/chat-message-lifecycle.spec.ts` `10/10`, `test_v1_053_full_pipeline_e2e.py` `33/33`).

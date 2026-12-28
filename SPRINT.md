@@ -1,5 +1,30 @@
 # Current Sprint
 
+## V1_055 — Four-Service Low Level Design Refactor
+
+- **Author/Assignee:** @siddhantdeshwal1
+- **Task:** V1_055 - Four-Service Low Level Design Refactor
+- **Started:** 2026-12-27 16:42:07
+- **Plan:** `docs/plans/ongoing/plan_v1_055_four_service_lld_refactor.md`
+- **Assignment:** Added alongside V1_053 at the user's request; V1_053 remains active.
+
+### Sprint Checklist (`V1_055`)
+
+- [x] Phase 0: Freeze baseline behavior, contracts, and test results.
+- NOTE (2026-12-27): Baseline green at `9f15450`: DB `180/180`, Backend `265/265`, AI `794 passed / 2 skipped / 2 xfailed` (PG16 `55432` + Qdrant `v1.21.0` `56333`), Web format/typecheck/lint/build/Vitest `280/280`/E2E `56/56`, OpenAPI + DB export snapshots captured. Live-provider `NVIDIA_API_KEY` quality gates remain unrun and gated by V1_053.
+- [x] Phase 1: Refactor the shared database evidence repository behind its stable facade.
+- NOTE (2026-12-27): `evidence.py` split 7,119L -> 323L facade + `_evidence/` (8 collaborators + `errors.py` + `sql.py`) + `_base.in_tx`. AST/export parity verified; `ruff` clean; DB suite `185/185`, direct AI consumer tests `51/51`. Full backend/AI suites run in Phases 2–3.
+- [x] Phase 2: Separate backend ingestion and chat use cases behind existing routes.
+- NOTE (2026-12-27): `knowledge/service.py` 5,056L -> 261L facade + 8 modules; `chat/router.py` 2,329L -> 614L + 6 modules. OpenAPI 46/46 byte-identical; `ruff F821–F823` clean; backend suite `276/276` (incl. 11 characterization tests & 3 pinned baseline quirks).
+- [x] Phase 3: Separate AI worker handlers and runtime composition.
+- NOTE (2026-12-27): `worker.py` 4,658L -> 1,097L + `worker_runtime/` + 7 handlers; `main.py` 1,796L -> 884L + `composition/{assistant,runtime}.py`. OpenAPI `8/8` byte-identical; `ruff F821–F823` clean; affected rerun `44/44` (combined `801 passed, 2 skipped, 2 xfailed`); 12-fixture PG16/Qdrant eval `12/12` (`25/25` builds, `100%` parity/span). Live NVIDIA gates unrun (V1_053).
+- [x] Phase 4: Separate web chat, ingestion review, and API client responsibilities.
+- NOTE (2026-12-27): `apiClient.ts` 1,351L -> 66L barrel + `lib/api/*`; `useChatStream.ts` 1,197L -> 942L (+ `sseParser`, `chatStreamStages`, `useTokenBatchBuffer`); `IngestReviewCard.tsx` 1,770L -> 1,567L (+ `reviewHelpers`, `PartialExtractionBanner`). `CANVAS_WARNINGS=0`; format/typecheck/lint/build/Vitest `288/288`/E2E `56/56` green.
+- [ ] Phase 5: Run cross-service parity and release gates; synchronize documentation.
+- NOTE (2026-12-27): All local Phase 5 contract parity checks (`DB` 46 exports, `Backend` 46 OpenAPI paths, `AI` 8 OpenAPI paths, `Web` 94 DTOs, `0` migrations, governance/font checks) and all 4 service `ARCHITECTURE.md` updates passed. Disposable PG16/Qdrant containers removed. Unrun/gated: live `NVIDIA_API_KEY` quality gates, Qdrant `v1.12.6` CI parity, commit/push, and authorized production release (gated on `V1_053`).
+
+---
+
 - **Author/Assignee:** @siddhantdeshwal1
 - **Task:** V1_053 - Knowledge-First Assistant & Three-Layer Ingestion Rebuilds
 - **Started:** 2026-12-24 15:15:00
