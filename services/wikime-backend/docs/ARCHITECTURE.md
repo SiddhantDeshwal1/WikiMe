@@ -171,3 +171,11 @@ sequenceDiagram
     end
     GW->>PG: Persist assistant message & verified citations (unless temporary)
 ```
+
+## V1_055 Internal Module Boundaries
+
+- `app/knowledge/service.py` (261 lines) is a compatibility facade preserving `IngestService`, `MemorySearchService`, `get_qdrant_store`, `close_qdrant_store`, `_QDRANT_SINGLETON`, and `_draft_to_dto`. Workflow implementations live in:
+  - `mappers.py` (pure DTO projection helpers; imported directly by `app/chat/router.py`), `conflict_strategies.py`, `ingest_submission.py`, `draft_review.py`, `corrections.py`, `conflict_resolution.py`, `confirmation.py`, and `memory_search.py`.
+- `app/chat/router.py` (614 lines) retains all `/api/v1/*` routes and call-time resolution of `get_db_pool`, `ConversationRepository`, and `TokenUsageRepository`, delegating to:
+  - `telemetry.py`, `citations.py`, `replay.py`, `turn_setup.py`, `stream_proxy.py`, and `audio.py`.
+- `app/auth/router.py` and `app/auth/worker.py` remain decoupled and unchanged. All 46 OpenAPI paths and SSE event contracts are unchanged.
