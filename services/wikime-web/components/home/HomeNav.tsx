@@ -40,7 +40,7 @@ export function HomeNav({
             FOCUS_RING_CLASS,
           )}
         >
-          <span className="font-[family-name:var(--font-brand-serif)] italic text-[30px] leading-none font-medium tracking-[-0.03em] text-[#121212]">
+          <span className="font-sans not-italic text-[28px] leading-none font-semibold tracking-[-0.03em] text-[#121212]">
             WikiMe
           </span>
         </Link>

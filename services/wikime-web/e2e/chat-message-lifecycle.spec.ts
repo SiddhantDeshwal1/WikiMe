@@ -768,8 +768,8 @@ test.describe('V1_053 Chat Message Lifecycle E2E (Real Chromium)', () => {
     await page.getByRole('button', { name: 'Send prompt' }).click();
     await expect(page.getByRole('button', { name: 'Stop generation' })).toBeVisible();
 
-    await page.getByRole('link', { name: 'Dead reports triage' }).click();
-    await expect(page).toHaveURL(/\/triage$/);
+    await page.getByRole('link', { name: 'Conflicts' }).click();
+    await expect(page).toHaveURL(/\/conflicts$/);
 
     await page.getByRole('link', { name: 'New chat' }).click();
     await expect(page).toHaveURL(/\/chat$/);

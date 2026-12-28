@@ -62,7 +62,7 @@ export function AuthCardLogo({ className }: AuthCardLogoProps) {
   return (
     <span
       className={cn(
-        'inline-block mb-4 font-[family-name:var(--font-brand-serif)] italic text-[36px] leading-none font-medium tracking-[-0.025em] text-white select-none',
+        'inline-block mb-4 font-sans not-italic text-[34px] leading-none font-semibold tracking-[-0.03em] text-white select-none',
         className,
       )}
     >

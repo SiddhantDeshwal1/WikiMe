@@ -265,9 +265,10 @@ for (const reducedMotion of ['no-preference', 'reduce'] as const) {
     await promptInput.click();
     const expandedComposer = page.locator('[data-state="expanded"]').filter({ has: promptInput });
     await expect(expandedComposer).toBeVisible();
+    // With the 70%-wider 462px sidebar at 1440px viewport (48px canvas padding), max composer width is 930px.
     await expect
       .poll(async () => Math.round((await expandedComposer.boundingBox())?.width ?? 0))
-      .toBe(960);
+      .toBe(930);
 
     // Zero horizontal overflow at 1440x900 with sidebar expanded and collapsed
     const sidebar = page.locator('aside[aria-label="Navigation sidebar"]');

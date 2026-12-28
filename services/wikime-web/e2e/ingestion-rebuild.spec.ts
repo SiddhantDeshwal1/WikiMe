@@ -568,7 +568,11 @@ test.describe('V1_053 Ingestion Rebuild E2E (Real Chromium)', () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto('/chat');
 
-    await page.getByRole('button', { name: 'Library' }).click();
+    // Library button was removed from Sidebar; open Knowledge Library via the app event.
+    await expect(page.getByRole('button', { name: 'Library' })).toHaveCount(0);
+    await page.evaluate(() => {
+      window.dispatchEvent(new CustomEvent('wikime:open-memory', { detail: {} }));
+    });
     const libraryDialog = page.getByRole('dialog', { name: 'Knowledge Library' });
     await expect(libraryDialog).toBeVisible();
     await expect(libraryDialog.getByText('Quarterly Roadmap')).toBeVisible();

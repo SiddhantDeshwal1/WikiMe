@@ -76,6 +76,16 @@ export function AppShell({ children }: AppShellProps) {
     void useUIStore.persist.rehydrate();
   }, []);
 
+  // Ensure LibraryDrawer mounts and opens when triggered via wikime:open-memory (e.g. from SearchModal).
+  useEffect(() => {
+    const handleOpenMemory = () => {
+      setHasOpenedLibrary(true);
+      useUIStore.getState().setLibraryDrawerOpen(true);
+    };
+    window.addEventListener('wikime:open-memory', handleOpenMemory);
+    return () => window.removeEventListener('wikime:open-memory', handleOpenMemory);
+  }, []);
+
   // Fallback Cmd/Ctrl+K listener until SearchModal mounts its own listener (prevents double-toggle).
   useEffect(() => {
     if (hasOpenedSearch) return;

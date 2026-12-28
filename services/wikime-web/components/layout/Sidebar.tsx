@@ -3,13 +3,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  CircleAlert,
   Filter,
   GitMerge,
   History,
-  Library,
   MessagesSquare,
   PanelLeftClose,
   X,
@@ -27,7 +25,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Gauge, getUsageLimitColor, resolveTokenLimitWindows } from '@/components/ui/gauge';
 import { useTokenUsageSummary } from '@/hooks/useTokenUsageSummary';
-import { listConflicts, listConversations, listDeadReports } from '@/lib/apiClient';
+import { deleteConversation, listConflicts, listConversations } from '@/lib/apiClient';
 import { switchToConversation } from '@/lib/chatStreamManager';
 import type { ConversationDTO } from '@/lib/dtos';
 import { matchesConversationId, toChatRouteId } from '@/lib/ingestDisplay';
@@ -36,6 +34,7 @@ import { useChatStore } from '@/stores/chatStore';
 import { useIngestStore } from '@/stores/ingestStore';
 import { useUIStore } from '@/stores/uiStore';
 import { cn } from '@/lib/utils';
+import { SidebarChatRow } from './SidebarChatRow';
 import { UserAvatar } from './UserAvatar';
 
 interface SidebarProps {
@@ -62,22 +61,26 @@ interface NavItemConfig {
 const focusRing =
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]';
 
-export function Sidebar({
-  failedScrapesCount,
-  conflictsCount,
-  isMobileOpen = false,
-  onMobileClose,
-}: SidebarProps) {
+const SIDEBAR_EXPANDED_WIDTH = 462;
+const SIDEBAR_COLLAPSED_WIDTH = 64;
+
+export function Sidebar({ conflictsCount, isMobileOpen = false, onMobileClose }: SidebarProps) {
   const router = useRouter();
   const pathname = usePathname();
+  const queryClient = useQueryClient();
 
   const toggleHistoryDrawer = useUIStore((s) => s.toggleHistoryDrawer);
-  const toggleLibraryDrawer = useUIStore((s) => s.toggleLibraryDrawer);
   const closeAllDrawers = useUIStore((s) => s.closeAllDrawers);
   const isHistoryDrawerOpen = useUIStore((s) => s.isHistoryDrawerOpen);
-  const isLibraryDrawerOpen = useUIStore((s) => s.isLibraryDrawerOpen);
   const isSidebarExpanded = useUIStore((s) => s.isSidebarExpanded);
   const toggleSidebar = useUIStore((s) => s.toggleSidebar);
+  const pinnedConversationIds = useUIStore((s) => s.pinnedConversationIds);
+  const lockedConversationIds = useUIStore((s) => s.lockedConversationIds);
+  const conversationTitleOverrides = useUIStore((s) => s.conversationTitleOverrides);
+  const togglePinConversation = useUIStore((s) => s.togglePinConversation);
+  const toggleLockConversation = useUIStore((s) => s.toggleLockConversation);
+  const setConversationTitleOverride = useUIStore((s) => s.setConversationTitleOverride);
+  const clearConversationLocalMeta = useUIStore((s) => s.clearConversationLocalMeta);
 
   const activeConversationId = useChatStore((s) => s.conversationId);
   const resetChat = useChatStore((s) => s.resetChat);
@@ -120,7 +123,6 @@ export function Sidebar({
   // Eagerly prefetch primary routes for instant client-side navigation
   useEffect(() => {
     router.prefetch?.('/chat');
-    router.prefetch?.('/triage');
     router.prefetch?.('/conflicts');
   }, [router]);
 
@@ -133,12 +135,6 @@ export function Sidebar({
   const conflictsQuery = useQuery({
     queryKey: ['conflicts', workspaceId],
     queryFn: ({ signal }) => listConflicts(signal),
-    enabled: isAuthenticated,
-  });
-
-  const deadReportsQuery = useQuery({
-    queryKey: ['dead-reports', workspaceId],
-    queryFn: ({ signal }) => listDeadReports(signal),
     enabled: isAuthenticated,
   });
 
@@ -158,16 +154,44 @@ export function Sidebar({
     return items.filter((c) => !c.resolution_status || c.resolution_status === 'PENDING').length;
   }, [conflictsQuery.data]);
 
-  const liveFailedScrapesCount = deadReportsQuery.data?.length ?? 0;
-
   const effectiveConflictsCount = conflictsCount ?? liveConflictsCount ?? 0;
-  const effectiveFailedScrapesCount = failedScrapesCount ?? liveFailedScrapesCount ?? 0;
 
   const filteredHistory = useMemo(() => {
+    const pinnedSet = new Set(pinnedConversationIds);
     const needle = filterText.trim().toLowerCase();
-    if (!needle) return conversations;
-    return conversations.filter((item) => item.title.toLowerCase().includes(needle));
-  }, [conversations, filterText]);
+    const withTitles = conversations.map((item) => ({
+      item,
+      displayTitle: conversationTitleOverrides[item.id] ?? item.title,
+      isPinned: pinnedSet.has(item.id),
+    }));
+    const matching = needle
+      ? withTitles.filter((entry) => entry.displayTitle.toLowerCase().includes(needle))
+      : withTitles;
+    // Keep pinned chats at the top while preserving server recency order within each group.
+    return [
+      ...matching.filter((entry) => entry.isPinned),
+      ...matching.filter((entry) => !entry.isPinned),
+    ];
+  }, [conversationTitleOverrides, conversations, filterText, pinnedConversationIds]);
+
+  const deleteMutation = useMutation({
+    mutationFn: (conversationId: string) => deleteConversation(conversationId),
+    onSuccess: (_res, conversationId) => {
+      clearConversationLocalMeta(conversationId);
+      if (matchesConversationId(activeConversationId, conversationId)) {
+        resetChat();
+        if (pathname?.startsWith('/chat/')) {
+          router.push('/chat');
+        }
+      }
+      toast.success('Conversation deleted');
+      void queryClient.invalidateQueries({ queryKey: ['conversations'] });
+      void queryClient.invalidateQueries({ queryKey: ['search'] });
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : 'Unable to delete conversation.');
+    },
+  });
 
   // Reset transient filter state when sidebar collapses or mobile drawer closes
   useEffect(() => {
@@ -205,9 +229,37 @@ export function Sidebar({
     toggleHistoryDrawer();
   };
 
-  const handleLibraryClick = () => {
-    onMobileClose?.();
-    toggleLibraryDrawer();
+  const getConversationUrl = (item: ConversationDTO) => {
+    const itemChatId = item.chat_id ?? toChatRouteId(item.id);
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    return `${origin}/chat/${itemChatId}`;
+  };
+
+  const handleCopyConversationLink = async (item: ConversationDTO) => {
+    const url = getConversationUrl(item);
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+        toast.success('Link copied to clipboard');
+      } else {
+        toast.error('Clipboard is unavailable in this browser.');
+      }
+    } catch {
+      toast.error('Unable to copy link.');
+    }
+  };
+
+  const handleShareConversation = async (item: ConversationDTO, displayTitle: string) => {
+    const url = getConversationUrl(item);
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: displayTitle, url });
+        return;
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+      }
+    }
+    await handleCopyConversationLink(item);
   };
 
   const handleSelectSession = async (item: ConversationDTO) => {
@@ -227,7 +279,7 @@ export function Sidebar({
     }
   };
 
-  const isOverlayOpen = isLibraryDrawerOpen || isHistoryDrawerOpen;
+  const isOverlayOpen = isHistoryDrawerOpen;
   const isNewChatActive = pathname === '/chat' && !isOverlayOpen && activeConversationId === null;
 
   const primaryNavItems: NavItemConfig[] = [
@@ -241,14 +293,6 @@ export function Sidebar({
       ariaCurrent: isNewChatActive ? 'page' : undefined,
     },
     {
-      id: 'library',
-      label: 'Library',
-      icon: Library,
-      onClick: handleLibraryClick,
-      isActive: isLibraryDrawerOpen,
-      ariaPressed: isLibraryDrawerOpen,
-    },
-    {
       id: 'history',
       label: 'Chat history',
       icon: History,
@@ -256,17 +300,6 @@ export function Sidebar({
       isActive: isHistoryDrawerOpen,
       ariaPressed: isHistoryDrawerOpen,
       railOnly: true,
-    },
-    {
-      id: 'triage',
-      label: 'Dead reports triage',
-      icon: CircleAlert,
-      href: '/triage',
-      onClick: handleRouteLinkClick,
-      isActive: pathname === '/triage' && !isOverlayOpen,
-      ariaCurrent: pathname === '/triage' ? 'page' : undefined,
-      badgeCount: effectiveFailedScrapesCount,
-      badgeTone: 'muted',
     },
     {
       id: 'conflicts',
@@ -311,7 +344,7 @@ export function Sidebar({
           aria-label="WikiMe Home - Reset chat"
           title="Return to WikiMe chat"
         >
-          <span className="font-[family-name:var(--font-brand-serif)] italic text-[30px] leading-none font-medium tracking-[-0.025em] whitespace-nowrap">
+          <span className="font-sans not-italic text-[26px] leading-none font-semibold tracking-[-0.03em] whitespace-nowrap">
             WikiMe
           </span>
         </Link>
@@ -366,7 +399,7 @@ export function Sidebar({
           title="WikiMe"
           className={cn('rounded-md text-[var(--gx-text)] cursor-pointer', focusRing)}
         >
-          <span className="font-[family-name:var(--font-brand-serif)] italic text-[30px] leading-none font-medium tracking-[-0.04em]">
+          <span className="font-sans not-italic text-[26px] leading-none font-semibold tracking-[-0.03em]">
             W
           </span>
         </Link>
@@ -442,7 +475,7 @@ export function Sidebar({
         </div>
 
         <div className="mt-5 mb-1 pl-3 pr-1 flex items-center justify-between">
-          <p className="text-xs font-medium text-[var(--gx-text-meta)]">All</p>
+          <p className="text-xs font-medium text-[var(--gx-text-meta)]">History</p>
           <button
             type="button"
             onClick={() => {
@@ -502,23 +535,45 @@ export function Sidebar({
           </div>
         </Collapse>
         <ul className="flex flex-col gap-0.5">
-          {filteredHistory.map((item) => {
+          {filteredHistory.map(({ item, displayTitle, isPinned }) => {
             const itemChatId = item.chat_id ?? toChatRouteId(item.id);
             const isSelected =
               matchesConversationId(activeConversationId, item.id) ||
               pathname === `/chat/${itemChatId}`;
+            const isLocked = lockedConversationIds.includes(item.id);
             return (
-              <li key={item.id}>
-                <button
-                  type="button"
-                  disabled={loadingConversationId === item.id}
-                  onClick={() => void handleSelectSession(item)}
-                  className={cn(navRow(isSelected), 'font-normal disabled:opacity-60')}
-                  title={item.title}
-                >
-                  <span className="truncate">{item.title}</span>
-                </button>
-              </li>
+              <SidebarChatRow
+                key={item.id}
+                id={item.id}
+                title={displayTitle}
+                isSelected={isSelected}
+                isLoading={loadingConversationId === item.id}
+                isPinned={isPinned}
+                isLocked={isLocked}
+                isDeleting={deleteMutation.isPending && deleteMutation.variables === item.id}
+                onSelect={() => void handleSelectSession(item)}
+                onTogglePin={() => {
+                  togglePinConversation(item.id);
+                  toast.success(isPinned ? 'Chat unpinned' : 'Chat pinned');
+                }}
+                onRename={(nextTitle) => {
+                  setConversationTitleOverride(item.id, nextTitle);
+                  toast.success('Chat renamed');
+                }}
+                onShare={() => void handleShareConversation(item, displayTitle)}
+                onCopyLink={() => void handleCopyConversationLink(item)}
+                onToggleLock={() => {
+                  toggleLockConversation(item.id);
+                  toast.success(isLocked ? 'Chat unlocked' : 'Chat locked');
+                }}
+                onDelete={() => {
+                  if (isLocked) {
+                    toast.error('Unlock this chat before deleting it.');
+                    return;
+                  }
+                  deleteMutation.mutate(item.id);
+                }}
+              />
             );
           })}
           {filteredHistory.length === 0 && (
@@ -723,7 +778,7 @@ export function Sidebar({
       <aside
         aria-label="Navigation sidebar"
         data-state={isSidebarExpanded ? 'expanded' : 'collapsed'}
-        style={{ width: isSidebarExpanded ? 272 : 64 }}
+        style={{ width: isSidebarExpanded ? SIDEBAR_EXPANDED_WIDTH : SIDEBAR_COLLAPSED_WIDTH }}
         onClick={(event) => {
           if (isSidebarExpanded) return;
           const target = event.target as HTMLElement | null;
@@ -744,7 +799,7 @@ export function Sidebar({
       >
         <div
           className="flex h-full min-h-0 flex-col"
-          style={{ width: isSidebarExpanded ? 272 : 64 }}
+          style={{ width: isSidebarExpanded ? SIDEBAR_EXPANDED_WIDTH : SIDEBAR_COLLAPSED_WIDTH }}
         >
           <div className="flex flex-1 min-h-0 flex-col">
             {renderHeader(isSidebarExpanded, false)}
@@ -768,7 +823,7 @@ export function Sidebar({
           role="dialog"
           aria-modal="true"
           aria-label="Mobile navigation drawer"
-          className="fixed inset-y-0 left-0 z-50 w-[272px] max-w-[84vw] h-full bg-black border-r border-[var(--border)] flex flex-col select-none"
+          className="fixed inset-y-0 left-0 z-50 w-[462px] max-w-[84vw] h-full bg-black border-r border-[var(--border)] flex flex-col select-none"
         >
           {renderHeader(true, true)}
           {renderNav(true)}

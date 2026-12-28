@@ -54,6 +54,14 @@ export interface UIState {
   composerMode: ComposerMode;
   setComposerMode: (mode: ComposerMode | 'capture') => void;
 
+  pinnedConversationIds: string[];
+  lockedConversationIds: string[];
+  conversationTitleOverrides: Record<string, string>;
+  togglePinConversation: (conversationId: string) => void;
+  toggleLockConversation: (conversationId: string) => void;
+  setConversationTitleOverride: (conversationId: string, title: string | null) => void;
+  clearConversationLocalMeta: (conversationId: string) => void;
+
   closeAllDrawers: () => void;
 }
 
@@ -161,6 +169,47 @@ export const useUIStore = create<UIState>()(
       setComposerMode: (mode: ComposerMode | 'capture') =>
         set({ composerMode: normalizeComposerMode(mode) }),
 
+      pinnedConversationIds: [],
+      lockedConversationIds: [],
+      conversationTitleOverrides: {},
+      togglePinConversation: (conversationId: string) =>
+        set((state) => ({
+          pinnedConversationIds: state.pinnedConversationIds.includes(conversationId)
+            ? state.pinnedConversationIds.filter((id) => id !== conversationId)
+            : [conversationId, ...state.pinnedConversationIds],
+        })),
+      toggleLockConversation: (conversationId: string) =>
+        set((state) => ({
+          lockedConversationIds: state.lockedConversationIds.includes(conversationId)
+            ? state.lockedConversationIds.filter((id) => id !== conversationId)
+            : [...state.lockedConversationIds, conversationId],
+        })),
+      setConversationTitleOverride: (conversationId: string, title: string | null) =>
+        set((state) => {
+          const next = { ...state.conversationTitleOverrides };
+          const trimmed = title?.trim();
+          if (trimmed) {
+            next[conversationId] = trimmed;
+          } else {
+            delete next[conversationId];
+          }
+          return { conversationTitleOverrides: next };
+        }),
+      clearConversationLocalMeta: (conversationId: string) =>
+        set((state) => {
+          const nextOverrides = { ...state.conversationTitleOverrides };
+          delete nextOverrides[conversationId];
+          return {
+            pinnedConversationIds: state.pinnedConversationIds.filter(
+              (id) => id !== conversationId,
+            ),
+            lockedConversationIds: state.lockedConversationIds.filter(
+              (id) => id !== conversationId,
+            ),
+            conversationTitleOverrides: nextOverrides,
+          };
+        }),
+
       closeAllDrawers: () =>
         set({
           isHistoryDrawerOpen: false,
@@ -172,7 +221,12 @@ export const useUIStore = create<UIState>()(
     {
       name: 'wikime-ui',
       skipHydration: true,
-      partialize: (state) => ({ isSidebarExpanded: state.isSidebarExpanded }),
+      partialize: (state) => ({
+        isSidebarExpanded: state.isSidebarExpanded,
+        pinnedConversationIds: state.pinnedConversationIds,
+        lockedConversationIds: state.lockedConversationIds,
+        conversationTitleOverrides: state.conversationTitleOverrides,
+      }),
       onRehydrateStorage: () => (state) => {
         if (state) {
           state.composerMode = normalizeComposerMode(state.composerMode);

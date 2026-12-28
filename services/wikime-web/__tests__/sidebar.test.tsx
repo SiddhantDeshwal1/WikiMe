@@ -125,7 +125,13 @@ describe('Sidebar', () => {
   beforeEach(() => {
     mockPush.mockReset();
     mockPathname = '/chat';
-    useUIStore.setState({ isSidebarExpanded: true, isSearchModalOpen: false });
+    useUIStore.setState({
+      isSidebarExpanded: true,
+      isSearchModalOpen: false,
+      pinnedConversationIds: [],
+      lockedConversationIds: [],
+      conversationTitleOverrides: {},
+    });
     useChatStore.getState().resetChat();
     seedAuthenticatedUser();
   });
@@ -156,19 +162,26 @@ describe('Sidebar', () => {
 
     const aside = screen.getByRole('complementary', { name: 'Navigation sidebar' });
     expect(aside).toHaveAttribute('data-state', 'expanded');
+    expect(aside).toHaveStyle({ width: '462px' });
     expect(screen.queryByText('Workspace')).not.toBeInTheDocument();
     expect(
       screen.queryByRole('button', { name: 'New workspace (coming soon)' }),
     ).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Search' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Library' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Dead reports triage' })).not.toBeInTheDocument();
     expect(screen.getAllByText('Research Lab').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText('All')).toBeInTheDocument();
+    expect(screen.getByText('History')).toBeInTheDocument();
+    expect(screen.queryByText('All')).not.toBeInTheDocument();
     expect(await screen.findByText('Architecture Patterns Deep Dive')).toBeInTheDocument();
     expect(screen.getByText('PostgreSQL vs Qdrant Vector Setup')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toBeInTheDocument();
 
     // No hardcoded badge count of 3
     expect(screen.queryByText('3')).not.toBeInTheDocument();
+
+    // Brand wordmark uses clean non-italic sans font
+    expect(screen.getByText('WikiMe')).toHaveClass('font-sans', 'not-italic');
   });
 
   it('reveals the nav scrollbar only during scrolling', async () => {
@@ -184,7 +197,7 @@ describe('Sidebar', () => {
     });
   });
 
-  it('displays live conflict and dead-report counts from backend queries', async () => {
+  it('displays live conflict counts from backend queries without library or dead reports links', async () => {
     mockSidebarEndpoints({
       conflicts: [
         { conflict_id: 'c1', resolution_status: 'PENDING' },
@@ -195,10 +208,10 @@ describe('Sidebar', () => {
 
     renderWithQuery(<Sidebar />);
 
-    const triageLink = screen.getByRole('link', { name: 'Dead reports triage' });
+    expect(screen.queryByRole('button', { name: 'Library' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Dead reports triage' })).not.toBeInTheDocument();
     const conflictsLink = screen.getByRole('link', { name: 'Conflicts' });
-    expect(await within(triageLink).findByText('2')).toBeInTheDocument();
-    expect(within(conflictsLink).getByText('1')).toBeInTheDocument();
+    expect(await within(conflictsLink).findByText('1')).toBeInTheDocument();
   });
 
   it('collapses to an icon rail that hides secondary sections', async () => {
@@ -244,7 +257,7 @@ describe('Sidebar', () => {
     expect(screen.queryByRole('button', { name: 'Settings' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('link', { name: 'Dead reports triage' }));
+    await user.click(screen.getByRole('link', { name: 'Conflicts' }));
     expect(useUIStore.getState().isSidebarExpanded).toBe(true);
     expect(aside).toHaveAttribute('data-state', 'expanded');
   });
@@ -297,24 +310,90 @@ describe('Sidebar', () => {
     expect(await screen.findByText('No conversations yet.')).toBeInTheDocument();
   });
 
-  it('exposes prefetched Link hrefs for chat, triage, and conflicts and keeps Settings out of Sidebar', async () => {
-    mockPathname = '/triage';
+  it('exposes prefetched Link hrefs for chat and conflicts and keeps Settings, Library, and Dead reports out of Sidebar', async () => {
+    mockPathname = '/conflicts';
     mockSidebarEndpoints();
     renderWithQuery(<Sidebar />);
     await screen.findByText('No conversations yet.');
 
     expect(screen.getByRole('link', { name: 'New chat' })).toHaveAttribute('href', '/chat');
-    expect(screen.getByRole('link', { name: 'Dead reports triage' })).toHaveAttribute(
-      'href',
-      '/triage',
-    );
-    expect(screen.getByRole('link', { name: 'Dead reports triage' })).toHaveAttribute(
-      'aria-current',
-      'page',
-    );
     expect(screen.getByRole('link', { name: 'Conflicts' })).toHaveAttribute('href', '/conflicts');
+    expect(screen.getByRole('link', { name: 'Conflicts' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.queryByRole('button', { name: 'Library' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Dead reports triage' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Settings' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument();
+  });
+
+  it('supports pin, rename, share, copy link, lock, and delete actions from chat row controls', async () => {
+    const fetchMock = mockSidebarEndpoints({
+      conversations: [
+        {
+          id: 'conv_1',
+          title: 'Architecture Patterns Deep Dive',
+          timestamp: '2026-12-01T10:00:00Z',
+        },
+        {
+          id: 'conv_2',
+          title: 'PostgreSQL vs Qdrant Vector Setup',
+          timestamp: '2026-12-02T10:00:00Z',
+        },
+      ],
+    });
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
+    renderWithQuery(<Sidebar />);
+    await screen.findByText('Architecture Patterns Deep Dive');
+
+    // Pin the second chat directly via its hover/focus action button so it moves first
+    await user.click(screen.getByRole('button', { name: 'Pin PostgreSQL vs Qdrant Vector Setup' }));
+    expect(useUIStore.getState().pinnedConversationIds).toContain('conv_2');
+    const itemsAfterPin = screen.getAllByRole('listitem');
+    expect(itemsAfterPin[0]).toHaveAttribute('data-chat-row-id', 'conv_2');
+    expect(itemsAfterPin[0]).toHaveAttribute('data-pinned', 'true');
+
+    // Open the triple-dot submenu for conv_1 and verify all 6 options
+    await user.click(
+      screen.getByRole('button', { name: 'More options for Architecture Patterns Deep Dive' }),
+    );
+    expect(await screen.findByRole('menuitem', { name: 'Pin' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Rename' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Share' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Copy link' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Lock' })).toBeInTheDocument();
+    expect(screen.getByRole('menuitem', { name: 'Delete chat' })).toBeInTheDocument();
+
+    // Copy link
+    await user.click(screen.getByRole('menuitem', { name: 'Copy link' }));
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining('/chat/conv_1'));
+
+    // Lock prevents delete until unlocked
+    await user.click(
+      screen.getByRole('button', { name: 'More options for Architecture Patterns Deep Dive' }),
+    );
+    await user.click(await screen.findByRole('menuitem', { name: 'Lock' }));
+    expect(useUIStore.getState().lockedConversationIds).toContain('conv_1');
+
+    await user.click(
+      screen.getByRole('button', { name: 'More options for Architecture Patterns Deep Dive' }),
+    );
+    expect(await screen.findByRole('menuitem', { name: /Delete chat/i })).toHaveAttribute(
+      'data-disabled',
+    );
+    await user.click(screen.getByRole('menuitem', { name: 'Unlock' }));
+    expect(useUIStore.getState().lockedConversationIds).not.toContain('conv_1');
+
+    // Delete calls DELETE /api/v1/conversations/conv_1
+    await user.click(
+      screen.getByRole('button', { name: 'More options for Architecture Patterns Deep Dive' }),
+    );
+    await user.click(await screen.findByRole('menuitem', { name: 'Delete chat' }));
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/v1/conversations/conv_1',
+        expect.objectContaining({ method: 'DELETE' }),
+      );
+    });
   });
 
   it('renders Usage Gauge submenu above UserAvatar in footer and opens 5-hour & Weekly limits without expanding collapsed rail', async () => {
@@ -360,12 +439,9 @@ describe('Sidebar', () => {
       .getByRole('button', { name: 'Collapse sidebar' })
       .querySelector('svg');
     const newChatSvg = screen.getByRole('link', { name: 'New chat' }).querySelector('svg');
-    const triageSvg = screen
-      .getByRole('link', { name: 'Dead reports triage' })
-      .querySelector('svg');
     const conflictsSvg = screen.getByRole('link', { name: 'Conflicts' }).querySelector('svg');
 
-    for (const svg of [collapseBtnSvg, newChatSvg, triageSvg, conflictsSvg]) {
+    for (const svg of [collapseBtnSvg, newChatSvg, conflictsSvg]) {
       expect(svg).not.toBeNull();
       expect(svg).toHaveClass('w-[22px]', 'h-[22px]');
       const strokeWidth = Number(svg?.getAttribute('stroke-width'));
