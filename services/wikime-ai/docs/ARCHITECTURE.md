@@ -173,3 +173,10 @@ The following capabilities from earlier architectural drafts are **deferred for 
 - **No User Auth Minting**: Authentication and JWT/session checks happen in `wikime-backend`. `wikime-ai` validates `X-Internal-Service-Token` and trusts scoped tenant identifiers passed by `wikime-backend` / `wikime-knowledge-worker`.
 - **No Direct Internet Ingress**: Runs strictly on internal Podman bridge `wikime-net` (`:8080`, unpublished on host).
 - **No Raw SQL Schema Migrations**: DDL and Qdrant collection lifecycle are owned by `wikime-db` (`wikime-db-migrate`). Through `wikime_db`, `wikime-ai` connects as least-privilege `wikime_app` (Neon `alpha-home-01-wikime-postgres` over direct TLS `sslmode=verify-full`, following the documented `V1_033` Phase 3 cutover) and uses `wikime-qdrant` (`wikime_memories_v1_2048`, gated on DataOps snapshot/restore verification for Qdrant Cloud).
+
+## V1_055 Internal Module Boundaries
+
+- `app/worker.py` (1,097 lines) retains `KnowledgeWorkerRunner`, `JOB_HANDLERS` dict dispatch, `main_async`/`main` (`python -m app.worker`), and monkeypatch seams, delegating to:
+  - `app/worker_runtime/{context,wake,recovery}.py` and per-job handlers under `app/worker_runtime/handlers/` (`process_upload`, `publish_memory`, `rebuild_vectors`, `cleanup_expired_drafts`, `ingest_source_index`, `enrich_source_units`, `backfill_generation`).
+- `app/main.py` (884 lines) retains DTOs, internal token auth, all 8 routes, and fail-loud `503` checks, delegating task-isolated `contextvars` / pipeline wiring to `app/composition/assistant.py` and component/lifespan setup to `app/composition/runtime.py`.
+- `app/rag/assistant_pipeline.py` (and its 7 stage modules) and legacy v1/v2 modules remain untouched under `V1_053` governance.
