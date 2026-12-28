@@ -274,21 +274,27 @@ def test_backend_and_ai_reuse_shared_wikime_db_hashing(
     pasted = storage_mod.build_pasted_text_source_record(sample)
     assert pasted["sha256_hash"] == compute_exact_source_sha256(sample)
 
-    # 3. Verify wikime-ai/app/worker.py imports and calls compute_exact_source_sha256
-    worker_path = SERVICES_ROOT / "wikime-ai" / "app" / "worker.py"
-    worker_tree = ast.parse(worker_path.read_text(encoding="utf-8"))
-    imported_from_wikime_db = {
-        alias.name
-        for node in ast.walk(worker_tree)
-        if isinstance(node, ast.ImportFrom) and node.module == "wikime_db"
-        for alias in node.names
-    }
+    # 3. Verify wikime-ai worker runtime (facade + extracted handlers) imports and calls compute_exact_source_sha256
+    worker_paths = [
+        SERVICES_ROOT / "wikime-ai" / "app" / "worker.py",
+        *sorted((SERVICES_ROOT / "wikime-ai" / "app" / "worker_runtime").rglob("*.py")),
+    ]
+    imported_from_wikime_db: set[str] = set()
+    called_names: set[str] = set()
+    for worker_path in worker_paths:
+        worker_tree = ast.parse(worker_path.read_text(encoding="utf-8"))
+        imported_from_wikime_db.update(
+            alias.name
+            for node in ast.walk(worker_tree)
+            if isinstance(node, ast.ImportFrom) and node.module == "wikime_db"
+            for alias in node.names
+        )
+        called_names.update(
+            node.func.id
+            for node in ast.walk(worker_tree)
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+        )
     assert "compute_exact_source_sha256" in imported_from_wikime_db
-    called_names = {
-        node.func.id
-        for node in ast.walk(worker_tree)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-    }
     assert "compute_exact_source_sha256" in called_names
 
 
