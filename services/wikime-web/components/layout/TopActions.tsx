@@ -1,15 +1,31 @@
 'use client';
 
 import React from 'react';
+import { usePathname } from 'next/navigation';
 import { PenLine } from 'lucide-react';
 import { toast } from 'sonner';
 import * as Tooltip from '@radix-ui/react-tooltip';
+import { useChatStore } from '@/stores/chatStore';
 import { useUIStore } from '@/stores/uiStore';
 import { cn } from '@/lib/utils';
 
 export function TopActions() {
+  const pathname = usePathname();
   const isIncognitoMode = useUIStore((s) => s.isIncognitoMode);
   const toggleIncognitoMode = useUIStore((s) => s.toggleIncognitoMode);
+  const messagesCount = useChatStore((s) => s.messages.length);
+  const conversationId = useChatStore((s) => s.conversationId);
+  const isStreaming = useChatStore((s) => s.isStreaming);
+
+  const hasChatStarted =
+    messagesCount > 0 ||
+    conversationId !== null ||
+    isStreaming ||
+    Boolean(pathname?.startsWith('/chat/') && pathname !== '/chat');
+
+  if (hasChatStarted) {
+    return null;
+  }
 
   const handleIncognitoClick = () => {
     toggleIncognitoMode();
