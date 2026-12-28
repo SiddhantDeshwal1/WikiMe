@@ -152,3 +152,12 @@ To prevent concurrent confirmation/publication races within the same tenant whil
 - Migrations (`0001`–`0013`) are strictly forward-only (`ADD COLUMN IF NOT EXISTS`, additive tables/indexes), compatible with both PostgreSQL 16.16 and Neon PostgreSQL 18 as well as least-privilege Neon roles (`wikime_migrate` DDL owner, `wikime_app` DML runtime, `wikime_backup` read-only export), so application rollbacks require zero down-migrations.
 - **Off-Host Disaster Recovery (`DataOps + Pulse`)**: Independent DataOps backups on `alpha-home-01` run 24h client-side encrypted exports of registered cloud databases (`wikime_backup` on Neon PG 18 over direct TLS `sslmode=verify-full` using matching PG 18 `pg_dump`/`pg_restore` client tools) to OCI Object Storage `alpha-database-backups` (5 retained generations) and prove isolated clean restores before Pulse marks a target protected. Pulse consumes only DataOps's local read-only status contract with zero credentials or backup/restore authority.
 - **Local Testing Rule**: Never clone raw production databases onto developer laptops; use `docker compose up -d` and deterministic test fixtures.
+
+## V1_055 Internal Module Boundaries
+
+`wikime_db/repositories/evidence.py` (323 lines) is a backward-compatible facade over cohesive collaborators under `wikime_db/repositories/_evidence/`:
+- `errors.py`: `BUILD_STATE_TRANSITIONS` and evidence/build exceptions.
+- `sql.py`: shared SQL fragments, active-chunk gates, query builders, and row mappers.
+- `sources.py` (`SourceRevisionsRepository`), `assertions.py` (`AssertionsEvidenceRepository`), `builds.py` (`IndexBuildsRepository`), `activation.py` (`BuildActivationRepository`), `retention.py` (`SourceRetentionRepository`), `retrieval.py` (`EvidenceRetrievalRepository`), `verification.py` (`EvidenceVerificationRepository`), and `backfill.py` (`LegacyBackfillRepository`).
+- Shared `in_tx(db)` helper lives in `wikime_db/repositories/_base.py` (re-exported as `_in_tx` on `evidence.py`).
+- No schema migrations, public export changes, or locking changes were introduced.

@@ -56,3 +56,13 @@ async def borrow_conn(
         raise ValueError("Either pool or conn must be provided.")
     async with pool.acquire() as acquired:
         yield acquired
+
+
+@asynccontextmanager
+async def in_tx(db: asyncpg.Connection) -> AsyncIterator[asyncpg.Connection]:
+    """Run inside a transaction unless the caller already opened one."""
+    if db.is_in_transaction():
+        yield db
+        return
+    async with db.transaction():
+        yield db
