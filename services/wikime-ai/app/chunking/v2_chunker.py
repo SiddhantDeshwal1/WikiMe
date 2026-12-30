@@ -548,6 +548,31 @@ class V2BoundedChunker:
                 )
                 for block in document.blocks
             ]
+            struct_meta = _build_structural_metadata(list(document.blocks))
+            all_paths: list[list[str]] = []
+            seen_paths: set[tuple[str, ...]] = set()
+            for blk in document.blocks:
+                hp = [str(seg).strip() for seg in blk.heading_path if str(seg).strip()]
+                if hp and tuple(hp) not in seen_paths:
+                    seen_paths.add(tuple(hp))
+                    all_paths.append(hp)
+            if len(all_paths) > 1:
+                struct_meta["all_heading_paths"] = all_paths
+            primary_leaf = (
+                first_block.heading_path[-1].strip().casefold()
+                if first_block.heading_path
+                else ""
+            )
+            if "preceding_empty_sibling_headings" in struct_meta and primary_leaf:
+                dedup_sibs = [
+                    h
+                    for h in struct_meta["preceding_empty_sibling_headings"]
+                    if h.strip().casefold() != primary_leaf
+                ]
+                if dedup_sibs:
+                    struct_meta["preceding_empty_sibling_headings"] = dedup_sibs
+                else:
+                    struct_meta.pop("preceding_empty_sibling_headings", None)
             whole_chunk = V2Chunk(
                 chunk_index=0,
                 exact_text=source_text,
@@ -556,7 +581,7 @@ class V2BoundedChunker:
                 heading_path=list(first_block.heading_path),
                 parent_block_id=first_block.parent_block_id,
                 source_spans=spans,
-                structural_metadata=_build_structural_metadata(list(document.blocks)),
+                structural_metadata=struct_meta,
                 is_whole_note=True,
             )
             return V2ChunkingResult(

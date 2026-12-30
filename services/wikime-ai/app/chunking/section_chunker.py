@@ -295,9 +295,18 @@ def _compute_line_span(slice_text: str, start_line: int) -> tuple[int, int]:
 
 
 def _format_retrieval_prefix(document_title: str, heading_display: str) -> str:
-    clean_title = " ".join((document_title or "").split()) or "Untitled"
-    clean_heading = " ".join((heading_display or "").split()) or "Untitled"
-    return f"[Document: {clean_title} | Section: {clean_heading}]"
+    clean_title = " ".join((document_title or "").split())
+    clean_heading = " ".join((heading_display or "").split())
+    parts: list[str] = []
+    if clean_title:
+        parts.append(f"Document: {clean_title}")
+    if clean_heading and clean_heading.casefold() != clean_title.casefold():
+        parts.append(f"Section: {clean_heading}")
+    elif not parts and clean_heading:
+        parts.append(f"Section: {clean_heading}")
+    if not parts:
+        return ""
+    return f"[{' | '.join(parts)}]"
 
 
 def chunk_sections(
@@ -354,7 +363,7 @@ def chunk_sections(
             local_end = local_start + len(exact_text)
             line_start, line_end = _compute_line_span(exact_text, cursor_line)
 
-            retrieval_text = f"{prefix}\n{exact_text}"
+            retrieval_text = f"{prefix}\n{exact_text}" if prefix else exact_text
             identifiers = tuple(extract_identifiers(exact_text))
             emitted.append(
                 SectionChunk(

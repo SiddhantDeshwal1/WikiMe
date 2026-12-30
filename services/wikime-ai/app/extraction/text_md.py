@@ -14,7 +14,7 @@ from app.extraction.protocols import (
     ExtractionResult,
 )
 
-_ATX_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
+_ATX_HEADING_RE = re.compile(r"^[ \t]{0,3}(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$")
 _SETEXT_UNDERLINE_RE = re.compile(r"^(=+|-+)\s*$")
 _FENCE_OPEN_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
@@ -44,17 +44,33 @@ def parse_structured_paragraphs(
     preserve_lossless: bool = False,
 ) -> tuple[list[ExtractedBlock], str | None, int, str]:
     """Split normalized text into heading-aware blocks with exact char and line offsets."""
-    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
-    lines = normalized.split("\n")
-
-    line_starts: list[int] = []
-    line_ends: list[int] = []
-    pos = 0
-    for ln in lines:
-        line_starts.append(pos)
-        pos += len(ln)
-        line_ends.append(pos)
-        pos += 1  # '\n'
+    normalized = text if preserve_lossless else text.replace("\r\n", "\n").replace("\r", "\n")
+    if preserve_lossless:
+        lines_raw = normalized.splitlines(keepends=True)
+        line_starts = []
+        line_ends = []
+        lines = []
+        pos = 0
+        for raw_ln in lines_raw:
+            line_starts.append(pos)
+            pos += len(raw_ln)
+            content = raw_ln.rstrip("\r\n")
+            line_ends.append(line_starts[-1] + len(content))
+            lines.append(content)
+        if not lines:
+            lines = [""]
+            line_starts = [0]
+            line_ends = [0]
+    else:
+        lines = normalized.split("\n")
+        line_starts = []
+        line_ends = []
+        pos = 0
+        for ln in lines:
+            line_starts.append(pos)
+            pos += len(ln)
+            line_ends.append(pos)
+            pos += 1  # '\n'
 
     raw_items: list[tuple[str, bool, str | None, int, int]] = []
     current_para_lines: list[str] = []
@@ -112,12 +128,12 @@ def parse_structured_paragraphs(
             idx += 1
             continue
 
-        atx_match = _ATX_HEADING_RE.match(stripped)
+        atx_match = _ATX_HEADING_RE.match(line)
         if atx_match:
             _flush_paragraph(idx)
             heading_text = atx_match.group(2).strip()
             current_heading = heading_text
-            raw_items.append((stripped, True, current_heading, line_no, line_no))
+            raw_items.append((line.strip(), True, current_heading, line_no, line_no))
             idx += 1
             continue
 

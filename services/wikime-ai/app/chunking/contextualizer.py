@@ -231,6 +231,19 @@ def _extract_structural_labels(structural_metadata: Mapping[str, Any] | None) ->
     if sibling_headings:
         labels.append(f"related section: {', '.join(sibling_headings)}")
 
+    raw_all_paths = structural_metadata.get("all_heading_paths")
+    if isinstance(raw_all_paths, Sequence) and not isinstance(raw_all_paths, (str, bytes)):
+        extra_paths: list[str] = []
+        seen_extra: set[str] = set()
+        for hp in raw_all_paths:
+            if isinstance(hp, Sequence) and not isinstance(hp, (str, bytes)):
+                joined = " > ".join(str(seg).strip() for seg in hp if str(seg).strip())
+                if joined and joined.casefold() not in seen_extra:
+                    seen_extra.add(joined.casefold())
+                    extra_paths.append(joined)
+        if len(extra_paths) > 1:
+            labels.append(f"sections: {'; '.join(extra_paths[:12])}")
+
     inline_subheaders = _dedupe_clean_strings(
         structural_metadata.get("inline_subheaders") or ()
     )

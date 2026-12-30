@@ -84,6 +84,7 @@ class TextChunk(BaseModel):
     line_start: int | None = Field(default=None, ge=1)
     line_end: int | None = Field(default=None, ge=1)
     source_filename: str = ""
+    retrieval_text: str | None = None
 
 
 @dataclass(frozen=True)
@@ -328,6 +329,13 @@ class TokenAwareChunker:
             joined = _join_units(current_units)
             token_count = self._tokenizer.count_tokens(joined)
             page_num = next((u.page_number for u in current_units if u.page_number is not None), None)
+            retrieval_text = None
+            if current_section and current_section.strip():
+                clean_sec = current_section.strip()
+                prefix_marker = f"[Section: {clean_sec}]"
+                first_line = joined.lstrip().splitlines()[0] if joined.strip() else ""
+                if clean_sec.casefold() not in first_line.casefold():
+                    retrieval_text = f"{prefix_marker}\n{joined}"
             chunks.append(
                 TextChunk(
                     chunk_index=len(chunks),
@@ -348,6 +356,7 @@ class TokenAwareChunker:
                         default=None,
                     ),
                     source_filename=source_filename,
+                    retrieval_text=retrieval_text,
                 )
             )
 
@@ -366,8 +375,10 @@ class TokenAwareChunker:
         for unit in units:
             section_changed = unit.section_heading != current_section
             if section_changed and current_units:
-                # Respect section boundary: flush without cross-section overlap bleed
-                _flush_chunk()
+                # Skip emitting orphaned heading-only chunks when an empty heading
+                # immediately precedes another heading with zero body content.
+                if not all(u.is_heading for u in current_units):
+                    _flush_chunk()
                 current_units = []
                 current_tokens = 0
                 current_section = unit.section_heading
@@ -498,7 +509,6 @@ class TokenAwareChunker:
         resolved_name = source_filename or str(extraction.metadata.get("filename", ""))
         is_code = bool(
             extraction.metadata.get("is_code")
-            or extraction.metadata.get("preserve_whitespace")
             or extraction.detected_mime in CODE_STRUCTURED_MIMES
         )
         if is_code:
