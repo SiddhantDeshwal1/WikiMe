@@ -25,6 +25,8 @@ export interface ChatRequestHistoryTurnDTO {
   role: 'user' | 'assistant';
   content: string;
   retrieval_metadata?: Record<string, unknown>;
+  citations?: Array<Record<string, unknown>>;
+  interaction_kind?: string;
 }
 
 export type ChatIntent =
@@ -526,6 +528,7 @@ export interface CitationItemDTO {
   item_id: string;
   version_id?: string | null;
   item_version_id?: string | null;
+  section_id?: string | null;
   chunk_id?: string | null;
   evidence_id?: string | null;
   label?: string | null;
@@ -533,6 +536,8 @@ export interface CitationItemDTO {
   build_id?: string | null;
   chunk_index?: number | null;
   title: string;
+  section_heading?: string | null;
+  section_heading_path?: string[] | null;
   filename?: string | null;
   page_number?: number | null;
   snippet: string;

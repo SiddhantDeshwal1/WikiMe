@@ -95,7 +95,7 @@ class Settings(BaseSettings):
     GITHUB_CLIENT_SECRET: str = ""
     GITHUB_REDIRECT_URI: str = "https://wikime.dev/api/v1/auth/oauth/github/callback"
 
-    AI_SERVICE_URL: str = "http://wikime-ai:8001"
+    AI_SERVICE_URL: str = "http://wikime-ai:8080"
     AI_INTERNAL_TOKEN: str = ""
     AI_REQUEST_TIMEOUT_SECONDS: float = Field(default=60.0, ge=1.0)
     AI_STREAM_TIMEOUT_SECONDS: float = Field(default=180.0, ge=5.0)

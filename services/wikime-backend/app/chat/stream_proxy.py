@@ -171,6 +171,7 @@ def build_chat_event_stream(
         show_progress_value: bool | None = None
         effective_model_value: str | None = default_effective_model
         done_emitted = False
+        completion_persisted = False
 
         if conv_id is not None:
             yield _format_sse(
@@ -253,11 +254,12 @@ def build_chat_event_stream(
                 elif evt_name == "status":
                     yield _format_sse("status", _sanitize_public_status_payload(evt_data))
                 elif evt_name == "token":
-                    token_piece = str(
-                        evt_data["token"]
-                        if "token" in evt_data
-                        else evt_data.get("content", "")
-                    )
+                    if "token" in evt_data:
+                        token_piece = str(evt_data["token"])
+                    elif "content" in evt_data:
+                        token_piece = str(evt_data["content"])
+                    else:
+                        token_piece = str(evt_data.get("text", ""))
                     if token_piece:
                         tokens.append(token_piece)
                     yield _format_sse("token", {"token": token_piece})
@@ -451,6 +453,10 @@ def build_chat_event_stream(
                         or retrieval_metadata.get("knowledge_status") == "general_fallback"
                     ):
                         citations.clear()
+                    elif not citations and isinstance(evt_data.get("citations"), list):
+                        citations.extend(
+                            c for c in evt_data["citations"] if isinstance(c, dict)
+                        )
 
                     if clarification_payload is not None:
                         retrieval_metadata["interaction_kind"] = "clarification"
@@ -469,6 +475,42 @@ def build_chat_event_stream(
                     parsed_usage = _parse_captured_usage(evt_data.get("usage"))
                     if parsed_usage is not None:
                         captured_usage = parsed_usage
+                    # Commit Turn 1 completion to DB BEFORE yielding terminal `done`
+                    # so an immediate Turn 2 never races against finally: persistence.
+                    if not payload.temporary and assistant_msg_id is not None and not completion_persisted:
+                        pre_done_content = "".join(tokens)
+                        if not pre_done_content:
+                            if final_status == "no_answer":
+                                pre_done_content = (
+                                    no_answer_text or "Nothing found in your saved knowledge."
+                                )
+                            elif final_status == "failed":
+                                pre_done_content = error_text
+                            elif clarification_payload is not None:
+                                pre_done_content = clarification_text
+                                citations = []
+                                final_status = "completed"
+                            elif save_proposal_payload is not None:
+                                pre_done_content = (
+                                    save_proposal_text or "Proposed saving a memory."
+                                )
+                                final_status = "completed"
+                        pre_done_meta = dict(retrieval_metadata)
+                        pre_done_meta["delivery_status"] = (
+                            "delivered" if final_status in {"completed", "no_answer", "failed"} else "interrupted"
+                        )
+                        pre_done_meta["generation_valid"] = (
+                            final_status in {"completed", "no_answer"}
+                        )
+                        await asyncio.shield(
+                            _persist_completion(
+                                content=pre_done_content,
+                                final_status=final_status,
+                                citations=citations,
+                                retrieval_metadata=pre_done_meta,
+                            )
+                        )
+                        completion_persisted = True
                     yield _format_sse(
                         "done",
                         _build_done_payload(
@@ -644,7 +686,7 @@ def build_chat_event_stream(
             ):
                 citations = []
 
-            if not payload.temporary and assistant_msg_id is not None:
+            if not payload.temporary and assistant_msg_id is not None and not completion_persisted:
                 await asyncio.shield(
                     _persist_completion(
                         content=final_content,
@@ -653,6 +695,7 @@ def build_chat_event_stream(
                         retrieval_metadata=retrieval_metadata,
                     )
                 )
+                completion_persisted = True
 
             completion_text = "".join(tokens)
             if captured_usage is not None:

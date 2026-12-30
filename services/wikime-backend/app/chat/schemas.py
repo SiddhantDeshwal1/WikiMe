@@ -51,6 +51,8 @@ class ChatHistoryTurnDTO(BaseModel):
     role: Literal["user", "assistant"]
     content: str
     retrieval_metadata: dict[str, Any] | None = None
+    citations: list[dict[str, Any]] | None = None
+    interaction_kind: str | None = None
 
 
 class ChatRequest(BaseModel):

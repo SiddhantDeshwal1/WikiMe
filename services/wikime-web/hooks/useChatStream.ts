@@ -264,7 +264,13 @@ export function useChatStream(): UseChatStreamResult {
         ? useChatStore
             .getState()
             .messages.slice(-10)
-            .filter((msg) => msg.role === 'user' || msg.role === 'assistant')
+            .filter(
+              (msg) =>
+                (msg.role === 'user' || msg.role === 'assistant') &&
+                msg.status !== 'error' &&
+                msg.status !== 'failed' &&
+                Boolean(msg.content?.trim()),
+            )
             .map((msg) => {
               const isClarificationTurn =
                 msg.retrieval_metadata?.interaction_kind === 'clarification' ||
@@ -274,11 +280,49 @@ export function useChatStream(): UseChatStreamResult {
                   (msg.clarification
                     ? { interaction_kind: 'clarification', clarification: msg.clarification }
                     : undefined))
-                : undefined;
+                : msg.retrieval_metadata
+                  ? {
+                      ...(msg.retrieval_metadata.knowledge_status
+                        ? { knowledge_status: msg.retrieval_metadata.knowledge_status }
+                        : {}),
+                      ...(typeof msg.retrieval_metadata.outside_notes === 'boolean'
+                        ? { outside_notes: msg.retrieval_metadata.outside_notes }
+                        : {}),
+                      ...(msg.retrieval_metadata.interaction_kind
+                        ? { interaction_kind: msg.retrieval_metadata.interaction_kind }
+                        : {}),
+                    }
+                  : undefined;
+              const compactCitations =
+                msg.role === 'assistant' && Array.isArray(msg.citations) && msg.citations.length > 0
+                  ? msg.citations
+                      .filter((c) => c && c.source_unavailable !== true)
+                      .slice(0, 6)
+                      .map((c) => ({
+                        ...(c.item_id ? { item_id: c.item_id } : {}),
+                        ...(c.item_version_id ? { item_version_id: c.item_version_id } : {}),
+                        ...(c.version_id ? { version_id: c.version_id } : {}),
+                        ...(c.source_revision_id
+                          ? { source_revision_id: c.source_revision_id }
+                          : {}),
+                        ...(c.section_id ? { section_id: c.section_id } : {}),
+                        ...(c.chunk_id ? { chunk_id: c.chunk_id } : {}),
+                        ...(c.title ? { title: c.title } : {}),
+                        ...(c.section_heading ? { section_heading: c.section_heading } : {}),
+                        ...(c.section_heading_path
+                          ? { section_heading_path: c.section_heading_path }
+                          : {}),
+                      }))
+                  : undefined;
               return {
                 role: msg.role,
                 content: msg.content,
-                ...(retrievalMetadata ? { retrieval_metadata: retrievalMetadata } : {}),
+                ...(retrievalMetadata && Object.keys(retrievalMetadata).length > 0
+                  ? { retrieval_metadata: retrievalMetadata }
+                  : {}),
+                ...(compactCitations && compactCitations.length > 0
+                  ? { citations: compactCitations }
+                  : {}),
               };
             })
         : undefined;

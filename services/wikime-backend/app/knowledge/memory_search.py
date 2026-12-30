@@ -326,12 +326,14 @@ class MemorySearchService:
                 conn=conn,
             )
 
+        stores = await self._resolve_qdrant_stores(conn, auth.workspace_id)
         try:
-            await self._qdrant_store.delete_item_vectors(
-                workspace_id=auth.workspace_id,
-                user_id=auth.user_id,
-                item_id=item_id,
-            )
+            for store in stores:
+                await store.delete_item_vectors(
+                    workspace_id=auth.workspace_id,
+                    user_id=auth.user_id,
+                    item_id=item_id,
+                )
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "Vector purge failed during delete_memory for item %s; enqueuing REBUILD_VECTORS: %s",
@@ -350,6 +352,53 @@ class MemorySearchService:
             await self._notify_worker(self._cfg)
         delete_staged_files(self._cfg.UPLOAD_STORAGE_ROOT, storage_keys)
         return {"item_id": str(item_id), "status": "DELETED"}
+
+    async def _resolve_qdrant_stores(
+        self,
+        conn: asyncpg.Connection,
+        workspace_id: uuid.UUID,
+    ) -> list[VectorIndex]:
+        """Return default, active routed, and dual-index Qdrant stores when routes exist."""
+        stores: list[VectorIndex] = [self._qdrant_store]
+        seen_cols = {str(getattr(self._qdrant_store, "collection_name", "") or "")}
+        raw_client = getattr(self._qdrant_store, "_client", None)
+        if raw_client is None:
+            return stores
+        try:
+            row = await conn.fetchrow(
+                """
+                SELECT ag.collection_name AS active_collection,
+                       dg.collection_name AS dual_collection
+                FROM workspace_generation_routes r
+                JOIN knowledge_generations ag ON ag.id = r.active_generation_id
+                LEFT JOIN knowledge_generations dg ON dg.id = r.dual_index_generation_id
+                WHERE r.workspace_id = $1;
+                """,
+                workspace_id,
+            )
+        except asyncpg.UndefinedTableError:
+            return stores
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Routed Qdrant collection lookup failed for workspace %s: %s",
+                workspace_id,
+                exc,
+            )
+            return stores
+        if row is None:
+            return stores
+        for col in (row["active_collection"], row["dual_collection"]):
+            col_name = str(col or "").strip()
+            if col_name and col_name not in seen_cols:
+                stores.append(
+                    QdrantVectorStore(
+                        client=raw_client,
+                        collection_name=col_name,
+                        dimension=self._qdrant_store.dimension,
+                    )
+                )
+                seen_cols.add(col_name)
+        return stores
 
     async def update_memory_tags(
         self,
@@ -512,31 +561,36 @@ class MemorySearchService:
 
         await self._notify_worker(self._cfg)
 
-        if hasattr(self._qdrant_store, "delete_build_vectors"):
+        stores = await self._resolve_qdrant_stores(conn, auth.workspace_id)
+        for store in stores:
+            if not hasattr(store, "delete_build_vectors"):
+                continue
             try:
-                await self._qdrant_store.delete_build_vectors(
+                await store.delete_build_vectors(
                     workspace_id=auth.workspace_id,
                     user_id=auth.user_id,
                     source_revision_id=source_revision_id,
                 )
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
-                    "Best-effort source vector purge failed for %s; cleanup job %s queued: %s",
+                    "Best-effort source vector purge failed for %s (%s); cleanup job %s queued: %s",
                     source_revision_id,
+                    getattr(store, "collection_name", "default"),
                     cleanup_job["id"],
                     exc,
                 )
             for bid in invalidated_build_ids:
                 try:
-                    await self._qdrant_store.delete_build_vectors(
+                    await store.delete_build_vectors(
                         workspace_id=auth.workspace_id,
                         user_id=auth.user_id,
                         build_id=bid,
                     )
                 except Exception as exc:  # noqa: BLE001
                     logger.warning(
-                        "Best-effort build vector purge failed for build %s; cleanup job %s queued: %s",
+                        "Best-effort build vector purge failed for build %s (%s); cleanup job %s queued: %s",
                         bid,
+                        getattr(store, "collection_name", "default"),
                         cleanup_job["id"],
                         exc,
                     )

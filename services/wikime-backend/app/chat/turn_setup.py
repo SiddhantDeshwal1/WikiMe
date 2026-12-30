@@ -60,6 +60,77 @@ from app.chat.telemetry import (
     _sanitize_clarification_history_metadata,
 )
 
+_HISTORY_CITATION_KEYS: tuple[str, ...] = (
+    "item_id",
+    "item_version_id",
+    "version_id",
+    "source_revision_id",
+    "section_id",
+    "chunk_id",
+    "title",
+    "document_title",
+    "section_heading",
+    "section_heading_path",
+    "heading_display",
+)
+
+
+def _compact_history_citations(raw_citations: Any, *, max_items: int = 6) -> list[dict[str, Any]]:
+    """Keep compact, accessible citation references for follow-up coreference resolution."""
+    if not isinstance(raw_citations, list):
+        return []
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[str, str, str]] = set()
+    for entry in raw_citations:
+        if not isinstance(entry, Mapping):
+            continue
+        if entry.get("source_unavailable") is True:
+            continue
+        compact: dict[str, Any] = {}
+        for key in _HISTORY_CITATION_KEYS:
+            val = entry.get(key)
+            if val is None or val == "":
+                continue
+            if key == "section_heading_path" and isinstance(val, (list, tuple)):
+                cleaned_path = [str(seg).strip() for seg in val if str(seg).strip()]
+                if cleaned_path:
+                    compact[key] = cleaned_path[:8]
+            elif isinstance(val, (str, int)):
+                compact[key] = str(val).strip()[:200] if isinstance(val, str) else val
+        if not compact.get("item_id") and not compact.get("title") and not compact.get("section_heading"):
+            continue
+        dedup_key = (
+            str(compact.get("item_id") or ""),
+            str(compact.get("section_id") or ""),
+            str(compact.get("chunk_id") or ""),
+        )
+        if dedup_key in seen:
+            continue
+        seen.add(dedup_key)
+        out.append(compact)
+        if len(out) >= max_items:
+            break
+    return out
+
+
+def _compact_history_metadata(raw_meta: Any) -> dict[str, Any] | None:
+    """Retain clarification payloads plus grounding flags (knowledge_status, outside_notes, interaction_kind)."""
+    if not isinstance(raw_meta, Mapping):
+        return None
+    interaction_kind = str(raw_meta.get("interaction_kind") or "").strip().lower()
+    if interaction_kind == "clarification":
+        return dict(raw_meta)
+    compact: dict[str, Any] = {}
+    if interaction_kind:
+        compact["interaction_kind"] = interaction_kind
+    raw_ks = raw_meta.get("knowledge_status")
+    if isinstance(raw_ks, str) and raw_ks.strip():
+        compact["knowledge_status"] = raw_ks.strip()[:64]
+    raw_outside = raw_meta.get("outside_notes")
+    if isinstance(raw_outside, bool):
+        compact["outside_notes"] = raw_outside
+    return compact or None
+
 
 async def prepare_chat_turn(
     *,
@@ -257,26 +328,42 @@ async def prepare_chat_turn(
                             code="CONVERSATION_NOT_FOUND",
                             detail="Conversation not found.",
                         )
-                    for msg in existing_conv.get("messages") or []:
-                        if msg.get("role") in {"user", "assistant"} and msg.get("status") in {
-                            "completed",
-                            "no_answer",
-                        }:
-                            turn: dict[str, Any] = {
-                                "role": str(msg["role"]),
-                                "content": str(msg.get("content") or ""),
-                            }
-                            msg_meta = msg.get("retrieval_metadata")
-                            if (
-                                turn["role"] == "assistant"
-                                and isinstance(msg_meta, Mapping)
-                                and str(msg_meta.get("interaction_kind") or "")
-                                .strip()
-                                .lower()
-                                == "clarification"
-                            ):
-                                turn["retrieval_metadata"] = dict(msg_meta)
-                            history.append(turn)
+                    eligible_msgs = [
+                        msg
+                        for msg in (existing_conv.get("messages") or [])
+                        if msg.get("role") in {"user", "assistant"}
+                        and msg.get("status") in {"completed", "no_answer"}
+                        and str(msg.get("content") or "").strip()
+                    ][-10:]
+                    sanitized_msgs = await _sanitize_message_citations(
+                        eligible_msgs,
+                        workspace_id=auth.workspace_id,
+                        user_id=auth.user_id,
+                        conn=conn,
+                    )
+                    for msg in sanitized_msgs:
+                        cleaned_content = str(msg.get("content") or "").strip()
+                        if not cleaned_content:
+                            continue
+                        turn: dict[str, Any] = {
+                            "role": str(msg["role"]),
+                            "content": cleaned_content,
+                        }
+                        if turn["role"] == "assistant":
+                            compact_meta = _compact_history_metadata(
+                                msg.get("retrieval_metadata")
+                            )
+                            if compact_meta is not None:
+                                turn["retrieval_metadata"] = compact_meta
+                                ik = compact_meta.get("interaction_kind")
+                                if isinstance(ik, str) and ik:
+                                    turn["interaction_kind"] = ik
+                            compact_cites = _compact_history_citations(
+                                msg.get("citations")
+                            )
+                            if compact_cites:
+                                turn["citations"] = compact_cites
+                        history.append(turn)
                     history = history[-10:]
                 else:
                     created_conv = await conv_repo.create_conversation(
@@ -387,6 +474,17 @@ async def prepare_chat_turn(
                 )
                 if sanitized_meta is not None:
                     turn["retrieval_metadata"] = sanitized_meta
+                else:
+                    compact_meta = _compact_history_metadata(
+                        turn_dto.retrieval_metadata
+                    )
+                    if compact_meta is not None:
+                        turn["retrieval_metadata"] = compact_meta
+                if turn_dto.interaction_kind:
+                    turn["interaction_kind"] = str(turn_dto.interaction_kind).strip()[:64]
+                compact_cites = _compact_history_citations(turn_dto.citations)
+                if compact_cites:
+                    turn["citations"] = compact_cites
             history.append(turn)
         history = history[-10:]
 
