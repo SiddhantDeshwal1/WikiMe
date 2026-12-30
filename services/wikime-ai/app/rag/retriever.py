@@ -241,6 +241,7 @@ class HybridRetriever:
             workspace_id=workspace_id,
             user_id=user_id,
             limit=self._vector_limit,
+            vector_roles=("chunk",),
             status="INDEXED",
         )
 
@@ -569,8 +570,20 @@ class HybridRetriever:
 
         candidate_ids = [str(row["id"]) for _, row in verified_candidates]
 
-        # 4. Rerank verified passages via RERANK_MODEL (fall back to PG FTS-only on outage)
-        rerank_texts = [str(row.get("chunk_text") or "") for _, row in verified_candidates]
+        # 4. Rerank verified passages via RERANK_MODEL with title/section header context
+        # (fall back to PG FTS-only on outage)
+        rerank_texts: list[str] = []
+        for _, row in verified_candidates:
+            header_parts = [
+                str(part).strip()
+                for part in (row.get("item_title") or row.get("title"), row.get("section_heading"))
+                if part and str(part).strip()
+            ]
+            body = str(row.get("chunk_text") or "")
+            if header_parts and body:
+                rerank_texts.append(f"[{' | '.join(header_parts)}]\n{body[:1400]}")
+            else:
+                rerank_texts.append((body or " | ".join(header_parts))[:1400])
         try:
             rerank_results = await self._rerank_model.rerank_passages(
                 cleaned,
@@ -649,8 +662,33 @@ class HybridRetriever:
             if used_tokens + passage.token_count > self._max_context_tokens:
                 if selected_map:
                     continue
-                # Ensure at least one highest-scoring passage if single chunk fits budget or truncate check
-                continue
+                # Never drop the single highest-scoring passage solely because it exceeds budget;
+                # bound it to max_context_tokens instead.
+                truncated_parts = self._tokenizer.split_text_by_tokens(
+                    passage.chunk_text, self._max_context_tokens
+                )
+                if not truncated_parts:
+                    continue
+                bounded_text = truncated_parts[0]
+                passage = RetrievedPassage(
+                    chunk_id=passage.chunk_id,
+                    item_id=passage.item_id,
+                    item_version_id=passage.item_version_id,
+                    chunk_index=passage.chunk_index,
+                    title=passage.title,
+                    filename=passage.filename,
+                    page_number=passage.page_number,
+                    section_heading=passage.section_heading,
+                    chunk_text=bounded_text,
+                    token_count=max(1, self._tokenizer.count_tokens(bounded_text)),
+                    rerank_score=passage.rerank_score,
+                    rrf_score=passage.rrf_score,
+                    upload_source_id=passage.upload_source_id,
+                    source_url=passage.source_url,
+                    is_adjacent=passage.is_adjacent,
+                    line_start=passage.line_start,
+                    line_end=passage.line_end,
+                )
             selected_map[key] = passage
             anchors.append(passage)
             used_tokens += passage.token_count

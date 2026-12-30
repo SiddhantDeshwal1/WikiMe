@@ -57,7 +57,7 @@ def _strip_heading_line(section: ResolvedSection) -> list[str]:
     lines = section.exact_text.splitlines()
     if lines and lines[0].lstrip().startswith("#"):
         return lines[1:]
-    if lines and re.match(r"^\s*\*[^*]+\*\s*$", lines[0]):
+    if lines and re.match(r"^\s*(?:\*\*[^*\n]+\*\*|\*[^*\n]+\*)\s*:?\s*$", lines[0]):
         return lines[1:]
     return lines
 
@@ -445,6 +445,18 @@ def _format_combined_checklist(
     return "\n".join(lines)
 
 
+_SHORTHAND_DETAIL_PATTERNS: dict[str, re.Pattern[str]] = {
+    "password": re.compile(r"\b(?:pw|pwd|passcode|secret)\b\s*[:=]", flags=re.I),
+    "pin code": re.compile(r"\bpin\b\s*[:=#]?\s*\d{3,}", flags=re.I),
+    "phone number": re.compile(r"\b(?:tel|mob|phone|cell)\b|\+\d[\d\s\-()]{6,}", flags=re.I),
+    "price": re.compile(r"[$€£₹]\s*\d|\b(?:usd|inr|eur|gbp|rs\.?)\s*\d", flags=re.I),
+    "salary": re.compile(r"[$€£₹]\s*\d|\b(?:ctc|lpa|comp|usd|inr)\b", flags=re.I),
+    "budget": re.compile(r"[$€£₹]\s*\d|\b(?:usd|inr|eur|gbp|rs\.?)\s*\d", flags=re.I),
+    "deadline": re.compile(r"\b(?:due|by|eta)\b|\b\d{4}-\d{2}-\d{2}\b", flags=re.I),
+    "due date": re.compile(r"\b(?:due|by|eta)\b|\b\d{4}-\d{2}-\d{2}\b", flags=re.I),
+}
+
+
 def _section_actually_answers_requested_attribute(
     section: ResolvedSection,
     query_text: str,
@@ -453,10 +465,15 @@ def _section_actually_answers_requested_attribute(
     missing_cues = _MISSING_DETAIL_CUE_RE.findall(query_text or "")
     if not missing_cues:
         return True
-    sec_low = section.exact_text.casefold()
+    sec_haystack = f"{section.heading_display}\n{section.exact_text}"
+    sec_low = sec_haystack.casefold()
     for cue in missing_cues:
-        cue_tokens = [t for t in re.findall(r"[a-z0-9]+", cue.casefold()) if len(t) >= 3]
+        cue_norm = " ".join(cue.casefold().split())
+        cue_tokens = [t for t in re.findall(r"[a-z0-9]+", cue_norm) if len(t) >= 3]
         if any(tok in sec_low for tok in cue_tokens):
+            return True
+        shorthand_re = _SHORTHAND_DETAIL_PATTERNS.get(cue_norm)
+        if shorthand_re is not None and shorthand_re.search(sec_haystack):
             return True
     return False
 
