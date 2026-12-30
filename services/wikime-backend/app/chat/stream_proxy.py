@@ -502,6 +502,15 @@ def build_chat_event_stream(
                         pre_done_meta["generation_valid"] = (
                             final_status in {"completed", "no_answer"}
                         )
+                        if captured_usage is not None:
+                            if "usage_source" in captured_usage:
+                                pre_done_meta.setdefault(
+                                    "usage_source", captured_usage["usage_source"]
+                                )
+                            if "by_stage" in captured_usage:
+                                pre_done_meta.setdefault(
+                                    "by_stage", captured_usage["by_stage"]
+                                )
                         await asyncio.shield(
                             _persist_completion(
                                 content=pre_done_content,

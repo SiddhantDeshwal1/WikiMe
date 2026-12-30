@@ -254,6 +254,7 @@ async def _handle_publish_memory(
         if conn is not None:
             await acquire_workspace_lock(conn, workspace_id, user_id)
 
+        publish_extra = {"publish_immediately": False} if has_v2_build else {}
         published = await runner._memory_repo.publish_item_version(
             workspace_id=workspace_id,
             user_id=user_id,
@@ -274,9 +275,9 @@ async def _handle_publish_memory(
             },
             chunks=_chunks_to_db_dicts(chunks, upload_source_id=primary_source_id),
             target_item_id=target_item_id,
-            publish_immediately=not has_v2_build,
             now=now,
             conn=conn,
+            **publish_extra,
         )
         published_item_id = published["item"]["id"]
         published_version_id = published["version"]["id"]

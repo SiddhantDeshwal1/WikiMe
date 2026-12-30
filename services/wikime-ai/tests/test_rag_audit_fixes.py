@@ -77,12 +77,25 @@ class _FakeMemoryStore:
     async def list_memories(self, **_: Any) -> tuple[list[dict[str, Any]], int]:
         return self._items, len(self._items)
 
+    async def get_memory_detail(self, *, item_id: Any, **_: Any) -> dict[str, Any] | None:
+        for item in self._items:
+            if str(item["id"]) == str(item_id):
+                return {
+                    **item,
+                    "version": {
+                        "id": item.get("current_version_id"),
+                        "extracted_text": item.get("extracted_text", ""),
+                    },
+                    "sources": [],
+                }
+        return None
+
     async def search_fts(self, **_: Any) -> list[dict[str, Any]]:
         return list(self._fts_rows)
 
 
 class _FakeEvidenceStore:
-    def __init__(self, headings: list[dict[str, Any]], text_by_rev: dict[str, str]) -> None:
+    def __init__(self, headings: list[dict[str, Any]], text_by_rev: dict[str, dict[str, Any]]) -> None:
         self._headings = headings
         self._text_by_rev = text_by_rev
 
@@ -91,7 +104,7 @@ class _FakeEvidenceStore:
 
     async def fetch_active_source_revision_text(
         self, *, source_revision_id: Any, **_: Any
-    ) -> str | None:
+    ) -> dict[str, Any] | None:
         return self._text_by_rev.get(str(source_revision_id))
 
     async def search_lexical_chunks(self, **_: Any) -> list[dict[str, Any]]:
@@ -127,8 +140,8 @@ def test_span_char_bounds_accepts_both_key_conventions() -> None:
 def test_overlapping_role_sibling_heading_not_merged() -> None:
     assert _is_overlapping_sibling_heading("AI Engineer", "Generative AI Engineer") is True
     assert _is_overlapping_sibling_heading("Metro City", "Malls") is False
-    assert _has_role_modifier_conflict(["gen", "ai", "engineer"], "AI Engineer") is True
-    assert _has_role_modifier_conflict(["gen", "ai", "engineer"], "Generative AI Engineer") is False
+    assert _has_role_modifier_conflict("ai engineer", "gen ai engineer", {"gen", "generative", "ai", "engineer"}) is True
+    assert _has_role_modifier_conflict("generative ai engineer", "gen ai engineer", {"gen", "generative", "ai", "engineer"}) is False
 
     text = "## AI Engineer\n## Generative AI Engineer\n- Python\n- LLMs\n- RAG\n"
     secs = extract_sections_from_source(
@@ -163,6 +176,7 @@ async def test_no_hidden_025_floor_and_reranker_runs_when_embedding_fails() -> N
                 "id": item_id,
                 "current_version_id": ver_id,
                 "title": "Notes",
+                "lifecycle_status": "INDEXED",
                 "extracted_text": text,
                 "active_knowledge_build_id": None,
             }
@@ -219,7 +233,16 @@ async def test_v1_items_not_shadowed_by_v2_items() -> None:
                 "char_end": len(v2_text),
             }
         ],
-        text_by_rev={v2_rev_id: v2_text},
+        text_by_rev={
+            v2_rev_id: {
+                "item_id": v2_item_id,
+                "item_version_id": v2_ver_id,
+                "build_id": str(uuid.uuid4()),
+                "source_revision_id": v2_rev_id,
+                "item_title": "Travel",
+                "exact_text": v2_text,
+            }
+        },
     )
     mem_store = _FakeMemoryStore(
         items=[
@@ -227,6 +250,7 @@ async def test_v1_items_not_shadowed_by_v2_items() -> None:
                 "id": v2_item_id,
                 "current_version_id": v2_ver_id,
                 "title": "Travel",
+                "lifecycle_status": "INDEXED",
                 "extracted_text": v2_text,
                 "active_knowledge_build_id": str(uuid.uuid4()),
             },
@@ -234,6 +258,7 @@ async def test_v1_items_not_shadowed_by_v2_items() -> None:
                 "id": v1_item_id,
                 "current_version_id": v1_ver_id,
                 "title": "Claude Code Plugins",
+                "lifecycle_status": "INDEXED",
                 "extracted_text": v1_text,
                 "active_knowledge_build_id": None,
             },
@@ -265,8 +290,10 @@ def test_markdown_chunking_preserves_section_heading_and_whole_note_paths() -> N
     chunks = chunker.chunk_extraction(extracted, source_filename="notes.md")
     assert any(c.section_heading for c in chunks)
     for c in chunks:
-        if c.section_heading and not c.text.lstrip().startswith(c.section_heading):
-            assert c.retrieval_text and c.section_heading in c.retrieval_text
+        if c.section_heading:
+            first_line = c.text.lstrip().splitlines()[0] if c.text.strip() else ""
+            if c.section_heading.casefold() not in first_line.casefold():
+                assert c.retrieval_text and c.section_heading in c.retrieval_text
 
     parsed = parse_lossless_blocks(md, document_title="notes.md", file_extension=".md")
     v2_res = V2BoundedChunker(target_tokens=400, hard_max_tokens=600, overlap_tokens=50).chunk_document(parsed)

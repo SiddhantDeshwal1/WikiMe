@@ -1234,6 +1234,14 @@ async def test_legacy_items_skipped_by_default_and_reconstructed_explicitly(
                 legacy_ver_id,
             )
 
+        cfg = _make_settings(tmp_path, target_col, dimension=TEST_DIM)
+        provider = _DeterministicGenProvider(dimension=TEST_DIM)
+
+        async def _embed_passages(texts: list[str]) -> list[list[float]]:
+            return await provider.embed_texts(
+                texts, input_type="passage", model=cfg.EMBEDDING_MODEL
+            )
+
         # 1. Default run skips legacy item and fabricates zero revisions.
         default_summary = await backfill_mod.run_backfill(
             postgres_url=PG_DSN,
@@ -1244,7 +1252,8 @@ async def test_legacy_items_skipped_by_default_and_reconstructed_explicitly(
             embedding_dim=TEST_DIM,
             workspace_id=str(ws_id),
             include_legacy_reconstructed=False,
-            fake_embedder=True,
+            embedder=_embed_passages,
+            cfg=cfg,
         )
         assert default_summary.items_scanned == 0
         assert default_summary.items_backfilled == 0
@@ -1272,7 +1281,8 @@ async def test_legacy_items_skipped_by_default_and_reconstructed_explicitly(
             embedding_dim=TEST_DIM,
             workspace_id=str(ws_id),
             include_legacy_reconstructed=True,
-            fake_embedder=True,
+            embedder=_embed_passages,
+            cfg=cfg,
         )
         assert recon_summary.items_scanned == 1
         assert recon_summary.items_backfilled == 1
@@ -1304,7 +1314,7 @@ async def test_legacy_items_skipped_by_default_and_reconstructed_explicitly(
             generation_label=gen_label,
             embedding_dim=TEST_DIM,
             workspace_id=str(ws_id),
-            fake_embedder=True,
+            cfg=cfg,
         )
         assert verify_report["passed"] is True, verify_report
         assert verify_report["revisions_verified"] == 1
@@ -1321,8 +1331,6 @@ async def test_legacy_items_skipped_by_default_and_reconstructed_explicitly(
         target_store = QdrantVectorStore(
             client=qdrant_client, collection_name=target_col, dimension=TEST_DIM
         )
-        cfg = _make_settings(tmp_path, target_col, dimension=TEST_DIM)
-        provider = _DeterministicGenProvider(dimension=TEST_DIM)
         pipeline = build_assistant_pipeline(
             cfg=cfg,
             pg_pool=pg_pool,
