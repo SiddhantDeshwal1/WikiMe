@@ -108,12 +108,18 @@ class EvidenceRetrievalRepository:
         workspace_id: uuid.UUID | str,
         user_id: uuid.UUID | str,
         limit: int = 500,
+        generation_id: uuid.UUID | str | None = None,
         conn: asyncpg.Connection | None = None,
     ) -> list[dict[str, Any]]:
         """Return distinct active section heading paths and source revisions for a tenant."""
         ws_id = as_uuid(workspace_id)
         uid = as_uuid(user_id)
         clamped_limit = max(1, min(int(limit), 2000))
+        gen_id = as_uuid(generation_id) if generation_id is not None else None
+        active_where = _build_v2_active_chunk_where(4 if gen_id is not None else None)
+        params: list[Any] = [ws_id, uid, clamped_limit]
+        if gen_id is not None:
+            params.append(gen_id)
 
         sql = f"""
             SELECT DISTINCT ON (kc.build_id, kc.source_revision_id, kc.section_heading_path)
@@ -128,13 +134,13 @@ class EvidenceRetrievalRepository:
                 {_V2_SOURCE_FILENAME_SQL} AS source_filename,
                 {_V2_SOURCE_URL_SQL} AS source_url
             {_V2_ACTIVE_CHUNK_JOINS}
-            WHERE {_V2_ACTIVE_CHUNK_WHERE}
+            WHERE {active_where}
             ORDER BY kc.build_id, kc.source_revision_id, kc.section_heading_path, kc.chunk_index ASC
             LIMIT $3;
         """
 
         async with borrow_conn(self._pool, conn) as db:
-            rows = await db.fetch(sql, ws_id, uid, clamped_limit)
+            rows = await db.fetch(sql, *params)
             results: list[dict[str, Any]] = []
             for row in rows:
                 item = dict(row)
@@ -279,8 +285,8 @@ class EvidenceRetrievalRepository:
                 spans = c.get("source_spans") or []
                 if any(
                     isinstance(sp, Mapping)
-                    and int(sp.get("end", 0)) > min_start
-                    and int(sp.get("start", 0)) < max_end
+                    and int(sp.get("end", sp.get("char_end", 0))) > min_start
+                    and int(sp.get("start", sp.get("char_start", 0))) < max_end
                     for sp in spans
                 ):
                     matched_chunks.append(c)
@@ -293,12 +299,39 @@ class EvidenceRetrievalRepository:
         workspace_id: uuid.UUID | str,
         user_id: uuid.UUID | str,
         source_revision_id: uuid.UUID | str,
+        generation_id: uuid.UUID | str | None = None,
         conn: asyncpg.Connection | None = None,
     ) -> dict[str, Any] | None:
         """Fetch immutable exact_text and active build metadata for a tenant-owned source revision."""
         ws_id = as_uuid(workspace_id)
         uid = as_uuid(user_id)
         srid = as_uuid(source_revision_id)
+        gen_id = as_uuid(generation_id) if generation_id is not None else None
+        if gen_id is None:
+            build_join = """
+            JOIN knowledge_index_builds b
+              ON b.id = i.active_knowledge_build_id
+             AND b.workspace_id = i.workspace_id
+             AND b.user_id = i.user_id
+            """
+            build_filter = "AND b.state = 'ACTIVE'"
+            params: list[Any] = [ws_id, uid, srid]
+        else:
+            build_join = """
+            JOIN knowledge_generation_builds kgb
+              ON kgb.generation_id = $4
+             AND kgb.item_id = i.id
+             AND kgb.source_revision_id = ksr.id
+             AND kgb.workspace_id = i.workspace_id
+             AND kgb.user_id = i.user_id
+             AND kgb.is_active = TRUE
+            JOIN knowledge_index_builds b
+              ON b.id = kgb.build_id
+             AND b.workspace_id = i.workspace_id
+             AND b.user_id = i.user_id
+            """
+            build_filter = "AND b.state IN ('VALIDATED', 'ACTIVE')"
+            params = [ws_id, uid, srid, gen_id]
 
         sql = f"""
             SELECT DISTINCT
@@ -308,7 +341,7 @@ class EvidenceRetrievalRepository:
                 ksr.metadata,
                 i.id AS item_id,
                 i.current_version_id AS item_version_id,
-                i.active_knowledge_build_id AS build_id,
+                b.id AS build_id,
                 i.title AS item_title,
                 {_V2_SOURCE_FILENAME_SQL} AS source_filename,
                 {_V2_SOURCE_URL_SQL} AS source_url
@@ -321,17 +354,14 @@ class EvidenceRetrievalRepository:
               ON i.current_version_id = mvs.item_version_id
              AND i.workspace_id = ksr.workspace_id
              AND i.user_id = ksr.user_id
-            JOIN knowledge_index_builds b
-              ON b.id = i.active_knowledge_build_id
-             AND b.workspace_id = i.workspace_id
-             AND b.user_id = i.user_id
+            {build_join}
             WHERE ksr.workspace_id = $1
               AND ksr.user_id = $2
               AND ksr.id = $3
               AND ksr.deleted_at IS NULL
               AND i.deleted_at IS NULL
               AND i.lifecycle_status = 'INDEXED'
-              AND b.state = 'ACTIVE'
+              {build_filter}
               AND EXISTS (
                   SELECT 1
                   FROM workspace_members wm
@@ -342,7 +372,7 @@ class EvidenceRetrievalRepository:
         """
 
         async with borrow_conn(self._pool, conn) as db:
-            row = await db.fetchrow(sql, ws_id, uid, srid)
+            row = await db.fetchrow(sql, *params)
             if row is None:
                 return None
             out = dict(row)

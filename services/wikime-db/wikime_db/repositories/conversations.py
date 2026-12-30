@@ -94,9 +94,10 @@ class ConversationRepository:
         conversation_id: uuid.UUID | str,
         workspace_id: uuid.UUID | str,
         user_id: uuid.UUID | str,
+        message_limit: int | None = None,
         conn: asyncpg.Connection | None = None,
     ) -> dict[str, Any] | None:
-        """Fetch a conversation with all its messages ordered chronologically."""
+        """Fetch a conversation with its messages ordered chronologically (optionally bounded to the latest N)."""
         cid = as_uuid(conversation_id)
         ws_id = as_uuid(workspace_id)
         uid = as_uuid(user_id)
@@ -117,14 +118,29 @@ class ConversationRepository:
             if conv is None:
                 return None
 
-            messages = await db.fetch(
-                """
-                SELECT * FROM conversation_messages
-                WHERE conversation_id = $1
-                ORDER BY created_at ASC, id ASC;
-                """,
-                cid,
-            )
+            if message_limit is not None and int(message_limit) > 0:
+                messages = await db.fetch(
+                    """
+                    SELECT * FROM (
+                        SELECT * FROM conversation_messages
+                        WHERE conversation_id = $1
+                        ORDER BY created_at DESC, id DESC
+                        LIMIT $2
+                    ) recent
+                    ORDER BY created_at ASC, id ASC;
+                    """,
+                    cid,
+                    int(message_limit),
+                )
+            else:
+                messages = await db.fetch(
+                    """
+                    SELECT * FROM conversation_messages
+                    WHERE conversation_id = $1
+                    ORDER BY created_at ASC, id ASC;
+                    """,
+                    cid,
+                )
             result = dict(conv)
             result["messages"] = [_row_to_message(m) for m in messages]
             return result
