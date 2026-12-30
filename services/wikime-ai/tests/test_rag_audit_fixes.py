@@ -90,7 +90,7 @@ class _FakeMemoryStore:
                 }
         return None
 
-    async def search_fts(self, **_: Any) -> list[dict[str, Any]]:
+    async def search_chunks_fts(self, **_: Any) -> list[dict[str, Any]]:
         return list(self._fts_rows)
 
 
@@ -153,8 +153,11 @@ def test_overlapping_role_sibling_heading_not_merged() -> None:
         title="Roadmaps",
     )
     assert secs
-    gen_sec = next(s for s in secs if "Generative AI Engineer" in s.heading_display)
-    assert "AI Engineer > Generative AI Engineer" not in gen_sec.heading_display
+    gen_sec = next(
+        s for s in secs if any("Generative AI Engineer" in h for h in s.heading_path)
+    )
+    assert "AI Engineer" not in [h for h in gen_sec.heading_path[:-1]]
+    assert "AI Engineer" not in gen_sec.sibling_headings
     gen_score, _ = score_section_against_query(gen_sec, "gen AI engineer", exact_terms=())
     assert gen_score >= 0.45
 
