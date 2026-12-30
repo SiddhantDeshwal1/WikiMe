@@ -128,6 +128,8 @@ def load_calibrated_rerank_threshold(
     explicit_threshold: float | None = None,
     threshold_source: str | None = None,
     report_path: Path | str = DEFAULT_DEV_REPORT_PATH,
+    expected_model_id: str | None = None,
+    expected_score_format: str | None = None,
 ) -> tuple[float, str]:
     """Load calibrated rerank threshold from dev report, explicit override, or settings."""
     if explicit_threshold is not None:
@@ -152,6 +154,32 @@ def load_calibrated_rerank_threshold(
                 calibration.get("selected_threshold") if isinstance(calibration, Mapping) else None
             )
             if isinstance(raw_threshold, (int, float)) and not isinstance(raw_threshold, bool):
+                report_model = str(calibration.get("model_id") or "").strip()
+                report_format = str(calibration.get("score_format") or "").strip().lower()
+                if (
+                    expected_model_id
+                    and report_model
+                    and report_model != expected_model_id.strip()
+                ):
+                    logger.warning(
+                        "Ignoring calibrated threshold from %s: model_id=%s does not match active %s.",
+                        resolved_path,
+                        report_model,
+                        expected_model_id,
+                    )
+                    return float(settings.RERANK_RELEVANCE_THRESHOLD), "settings_fallback"
+                if (
+                    expected_score_format
+                    and report_format
+                    and report_format != expected_score_format.strip().lower()
+                ):
+                    logger.warning(
+                        "Ignoring calibrated threshold from %s: score_format=%s does not match active %s.",
+                        resolved_path,
+                        report_format,
+                        expected_score_format,
+                    )
+                    return float(settings.RERANK_RELEVANCE_THRESHOLD), "settings_fallback"
                 val = float(raw_threshold)
                 if math.isfinite(val) and 0.0 <= val <= 1.0:
                     return val, "calibrated_dev"

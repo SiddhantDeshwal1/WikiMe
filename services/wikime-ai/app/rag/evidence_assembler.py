@@ -78,19 +78,27 @@ class CitationEntry:
     structural_flags: tuple[StructuralFlag, ...] = ()
 
     def to_event_dict(self) -> dict[str, Any]:
+        collapsed_snippet = " ".join((self.exact_text or "").split())
+        if len(collapsed_snippet) > 280:
+            collapsed_snippet = collapsed_snippet[:277].rstrip() + "..."
         return {
             "eid": self.eid,
+            "label": self.eid,
             "section_id": self.section_id,
             "item_id": self.item_id,
             "item_version_id": self.item_version_id,
+            "version_id": self.item_version_id,
             "source_revision_id": self.source_revision_id,
             "line_start": self.line_start,
             "line_end": self.line_end,
             "char_start": self.char_start,
             "char_end": self.char_end,
             "heading_display": self.heading_display,
+            "section_heading": self.heading_display,
             "exact_text": self.exact_text,
             "document_title": self.document_title,
+            "title": self.document_title,
+            "snippet": collapsed_snippet,
             "source_url": self.source_url,
             "structural_flags": list(self.structural_flags),
         }
@@ -384,8 +392,8 @@ async def _assess_part(
             return PartCoverage(
                 part_id=part.part_id,
                 query=part.query,
-                status="missing",
-                matched_eids=(),
+                status="partial",
+                matched_eids=matched_eids,
                 reason="answerability_malformed",
             )
         return PartCoverage(

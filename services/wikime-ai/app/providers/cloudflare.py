@@ -53,6 +53,7 @@ class CloudflareHttpClient:
         base_url: str = "https://api.cloudflare.com/client/v4",
         timeout_seconds: float = 30.0,
         max_concurrent_requests: int = 4,
+        max_retries: int = 2,
         http_client: httpx.AsyncClient | None = None,
     ) -> None:
         if not account_id.strip():
@@ -66,6 +67,7 @@ class CloudflareHttpClient:
         self._api_token = api_token.strip()
         self._base_url = base_url.rstrip("/")
         self._timeout_seconds = timeout_seconds
+        self._max_retries = max(0, int(max_retries))
         self._semaphore = asyncio.Semaphore(max_concurrent_requests)
         self._external_client = http_client is not None
         self._client = http_client or httpx.AsyncClient(
@@ -97,34 +99,56 @@ class CloudflareHttpClient:
             "Authorization": f"Bearer {self._api_token}",
             "Content-Type": "application/json",
         }
-        async with self._semaphore:
-            try:
-                response = await self._client.post(url, headers=headers, json=payload)
-            except httpx.HTTPError as exc:
-                raise NvidiaUpstreamError(
-                    f"Cloudflare transport error: {exc.__class__.__name__}",
-                    retryable=True,
-                    code="CLOUDFLARE_TRANSPORT_ERROR",
-                ) from exc
+        last_error: NvidiaUpstreamError | None = None
+        for attempt in range(self._max_retries + 1):
+            async with self._semaphore:
+                try:
+                    response = await self._client.post(url, headers=headers, json=payload)
+                except httpx.HTTPError as exc:
+                    last_error = NvidiaUpstreamError(
+                        f"Cloudflare transport error: {exc.__class__.__name__}",
+                        retryable=True,
+                        code="CLOUDFLARE_TRANSPORT_ERROR",
+                    )
+                    if attempt < self._max_retries:
+                        await asyncio.sleep(min(2.0, 0.35 * (2**attempt)))
+                        continue
+                    raise last_error from exc
 
-        status = response.status_code
-        if status in (401, 403):
-            raise NvidiaAuthError(
-                f"Cloudflare authentication/authorization failed (HTTP {status}).",
-                status_code=status,
-            )
-        if status == 429:
-            raise NvidiaRateLimitError(
-                "Cloudflare Workers AI rate limit or daily neuron quota reached (HTTP 429).",
-                status_code=429,
-            )
-        if status >= 400:
-            raise NvidiaUpstreamError(
-                f"Cloudflare Workers AI returned HTTP {status}.",
-                status_code=status,
-                retryable=status >= 500 or status == 408,
-                code="CLOUDFLARE_UPSTREAM_ERROR",
-            )
+            status = response.status_code
+            if status in (401, 403):
+                raise NvidiaAuthError(
+                    f"Cloudflare authentication/authorization failed (HTTP {status}).",
+                    status_code=status,
+                )
+            if status == 429:
+                last_error = NvidiaRateLimitError(
+                    "Cloudflare Workers AI rate limit or daily neuron quota reached (HTTP 429).",
+                    status_code=429,
+                )
+                if attempt < self._max_retries:
+                    raw_retry = response.headers.get("retry-after", "")
+                    delay = 0.5 * (2**attempt)
+                    try:
+                        delay = min(5.0, max(0.1, float(raw_retry)))
+                    except ValueError:
+                        pass
+                    await asyncio.sleep(delay)
+                    continue
+                raise last_error
+            if status >= 400:
+                retryable = status >= 500 or status == 408
+                last_error = NvidiaUpstreamError(
+                    f"Cloudflare Workers AI returned HTTP {status}.",
+                    status_code=status,
+                    retryable=retryable,
+                    code="CLOUDFLARE_UPSTREAM_ERROR",
+                )
+                if retryable and attempt < self._max_retries:
+                    await asyncio.sleep(min(2.0, 0.35 * (2**attempt)))
+                    continue
+                raise last_error
+            break
 
         try:
             body = response.json()
@@ -191,7 +215,9 @@ class CloudflareEmbeddingAdapter:
         all_vectors: list[list[float]] = []
 
         for start in range(0, len(texts), self._batch_size):
-            batch = list(texts[start : start + self._batch_size])
+            batch = [str(t) for t in texts[start : start + self._batch_size]]
+            if any(not item.strip() for item in batch):
+                raise ValueError("Cannot embed empty or whitespace-only text.")
             result = await self._client.run_model(resolved_model, {"text": batch})
             data = result.get("data")
             if not isinstance(data, list) or len(data) != len(batch):
@@ -219,6 +245,12 @@ class CloudflareEmbeddingAdapter:
                     _parse_finite_float(v, label="embedding value", code="EMBEDDING_INVALID_FLOAT")
                     for v in raw_vec
                 ]
+                if not any(v != 0.0 for v in vec):
+                    raise NvidiaUpstreamError(
+                        "Cloudflare embeddings returned an all-zero vector.",
+                        retryable=True,
+                        code="EMBEDDING_ZERO_VECTOR",
+                    )
                 all_vectors.append(vec)
 
         return all_vectors
@@ -253,14 +285,23 @@ def _parse_passage_index(raw_id: object, passage_count: int) -> int:
 class CloudflareRerankAdapter:
     """RerankModel adapter for Cloudflare Workers AI (@cf/baai/bge-reranker-base)."""
 
+    MAX_BATCH_SIZE = 40
+    MAX_CONTEXT_CHARS = 1800
+
     def __init__(
         self,
         client: CloudflareHttpClient,
         *,
         default_model: str = "@cf/baai/bge-reranker-base",
+        batch_size: int = 40,
+        score_format: Literal["auto", "probability", "logit"] = "probability",
     ) -> None:
+        if batch_size < 1 or batch_size > self.MAX_BATCH_SIZE:
+            raise ValueError(f"batch_size must be between 1 and {self.MAX_BATCH_SIZE}")
         self._client = client
         self._default_model = default_model
+        self._batch_size = batch_size
+        self._score_format = score_format
 
     @property
     def score_format(self) -> Literal["probability"]:
@@ -274,68 +315,87 @@ class CloudflareRerankAdapter:
         model: str | None = None,
         top_n: int | None = None,
     ) -> list[RerankResult]:
-        """Rerank passages via Cloudflare Workers AI returning [0, 1] probability scores."""
+        """Rerank passages in bounded batches via Cloudflare Workers AI returning [0, 1] scores."""
         if not passages:
             return []
 
         resolved_model = model or self._default_model
-        payload = {
-            "query": query,
-            "contexts": [{"text": text} for text in passages],
-        }
-        result = await self._client.run_model(resolved_model, payload)
-        entries = result.get("response")
-        if not isinstance(entries, list):
-            raise NvidiaUpstreamError(
-                "Cloudflare rerank response missing 'response' list.",
-                retryable=True,
-                code="CLOUDFLARE_RERANK_INVALID_RESPONSE",
-            )
-
         ranked: list[RerankResult] = []
-        seen_ids: set[int] = set()
-        for item in entries:
-            if not isinstance(item, dict) or "id" not in item or "score" not in item:
+        for start in range(0, len(passages), self._batch_size):
+            batch = list(passages[start : start + self._batch_size])
+            payload = {
+                "query": query,
+                "contexts": [{"text": str(text)[: self.MAX_CONTEXT_CHARS]} for text in batch],
+            }
+            result = await self._client.run_model(resolved_model, payload)
+            entries = result.get("response")
+            if not isinstance(entries, list):
                 raise NvidiaUpstreamError(
-                    "Cloudflare rerank entry missing 'id' or 'score'.",
+                    "Cloudflare rerank response missing 'response' list.",
                     retryable=True,
-                    code="CLOUDFLARE_RERANK_INVALID_ENTRY",
+                    code="CLOUDFLARE_RERANK_INVALID_RESPONSE",
                 )
-            idx = _parse_passage_index(item["id"], len(passages))
-            if idx in seen_ids:
+
+            seen_ids: set[int] = set()
+            parsed_batch: list[tuple[int, float]] = []
+            for item in entries:
+                if not isinstance(item, dict) or "id" not in item or "score" not in item:
+                    raise NvidiaUpstreamError(
+                        "Cloudflare rerank entry missing 'id' or 'score'.",
+                        retryable=True,
+                        code="CLOUDFLARE_RERANK_INVALID_ENTRY",
+                    )
+                local_idx = _parse_passage_index(item["id"], len(batch))
+                if local_idx in seen_ids:
+                    raise NvidiaUpstreamError(
+                        f"Cloudflare rerank returned duplicate passage id {local_idx}.",
+                        retryable=True,
+                        code="CLOUDFLARE_RERANK_DUPLICATE_ID",
+                    )
+                seen_ids.add(local_idx)
+                raw_score = _parse_finite_float(
+                    item["score"],
+                    label="rerank score",
+                    code="RERANK_INVALID_SCORE",
+                )
+                parsed_batch.append((local_idx, raw_score))
+
+            if len(seen_ids) != len(batch):
                 raise NvidiaUpstreamError(
-                    f"Cloudflare rerank returned duplicate passage id {idx}.",
+                    f"Cloudflare rerank returned {len(seen_ids)} unique ids for {len(batch)} passages.",
                     retryable=True,
-                    code="CLOUDFLARE_RERANK_DUPLICATE_ID",
+                    code="CLOUDFLARE_RERANK_INCOMPLETE_RESPONSE",
                 )
-            seen_ids.add(idx)
-            raw_score = _parse_finite_float(
-                item["score"],
-                label="rerank score",
-                code="RERANK_INVALID_SCORE",
-            )
-            if not (0.0 <= raw_score <= 1.0):
+
+            has_out_of_unit = any(sc < 0.0 or sc > 1.0 for _, sc in parsed_batch)
+            if self._score_format == "probability" and has_out_of_unit:
+                bad_score = next(sc for _, sc in parsed_batch if sc < 0.0 or sc > 1.0)
                 raise NvidiaUpstreamError(
-                    f"Cloudflare rerank score {raw_score} outside expected [0.0, 1.0] probability range.",
+                    f"Cloudflare rerank score {bad_score} outside expected [0.0, 1.0] probability range.",
                     retryable=True,
                     code="RERANK_SCORE_OUT_OF_RANGE",
                 )
-            ranked.append(
-                RerankResult(
-                    index=idx,
-                    text=passages[idx],
-                    raw_score=raw_score,
-                    score=raw_score,
-                    raw_score_kind="probability",
+            use_sigmoid = self._score_format == "logit" or (
+                self._score_format == "auto" and has_out_of_unit
+            )
+            for local_idx, raw_score in parsed_batch:
+                global_idx = start + local_idx
+                if use_sigmoid:
+                    clamped = max(-60.0, min(60.0, raw_score))
+                    norm_score = 1.0 / (1.0 + math.exp(-clamped))
+                    kind: Literal["logit", "probability"] = "logit"
+                else:
+                    norm_score = raw_score
+                    kind = "probability"
+                ranked.append(
+                    RerankResult(
+                        index=global_idx,
+                        text=passages[global_idx],
+                        raw_score=raw_score,
+                        score=norm_score,
+                        raw_score_kind=kind,
+                    )
                 )
-            )
-
-        if len(seen_ids) != len(passages):
-            raise NvidiaUpstreamError(
-                f"Cloudflare rerank returned {len(seen_ids)} unique ids for {len(passages)} passages.",
-                retryable=True,
-                code="CLOUDFLARE_RERANK_INCOMPLETE_RESPONSE",
-            )
 
         ranked.sort(key=lambda r: (-r.score, r.index))
         if top_n is not None:

@@ -244,6 +244,39 @@ def build_assistant_pipeline(
                     "actual_dimension": int(snapshot.embedding_dimension),
                 },
             )
+        expected_fp = embedding_fingerprint_from_settings(cfg)
+        route_provider = str(getattr(snapshot, "embedding_provider", "") or "").strip()
+        route_model = str(getattr(snapshot, "embedding_model", "") or "").strip()
+        route_fp = str(getattr(snapshot, "embedding_fingerprint", "") or "").strip()
+        if route_provider and route_provider != expected_fp.provider:
+            raise EmbeddingCompatibilityError(
+                f"Route generation {snapshot.generation_label!r} embedding provider mismatch: "
+                f"expected {expected_fp.provider!r}, got {route_provider!r}.",
+                details={
+                    "generation_id": str(snapshot.generation_id),
+                    "expected_provider": expected_fp.provider,
+                    "actual_provider": route_provider,
+                },
+            )
+        if route_model and route_model != expected_fp.model:
+            raise EmbeddingCompatibilityError(
+                f"Route generation {snapshot.generation_label!r} embedding model mismatch: "
+                f"expected {expected_fp.model!r}, got {route_model!r}.",
+                details={
+                    "generation_id": str(snapshot.generation_id),
+                    "expected_model": expected_fp.model,
+                    "actual_model": route_model,
+                },
+            )
+        if route_fp and route_fp != expected_fp.generation_fingerprint:
+            raise EmbeddingCompatibilityError(
+                f"Route generation {snapshot.generation_label!r} embedding fingerprint mismatch.",
+                details={
+                    "generation_id": str(snapshot.generation_id),
+                    "expected_fingerprint": expected_fp.generation_fingerprint,
+                    "actual_fingerprint": route_fp,
+                },
+            )
 
     def _get_vector_store_for_route() -> Any:
         snapshot = _ACTIVE_ASSISTANT_ROUTE.get()
@@ -571,12 +604,14 @@ def build_assistant_pipeline(
         query_text: str,
         candidates: list[CandidateHit],
     ) -> list[tuple[int, float]]:
-        passages = [
-            f"{cand.heading_display}\n{cand.text}".strip()
-            if cand.text
-            else (cand.heading_display or cand.section_id)
-            for cand in candidates
-        ]
+        passages: list[str] = []
+        for cand in candidates:
+            if cand.text:
+                composed = f"{cand.heading_display}\n{cand.text}".strip()
+            else:
+                composed = cand.heading_display.strip()
+            # Bound passage length for cross-encoder 512-token window; never pass raw section UUID.
+            passages.append(composed[:1800])
         results = await model_provider.rerank_passages(
             query_text,
             passages,

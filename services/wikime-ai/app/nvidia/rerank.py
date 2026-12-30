@@ -86,18 +86,31 @@ class NvidiaRerankAdapter:
             )
 
         parsed_entries: list[tuple[int, float, bool]] = []
+        seen_indices: set[int] = set()
         for item in rankings:
             if not isinstance(item, dict) or "index" not in item:
                 raise NvidiaUpstreamError(
                     "NVIDIA rerank ranking entry missing 'index'.",
                     retryable=True,
                 )
-            idx = int(item["index"])
+            raw_idx = item["index"]
+            if isinstance(raw_idx, bool) or not isinstance(raw_idx, int):
+                raise NvidiaUpstreamError(
+                    f"NVIDIA rerank passage index must be an integer, got {raw_idx!r}.",
+                    retryable=True,
+                )
+            idx = raw_idx
             if idx < 0 or idx >= len(passages):
                 raise NvidiaUpstreamError(
                     f"NVIDIA rerank returned out-of-range passage index {idx}.",
                     retryable=True,
                 )
+            if idx in seen_indices:
+                raise NvidiaUpstreamError(
+                    f"NVIDIA rerank returned duplicate passage index {idx}.",
+                    retryable=True,
+                )
+            seen_indices.add(idx)
 
             has_logit = "logit" in item and item["logit"] is not None
             has_score = "score" in item and item["score"] is not None
@@ -117,18 +130,20 @@ class NvidiaRerankAdapter:
             raw_score = _parse_finite_float(raw_val)
             parsed_entries.append((idx, raw_score, is_documented_logit))
 
-        if self._score_format == "logit":
-            effective_kind: Literal["logit", "probability"] = "logit"
-        elif self._score_format == "probability":
-            effective_kind = "probability"
+        any_logit_evidence = any(
+            is_logit or raw_score < 0.0 or raw_score > 1.0
+            for _, raw_score, is_logit in parsed_entries
+        )
+        if self._score_format == "probability":
+            effective_kind: Literal["logit", "probability"] = "probability"
+        elif self._score_format == "logit" and any_logit_evidence:
+            effective_kind = "logit"
+        elif self._score_format == "auto":
+            effective_kind = "logit" if any_logit_evidence else "probability"
         else:
-            # In auto mode, treat the batch as logits if any item carries an explicit
-            # "logit" key or any "score" lies outside [0.0, 1.0].
-            any_logit = any(
-                is_logit or raw_score < 0.0 or raw_score > 1.0
-                for _, raw_score, is_logit in parsed_entries
-            )
-            effective_kind = "logit" if any_logit else "probability"
+            # Avoid applying sigmoid() to bare probability "score" values in [0, 1]
+            # (which would inflate 0.02 -> 0.505!).
+            effective_kind = "probability"
 
         results: list[RerankResult] = []
         for idx, raw_score, _ in parsed_entries:
@@ -153,7 +168,7 @@ class NvidiaRerankAdapter:
                 )
             )
 
-        results.sort(key=lambda r: r.raw_score, reverse=True)
+        results.sort(key=lambda r: (-r.raw_score, r.index))
         if top_n is not None and top_n >= 0:
             return results[:top_n]
         return results

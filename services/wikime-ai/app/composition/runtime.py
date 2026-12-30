@@ -124,7 +124,13 @@ def _build_runtime_components(
     )
     v2_pipeline: V2RagPipeline | None = None
     if evidence_repo is not None and vector_store is not None and model_provider is not None:
-        calibrated_threshold, threshold_source = load_calibrated_rerank_threshold()
+        active_score_format = str(
+            getattr(model_provider, "score_format", cfg.RERANK_SCORE_FORMAT)
+        )
+        calibrated_threshold, threshold_source = load_calibrated_rerank_threshold(
+            expected_model_id=cfg.RERANK_MODEL,
+            expected_score_format=active_score_format,
+        )
         v2_retriever = V2HybridRetriever(
             embedding_model=model_provider,
             vector_index=vector_store,
