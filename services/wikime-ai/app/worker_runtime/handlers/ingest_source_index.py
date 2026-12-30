@@ -208,6 +208,10 @@ async def _stage_and_publish_three_layer_build(
     activate_in_pg: bool = True,
     source_kind: str = "file",
     suggested_tags: Sequence[str] = (),
+    expected_embedding_provider: str | None = None,
+    expected_embedding_model: str | None = None,
+    expected_embedding_dimension: int | None = None,
+    expected_embedding_fingerprint: str | None = None,
     now: datetime,
 ) -> dict[str, Any]:
     """Persist sections/chunks/identifiers/structural units, verify 4-count PG+Qdrant parity, promote & activate."""
@@ -216,6 +220,27 @@ async def _stage_and_publish_three_layer_build(
     assert runner._units_repo is not None
 
     from wikime_db.contracts import CONTRACT_SCHEMA_VERSION, ProcessingManifest
+
+    fp = embedding_fingerprint_from_settings(runner._cfg)
+    mismatches: list[str] = []
+    if expected_embedding_provider and str(runner._cfg.EMBEDDING_PROVIDER).strip().lower() != str(expected_embedding_provider).strip().lower():
+        mismatches.append(f"provider:{runner._cfg.EMBEDDING_PROVIDER}!={expected_embedding_provider}")
+    if expected_embedding_model and str(runner._cfg.EMBEDDING_MODEL).strip() != str(expected_embedding_model).strip():
+        mismatches.append(f"model:{runner._cfg.EMBEDDING_MODEL}!={expected_embedding_model}")
+    if expected_embedding_dimension is not None and int(runner._cfg.EMBEDDING_DIMENSION) != int(expected_embedding_dimension):
+        mismatches.append(f"dimension:{runner._cfg.EMBEDDING_DIMENSION}!={expected_embedding_dimension}")
+    if expected_embedding_fingerprint and fp.generation_fingerprint != str(expected_embedding_fingerprint).strip():
+        mismatches.append(f"fingerprint:{fp.generation_fingerprint}!={expected_embedding_fingerprint}")
+    if mismatches:
+        raise _JobStageError(
+            stage="EMBEDDING",
+            code="EMBEDDING_CONFIG_MISMATCH",
+            message=(
+                f"Worker embedding config does not match target generation "
+                f"({generation_label or target_store.collection_name}): {', '.join(mismatches)}"
+            ),
+            retryable=False,
+        )
 
     raw_sections = sorted(
         build_result.sections,
@@ -280,7 +305,6 @@ async def _stage_and_publish_three_layer_build(
             retryable=True,
         )
 
-    fp = embedding_fingerprint_from_settings(runner._cfg)
     config_payload = json.dumps(
         {
             "pipeline": "v1_053_three_layer",
@@ -405,6 +429,8 @@ async def _stage_and_publish_three_layer_build(
                     "retrieval_token_count": estimate_tokens(chunk.retrieval_text),
                     "source_spans": [
                         {
+                            "start": chunk.char_start,
+                            "end": chunk.char_end,
                             "char_start": chunk.char_start,
                             "char_end": chunk.char_end,
                             "line_start": chunk.line_start,
@@ -795,13 +821,15 @@ async def _detect_and_record_overlaps(
     review_revision: int,
     approx_fingerprint: str | None,
     representative_vector: Sequence[float] | None,
+    target_store: VectorIndex | None = None,
     now: datetime,
 ) -> list[str]:
     """Run tenant-scoped overlap detection and persist review-only conflict suggestions."""
     if representative_vector is None:
         return []
+    overlap_store = target_store if target_store is not None else runner._vector_store
     try:
-        hits = await runner._vector_store.search(
+        hits = await overlap_store.search(
             query_vector=representative_vector,
             workspace_id=workspace_id,
             user_id=user_id,
@@ -823,8 +851,8 @@ async def _detect_and_record_overlaps(
 
     # Fetch raw vectors for exact cosine similarity when underlying Qdrant client supports it.
     vectors_by_pid: dict[str, list[float]] = {}
-    raw_client = getattr(runner._vector_store, "_client", None)
-    col_name = getattr(runner._vector_store, "collection_name", None)
+    raw_client = getattr(overlap_store, "_client", None)
+    col_name = getattr(overlap_store, "collection_name", None)
     if raw_client is not None and col_name and hasattr(raw_client, "retrieve"):
         try:
             recs = await raw_client.retrieve(
@@ -1413,6 +1441,26 @@ async def _handle_ingest_source_index(
             activate_staged_version=True,
             source_kind="file" if is_file else "pasted_text",
             suggested_tags=suggested_tags,
+            expected_embedding_provider=(
+                getattr(route_snapshot, "embedding_provider", None)
+                if route_snapshot is not None
+                else None
+            ),
+            expected_embedding_model=(
+                getattr(route_snapshot, "embedding_model", None)
+                if route_snapshot is not None
+                else None
+            ),
+            expected_embedding_dimension=(
+                getattr(route_snapshot, "embedding_dimension", None)
+                if route_snapshot is not None
+                else None
+            ),
+            expected_embedding_fingerprint=(
+                getattr(route_snapshot, "embedding_fingerprint", None)
+                if route_snapshot is not None
+                else None
+            ),
             now=now,
         )
         ref.update(res)
@@ -1565,6 +1613,10 @@ async def _handle_ingest_source_index(
                         activate_in_pg=False,
                         source_kind="file" if is_file else "pasted_text",
                         suggested_tags=suggested_tags,
+                        expected_embedding_provider=dual_gen.get("embedding_provider"),
+                        expected_embedding_model=dual_gen.get("embedding_model"),
+                        expected_embedding_dimension=dual_gen.get("embedding_dimension"),
+                        expected_embedding_fingerprint=dual_gen.get("embedding_fingerprint"),
                         now=now,
                     )
                     await gens_repo.record_generation_build(
@@ -1600,6 +1652,7 @@ async def _handle_ingest_source_index(
             review_revision=int(draft.get("review_revision") or 1),
             approx_fingerprint=stage1_res.approx_fingerprint,
             representative_vector=ref.get("representative_vector"),
+            target_store=primary_store,
             now=now,
         )
         for reason in overlap_reasons:

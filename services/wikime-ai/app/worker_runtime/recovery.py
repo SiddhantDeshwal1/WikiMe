@@ -128,6 +128,58 @@ if TYPE_CHECKING:
 logger = logging.getLogger("app.worker")
 
 
+async def _resolve_recovery_stores(
+    runner: KnowledgeWorkerRunner,
+    gens_repo: Any | None,
+    workspace_id: uuid.UUID | str,
+) -> list[VectorIndex]:
+    """Return deduplicated vector stores for default, active route, and dual-index soak."""
+    stores: list[VectorIndex] = [runner._vector_store]
+    seen_cols = {str(getattr(runner._vector_store, "collection_name", "") or "")}
+    if gens_repo is None:
+        return stores
+    try:
+        snapshot = await gens_repo.get_workspace_route_snapshot(workspace_id=workspace_id)
+    except asyncpg.UndefinedTableError:
+        return stores
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Recovery route lookup failed for workspace=%s (%s)",
+            workspace_id,
+            exc.__class__.__name__,
+        )
+        return stores
+
+    cols: list[str] = []
+    if snapshot is not None and getattr(snapshot, "collection_name", None):
+        cols.append(str(snapshot.collection_name))
+    dual_gen_id = getattr(snapshot, "dual_index_generation_id", None) if snapshot is not None else None
+    if dual_gen_id is not None:
+        try:
+            dual_gen = await gens_repo.get_generation(generation_id=dual_gen_id)
+            if dual_gen and dual_gen.get("collection_name"):
+                cols.append(str(dual_gen["collection_name"]))
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Recovery dual-index lookup failed for workspace=%s (%s)",
+                workspace_id,
+                exc.__class__.__name__,
+            )
+    for col in cols:
+        if not col or col in seen_cols:
+            continue
+        try:
+            stores.append(await runner._resolve_target_vector_store(col))
+            seen_cols.add(col)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Recovery could not open routed collection=%s (%s)",
+                col,
+                exc.__class__.__name__,
+            )
+    return stores
+
+
 async def reconcile_interrupted_builds(
     runner: KnowledgeWorkerRunner,
     *,
@@ -213,6 +265,8 @@ async def reconcile_interrupted_builds(
             )
             continue
 
+        target_stores = await _resolve_recovery_stores(runner, gens_repo, ws_id)
+
         for build in report.get("orphaned_inactive") or []:
             bid = build["id"]
             b_state = str(build.get("state") or "").upper()
@@ -233,13 +287,14 @@ async def reconcile_interrupted_builds(
 
             try:
                 # Deletes both BUILDING and accidentally promoted INDEXED points for this build_id.
-                delete_fn = getattr(runner._vector_store, "delete_build_vectors", None)
-                if callable(delete_fn):
-                    await delete_fn(
-                        workspace_id=ws_id,
-                        user_id=uid,
-                        build_id=bid,
-                    )
+                for store in target_stores:
+                    delete_fn = getattr(store, "delete_build_vectors", None)
+                    if callable(delete_fn):
+                        await delete_fn(
+                            workspace_id=ws_id,
+                            user_id=uid,
+                            build_id=bid,
+                        )
                 if b_state != "FAILED":
                     await runner._evidence_repo.transition_build_state(
                         build_id=bid,
@@ -321,13 +376,14 @@ async def reconcile_interrupted_builds(
                 summary["skipped_route_protected"] += 1
                 continue
             try:
-                delete_fn = getattr(runner._vector_store, "delete_build_vectors", None)
-                if callable(delete_fn):
-                    await delete_fn(
-                        workspace_id=ws_id,
-                        user_id=uid,
-                        build_id=bid,
-                    )
+                for store in target_stores:
+                    delete_fn = getattr(store, "delete_build_vectors", None)
+                    if callable(delete_fn):
+                        await delete_fn(
+                            workspace_id=ws_id,
+                            user_id=uid,
+                            build_id=bid,
+                        )
                 summary["superseded_cleaned"] += 1
             except Exception as exc:  # noqa: BLE001
                 summary["errors"] += 1

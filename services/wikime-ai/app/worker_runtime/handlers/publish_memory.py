@@ -192,10 +192,17 @@ async def _handle_publish_memory(
     content_hash = compute_normalized_content_hash(combined_text)
     exact_source_sha256 = compute_exact_source_sha256(combined_text)
 
-    # Generate embeddings outside PG transaction lock
+    # Generate embeddings outside PG transaction lock (preserve title + section heading context)
     await runner._update_stage(job_id=job["id"], stage_ref=stage_ref, stage="EMBEDDING")
     summary_text = f"{title}\n\n{summary}".strip() if summary else title
-    texts_to_embed = [summary_text, *(c.text for c in chunks)]
+    chunk_embed_texts: list[str] = []
+    for c in chunks:
+        base_text = (c.retrieval_text or c.text).strip()
+        if title and title.casefold() not in base_text.splitlines()[0].casefold():
+            chunk_embed_texts.append(f"[Document: {title}]\n{base_text}")
+        else:
+            chunk_embed_texts.append(base_text)
+    texts_to_embed = [summary_text, *chunk_embed_texts]
     t_embed_start = time.perf_counter()
     try:
         embeddings = await runner._embed_batched(texts_to_embed)
@@ -238,6 +245,11 @@ async def _handle_publish_memory(
     previous_version_id: Any = None
     t_vec_pub_start = time.perf_counter()
 
+    has_v2_build = (
+        runner._evidence_repo is not None
+        and runner._pool is not None
+        and bool(combined_text.strip())
+    )
     async with runner._transaction() as conn:
         if conn is not None:
             await acquire_workspace_lock(conn, workspace_id, user_id)
@@ -262,6 +274,7 @@ async def _handle_publish_memory(
             },
             chunks=_chunks_to_db_dicts(chunks, upload_source_id=primary_source_id),
             target_item_id=target_item_id,
+            publish_immediately=not has_v2_build,
             now=now,
             conn=conn,
         )
@@ -269,8 +282,22 @@ async def _handle_publish_memory(
         published_version_id = published["version"]["id"]
         previous_version_id = published.get("previous_version_id")
         inserted_chunks = published.get("chunks") or []
+        if conn is not None and draft.get("item_id") is None:
+            # Pin item_id on the draft so retries after transient failures never create duplicate items.
+            await conn.execute(
+                """
+                UPDATE ingest_drafts
+                SET item_id = $2
+                WHERE id = $1 AND workspace_id = $3 AND user_id = $4 AND item_id IS NULL;
+                """,
+                uuid.UUID(str(ingest_id)),
+                uuid.UUID(str(published_item_id)),
+                uuid.UUID(str(workspace_id)),
+                uuid.UUID(str(user_id)),
+            )
 
         # Build deterministic UUIDv5 Qdrant points (summary + chunk points)
+        v1_point_status = "BUILDING" if has_v2_build else "INDEXED"
         summary_point = VectorPoint(
             item_id=published_item_id,
             item_version_id=published_version_id,
@@ -278,7 +305,7 @@ async def _handle_publish_memory(
             user_id=user_id,
             vector_role="summary",
             vector=summary_vector,
-            status="INDEXED",
+            status=v1_point_status,
             point_id=make_point_id(published_version_id, "summary"),
             payload={"title": title, "summary": summary},
         )
@@ -298,7 +325,7 @@ async def _handle_publish_memory(
                     vector_role="chunk",
                     chunk_index=c_index,
                     vector=vec,
-                    status="INDEXED",
+                    status=v1_point_status,
                     point_id=pid,
                     payload={
                         "chunk_id": str(chunk_row["id"]),
@@ -316,15 +343,6 @@ async def _handle_publish_memory(
         # Upsert vectors before committing PG so failed Qdrant writes roll back PG cleanly
         await runner._vector_store.upsert_version_points(points=vector_points)
 
-        for sup_id in extra_superseded_ids:
-            await runner._memory_repo.mark_item_superseded(
-                item_id=sup_id,
-                workspace_id=workspace_id,
-                user_id=user_id,
-                now=now,
-                conn=conn,
-            )
-
         for src in draft.get("sources") or []:
             await runner._ingest_repo.update_upload_source_extraction(
                 source_id=src["id"],
@@ -337,27 +355,64 @@ async def _handle_publish_memory(
 
     vector_publish_ms = round(max(0.0, (time.perf_counter() - t_vec_pub_start) * 1000.0), 3)
 
-    # Deterministic lossless v2 structural blocks, heading-path chunks, identifiers, and active build.
-    # Runs BEFORE mark_indexed so callers polling status='INDEXED' observe both v1 and v2 parity.
-    if runner._evidence_repo is not None and runner._pool is not None and combined_text.strip():
-        await runner._publish_deterministic_v2_build(
-            workspace_id=workspace_id,
-            user_id=user_id,
-            ingest_id=ingest_id,
-            item_id=published_item_id,
-            item_version_id=published_version_id,
-            title=title,
-            summary=summary,
-            combined_text=combined_text,
-            exact_source_sha256=exact_source_sha256,
-            source_kind=source_kind or "file",
-            draft=draft,
-            now=now,
-        )
+    # Deterministic lossless v2 structural blocks, sections, heading-path chunks, identifiers,
+    # and atomic staged activation so lifecycle_status='INDEXED' never commits with NULL build_id.
+    if has_v2_build:
+        try:
+            await runner._publish_deterministic_v2_build(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                ingest_id=ingest_id,
+                item_id=published_item_id,
+                item_version_id=published_version_id,
+                title=title,
+                summary=summary,
+                combined_text=combined_text,
+                exact_source_sha256=exact_source_sha256,
+                source_kind=source_kind or "file",
+                draft=draft,
+                now=now,
+            )
+            # Promote staged v1 points only after v2 parity succeeds
+            v1_indexed_points = [
+                VectorPoint(
+                    item_id=pt.item_id,
+                    item_version_id=pt.item_version_id,
+                    workspace_id=pt.workspace_id,
+                    user_id=pt.user_id,
+                    vector_role=pt.vector_role,
+                    chunk_index=pt.chunk_index,
+                    vector=pt.vector,
+                    status="INDEXED",
+                    point_id=pt.point_id,
+                    payload=pt.payload,
+                )
+                for pt in vector_points
+            ]
+            if v1_indexed_points:
+                await runner._vector_store.upsert_version_points(points=v1_indexed_points)
+        except Exception:
+            with contextlib.suppress(Exception):
+                await runner._memory_repo.fail_staged_item_version(
+                    item_id=published_item_id,
+                    item_version_id=published_version_id,
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    now=runner._now_fn(),
+                )
+            raise
 
     async with runner._transaction() as conn:
         if conn is not None:
             await acquire_workspace_lock(conn, workspace_id, user_id)
+        for sup_id in extra_superseded_ids:
+            await runner._memory_repo.mark_item_superseded(
+                item_id=sup_id,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                now=now,
+                conn=conn,
+            )
         await runner._ingest_repo.mark_indexed(
             ingest_id=ingest_id,
             item_id=published_item_id,
@@ -581,10 +636,79 @@ async def _publish_deterministic_v2_build(
         now=now,
     )
 
+    # Create canonical knowledge_sections when sections_repo is wired so SourceRetriever
+    # (ASSISTANT_PIPELINE_ENABLED=True) can resolve section_id for PUBLISH_MEMORY items too.
+    sec_id_by_order: dict[int, Any] = {}
+    sec_id_by_heading_path: dict[tuple[str, ...], Any] = {}
+    sec_id_by_span: list[tuple[int, int, Any]] = []
+    if getattr(runner, "_sections_repo", None) is not None:
+        sec_build = build_sections_and_structural_units(
+            combined_text,
+            document_title=title or first_filename or None,
+            file_extension=file_ext,
+        )
+        retained_secs = [
+            {
+                **s,
+                "section_index": int(s["section_order"]),
+                "parent_section_order": s.get("parent_section_index"),
+            }
+            for s in sorted(sec_build.sections, key=lambda item: int(item["section_order"]))
+            if str(s.get("exact_text") or "").strip()
+        ]
+        if retained_secs:
+            retained_order_set = {int(s["section_order"]) for s in retained_secs}
+            for s in retained_secs:
+                p_idx = s.get("parent_section_index")
+                s["parent_section_order"] = (
+                    int(p_idx)
+                    if p_idx is not None and int(p_idx) in retained_order_set
+                    else None
+                )
+            inserted_secs = await runner._sections_repo.insert_build_sections(
+                build_id=build_id,
+                item_id=item_id,
+                item_version_id=item_version_id,
+                source_revision_id=source_revision_id,
+                workspace_id=workspace_id,
+                user_id=user_id,
+                sections=retained_secs,
+            )
+            for s_row in inserted_secs:
+                sec_id_by_order[int(s_row["section_order"])] = s_row["id"]
+                hp_key = tuple(str(h) for h in (s_row.get("heading_path") or ()))
+                if hp_key and hp_key not in sec_id_by_heading_path:
+                    sec_id_by_heading_path[hp_key] = s_row["id"]
+                sec_id_by_span.append(
+                    (int(s_row["char_start"]), int(s_row["char_end"]), s_row["id"])
+                )
+
+    suggested_tags = list(
+        extract_deterministic_tags(
+            combined_text,
+            title=title,
+            filename=first_filename or None,
+        )
+    )
+
     chunk_payloads: list[dict[str, Any]] = []
     v2_points: list[VectorPoint] = []
+    chunk_sec_updates: list[tuple[int, Any]] = []
     for art, vec in zip(artifacts, v2_chunk_vectors):
         pid = make_v2_point_id(build_id, "chunk", source_revision_id, art.chunk_index)
+        resolved_sec_id = sec_id_by_heading_path.get(tuple(str(h) for h in art.heading_path))
+        if resolved_sec_id is None and art.source_spans and sec_id_by_span:
+            sp_s = min(sp.start for sp in art.source_spans)
+            sp_e = max(sp.end for sp in art.source_spans)
+            for s_start, s_end, sid in sec_id_by_span:
+                if s_end > sp_s and s_start < sp_e:
+                    resolved_sec_id = sid
+                    break
+        if resolved_sec_id is None and sec_id_by_order:
+            resolved_sec_id = sec_id_by_order.get(min(sec_id_by_order))
+        if resolved_sec_id is not None:
+            chunk_sec_updates.append((art.chunk_index, resolved_sec_id))
+
         chunk_payloads.append(
             {
                 "item_id": item_id,
@@ -601,6 +725,16 @@ async def _publish_deterministic_v2_build(
                 "qdrant_point_id": pid,
             }
         )
+        point_payload: dict[str, Any] = {
+            "build_id": str(build_id),
+            "source_revision_id": str(source_revision_id),
+            "section_heading_path": list(art.heading_path),
+            "title": title,
+            "tags": suggested_tags,
+            "embedding_fingerprint": fp.generation_fingerprint,
+        }
+        if resolved_sec_id is not None:
+            point_payload["section_id"] = str(resolved_sec_id)
         v2_points.append(
             VectorPoint(
                 item_id=item_id,
@@ -612,12 +746,9 @@ async def _publish_deterministic_v2_build(
                 vector=vec,
                 status="INDEXED",
                 point_id=pid,
-                payload={
-                    "build_id": str(build_id),
-                    "source_revision_id": str(source_revision_id),
-                    "section_heading_path": list(art.heading_path),
-                    "title": title,
-                },
+                build_id=build_id,
+                source_revision_id=source_revision_id,
+                payload=point_payload,
             )
         )
 
@@ -629,6 +760,25 @@ async def _publish_deterministic_v2_build(
         now=now,
     )
     chunk_id_by_idx = {int(r["chunk_index"]): r["id"] for r in inserted_v2_chunks}
+    if runner._pool is not None and chunk_sec_updates:
+        async with runner._pool.acquire() as conn:
+            await conn.executemany(
+                """
+                UPDATE knowledge_chunks
+                SET section_id = $2
+                WHERE id = $1 AND workspace_id = $3 AND user_id = $4;
+                """,
+                [
+                    (
+                        chunk_id_by_idx[c_idx],
+                        sec_id,
+                        uuid.UUID(str(workspace_id)),
+                        uuid.UUID(str(user_id)),
+                    )
+                    for c_idx, sec_id in chunk_sec_updates
+                    if c_idx in chunk_id_by_idx
+                ],
+            )
     for pt in v2_points:
         if pt.chunk_index is not None and pt.chunk_index in chunk_id_by_idx:
             pt.payload["chunk_id"] = str(chunk_id_by_idx[pt.chunk_index])
@@ -670,16 +820,30 @@ async def _publish_deterministic_v2_build(
     if v2_points:
         await runner._vector_store.upsert_version_points(points=v2_points)
 
-    await runner._evidence_repo.transition_build_state(
-        build_id=build_id,
-        workspace_id=workspace_id,
-        user_id=user_id,
-        to_state="VALIDATED",
-        now=now,
-    )
-    await runner._evidence_repo.activate_build(
-        build_id=build_id,
-        workspace_id=workspace_id,
-        user_id=user_id,
-        now=now,
-    )
+    async with runner._transaction() as conn:
+        if conn is not None:
+            await acquire_workspace_lock(conn, workspace_id, user_id)
+        await runner._evidence_repo.transition_build_state(
+            build_id=build_id,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            to_state="VALIDATED",
+            now=now,
+            conn=conn,
+        )
+        await runner._memory_repo.activate_staged_item_version(
+            item_id=item_id,
+            item_version_id=item_version_id,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            source_kind=source_kind,
+            now=now,
+            conn=conn,
+        )
+        await runner._evidence_repo.activate_build(
+            build_id=build_id,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            now=now,
+            conn=conn,
+        )

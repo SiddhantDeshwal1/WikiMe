@@ -525,6 +525,9 @@ async def _backfill_single_item(
     embedding_fingerprint: str,
     generation_id: str | None = None,
     gens_repo: Any | None = None,
+    chunk_target_tokens: int | None = None,
+    chunk_hard_max_tokens: int | None = None,
+    embedding_manifest: dict[str, Any] | None = None,
     dry_run: bool,
 ) -> dict[str, Any]:
     item_id = item["item_id"]
@@ -541,9 +544,14 @@ async def _backfill_single_item(
         document_title=title,
         file_extension=file_ext,
     )
+    chunk_kwargs: dict[str, Any] = {"document_title": title}
+    if chunk_target_tokens is not None:
+        chunk_kwargs["target_tokens"] = chunk_target_tokens
+    if chunk_hard_max_tokens is not None:
+        chunk_kwargs["hard_max_tokens"] = chunk_hard_max_tokens
     chunks = chunk_sections(
         _build_chunk_inputs(build_result.sections),
-        document_title=title,
+        **chunk_kwargs,
     )
 
     section_count = len(build_result.sections)
@@ -592,6 +600,7 @@ async def _backfill_single_item(
                 "shadow_only": True,
                 "generation_label": generation_label,
                 "embedding_fingerprint": embedding_fingerprint,
+                **({"embedding": embedding_manifest} if embedding_manifest else {}),
                 "target_collection": target_store.collection_name,
                 "source_revision_id": source_revision_id,
                 "source_sha256": build_result.source_sha256,
@@ -667,6 +676,8 @@ async def _backfill_single_item(
                     "retrieval_token_count": chunk.token_count,
                     "source_spans": [
                         {
+                            "start": chunk.char_start,
+                            "end": chunk.char_end,
                             "char_start": chunk.char_start,
                             "char_end": chunk.char_end,
                             "line_start": chunk.line_start,
@@ -738,21 +749,32 @@ async def _backfill_single_item(
     # Phase 2: Staged Qdrant publish + strict PG & Qdrant parity gate via StagedIndexPublisher.
     expected_point_ids = tuple(str(point_id_by_chunk_idx[c.chunk_index]) for c in chunks)
     raw_points: list[dict[str, Any]] = []
+    item_tags = [str(t) for t in (item.get("tags") or ()) if str(t).strip()]
     for chunk, vec in zip(chunks, embeddings, strict=True):
         pid = point_id_by_chunk_idx[chunk.chunk_index]
         sec_id = section_id_by_order.get(chunk.section_index)
+        heading_path = (
+            [seg.strip() for seg in chunk.heading_display.split(" > ") if seg.strip()]
+            if chunk.heading_display
+            else []
+        )
+        point_payload: dict[str, Any] = {
+            "section_id": sec_id,
+            "heading_display": chunk.heading_display,
+            "section_heading_path": heading_path,
+            "title": title,
+            "generation_label": generation_label,
+            "embedding_fingerprint": embedding_fingerprint,
+            "vector_role": CHUNK_VECTOR_ROLE,
+        }
+        if item_tags:
+            point_payload["tags"] = item_tags
         raw_points.append(
             {
                 "point_id": pid,
                 "chunk_index": chunk.chunk_index,
                 "vector": vec,
-                "payload": {
-                    "section_id": sec_id,
-                    "heading_display": chunk.heading_display,
-                    "generation_label": generation_label,
-                    "embedding_fingerprint": embedding_fingerprint,
-                    "vector_role": CHUNK_VECTOR_ROLE,
-                },
+                "payload": point_payload,
             }
         )
 
@@ -1060,6 +1082,13 @@ async def run_backfill(
         fake_embedder=fake_embedder,
         cfg=cfg,
     )
+    emb_fp_manifest = embedding_fingerprint_from_settings(
+        resolved_cfg,
+        provider=provider_name,
+        model=model_name,
+        model_version=model_name if fake_embedder else None,
+        dimension=embedding_dim,
+    ).to_manifest_dict()
 
     provider_ctx: Any = None
     if embedder is None:
@@ -1207,6 +1236,9 @@ async def run_backfill(
                     embedding_fingerprint=emb_fp,
                     generation_id=summary.generation_id,
                     gens_repo=gens_repo,
+                    chunk_target_tokens=resolved_cfg.CHUNK_TARGET_TOKENS,
+                    chunk_hard_max_tokens=resolved_cfg.CHUNK_HARD_MAX_TOKENS,
+                    embedding_manifest=emb_fp_manifest,
                     dry_run=dry_run,
                 )
                 summary.sections_created += int(outcome["sections_created"])
@@ -1330,11 +1362,13 @@ async def run_verify_only(
             for b in builds:
                 manifest_by_key[(str(b["item_id"]), str(b["source_revision_id"]))] = b
 
-        expected_fp_to_check = (
-            str(gen_row["embedding_fingerprint"])
-            if gen_row is not None and gen_row.get("embedding_fingerprint")
-            else expected_fp
-        )
+        if gen_row is not None and gen_row.get("embedding_fingerprint"):
+            gen_fp = str(gen_row["embedding_fingerprint"]).strip()
+            if gen_fp and gen_fp != expected_fp:
+                errors.append(
+                    f"generation_fingerprint_mismatch:db={gen_fp},env={expected_fp}"
+                )
+        expected_fp_to_check = expected_fp
         report["expected_embedding_fingerprint"] = expected_fp_to_check
 
         bogus_ws = str(uuid.uuid4())
@@ -1632,8 +1666,8 @@ def _parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--embedding-dim",
         type=int,
-        default=DEFAULT_EMBEDDING_DIM,
-        help=f"Embedding vector dimension (default: {DEFAULT_EMBEDDING_DIM}).",
+        default=None,
+        help="Embedding vector dimension (defaults to Settings().EMBEDDING_DIMENSION).",
     )
     parser.add_argument(
         "--dry-run",
@@ -1751,6 +1785,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(json.dumps({"error": "MISSING_QDRANT_URL", "message": "--qdrant-url or QDRANT_URL required."}))
         return 2
 
+    resolved_embedding_dim = (
+        args.embedding_dim
+        if args.embedding_dim is not None
+        else Settings().EMBEDDING_DIMENSION
+    )
+
     if args.verify_only:
         try:
             report = asyncio.run(
@@ -1761,7 +1801,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     target_collection=args.target_collection,
                     rollback_collection=args.rollback_collection,
                     generation_label=args.generation_label,
-                    embedding_dim=args.embedding_dim,
+                    embedding_dim=resolved_embedding_dim,
                     workspace_id=args.workspace_id,
                     fake_embedder=args.fake_embedder,
                 )
@@ -1792,7 +1832,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 target_collection=args.target_collection,
                 rollback_collection=args.rollback_collection,
                 generation_label=args.generation_label,
-                embedding_dim=args.embedding_dim,
+                embedding_dim=resolved_embedding_dim,
                 dry_run=args.dry_run,
                 stage1_only=args.stage1_only,
                 limit=args.limit,
