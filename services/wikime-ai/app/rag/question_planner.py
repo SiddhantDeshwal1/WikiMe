@@ -8,12 +8,16 @@ structured LLM planner emits search hints ONLY — never factual evidence.
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
+import logging
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
+
+logger = logging.getLogger(__name__)
 
 from pydantic import BaseModel, Field, ValidationError
 
@@ -253,15 +257,27 @@ def _needs_conditional_planning(
     return len(words) <= 2 and "?" in query
 
 
-def _format_history_xml(history: Sequence[Mapping[str, str]]) -> str:
+def _format_history_xml(history: Sequence[Mapping[str, Any]]) -> str:
     if not history:
         return wrap_untrusted_source_text("")
     lines: list[str] = []
     for turn in history[-8:]:
         role = str(turn.get("role", "user")).strip().lower()
         content = str(turn.get("content", "")).strip()
-        if content:
-            lines.append(f"{role}: {content}")
+        if not content:
+            continue
+        cite_labels: list[str] = []
+        raw_cites = turn.get("citations")
+        if isinstance(raw_cites, Sequence) and not isinstance(raw_cites, (str, bytes)):
+            for c in raw_cites[:4]:
+                if isinstance(c, Mapping):
+                    lbl = str(c.get("section_heading") or c.get("title") or "").strip()
+                    if lbl and lbl not in cite_labels:
+                        cite_labels.append(lbl)
+        line = f"{role}: {content}"
+        if cite_labels:
+            line += f" [Saved sources: {'; '.join(cite_labels)}]"
+        lines.append(line)
     return wrap_untrusted_source_text("\n".join(lines))
 
 
@@ -308,10 +324,12 @@ class ConditionalQueryPlanner:
         query_model: Callable[[str, str], Any] | None = None,
         planner_mode: PlannerMode = "conditional",
         max_json_repairs: int = 1,
+        timeout_seconds: float = 15.0,
     ) -> None:
         self._query_model = query_model
         self._planner_mode = planner_mode
         self._max_json_repairs = max(0, max_json_repairs)
+        self._timeout_seconds = max(0.5, float(timeout_seconds))
 
     def _deterministic_route(
         self,
@@ -407,7 +425,19 @@ class ConditionalQueryPlanner:
         prompt = base_prompt
 
         for attempt in range(self._max_json_repairs + 1):
-            raw = await _invoke(self._query_model, _PLANNER_SYSTEM_PROMPT, prompt)
+            try:
+                raw = await asyncio.wait_for(
+                    _invoke(self._query_model, _PLANNER_SYSTEM_PROMPT, prompt),
+                    timeout=self._timeout_seconds,
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "ConditionalQueryPlanner failed (%s); falling back.",
+                    type(exc).__name__,
+                )
+                return None
             cleaned = _strip_json_fences(str(raw))
             try:
                 parsed = json.loads(cleaned)
@@ -473,6 +503,18 @@ class ConditionalQueryPlanner:
                 return det
 
         personal = is_personal_question(raw_query)
+        if history and _FOLLOWUP_REF_RE.search(raw_query):
+            for prev_turn in reversed(history[-6:]):
+                if not isinstance(prev_turn, Mapping):
+                    continue
+                if prev_turn.get("citations"):
+                    personal = True
+                    break
+                if str(prev_turn.get("role") or "").lower() == "user" and is_personal_question(
+                    str(prev_turn.get("content") or "")
+                ):
+                    personal = True
+                    break
         should_call_llm = (
             self._query_model is not None
             and (

@@ -162,7 +162,7 @@ _STOPWORDS: frozenset[str] = frozenset(
         "can", "check", "could", "did", "do", "does", "each", "exactly", "fill",
         "for", "from", "give", "had", "has", "have", "hello", "hey", "hi", "how",
         "i", "if", "in", "into", "is", "it", "its", "just", "list", "listed",
-        "many", "me", "my", "named", "note", "noted", "notes", "occur", "of", "on",
+        "many", "me", "more", "my", "named", "note", "noted", "notes", "occur", "of", "on",
         "only", "or", "our", "please", "put", "recorded", "save", "saved", "should",
         "show", "tell", "that", "the", "their", "them", "there", "these", "they",
         "things", "this", "those", "to", "under", "use", "using", "was", "we",
@@ -173,6 +173,117 @@ _STOPWORDS: frozenset[str] = frozenset(
 _NEGATION_TOKENS: frozenset[str] = frozenset(
     {"not", "no", "never", "without", "blank", "empty", "unfilled", "none"}
 )
+
+
+_FOLLOWUP_QUERY_RE = re.compile(
+    r"^\s*(?:please\s+)?(?:"
+    r"(?:tell\s+me|explain|share|give\s+me|show\s+me)\s+(?:more|details?|examples?|about)"
+    r"(?:\s+(?:about|on|for|of)\s+(?:it|that|this|them|those|these|the\s+same|this\s+one|that\s+one))?"
+    r"|(?:what|how)\s+about\s+(?:it|that|this|them|those|these|that\s+one|this\s+one|the\s+(?:first|second|third|last|next|previous)(?:\s+one)?)"
+    r"|(?:elaborate|expand|continue|go\s+deeper|dig\s+deeper|more\s+details?|tell\s+me\s+more|what\s+else)"
+    r"(?:\s+(?:on|about)\s+(?:it|that|this|them|those|these))?"
+    r"|(?:why|how\s+so|can\s+you\s+explain\s+(?:it|that|this|them|more))"
+    r")[?!.\s]*$"
+    r"|\b(?:about\s+it|more\s+about\s+it|more\s+about\s+that|more\s+about\s+this|more\s+on\s+that|about\s+that\s+one)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def is_followup_query(query: str) -> bool:
+    """Return True when a turn relies on prior conversation turns to resolve pronouns/subject."""
+    raw = (query or "").strip()
+    if not raw or len(raw) > 120:
+        return False
+    return bool(_FOLLOWUP_QUERY_RE.search(raw))
+
+
+def _format_prior_citation_summary(turn: Mapping[str, Any]) -> str:
+    """Render compact source titles/headings from a prior assistant turn's citations."""
+    raw_cites = turn.get("citations")
+    if not isinstance(raw_cites, Sequence) or isinstance(raw_cites, (str, bytes)):
+        return ""
+    labels: list[str] = []
+    seen: set[str] = set()
+    for cite in raw_cites:
+        if not isinstance(cite, Mapping):
+            continue
+        title = str(cite.get("title") or cite.get("document_title") or "").strip()
+        heading = str(cite.get("section_heading") or cite.get("heading_display") or "").strip()
+        if not heading and isinstance(cite.get("section_heading_path"), (list, tuple)):
+            heading = " > ".join(str(p).strip() for p in cite["section_heading_path"] if str(p).strip())
+        part = f"{title} — {heading}" if (title and heading and heading != title) else (heading or title)
+        if part and part.casefold() not in seen:
+            seen.add(part.casefold())
+            labels.append(part)
+    return "; ".join(labels[:6])
+
+
+def extract_prior_context(
+    history: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Extract latest grounded user query, citation anchors, and personal scope from history."""
+    prior_user_query = ""
+    prior_item_ids: list[str] = []
+    prior_section_ids: list[str] = []
+    prior_heading_paths: list[str] = []
+    prior_titles: list[str] = []
+    prior_is_personal = False
+    saw_prior_assistant = False
+
+    for turn in reversed(history[-10:]):
+        if not isinstance(turn, Mapping):
+            continue
+        role = str(turn.get("role") or "").strip().lower()
+        content = str(turn.get("content") or "").strip()
+        if role == "assistant" and not saw_prior_assistant:
+            saw_prior_assistant = True
+            raw_cites = turn.get("citations")
+            if isinstance(raw_cites, Sequence) and not isinstance(raw_cites, (str, bytes)):
+                for cite in raw_cites:
+                    if not isinstance(cite, Mapping) or cite.get("source_unavailable") is True:
+                        continue
+                    iid = str(cite.get("item_id") or "").strip()
+                    if iid and iid not in prior_item_ids:
+                        prior_item_ids.append(iid)
+                    sid = str(cite.get("section_id") or "").strip()
+                    if sid and sid not in prior_section_ids:
+                        prior_section_ids.append(sid)
+                    title = str(cite.get("title") or cite.get("document_title") or "").strip()
+                    if title and title not in prior_titles:
+                        prior_titles.append(title)
+                    hp = cite.get("section_heading_path")
+                    heading_str = ""
+                    if isinstance(hp, (list, tuple)):
+                        segs = [str(s).strip() for s in hp if str(s).strip()]
+                        heading_str = " > ".join(segs)
+                    if not heading_str:
+                        heading_str = str(
+                            cite.get("section_heading") or cite.get("heading_display") or ""
+                        ).strip()
+                    if heading_str and heading_str not in prior_heading_paths:
+                        prior_heading_paths.append(heading_str)
+            meta = turn.get("retrieval_metadata")
+            if isinstance(meta, Mapping):
+                if meta.get("knowledge_status") in {"supported", "partial"}:
+                    prior_is_personal = True
+        elif role == "user" and content and not prior_user_query:
+            if not is_followup_query(content) and not _UNRESOLVED_DEMONSTRATIVE_RE.match(content):
+                prior_user_query = content
+                if is_personal_scope_question(content):
+                    prior_is_personal = True
+                break
+
+    if prior_item_ids or prior_section_ids or prior_heading_paths:
+        prior_is_personal = True
+
+    return {
+        "prior_user_query": prior_user_query,
+        "prior_item_ids": prior_item_ids[:6],
+        "prior_section_ids": prior_section_ids[:6],
+        "prior_heading_paths": prior_heading_paths[:6],
+        "prior_titles": prior_titles[:6],
+        "prior_is_personal": prior_is_personal,
+    }
 
 
 @dataclass(slots=True, frozen=True)
@@ -195,6 +306,11 @@ class AnalyzedQuery:
     direct_reply: str | None = None
     proposed_save_text: str | None = None
     clarification_question: str | None = None
+    is_followup: bool = False
+    needs_llm_rewrite: bool = False
+    prior_item_ids: list[str] = field(default_factory=list)
+    prior_section_ids: list[str] = field(default_factory=list)
+    prior_heading_paths: list[str] = field(default_factory=list)
 
 
 def _parse_count_token(raw: str) -> int:
@@ -468,6 +584,48 @@ def analyze_query(
         clean_for_search = search_query
 
     personal = is_personal_scope_question(clean_for_search)
+    followup = bool(history) and (
+        is_followup_query(clean_for_search)
+        or bool(_UNRESOLVED_DEMONSTRATIVE_RE.match(clean_for_search))
+    )
+    prior_item_ids: list[str] = []
+    prior_section_ids: list[str] = []
+    prior_heading_paths: list[str] = []
+    needs_llm_rewrite = False
+
+    if followup:
+        prior_ctx = extract_prior_context(history)
+        prior_item_ids = list(prior_ctx["prior_item_ids"])
+        prior_section_ids = list(prior_ctx["prior_section_ids"])
+        prior_heading_paths = list(prior_ctx["prior_heading_paths"])
+        personal = personal or bool(prior_ctx["prior_is_personal"])
+
+        anchor_parts: list[str] = []
+        for hp in prior_heading_paths[:3]:
+            leaf = hp.split(">")[-1].strip()
+            if leaf and leaf.casefold() not in {p.casefold() for p in anchor_parts}:
+                anchor_parts.append(leaf)
+        for title in prior_ctx["prior_titles"][:2]:
+            if title and title.casefold() not in {p.casefold() for p in anchor_parts}:
+                anchor_parts.append(title)
+        prior_user_q = str(prior_ctx["prior_user_query"] or "").strip()
+        if prior_user_q:
+            prior_user_tokens = extract_content_tokens(strip_leading_greeting(prior_user_q))
+            for tok in prior_user_tokens:
+                if tok.casefold() not in " ".join(anchor_parts).casefold():
+                    anchor_parts.append(tok)
+        followup_own_tokens = extract_content_tokens(clean_for_search)
+        for tok in followup_own_tokens:
+            if tok.casefold() not in " ".join(anchor_parts).casefold():
+                anchor_parts.append(tok)
+
+        if anchor_parts:
+            clean_for_search = " ".join(anchor_parts)
+        else:
+            needs_llm_rewrite = True
+        if not prior_item_ids and not prior_section_ids and not prior_heading_paths:
+            needs_llm_rewrite = True
+
     gk_permitted = (not personal) and (bool(allow_general_knowledge) or explicit_current_perm)
 
     subquestions, operation = _split_subquestions(clean_for_search)
@@ -515,10 +673,10 @@ def analyze_query(
     variants: list[str] = []
     seen_v: set[str] = set()
     for cand in (
-        raw,
         clean_for_search,
         " ".join(content_tokens),
         " ".join(exact_terms),
+        raw,
     ):
         c = " ".join((cand or "").split()).strip()
         if c and c.casefold() not in seen_v:
@@ -541,4 +699,9 @@ def analyze_query(
         retrieval_variants=variants,
         ordinal_spec=ordinal_spec,
         subset_spec=subset_spec,
+        is_followup=followup,
+        needs_llm_rewrite=needs_llm_rewrite,
+        prior_item_ids=prior_item_ids,
+        prior_section_ids=prior_section_ids,
+        prior_heading_paths=prior_heading_paths,
     )

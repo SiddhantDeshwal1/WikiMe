@@ -64,6 +64,7 @@ class AssistantRequest:
     model_profile: Literal["everyday", "reasoning"] = "everyday"
     effort: Literal["low", "medium", "high"] = "low"
     think_mode: bool = False
+    allow_general_knowledge: bool = False
 
 
 async def _invoke(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
@@ -280,12 +281,24 @@ class KnowledgeAssistantPipeline:
             )
             return
 
+        # Use rewritten standalone query when planner condensed a single-part follow-up
+        # so cross-encoder reranking does not score sections against raw pronouns ("it").
+        effective_query = (
+            plan.requested_parts[0].query.strip()
+            if (
+                plan.planner_used_llm
+                and len(plan.requested_parts) == 1
+                and plan.requested_parts[0].query.strip()
+            )
+            else plan.original_query
+        )
+
         # Knowledge query path.
         yield RagEvent(event="stage", data={"request_id": rid, "stage": "retrieving"})
         try:
             initial_result = await retriever.retrieve(
                 workspace_id=request.workspace_id,
-                original_query=plan.original_query,
+                original_query=effective_query,
                 requested_parts=plan.requested_parts,
                 extra_variants=plan.variants,
             )
@@ -307,9 +320,14 @@ class KnowledgeAssistantPipeline:
         yield RagEvent(event="stage", data={"request_id": rid, "stage": "assembling"})
 
         async def _corrective_retrieve(ws_id: str, gap_parts: list[RequestedPart]) -> Any:
+            corr_query = (
+                gap_parts[0].query.strip()
+                if len(gap_parts) == 1 and gap_parts[0].query.strip()
+                else effective_query
+            )
             return await retriever.retrieve(
                 workspace_id=ws_id,
-                original_query=plan.original_query,
+                original_query=corr_query,
                 requested_parts=gap_parts,
             )
 
@@ -327,7 +345,7 @@ class KnowledgeAssistantPipeline:
 
         packet: EvidencePacket = await assembler.assemble(
             workspace_id=request.workspace_id,
-            original_query=plan.original_query,
+            original_query=effective_query,
             requested_parts=plan.requested_parts,
             initial_result=initial_result,
             corrective_retrieve=_corrective_retrieve,

@@ -231,6 +231,7 @@ class BufferedGroundedSynthesizer:
         model: str,
         chat_kwargs: Mapping[str, Any] = (),
         missing_subquestions: Sequence[str] = (),
+        history: Sequence[Mapping[str, Any]] = (),
     ) -> BufferedVerificationResult:
         """Generate complete draft server-side, verify against exact spans, repair <=1x, or safe extract."""
         if not sections:
@@ -258,11 +259,25 @@ class BufferedGroundedSynthesizer:
             if missing_subquestions
             else ""
         )
+        history_lines: list[str] = []
+        for turn in history[-4:]:
+            if not isinstance(turn, Mapping):
+                continue
+            role = str(turn.get("role") or "").strip().lower()
+            content = str(turn.get("content") or "").strip()
+            if role in {"user", "assistant"} and content:
+                history_lines.append(f"{role}: {escape_evidence_tags(content[:600])}")
+        history_block = (
+            "<conversation_history>\n" + "\n".join(history_lines) + "\n</conversation_history>\n\n"
+            if history_lines
+            else ""
+        )
         base_messages: list[dict[str, str]] = [
             {"role": "system", "content": BUFFERED_SYNTHESIS_SYSTEM_PROMPT},
             {
                 "role": "user",
                 "content": (
+                    f"{history_block}"
                     f"Question: {escape_evidence_tags(query)}{gap_note}\n\n"
                     f"Verified Knowledge Passages:\n{evidence_block}"
                 ),

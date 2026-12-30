@@ -110,6 +110,7 @@ class HistoryTurn(BaseModel):
     content: str = Field(..., min_length=1)
     retrieval_metadata: dict[str, Any] | None = None
     interaction_kind: str | None = None
+    citations: list[dict[str, Any]] | None = None
 
 
 class RagStreamRequest(BaseModel):
@@ -438,6 +439,7 @@ def create_app(
                                 model_profile=resolved_model_profile,
                                 effort=normalized_effort,
                                 think_mode=body.think_mode,
+                                allow_general_knowledge=body.allow_general_knowledge,
                             )
                         )
                     else:

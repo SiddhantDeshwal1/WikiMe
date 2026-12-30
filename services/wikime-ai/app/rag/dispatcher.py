@@ -543,6 +543,37 @@ class ChatDispatcher:
             history=history,
             allow_general_knowledge=allow_general_knowledge,
         )
+        if analyzed.needs_llm_rewrite and self._chat_model is not None:
+            from dataclasses import replace as _dc_replace
+
+            from app.rag.condenser import QueryCondenser
+
+            rewriter = QueryCondenser(self._chat_model, model=effective_model, timeout_seconds=8.0)
+            rewritten = await rewriter.condense(raw_query, history)
+            if rewritten and rewritten.strip().casefold() != raw_query.casefold():
+                sticky_personal = analyzed.is_personal_question
+                reanalyzed = analyze_query(
+                    rewritten,
+                    history=history,
+                    allow_general_knowledge=allow_general_knowledge,
+                )
+                analyzed = _dc_replace(
+                    reanalyzed,
+                    is_personal_question=sticky_personal or reanalyzed.is_personal_question,
+                    general_knowledge_permitted=(
+                        not (sticky_personal or reanalyzed.is_personal_question)
+                        and reanalyzed.general_knowledge_permitted
+                    ),
+                    is_followup=True,
+                    prior_item_ids=analyzed.prior_item_ids,
+                    prior_section_ids=analyzed.prior_section_ids,
+                    prior_heading_paths=analyzed.prior_heading_paths,
+                )
+            else:
+                logger.warning(
+                    "Follow-up query rewrite returned unchanged query; request_ref=%s",
+                    hashlib.sha256(resolved_req_id.encode()).hexdigest()[:16],
+                )
 
         # 1. Direct deterministic non-retrieval intents (greetings, upload, save proposal, clarification)
         if analyzed.direct_intent == "greeting":
@@ -840,6 +871,7 @@ class ChatDispatcher:
                 model=effective_model,
                 chat_kwargs=chat_kwargs,
                 missing_subquestions=decision.missing_subquestions,
+                history=history,
             )
             if verified_res.usage and verified_res.usage.get("total_tokens", 0) > 0:
                 breakdown.record_call(
@@ -897,10 +929,13 @@ class ChatDispatcher:
             prefix = f"**{OUTSIDE_NOTES_LABEL}**\n\n"
             yield RagEvent("token", {"token": prefix})
 
-            answer_messages = [
-                {"role": "system", "content": OUTSIDE_NOTES_SYSTEM_PROMPT},
-                {"role": "user", "content": escape_evidence_tags(analyzed.search_query)},
-            ]
+            answer_messages = build_bounded_chat_messages(
+                system_prompt=OUTSIDE_NOTES_SYSTEM_PROMPT,
+                query=analyzed.search_query,
+                history=history,
+                max_turns=6,
+                token_counter=self._token_counter,
+            )
             token_parts: list[str] = [prefix]
             stream_iter = invoke_stream_chat_with_routing(
                 self._chat_model,

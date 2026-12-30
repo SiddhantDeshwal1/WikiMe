@@ -241,6 +241,16 @@ def truncate_conversation_history(
         content = escape_planner_tags(str(turn.get("content", "")).strip())
         if role not in {"user", "assistant"} or not content:
             continue
+        cite_labels: list[str] = []
+        raw_cites = turn.get("citations")
+        if isinstance(raw_cites, Sequence) and not isinstance(raw_cites, (str, bytes)):
+            for c in raw_cites[:4]:
+                if isinstance(c, Mapping):
+                    lbl = str(c.get("section_heading") or c.get("title") or "").strip()
+                    if lbl and lbl not in cite_labels:
+                        cite_labels.append(lbl)
+        if cite_labels:
+            content += f"\n[Saved sources: {escape_planner_tags('; '.join(cite_labels))}]"
         normalized_turns.append({"role": role, "content": content})
 
     if not normalized_turns:

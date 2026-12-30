@@ -48,15 +48,24 @@ class QueryCondenser:
         if not raw_query:
             return ""
 
-        trimmed_history = [
-            {
-                "role": str(turn.get("role", "user")).strip().lower(),
-                "content": escape_evidence_tags(str(turn.get("content", "")).strip()[:1000]),
-            }
-            for turn in history[-self._max_history_turns :]
-            if str(turn.get("content", "")).strip()
-            and str(turn.get("role", "")).strip().lower() in {"user", "assistant"}
-        ]
+        trimmed_history: list[dict[str, str]] = []
+        for turn in history[-self._max_history_turns :]:
+            role = str(turn.get("role", "user")).strip().lower()
+            content = str(turn.get("content", "")).strip()
+            if not content or role not in {"user", "assistant"}:
+                continue
+            cite_labels: list[str] = []
+            raw_cites = turn.get("citations")
+            if isinstance(raw_cites, Sequence) and not isinstance(raw_cites, (str, bytes)):
+                for c in raw_cites[:4]:
+                    if isinstance(c, Mapping):
+                        lbl = str(c.get("section_heading") or c.get("title") or "").strip()
+                        if lbl and lbl not in cite_labels:
+                            cite_labels.append(lbl)
+            rendered = escape_evidence_tags(content[:1000])
+            if cite_labels:
+                rendered += f"\n[Saved sources: {escape_evidence_tags('; '.join(cite_labels))}]"
+            trimmed_history.append({"role": role, "content": rendered})
         if not trimmed_history:
             return raw_query
 
