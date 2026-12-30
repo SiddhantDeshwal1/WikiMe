@@ -82,6 +82,25 @@ def get_qdrant_provider(base_env: dict[str, str]) -> str:
     return normalized
 
 
+def _eval_when_expr(expr: str, rule: str, base_env: dict[str, str]) -> bool:
+    if "=" not in expr:
+        raise ValueError(f"Invalid conditional rule: {rule}")
+    key, expected = expr.split("=", 1)
+    key_name = key.strip()
+    expected_norm = expected.strip().lower()
+    if key_name == "POSTGRES_PROVIDER":
+        if expected_norm not in VALID_POSTGRES_PROVIDERS:
+            raise ValueError(f"Invalid POSTGRES_PROVIDER in rule: {rule}")
+        actual = get_postgres_provider(base_env)
+    elif key_name == "QDRANT_PROVIDER":
+        if expected_norm not in VALID_QDRANT_PROVIDERS:
+            raise ValueError(f"Invalid QDRANT_PROVIDER in rule: {rule}")
+        actual = get_qdrant_provider(base_env)
+    else:
+        actual = base_env.get(key_name, "").strip().lower()
+    return actual == expected_norm
+
+
 def evaluate_required(rule: str, base_env: dict[str, str]) -> bool:
     """Evaluate a secret mapping requiredness rule against base configuration."""
     normalized = (rule or "optional").strip()
@@ -90,23 +109,13 @@ def evaluate_required(rule: str, base_env: dict[str, str]) -> bool:
     if normalized == "optional":
         return False
     if normalized.startswith("when:"):
-        expr = normalized[len("when:") :]
-        if "=" not in expr:
+        return _eval_when_expr(normalized[len("when:") :], rule, base_env)
+    if normalized.startswith("when_any:"):
+        raw_exprs = normalized[len("when_any:") :]
+        exprs = [part.strip() for part in raw_exprs.split(",") if part.strip()]
+        if not exprs:
             raise ValueError(f"Invalid conditional rule: {rule}")
-        key, expected = expr.split("=", 1)
-        key_name = key.strip()
-        expected_norm = expected.strip().lower()
-        if key_name == "POSTGRES_PROVIDER":
-            if expected_norm not in VALID_POSTGRES_PROVIDERS:
-                raise ValueError(f"Invalid POSTGRES_PROVIDER in rule: {rule}")
-            actual = get_postgres_provider(base_env)
-        elif key_name == "QDRANT_PROVIDER":
-            if expected_norm not in VALID_QDRANT_PROVIDERS:
-                raise ValueError(f"Invalid QDRANT_PROVIDER in rule: {rule}")
-            actual = get_qdrant_provider(base_env)
-        else:
-            actual = base_env.get(key_name, "").strip().lower()
-        return actual == expected_norm
+        return any(_eval_when_expr(expr, rule, base_env) for expr in exprs)
     if normalized.startswith("when_nonempty:"):
         key = normalized[len("when_nonempty:") :].strip()
         return bool(base_env.get(key, "").strip())
@@ -473,11 +482,16 @@ def build_target_envs(
         "STRUCTURE_MODEL",
         "CONFLICT_MODEL",
         "ANSWER_MODEL",
+        "EVERYDAY_MODEL",
+        "REASONING_MODEL",
+        "INTENT_CLASSIFIER_MODEL",
+        "KNOWLEDGE_WORKER_IDLE_POLL_SECONDS",
         "EMBEDDING_PROVIDER",
         "RERANK_PROVIDER",
         "EMBEDDING_MODEL",
         "RERANK_MODEL",
         "RERANK_RELEVANCE_THRESHOLD",
+        "RERANK_SCORE_FORMAT",
         "CLOUDFLARE_API_BASE_URL",
         "CLOUDFLARE_ACCOUNT_ID",
         "ASR_MODEL",

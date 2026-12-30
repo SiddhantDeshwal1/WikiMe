@@ -117,6 +117,7 @@ main() {
   local cur_web_image cur_backend_image cur_migrate_image cur_ai_image
   local vault_enabled="" versions_dir="" versions_file="" source_revision="" revision=""
   local postgres_provider="" cur_postgres_provider=""
+  local prod_env_sha="" cur_prod_env_sha=""
   local kw_enabled="false" cur_kw_enabled=""
 
   # ---------------------------------------------------------------------------
@@ -247,6 +248,10 @@ main() {
   fi
   cur_kw_enabled="$(read_env_key "$CURRENT_ENV_FILE" "KNOWLEDGE_WORKER_ENABLED")"
   cur_kw_enabled="${cur_kw_enabled,,}"
+  if [[ -f "$ENV_FILE" ]]; then
+    prod_env_sha="$(sha256sum "$ENV_FILE" | awk '{print $1}')"
+  fi
+  cur_prod_env_sha="$(read_env_key "$CURRENT_ENV_FILE" "PROD_ENV_SHA256")"
 
   if [[ "$new_web_image" == "$cur_web_image" ]] \
     && [[ "$new_backend_image" == "$cur_backend_image" ]] \
@@ -254,6 +259,7 @@ main() {
     && [[ "$new_ai_image" == "$cur_ai_image" ]] \
     && [[ "$cur_postgres_provider" == "$postgres_provider" ]] \
     && { [[ -z "$cur_kw_enabled" ]] || [[ "$cur_kw_enabled" == "$kw_enabled" ]]; } \
+    && { [[ -z "$cur_prod_env_sha" ]] || [[ "$cur_prod_env_sha" == "$prod_env_sha" ]]; } \
     && [[ "$(read_env_key "$CURRENT_ENV_FILE" "OCI_VAULT_ENABLED")" == "$vault_enabled" ]] \
     && { [[ -z "$versions_file" ]] || { [[ -f "$CURRENT_SECRETS_FILE" ]] && cmp -s "$versions_file" "$CURRENT_SECRETS_FILE"; }; }; then
     if container_is_running "$WEB_CONTAINER" \
@@ -265,6 +271,8 @@ main() {
       exit 0
     fi
     log "Image digests match current release, but active containers are not all running; triggering deploy."
+  elif [[ -n "$cur_prod_env_sha" && "$cur_prod_env_sha" != "$prod_env_sha" ]]; then
+    log "Detected prod.env configuration change (SHA-256 mismatch); triggering deploy."
   else
     log "Detected new image digest(s); triggering deploy."
   fi

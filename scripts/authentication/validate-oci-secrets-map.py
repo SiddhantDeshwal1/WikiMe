@@ -132,6 +132,61 @@ def parse_ansible_main_yml(main_yml_path: Path) -> dict[str, str]:
     return values
 
 
+def _validate_single_when_clause(
+    env_key: str,
+    rule: str,
+    expr: str,
+    main_vars: dict[str, str],
+    main_yml_path: Path,
+) -> tuple[bool, list[str]]:
+    errors: list[str] = []
+    if "=" not in expr:
+        return False, [f"Secret '{env_key}' has invalid conditional rule '{rule}'."]
+    flag_key, expected = expr.split("=", 1)
+    flag_key = flag_key.strip()
+    expected_norm = expected.strip().lower()
+    if not ENV_KEY_RE.fullmatch(flag_key) or not expected_norm:
+        return False, [f"Secret '{env_key}' has invalid conditional rule '{rule}'."]
+    if flag_key == "POSTGRES_PROVIDER" and expected_norm not in VALID_POSTGRES_PROVIDERS:
+        return False, [
+            f"Secret '{env_key}' has invalid POSTGRES_PROVIDER value "
+            f"'{expected.strip()}' in rule '{rule}'."
+        ]
+    if flag_key == "QDRANT_PROVIDER" and expected_norm not in VALID_QDRANT_PROVIDERS:
+        return False, [
+            (
+                f"Secret '{env_key}' has invalid QDRANT_PROVIDER value "
+                f"'{expected.strip()}' in rule '{rule}'."
+            )
+        ]
+
+    ansible_var = f"wikime_{flag_key.lower()}"
+    if ansible_var not in main_vars:
+        if flag_key == "QDRANT_PROVIDER":
+            actual_norm = "local"
+            if actual_norm != expected_norm:
+                errors.append(
+                    f"Secret '{env_key}' is inactive: '{ansible_var}' defaults to "
+                    f"'local' when omitted in {main_yml_path} (expected '{expected.strip()}')."
+                )
+                return False, errors
+            return True, errors
+        errors.append(
+            f"Secret '{env_key}' requires '{flag_key}={expected.strip()}', "
+            f"but '{ansible_var}' is not defined in {main_yml_path}."
+        )
+        return False, errors
+
+    actual_norm = main_vars[ansible_var].strip().lower()
+    if actual_norm != expected_norm:
+        errors.append(
+            f"Secret '{env_key}' is inactive: '{ansible_var}' is "
+            f"'{main_vars[ansible_var]}' in {main_yml_path} (expected '{expected.strip()}')."
+        )
+        return False, errors
+    return True, errors
+
+
 def _validate_required_rule(
     env_key: str,
     rule: Any,
@@ -153,49 +208,29 @@ def _validate_required_rule(
         return errors
 
     if normalized.startswith("when:"):
-        expr = normalized[len("when:") :]
-        if "=" not in expr:
-            return [f"Secret '{env_key}' has invalid conditional rule '{rule}'."]
-        flag_key, expected = expr.split("=", 1)
-        flag_key = flag_key.strip()
-        expected_norm = expected.strip().lower()
-        if not ENV_KEY_RE.fullmatch(flag_key) or not expected_norm:
-            return [f"Secret '{env_key}' has invalid conditional rule '{rule}'."]
-        if flag_key == "POSTGRES_PROVIDER" and expected_norm not in VALID_POSTGRES_PROVIDERS:
-            return [
-                f"Secret '{env_key}' has invalid POSTGRES_PROVIDER value "
-                f"'{expected.strip()}' in rule '{rule}'."
-            ]
-        if flag_key == "QDRANT_PROVIDER" and expected_norm not in VALID_QDRANT_PROVIDERS:
-            return [
-                (
-                    f"Secret '{env_key}' has invalid QDRANT_PROVIDER value "
-                    f"'{expected.strip()}' in rule '{rule}'."
-                )
-            ]
+        _matched, clause_errors = _validate_single_when_clause(
+            env_key, rule, normalized[len("when:") :], main_vars, main_yml_path
+        )
+        return clause_errors
 
-        ansible_var = f"wikime_{flag_key.lower()}"
-        if ansible_var not in main_vars:
-            if flag_key == "QDRANT_PROVIDER":
-                actual_norm = "local"
-                if actual_norm != expected_norm:
-                    errors.append(
-                        f"Secret '{env_key}' is inactive: '{ansible_var}' defaults to "
-                        f"'local' when omitted in {main_yml_path} (expected '{expected.strip()}')."
-                    )
+    if normalized.startswith("when_any:"):
+        raw_exprs = normalized[len("when_any:") :]
+        exprs = [part.strip() for part in raw_exprs.split(",") if part.strip()]
+        if not exprs:
+            return [f"Secret '{env_key}' has invalid conditional rule '{rule}'."]
+        any_matched = False
+        clause_errors_all: list[str] = []
+        for expr in exprs:
+            matched, clause_errors = _validate_single_when_clause(
+                env_key, rule, expr, main_vars, main_yml_path
+            )
+            if any("invalid " in e or "is not defined" in e for e in clause_errors):
+                return clause_errors
+            if matched:
+                any_matched = True
             else:
-                errors.append(
-                    f"Secret '{env_key}' requires '{flag_key}={expected.strip()}', "
-                    f"but '{ansible_var}' is not defined in {main_yml_path}."
-                )
-        else:
-            actual_norm = main_vars[ansible_var].strip().lower()
-            if actual_norm != expected_norm:
-                errors.append(
-                    f"Secret '{env_key}' is inactive: '{ansible_var}' is "
-                    f"'{main_vars[ansible_var]}' in {main_yml_path} (expected '{expected.strip()}')."
-                )
-        return errors
+                clause_errors_all.extend(clause_errors)
+        return [] if any_matched else clause_errors_all
 
     return [f"Secret '{env_key}' has unsupported 'required' rule '{rule}'."]
 

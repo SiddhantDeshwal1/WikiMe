@@ -129,6 +129,9 @@ services:
       - POSTGRES_URL=postgresql://${POSTGRES_USER:-wikime_dev}:${POSTGRES_PASSWORD:-wikime_dev_secret}@postgres:5432/${POSTGRES_DB:-wikime}
       - REDIS_URL=redis://redis:6379/0
       - QDRANT_URL=http://qdrant:6333
+      - QDRANT_API_KEY=${QDRANT_API_KEY:-}
+      - QDRANT_COLLECTION_NAME=${QDRANT_COLLECTION_NAME:-wikime_memories_v1_2048}
+      - EMBEDDING_DIMENSION=${EMBEDDING_DIMENSION:-2048}
       - AI_SERVICE_URL=http://wikime-ai:8080
       - AI_INTERNAL_TOKEN=${AI_INTERNAL_TOKEN:-wikime_local_dev_ai_internal_token}
       - KNOWLEDGE_RAG_ENABLED=${KNOWLEDGE_RAG_ENABLED:-true}
@@ -230,11 +233,18 @@ services:
       - KNOWLEDGE_RAG_ENABLED=${KNOWLEDGE_RAG_ENABLED:-true}
       - NVIDIA_API_KEY=${NVIDIA_API_KEY:-}
       - NVIDIA_BASE_URL=${NVIDIA_BASE_URL:-https://integrate.api.nvidia.com/v1}
-      - STRUCTURE_MODEL=${STRUCTURE_MODEL:-nvidia/llama-3.3-nemotron-super-49b-v1.5}
-      - CONFLICT_MODEL=${CONFLICT_MODEL:-nvidia/llama-3.3-nemotron-super-49b-v1.5}
-      - ANSWER_MODEL=${ANSWER_MODEL:-nvidia/llama-3.3-nemotron-super-49b-v1.5}
-      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-nvidia/llama-3.2-nv-embedqa-1b-v2}
-      - RERANK_MODEL=${RERANK_MODEL:-nvidia/llama-3.2-nv-rerankqa-1b-v2}
+      - STRUCTURE_MODEL=${STRUCTURE_MODEL:-nvidia/nemotron-3.5-super-vl-120b-a12b}
+      - CONFLICT_MODEL=${CONFLICT_MODEL:-nvidia/nemotron-3.5-super-vl-120b-a12b}
+      - ANSWER_MODEL=${ANSWER_MODEL:-nvidia/nemotron-3.5-super-vl-120b-a12b}
+      - EMBEDDING_PROVIDER=${EMBEDDING_PROVIDER:-nvidia-nim}
+      - RERANK_PROVIDER=${RERANK_PROVIDER:-nvidia-nim}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-nvidia/nemotron-3.5-embed-1b}
+      - RERANK_MODEL=${RERANK_MODEL:-nvidia/nemotron-3.5-rerank-1b}
+      - RERANK_RELEVANCE_THRESHOLD=${RERANK_RELEVANCE_THRESHOLD:-0.35}
+      - RERANK_SCORE_FORMAT=${RERANK_SCORE_FORMAT:-logit}
+      - CLOUDFLARE_API_BASE_URL=${CLOUDFLARE_API_BASE_URL:-https://api.cloudflare.com/client/v4}
+      - CLOUDFLARE_ACCOUNT_ID=${CLOUDFLARE_ACCOUNT_ID:-}
+      - CLOUDFLARE_API_TOKEN=${CLOUDFLARE_API_TOKEN:-}
     volumes:
       - ./services/wikime-ai:/app
     networks:
@@ -270,11 +280,18 @@ services:
       - UPLOADS_DIR=${UPLOADS_DIR:-/var/lib/wikime/uploads}
       - NVIDIA_API_KEY=${NVIDIA_API_KEY:-}
       - NVIDIA_BASE_URL=${NVIDIA_BASE_URL:-https://integrate.api.nvidia.com/v1}
-      - STRUCTURE_MODEL=${STRUCTURE_MODEL:-nvidia/llama-3.3-nemotron-super-49b-v1.5}
-      - CONFLICT_MODEL=${CONFLICT_MODEL:-nvidia/llama-3.3-nemotron-super-49b-v1.5}
-      - ANSWER_MODEL=${ANSWER_MODEL:-nvidia/llama-3.3-nemotron-super-49b-v1.5}
-      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-nvidia/llama-3.2-nv-embedqa-1b-v2}
-      - RERANK_MODEL=${RERANK_MODEL:-nvidia/llama-3.2-nv-rerankqa-1b-v2}
+      - STRUCTURE_MODEL=${STRUCTURE_MODEL:-nvidia/nemotron-3.5-super-vl-120b-a12b}
+      - CONFLICT_MODEL=${CONFLICT_MODEL:-nvidia/nemotron-3.5-super-vl-120b-a12b}
+      - ANSWER_MODEL=${ANSWER_MODEL:-nvidia/nemotron-3.5-super-vl-120b-a12b}
+      - EMBEDDING_PROVIDER=${EMBEDDING_PROVIDER:-nvidia-nim}
+      - RERANK_PROVIDER=${RERANK_PROVIDER:-nvidia-nim}
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-nvidia/nemotron-3.5-embed-1b}
+      - RERANK_MODEL=${RERANK_MODEL:-nvidia/nemotron-3.5-rerank-1b}
+      - RERANK_RELEVANCE_THRESHOLD=${RERANK_RELEVANCE_THRESHOLD:-0.35}
+      - RERANK_SCORE_FORMAT=${RERANK_SCORE_FORMAT:-logit}
+      - CLOUDFLARE_API_BASE_URL=${CLOUDFLARE_API_BASE_URL:-https://api.cloudflare.com/client/v4}
+      - CLOUDFLARE_ACCOUNT_ID=${CLOUDFLARE_ACCOUNT_ID:-}
+      - CLOUDFLARE_API_TOKEN=${CLOUDFLARE_API_TOKEN:-}
     volumes:
       - ./services/wikime-ai:/app
       - uploads_data:/var/lib/wikime/uploads

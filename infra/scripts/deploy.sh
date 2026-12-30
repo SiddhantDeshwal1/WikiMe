@@ -1069,6 +1069,27 @@ ensure_redis_env() {
   done
 }
 
+assert_matching_retrieval_env() {
+  local key="" val="" ref_val="" ref_file="" f=""
+  local files=("$AI_ENV_FILE" "$KNOWLEDGE_WORKER_ENV_FILE" "$BACKEND_ENV_FILE" "$MIGRATE_ENV_FILE")
+  for key in "QDRANT_COLLECTION_NAME" "EMBEDDING_DIMENSION"; do
+    ref_val=""
+    ref_file=""
+    for f in "${files[@]}"; do
+      [[ -f "$f" ]] || continue
+      val="$(read_env_key "$f" "$key")"
+      [[ -n "$val" ]] || continue
+      if [[ -z "$ref_val" ]]; then
+        ref_val="$val"
+        ref_file="$f"
+      elif [[ "$val" != "$ref_val" ]]; then
+        err "Retrieval env drift detected for ${key}: '${f}' has '${val}' but '${ref_file}' has '${ref_val}'."
+        return 1
+      fi
+    done
+  done
+}
+
 write_release_env() {
   local target_file="$1"
   shift
@@ -1239,6 +1260,7 @@ main() {
   # ---------------------------------------------------------------------------
   # Step 5: Run forward-only migration, owner seed, and Qdrant schema check
   # ---------------------------------------------------------------------------
+  assert_matching_retrieval_env
   log "Step 5/10: Running database migrations, owner seed, and Qdrant schema setup..."
   podman run --rm \
     --network "$PODMAN_NETWORK" \
@@ -1341,6 +1363,10 @@ main() {
   # ---------------------------------------------------------------------------
   log "Step 10/10: Finalizing release metadata and pruning dangling images..."
   ROLLBACK_ARMED=0
+  local prod_env_sha=""
+  if [[ -f "$ENV_FILE" ]]; then
+    prod_env_sha="$(sha256sum "$ENV_FILE" | awk '{print $1}')"
+  fi
   write_release_env "$CURRENT_ENV_FILE" \
     "WEB_IMAGE=${WEB_IMAGE}" \
     "BACKEND_IMAGE=${BACKEND_IMAGE}" \
@@ -1348,6 +1374,7 @@ main() {
     "AI_IMAGE=${AI_IMAGE}" \
     "POSTGRES_PROVIDER=${POSTGRES_PROVIDER}" \
     "QDRANT_PROVIDER=${QDRANT_PROVIDER}" \
+    "PROD_ENV_SHA256=${prod_env_sha}" \
     "KNOWLEDGE_WORKER_ENABLED=$(is_knowledge_worker_enabled && printf true || printf false)" \
     "OCI_VAULT_ENABLED=$([[ -n "$OCI_VERSION_FILE" ]] && printf true || printf false)" \
     "DEPLOYED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")"

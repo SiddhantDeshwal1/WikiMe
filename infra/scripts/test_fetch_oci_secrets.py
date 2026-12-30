@@ -1494,6 +1494,89 @@ class FetchOciSecretsTests(unittest.TestCase):
         for non_webhook_env in (worker_env, kw_env, ai_env, migrate_env, web_env):
             self.assertNotIn("RESEND_WEBHOOK_ENABLED", non_webhook_env)
 
+    def test_when_any_cloudflare_token_required_for_rerank_only_and_worker_excludes_models(self) -> None:
+        rule = "when_any:EMBEDDING_PROVIDER=cloudflare,RERANK_PROVIDER=cloudflare"
+        self.assertTrue(
+            fetcher.evaluate_required(
+                rule,
+                {"EMBEDDING_PROVIDER": "nvidia-nim", "RERANK_PROVIDER": "cloudflare"},
+            )
+        )
+        self.assertTrue(
+            fetcher.evaluate_required(
+                rule,
+                {"EMBEDDING_PROVIDER": "cloudflare", "RERANK_PROVIDER": "nvidia-nim"},
+            )
+        )
+        self.assertFalse(
+            fetcher.evaluate_required(
+                rule,
+                {"EMBEDDING_PROVIDER": "nvidia-nim", "RERANK_PROVIDER": "nvidia-nim"},
+            )
+        )
+
+        base_env = self._write_neon_base_env(
+            [
+                "QDRANT_ENABLED=true",
+                "QDRANT_PROVIDER=cloud",
+                "QDRANT_URL=https://qdrant.example.invalid",
+                "AI_ENABLED=true",
+                "KNOWLEDGE_RAG_ENABLED=true",
+                "EMBEDDING_PROVIDER=nvidia-nim",
+                "RERANK_PROVIDER=cloudflare",
+                "EVERYDAY_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b",
+                "REASONING_MODEL=nvidia/nemotron-3.5-super-vl-120b-a12b",
+                "INTENT_CLASSIFIER_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b",
+                "KNOWLEDGE_WORKER_IDLE_POLL_SECONDS=360",
+                "RERANK_SCORE_FORMAT=probability",
+            ]
+        )
+        neon_map = self._write_neon_map(cutover=True, include_ai=True)
+        data = json.loads(neon_map.read_text(encoding="utf-8"))
+        data["secrets"]["CLOUDFLARE_API_TOKEN"] = {
+            "secret_name": "alpha-home-01-wikime-cloudflare-api-token",
+            "required": rule,
+            "targets": ["ai", "knowledge_worker"],
+        }
+        data["secret_keys"].append("CLOUDFLARE_API_TOKEN")
+        neon_map.write_text(json.dumps(data), encoding="utf-8")
+
+        secrets = self._neon_vault_secrets()
+        secrets.update(
+            {
+                "alpha-home-01-wikime-nvidia-api-key": _b64("nvapi-test-key-01"),
+                "alpha-home-01-wikime-ai-internal-token": _b64("ai-internal-tok-01"),
+                "alpha-home-01-wikime-qdrant-api-key": _b64("qdrant-key-01"),
+                "alpha-home-01-wikime-cloudflare-api-token": _b64("cf-tok-01"),
+            }
+        )
+        fake_oci, _ = _make_fake_oci(secrets)
+
+        with mock.patch.dict(sys.modules, {"oci": fake_oci}), redirect_stdout(io.StringIO()):
+            rc = fetcher.main(
+                [
+                    "--base-env", str(base_env),
+                    "--map", str(neon_map),
+                    "--vault-env", str(self.vault_env),
+                    "--write-dir", str(self.out_dir),
+                ]
+            )
+        self.assertEqual(rc, 0)
+        worker_env = fetcher.parse_env_file(self.out_dir / "worker.env")
+        ai_env = fetcher.parse_env_file(self.out_dir / "ai.env")
+        kw_env = fetcher.parse_env_file(self.out_dir / "knowledge_worker.env")
+        for excluded_key in (
+            "EVERYDAY_MODEL",
+            "REASONING_MODEL",
+            "INTENT_CLASSIFIER_MODEL",
+            "KNOWLEDGE_WORKER_IDLE_POLL_SECONDS",
+            "RERANK_SCORE_FORMAT",
+            "CLOUDFLARE_API_TOKEN",
+        ):
+            self.assertNotIn(excluded_key, worker_env)
+        self.assertEqual(ai_env.get("CLOUDFLARE_API_TOKEN"), "cf-tok-01")
+        self.assertEqual(kw_env.get("CLOUDFLARE_API_TOKEN"), "cf-tok-01")
+
 
 if __name__ == "__main__":
     unittest.main()

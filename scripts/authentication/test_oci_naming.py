@@ -405,6 +405,44 @@ class OciNamingTests(unittest.TestCase):
                 validator.validate_mapping(map_file, main_yml)
             self.assertIn("wikime_qdrant_provider", str(ctx_prov.exception))
 
+    def test_when_any_required_rule_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            map_file = tmp_path / "oci-secrets.json"
+            main_yml = tmp_path / "main.yml"
+            mapping = {
+                "schema_version": 1,
+                "vault_id_env": "OCI_VAULT_OCID",
+                "region_env": "OCI_REGION",
+                "secrets": {
+                    "CLOUDFLARE_API_TOKEN": {
+                        "secret_name": "alpha-home-01-wikime-cloudflare-api-token",
+                        "required": "when_any:EMBEDDING_PROVIDER=cloudflare,RERANK_PROVIDER=cloudflare",
+                        "targets": ["ai", "knowledge_worker"],
+                    }
+                },
+                "derived": {},
+                "secret_keys": ["CLOUDFLARE_API_TOKEN"],
+                "web_allowed_keys": [],
+            }
+            map_file.write_text(json.dumps(mapping), encoding="utf-8")
+
+            main_yml.write_text(
+                'wikime_embedding_provider: "nvidia-nim"\n'
+                'wikime_rerank_provider: "cloudflare"\n',
+                encoding="utf-8",
+            )
+            validator.validate_mapping(map_file, main_yml)
+
+            main_yml.write_text(
+                'wikime_embedding_provider: "nvidia-nim"\n'
+                'wikime_rerank_provider: "nvidia-nim"\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError) as ctx_inactive:
+                validator.validate_mapping(map_file, main_yml)
+            self.assertIn("CLOUDFLARE_API_TOKEN", str(ctx_inactive.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -500,6 +500,17 @@ main() {
   assert_eq "Scenario 8 stopped knowledge-worker with AI_ENABLED=true triggers deploy" "6" "$(deploy_call_count "$deploy_calls_log")"
   rm -f "${state_dir}/containers_down"
   pass "Scenario 8 (AI_ENABLED=true requires wikime-knowledge-worker running and triggers deploy when stopped)"
+
+  # Scenario 9: prod.env SHA-256 change triggers deploy when PROD_ENV_SHA256 is recorded
+  local init_sha
+  init_sha="$(sha256sum "$env_file" | awk '{print $1}')"
+  printf 'PROD_ENV_SHA256=%s\n' "$init_sha" >> "$current_env_file"
+  "$PULL_DEPLOY_SCRIPT"
+  assert_eq "Scenario 9 matching PROD_ENV_SHA256 skips deploy" "6" "$(deploy_call_count "$deploy_calls_log")"
+  printf 'RERANK_RELEVANCE_THRESHOLD=0.05\n' >> "$env_file"
+  "$PULL_DEPLOY_SCRIPT"
+  assert_eq "Scenario 9 changed prod.env triggers deploy" "7" "$(deploy_call_count "$deploy_calls_log")"
+  pass "Scenario 9 (prod.env SHA-256 change triggers deploy when recorded in current.env)"
 }
 
 main "$@"
