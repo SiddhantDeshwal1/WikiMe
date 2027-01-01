@@ -14,16 +14,16 @@
 - [x] Create `infra/wikime-inference/` layout (`modal_app.py`, `config.py`, `requirements.txt`, `README.md`, `api/`, `inference/`, `tests/`).
 - [x] Implement `EmbedWorker` (`Qwen/Qwen3-Embedding-8B`, L4 24 GB, 4 CPU, 24 GiB RAM, BF16, `low_cpu_mem_usage=True`, 4,096 tokens, MRL 1,024 + post-truncation L2 norm, `min=0, max=1, concurrent=1, scaledown=5s, timeout=180s`, `wikime-embed-api`).
 - [x] Implement `RerankWorker` (`Qwen/Qwen3-Reranker-4B`, L4 24 GB, 2 CPU, 16 GiB RAM, BF16, `low_cpu_mem_usage=True`, 4,096 tokens, micro-batched 4–8 pairs, cap 50, ChatML yes/no logit diff returning `raw_score` + `probability` sorted by `raw_score`, real model-initializing `POST /warm`, `min=0, max=1, concurrent=1, scaledown=5s, timeout=180s`, `wikime-rerank-api`).
-- [ ] Pass full unit contract tests (`infra/wikime-inference/tests/test_api_contracts.py` — `12/12` stdlib tests pass on host, `11` FastAPI/Pydantic tests skipped pending CI/laptop venv).
+- [x] Pass full unit contract tests (`infra/wikime-inference/tests/test_api_contracts.py` — `101/101` passed in `./.venv` Python `3.11.15` alongside `test_modal_qwen3_adapters.py`, `test_calibrate_qwen3_rerank.py`, `test_v2_config.py`, `test_v2_reranker.py`).
 - [x] Deploy Modal `wikime-inference` (`MODAL_IMAGE_BUILDER_VERSION=2025.06`, `gpu=["A10G", "L4"]`), populate Volume v2 `wikime-model-cache` with pinned SHAs (`Qwen3-Embedding-8B` `1d8ad4ca9b3dd8059ad90a75d4983776a23d44af`, `Qwen3-Reranker-4B` `22e683669bc0f0bd69640a1354a6d0aebcfeede5`), and verify live `/healthz` (`200`) + unauthenticated `401` on both workers.
-- [ ] Run authenticated `infra/wikime-inference/tests/test_smoke_modal.py` (batch 10/100, 4K input, rerank 20/30/50, `POST /warm`, post-idle scale-to-zero determinism).
+- [x] Run authenticated `infra/wikime-inference/tests/test_smoke_modal.py` (`CHECK_POST_IDLE=1`, `IDLE_WAIT_SECONDS=15` — ALL PASSED: embed cold `18.3s`, warm `1.4s` cosine `1.000000`, batch 10/100 `2.7s`/`12.1s`, 4K `3.2s`, `413` oversized; rerank `/warm` `13.9s`, batches 20/30/50 `3.2s`/`1.8s`/`2.3s`, `422` oversized; post-idle embed cosine `1.000000`, rerank `top_raw_delta=0.000000`).
 
 ## Phase 2 — WikiMe AI & Timeout Chain Integration
 - [x] Extend `services/wikime-ai/app/config.py` with `modal-qwen3` provider, timeouts (`150s`/`150s`), `MAX_RERANK_CANDIDATES=50`, scoring version metadata, and instruction-hashed `EmbeddingFingerprint`.
 - [x] Add `services/wikime-ai/app/providers/modal_qwen3.py` (`ModalQwen3HttpClient`, `ModalEmbeddingAdapter`, `ModalRerankAdapter` with `prewarm()`) and wire in `app/providers/__init__.py` (preserving `cloudflare.py` and `nvidia/`; added `CompositeModelProvider.aclose()`).
 - [x] Add non-blocking async `prewarm()` trigger in retrieval orchestration (`knowledge_first_retriever.py` / `retriever.py`) with safe fallback to lazy init.
 - [x] Raise `services/wikime-backend/app/config.py` `AI_REQUEST_TIMEOUT_SECONDS=180.0` and `AI_STREAM_TIMEOUT_SECONDS=210.0`.
-- [ ] Add `services/wikime-ai/tests/test_modal_qwen3_adapters.py` and run full affected `wikime-ai` & `wikime-backend` test suites (`test_modal_qwen3_adapters.py` written & `py_compile` clean; full pytest blocked locally by missing Python 3.11+ deps/venv).
+- [ ] Add `services/wikime-ai/tests/test_modal_qwen3_adapters.py` and run full affected `wikime-ai` & `wikime-backend` test suites (`test_modal_qwen3_adapters.py` passed in Py3.11 `./.venv`; `wikime-backend` `86 passed, 190 skipped` without PG/Qdrant; full `wikime-ai` suite pending DB-backed CI run — `test_v1_053_backfill_cli.py` timed out locally).
 
 ## Phase 3 — Local DB Quadlets, Script Hardening & CI
 - [x] Update `infra/ansible/playbooks/templates/wikime-postgres.container.j2` (`postgres:18-alpine`, PG 18 `/var/lib/postgresql` mount guard, WAL durability flags, `MemoryMax=768M`).
