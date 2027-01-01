@@ -97,8 +97,8 @@ class Settings(BaseSettings):
 
     AI_SERVICE_URL: str = "http://wikime-ai:8080"
     AI_INTERNAL_TOKEN: str = ""
-    AI_REQUEST_TIMEOUT_SECONDS: float = Field(default=60.0, ge=1.0)
-    AI_STREAM_TIMEOUT_SECONDS: float = Field(default=180.0, ge=5.0)
+    AI_REQUEST_TIMEOUT_SECONDS: float = Field(default=180.0, ge=1.0)
+    AI_STREAM_TIMEOUT_SECONDS: float = Field(default=210.0, ge=5.0)
     AI_AUDIO_TIMEOUT_SECONDS: float = Field(default=60.0, ge=1.0)
 
     QDRANT_URL: str = "http://qdrant:6333"
