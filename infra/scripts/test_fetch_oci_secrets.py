@@ -1375,11 +1375,93 @@ class FetchOciSecretsTests(unittest.TestCase):
         stdout_buf = io.StringIO()
         stderr_buf = io.StringIO()
 
+        neon_cloud_map = self.root / "neon-cloud-map.json"
+        neon_cloud_map.write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "vault_id_env": "OCI_VAULT_OCID",
+                    "region_env": "OCI_REGION",
+                    "secrets": {
+                        "NEON_APP_PASSWORD": {
+                            "secret_name": "alpha-home-01-wikime-neon-app-password",
+                            "required": "when:POSTGRES_PROVIDER=neon",
+                            "targets": ["backend", "worker"],
+                        },
+                        "NEON_MIGRATE_PASSWORD": {
+                            "secret_name": "alpha-home-01-wikime-neon-migrate-password",
+                            "required": "when:POSTGRES_PROVIDER=neon",
+                            "targets": ["migrate"],
+                        },
+                        "JWT_SECRET": {
+                            "secret_name": "alpha-home-01-wikime-jwt-secret",
+                            "required": "always",
+                            "targets": ["backend", "worker"],
+                        },
+                        "OWNER_PASSWORD_HASH": {
+                            "secret_name": "alpha-home-01-wikime-owner-password-hash",
+                            "required": "when_nonempty:OWNER_EMAIL",
+                            "targets": ["migrate"],
+                        },
+                        "RESEND_API_KEY": {
+                            "secret_name": "alpha-home-01-wikime-resend-api-key",
+                            "required": "when:RESEND_ENABLED=true",
+                            "targets": ["backend", "worker"],
+                        },
+                        "GOOGLE_CLIENT_SECRET": {
+                            "secret_name": "alpha-home-01-wikime-google-client-secret",
+                            "required": "when:GOOGLE_OAUTH_ENABLED=true",
+                            "targets": ["backend"],
+                        },
+                        "QDRANT_API_KEY": {
+                            "secret_name": "alpha-home-01-wikime-qdrant-01",
+                            "required": "when:QDRANT_ENABLED=true",
+                            "targets": ["migrate", "backend", "ai", "knowledge_worker"],
+                        },
+                        "NVIDIA_API_KEY": {
+                            "secret_name": "alpha-home-01-wikime-nvidia-api-key",
+                            "required": "when:AI_ENABLED=true",
+                            "targets": ["ai", "knowledge_worker"],
+                        },
+                        "AI_INTERNAL_TOKEN": {
+                            "secret_name": "alpha-home-01-wikime-ai-internal-token",
+                            "required": "when:AI_ENABLED=true",
+                            "targets": ["backend", "ai"],
+                        },
+                    },
+                    "derived": {
+                        "POSTGRES_URL": {
+                            "type": "postgres_url",
+                            "port_default": 5432,
+                            "app_password_key": "NEON_APP_PASSWORD",
+                            "migrate_password_key": "NEON_MIGRATE_PASSWORD",
+                            "sslmode_default": "verify-full",
+                            "targets": ["migrate", "backend", "worker", "ai", "knowledge_worker"],
+                        }
+                    },
+                    "secret_keys": [
+                        "NEON_APP_PASSWORD",
+                        "NEON_MIGRATE_PASSWORD",
+                        "POSTGRES_URL",
+                        "JWT_SECRET",
+                        "OWNER_PASSWORD_HASH",
+                        "RESEND_API_KEY",
+                        "GOOGLE_CLIENT_SECRET",
+                        "QDRANT_API_KEY",
+                        "NVIDIA_API_KEY",
+                        "AI_INTERNAL_TOKEN",
+                    ],
+                    "web_allowed_keys": ["PORT", "NODE_ENV", "PUBLIC_WEB_URL"],
+                }
+            ),
+            encoding="utf-8",
+        )
+
         with mock.patch.dict(sys.modules, {"oci": fake_oci}), redirect_stdout(stdout_buf), redirect_stderr(stderr_buf):
             rc = fetcher.main(
                 [
                     "--base-env", str(cloud_env),
-                    "--map", str(MAP_PATH),
+                    "--map", str(neon_cloud_map),
                     "--vault-env", str(self.vault_env),
                     "--write-dir", str(self.out_dir),
                 ]
@@ -1418,7 +1500,7 @@ class FetchOciSecretsTests(unittest.TestCase):
             rc_q = fetcher.main(
                 [
                     "--base-env", str(cloud_env),
-                    "--map", str(MAP_PATH),
+                    "--map", str(neon_cloud_map),
                     "--vault-env", str(self.vault_env),
                     "--target", "qdrant",
                     "--write-dir", str(q_out),
@@ -1437,7 +1519,7 @@ class FetchOciSecretsTests(unittest.TestCase):
             rc_bad = fetcher.main(
                 [
                     "--base-env", str(bad_q_env),
-                    "--map", str(MAP_PATH),
+                    "--map", str(neon_cloud_map),
                     "--vault-env", str(self.vault_env),
                     "--check-only",
                 ]
