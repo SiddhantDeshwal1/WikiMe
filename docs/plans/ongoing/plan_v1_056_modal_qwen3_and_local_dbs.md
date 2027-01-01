@@ -34,7 +34,8 @@
 - [x] Add lightweight Modal API contract tests to `.github/workflows/ci-deploy.yml` (no GHCR Docker build for `infra/wikime-inference/`).
 - [x] Expand and pass `test_fetch_oci_secrets.py` (`23/23`), `test_oci_naming.py` (`12/12`), `validate-oci-secrets-map.py` (`11/11` active), `test_pull_deploy.sh` (`9/9`), `test_deploy_oci_vault.sh` (`12/12`), `shellcheck`, and `ansible-playbook --syntax-check` (live `main.yml` and `oci-secrets.json` untouched until cutover).
 
-## Phase 4 — Rehearsal, Backfill & Threshold Calibration *(Requires Live Modal URLs & Host Cutover Access)*
+## Phase 4 — Rehearsal, Backfill & Threshold Calibration *(Repo Tooling Ready; Host Execution Requires `wikime-deploy`/`sudo`)*
+- [x] Author `infra/scripts/cutover-local-pg18.sh` (dry-run default, tmpfs `PGPASSFILE`, 6-metric parity gate), `test_cutover_local_pg18.sh` (`8/8`, `shellcheck` clean), `docs/database/v1-056-local-cutover-runbook.md`, `services/wikime-ai/scripts/calibrate_qwen3_rerank.py` + `test_calibrate_qwen3_rerank.py` (`9/9` on Py3.9 & Py3.11), and sync `docs/database/README.md`, `docs/authentication/vault.md`, `infra/README.md`, `infra/wikime-inference/README.md`.
 - [ ] Bootstrap new local `wikime-postgres` (PG 18) and `wikime-qdrant` (`v1.12.6`) on `alpha-home-01` via Ansible.
 - [ ] Rehearse PG 18 `pg_dump`/`pg_restore` from Neon (`alpha-home-01-wikime-neon-backup-password`, `--no-owner --no-privileges` into role `wikime`) and verify exact row/table/index/constraint/migration parity.
 - [ ] Create `wikime_memories_qwen3_8b_1024` in local `wikime-qdrant`, run `backfill_ingestion_generation.py` against live Modal `embed`, and calibrate `RERANK_RELEVANCE_THRESHOLD` (and optional `50` vs `80` / `1024` vs `2048` eval).
