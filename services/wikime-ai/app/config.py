@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import uuid
 from dataclasses import dataclass
 from functools import lru_cache
@@ -27,6 +28,19 @@ class ModelRoleConfig:
     asr_model: str = ""
 
 
+@dataclass(frozen=True)
+class RerankScoringConfig:
+    """Immutable versioned reranker scoring and threshold configuration."""
+
+    provider: str
+    model: str
+    model_version: str
+    scoring_method: str
+    threshold_version: str
+    threshold: float
+    candidate_cap: int
+
+
 class Settings(BaseSettings):
     """Runtime settings for wikime-ai loaded from environment variables."""
 
@@ -52,8 +66,8 @@ class Settings(BaseSettings):
     REASONING_MODEL: str = "nvidia/nemotron-3.5-super-vl-120b-a12b"
     INTENT_CLASSIFIER_MODEL: str = "nvidia/nemotron-3.5-lightning-30b-a3b"
     VERIFY_MODEL: str = ""
-    EMBEDDING_PROVIDER: Literal["nvidia-nim", "cloudflare"] = "nvidia-nim"
-    RERANK_PROVIDER: Literal["nvidia-nim", "cloudflare"] = "nvidia-nim"
+    EMBEDDING_PROVIDER: Literal["nvidia-nim", "cloudflare", "modal-qwen3"] = "nvidia-nim"
+    RERANK_PROVIDER: Literal["nvidia-nim", "cloudflare", "modal-qwen3"] = "nvidia-nim"
     EMBEDDING_MODEL: str = "nvidia/nemotron-3.5-embed-1b"
     RERANK_MODEL: str = "nvidia/nemotron-3.5-rerank-1b"
     RERANK_SCORE_FORMAT: Literal["auto", "logit", "probability"] = "logit"
@@ -66,6 +80,27 @@ class Settings(BaseSettings):
     CLOUDFLARE_ACCOUNT_ID: str = ""
     CLOUDFLARE_API_TOKEN: str = ""
     CLOUDFLARE_REQUEST_TIMEOUT_SECONDS: float = Field(default=30.0, gt=0.0)
+
+    # Modal self-hosted Qwen3 embedding & reranking endpoints
+    EMBEDDING_API_BASE_URL: str = ""
+    EMBEDDING_API_KEY: str = ""
+    EMBEDDING_MODEL_VERSION: str = ""
+    EMBEDDING_QUERY_INSTRUCTION: str = (
+        "Given a search query, retrieve relevant passages that answer the query"
+    )
+    EMBEDDING_REQUEST_TIMEOUT_SECONDS: float = Field(default=150.0, gt=0.0)
+    EMBEDDING_MAX_BATCH_SIZE: int = Field(default=32, ge=1, le=100)
+    RERANK_API_BASE_URL: str = ""
+    RERANK_API_KEY: str = ""
+    RERANK_MODEL_VERSION: str = ""
+    RERANK_QUERY_INSTRUCTION: str = (
+        "Given a web search query, retrieve relevant passages that answer the query"
+    )
+    RERANK_REQUEST_TIMEOUT_SECONDS: float = Field(default=150.0, gt=0.0)
+    RERANK_SCORING_METHOD: str = "yes_no_logit_diff_v1"
+    RERANK_THRESHOLD_VERSION: str = "uncalibrated-v1"
+    RERANK_PREWARM_ENABLED: bool = True
+    RERANK_PREWARM_TIMEOUT_SECONDS: float = Field(default=90.0, gt=0.0)
 
     # NVIDIA NIM endpoints & auth
     NVIDIA_API_BASE_URL: str = "https://integrate.api.nvidia.com/v1"
@@ -128,7 +163,7 @@ class Settings(BaseSettings):
     SUMMARY_CANDIDATES_PER_VARIANT: int = Field(default=5, ge=1, le=100)
     CHILD_CANDIDATES_PER_SUMMARY: int = Field(default=8, ge=1, le=100)
     RRF_K: int = Field(default=60, ge=1, le=1_000)
-    MAX_RERANK_CANDIDATES: int = Field(default=80, ge=1, le=1_000)
+    MAX_RERANK_CANDIDATES: int = Field(default=50, ge=1, le=1_000)
     MAX_EVIDENCE_PASSAGES: int = Field(default=12, ge=1, le=100)
     MAX_EVIDENCE_TOKENS: int = Field(default=10_000, ge=1, le=200_000)
     MAX_JSON_FORMAT_REPAIRS: int = Field(default=1, ge=0, le=5)
@@ -262,7 +297,19 @@ def embedding_fingerprint_from_settings(
     resolved_cfg = cfg if cfg is not None else settings
     resolved_provider = (provider or resolved_cfg.EMBEDDING_PROVIDER).strip()
     resolved_model = (model or resolved_cfg.EMBEDDING_MODEL).strip()
-    resolved_version = (model_version or resolved_model).strip()
+    if resolved_provider == "modal-qwen3":
+        resolved_version = (
+            (model_version or "").strip()
+            or resolved_cfg.EMBEDDING_MODEL_VERSION.strip()
+            or resolved_model
+        )
+        instr_hash = hashlib.sha256(
+            resolved_cfg.EMBEDDING_QUERY_INSTRUCTION.strip().encode("utf-8")
+        ).hexdigest()[:12]
+        resolved_query_input_type = f"{query_input_type}:instr={instr_hash}"
+    else:
+        resolved_version = (model_version or resolved_model).strip()
+        resolved_query_input_type = query_input_type
     resolved_dim = int(
         dimension if dimension is not None else resolved_cfg.EMBEDDING_DIMENSION
     )
@@ -272,6 +319,23 @@ def embedding_fingerprint_from_settings(
         model_version=resolved_version,
         dimension=resolved_dim,
         passage_input_type=passage_input_type,
-        query_input_type=query_input_type,
+        query_input_type=resolved_query_input_type,
         normalization=normalization,
+    )
+
+
+def rerank_scoring_config_from_settings(
+    cfg: Settings | None = None,
+) -> RerankScoringConfig:
+    """Build immutable versioned rerank scoring configuration from Settings."""
+    resolved_cfg = cfg if cfg is not None else settings
+    resolved_model = resolved_cfg.RERANK_MODEL.strip()
+    return RerankScoringConfig(
+        provider=resolved_cfg.RERANK_PROVIDER.strip(),
+        model=resolved_model,
+        model_version=resolved_cfg.RERANK_MODEL_VERSION.strip() or resolved_model,
+        scoring_method=resolved_cfg.RERANK_SCORING_METHOD.strip(),
+        threshold_version=resolved_cfg.RERANK_THRESHOLD_VERSION.strip(),
+        threshold=float(resolved_cfg.RERANK_RELEVANCE_THRESHOLD),
+        candidate_cap=int(resolved_cfg.MAX_RERANK_CANDIDATES),
     )

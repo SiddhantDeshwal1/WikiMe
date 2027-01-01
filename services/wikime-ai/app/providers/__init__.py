@@ -17,6 +17,11 @@ from app.providers.cloudflare import (
     CloudflareHttpClient,
     CloudflareRerankAdapter,
 )
+from app.providers.modal_qwen3 import (
+    ModalEmbeddingAdapter,
+    ModalQwen3HttpClient,
+    ModalRerankAdapter,
+)
 
 TModel = TypeVar("TModel", bound=BaseModel)
 
@@ -47,6 +52,13 @@ class CompositeModelProvider:
             if hasattr(obj, "__aenter__"):
                 await obj.__aenter__()
         return self
+
+    async def aclose(self) -> None:
+        """Close attached retrieval HTTP clients and the base NVIDIA provider."""
+        for obj in reversed(self._closables):
+            if hasattr(obj, "aclose"):
+                await obj.aclose()
+        await self._base.aclose()
 
     async def __aexit__(
         self,
@@ -135,6 +147,19 @@ class CompositeModelProvider:
     ) -> list[RerankResult]:
         return await self._rerank.rerank_passages(query, passages, model=model, top_n=top_n)
 
+    async def prewarm_reranker(self, *, timeout_seconds: float | None = None) -> bool:
+        """Delegate non-blocking warm-up to the active rerank adapter when supported."""
+        prewarm_fn = getattr(self._rerank, "prewarm", None)
+        if not callable(prewarm_fn):
+            return False
+        if timeout_seconds is None:
+            return bool(await prewarm_fn())
+        return bool(await prewarm_fn(timeout_seconds=timeout_seconds))
+
+    async def prewarm(self, *, timeout_seconds: float | None = None) -> bool:
+        """Rerank adapter-compatible alias so retrievers using CompositeModelProvider prewarm."""
+        return await self.prewarm_reranker(timeout_seconds=timeout_seconds)
+
 
 def build_model_provider(cfg: Settings) -> NvidiaModelProvider | CompositeModelProvider:
     """Build runtime model provider honoring EMBEDDING_PROVIDER and RERANK_PROVIDER."""
@@ -164,6 +189,20 @@ def build_model_provider(cfg: Settings) -> NvidiaModelProvider | CompositeModelP
             default_model=cfg.EMBEDDING_MODEL,
             expected_dimension=cfg.EMBEDDING_DIMENSION,
         )
+    elif embed_provider == "modal-qwen3":
+        modal_embed_client = ModalQwen3HttpClient(
+            base_url=cfg.EMBEDDING_API_BASE_URL,
+            api_key=cfg.EMBEDDING_API_KEY,
+            timeout_seconds=cfg.EMBEDDING_REQUEST_TIMEOUT_SECONDS,
+        )
+        closables.append(modal_embed_client)
+        embedding_adapter = ModalEmbeddingAdapter(
+            modal_embed_client,
+            default_model=cfg.EMBEDDING_MODEL,
+            expected_dimension=cfg.EMBEDDING_DIMENSION,
+            batch_size=cfg.EMBEDDING_MAX_BATCH_SIZE,
+            query_instruction=cfg.EMBEDDING_QUERY_INSTRUCTION,
+        )
 
     rerank_adapter: RerankModel | None = None
     if rerank_provider == "cloudflare":
@@ -171,6 +210,23 @@ def build_model_provider(cfg: Settings) -> NvidiaModelProvider | CompositeModelP
         rerank_adapter = CloudflareRerankAdapter(
             cf_client,
             default_model=cfg.RERANK_MODEL,
+        )
+    elif rerank_provider == "modal-qwen3":
+        modal_rerank_client = ModalQwen3HttpClient(
+            base_url=cfg.RERANK_API_BASE_URL,
+            api_key=cfg.RERANK_API_KEY,
+            timeout_seconds=cfg.RERANK_REQUEST_TIMEOUT_SECONDS,
+        )
+        closables.append(modal_rerank_client)
+        rerank_adapter = ModalRerankAdapter(
+            modal_rerank_client,
+            default_model=cfg.RERANK_MODEL,
+            max_candidates=min(
+                cfg.MAX_RERANK_CANDIDATES,
+                ModalRerankAdapter.DEFAULT_MAX_CANDIDATES,
+            ),
+            query_instruction=cfg.RERANK_QUERY_INSTRUCTION,
+            prewarm_timeout_seconds=cfg.RERANK_PREWARM_TIMEOUT_SECONDS,
         )
 
     return CompositeModelProvider(
@@ -186,5 +242,8 @@ __all__ = [
     "CloudflareHttpClient",
     "CloudflareRerankAdapter",
     "CompositeModelProvider",
+    "ModalEmbeddingAdapter",
+    "ModalQwen3HttpClient",
+    "ModalRerankAdapter",
     "build_model_provider",
 ]

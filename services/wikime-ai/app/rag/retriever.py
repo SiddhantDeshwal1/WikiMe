@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import uuid
 from collections.abc import Sequence
@@ -186,6 +187,19 @@ def _passage_from_pg_row(
     )
 
 
+async def _safe_prewarm(rerank_model: Any, timeout_seconds: float | None) -> None:
+    try:
+        coro = rerank_model.prewarm()
+        if timeout_seconds is not None and timeout_seconds > 0.0:
+            await asyncio.wait_for(coro, timeout=timeout_seconds)
+        else:
+            await coro
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Reranker prewarm failed (%s).", exc.__class__.__name__)
+
+
 class HybridRetriever:
     """Parallel Qdrant + PG FTS retrieval with RRF, NVIDIA reranking, and PG ACL verification."""
 
@@ -206,7 +220,12 @@ class HybridRetriever:
         max_context_tokens: int = DEFAULT_MAX_CONTEXT_TOKENS,
         adjacent_window: int = 1,
         tokenizer: TokenCounter | None = None,
+        max_rerank_candidates: int | None = None,
+        prewarm_enabled: bool | None = None,
+        prewarm_timeout_seconds: float | None = None,
     ) -> None:
+        from app.config import settings as _settings
+
         self._embedding_model = embedding_model
         self._rerank_model = rerank_model
         self._vector_index = vector_index
@@ -216,11 +235,30 @@ class HybridRetriever:
         self._relevance_threshold = float(relevance_threshold)
         self._vector_limit = max(1, int(vector_limit))
         self._fts_limit = max(1, int(fts_limit))
-        self._rerank_top_n = max(1, int(rerank_top_n))
+        resolved_cap = (
+            max_rerank_candidates
+            if max_rerank_candidates is not None
+            else getattr(_settings, "MAX_RERANK_CANDIDATES", 50)
+        )
+        self._max_rerank_candidates = max(1, int(resolved_cap))
+        self._rerank_top_n = min(max(1, int(rerank_top_n)), self._max_rerank_candidates)
         self._max_passages = max(1, int(max_passages))
         self._max_context_tokens = max(1, int(max_context_tokens))
         self._adjacent_window = max(0, int(adjacent_window))
         self._tokenizer: TokenCounter = tokenizer or OfflineTiktokenOrFallback()
+        self._prewarm_enabled = (
+            bool(prewarm_enabled)
+            if prewarm_enabled is not None
+            else bool(getattr(_settings, "RERANK_PREWARM_ENABLED", False))
+        )
+        resolved_prewarm_timeout = (
+            prewarm_timeout_seconds
+            if prewarm_timeout_seconds is not None
+            else getattr(_settings, "RERANK_PREWARM_TIMEOUT_SECONDS", 90.0)
+        )
+        self._prewarm_timeout_seconds = (
+            float(resolved_prewarm_timeout) if resolved_prewarm_timeout is not None else None
+        )
 
     async def _search_dense(
         self,
@@ -426,186 +464,205 @@ class HybridRetriever:
         if not cleaned:
             return RetrievalResult()
 
-        # 1. Parallel Qdrant dense + PostgreSQL weighted FTS (embedding outage must not drop FTS)
-        dense_outcome, fts_outcome = await asyncio.gather(
-            self._search_dense(
-                workspace_id=workspace_id,
-                user_id=user_id,
-                query=cleaned,
-            ),
-            self._memory_store.search_chunks_fts(
-                workspace_id=workspace_id,
-                user_id=user_id,
-                query_text=cleaned,
-                limit=self._fts_limit,
-            ),
-            return_exceptions=True,
-        )
-        if isinstance(dense_outcome, asyncio.CancelledError):
-            raise dense_outcome
-        if isinstance(fts_outcome, BaseException):
-            raise fts_outcome
-        fts_hits: list[dict[str, Any]] = fts_outcome
-        if isinstance(dense_outcome, BaseException):
-            if isinstance(dense_outcome, (NvidiaAuthError, NvidiaRateLimitError)) and not fts_hits:
-                raise dense_outcome
-            logger.warning(
-                "Dense retrieval unavailable (%s); falling back to verified PG FTS only.",
-                type(dense_outcome).__name__,
-            )
-            return await self._build_fts_only_fallback(
-                workspace_id=workspace_id,
-                user_id=user_id,
-                fts_hits=fts_hits,
-                dense_hit_count=0,
-                fused_count=0,
-                degraded_reason="embedding_unavailable",
-            )
-        dense_hits: list[VectorSearchHit] = dense_outcome
-        source_diagnostics = {
-            "dense_candidates": [
-                {
-                    "point_id": hit.point_id,
-                    "chunk_id": str((hit.payload or {}).get("chunk_id") or ""),
-                    "score": round(float(hit.score), 6),
-                }
-                for hit in dense_hits
-            ],
-            "fts_candidates": [
-                {"chunk_id": str(row["id"]), "score": round(float(row["fts_score"]), 6)}
-                for row in fts_hits
-            ],
-        }
-
-        # 2. Deduplicate & fuse via RRF (top 20)
-        fused = self._fuse_rrf(dense_hits, fts_hits, top_n=self._rerank_top_n)
-        source_diagnostics["fused_candidate_trace"] = [
-            {
-                "chunk_id": cand.chunk_id,
-                "version_id": cand.item_version_id,
-                "chunk_index": cand.chunk_index,
-                "score": round(cand.rrf_score, 6),
-            }
-            for cand in fused
-        ]
-        if not fused:
-            return RetrievalResult(
-                dense_hits=len(dense_hits),
-                fts_hits=len(fts_hits),
-                fused_candidates=0,
-                stage_diagnostics=source_diagnostics,
+        # Fire non-blocking reranker prewarm concurrently with embed_texts/dense/FTS search.
+        prewarm_task: asyncio.Task[None] | None = None
+        if self._prewarm_enabled and callable(getattr(self._rerank_model, "prewarm", None)):
+            prewarm_task = asyncio.create_task(
+                _safe_prewarm(self._rerank_model, self._prewarm_timeout_seconds)
             )
 
-        # 3. Authoritative PostgreSQL verification (ownership, workspace, current_version_id, INDEXED)
-        chunk_ids: list[str] = []
-        version_ids_for_lookup: list[str] = []
-        seen_chunk_ids: set[str] = set()
-        seen_version_ids: set[str] = set()
-        for cand in fused:
-            if cand.chunk_id and cand.chunk_id not in seen_chunk_ids:
-                seen_chunk_ids.add(cand.chunk_id)
-                chunk_ids.append(cand.chunk_id)
-            if cand.item_version_id not in seen_version_ids:
-                seen_version_ids.add(cand.item_version_id)
-                version_ids_for_lookup.append(cand.item_version_id)
-
-        verified_rows = await self._memory_store.verify_indexed_chunks(
-            workspace_id=workspace_id,
-            user_id=user_id,
-            chunk_ids=chunk_ids,
-            item_version_ids=version_ids_for_lookup,
-        )
-        if not verified_rows:
-            return RetrievalResult(
-                dense_hits=len(dense_hits),
-                fts_hits=len(fts_hits),
-                fused_candidates=len(fused),
-                verified_candidates=0,
-                stage_diagnostics=source_diagnostics,
-            )
-
-        by_chunk_id: dict[str, dict[str, Any]] = {}
-        by_version_chunk: dict[tuple[str, int], dict[str, Any]] = {}
-        first_by_version: dict[str, dict[str, Any]] = {}
-        for row in verified_rows:
-            cid = str(row["id"])
-            vid = str(row["item_version_id"])
-            cidx = int(row["chunk_index"])
-            by_chunk_id[cid] = row
-            by_version_chunk[(vid, cidx)] = row
-            if vid not in first_by_version or cidx < int(first_by_version[vid]["chunk_index"]):
-                first_by_version[vid] = row
-
-        verified_candidates: list[tuple[_RrfCandidate, dict[str, Any]]] = []
-        dedup_verified_keys: set[tuple[str, int]] = set()
-        for cand in fused:
-            matched_row = None
-            if cand.chunk_id and cand.chunk_id in by_chunk_id:
-                matched_row = by_chunk_id[cand.chunk_id]
-            elif (cand.item_version_id, cand.chunk_index) in by_version_chunk:
-                matched_row = by_version_chunk[(cand.item_version_id, cand.chunk_index)]
-            elif cand.is_summary_hit and cand.item_version_id in first_by_version:
-                matched_row = first_by_version[cand.item_version_id]
-
-            if matched_row is None:
-                continue
-
-            resolved_key = (
-                str(matched_row["item_version_id"]),
-                int(matched_row["chunk_index"]),
-            )
-            if resolved_key in dedup_verified_keys:
-                continue
-            dedup_verified_keys.add(resolved_key)
-            verified_candidates.append((cand, matched_row))
-
-        if not verified_candidates:
-            return RetrievalResult(
-                dense_hits=len(dense_hits),
-                fts_hits=len(fts_hits),
-                fused_candidates=len(fused),
-                verified_candidates=0,
-                stage_diagnostics=source_diagnostics,
-            )
-
-        candidate_ids = [str(row["id"]) for _, row in verified_candidates]
-
-        # 4. Rerank verified passages via RERANK_MODEL with title/section header context
-        # (fall back to PG FTS-only on outage)
-        rerank_texts: list[str] = []
-        for _, row in verified_candidates:
-            header_parts = [
-                str(part).strip()
-                for part in (row.get("item_title") or row.get("title"), row.get("section_heading"))
-                if part and str(part).strip()
-            ]
-            body = str(row.get("chunk_text") or "")
-            if header_parts and body:
-                rerank_texts.append(f"[{' | '.join(header_parts)}]\n{body[:1400]}")
-            else:
-                rerank_texts.append((body or " | ".join(header_parts))[:1400])
         try:
-            rerank_results = await self._rerank_model.rerank_passages(
-                cleaned,
-                rerank_texts,
-                model=self._rerank_model_name,
-                top_n=len(rerank_texts),
+            # 1. Parallel Qdrant dense + PostgreSQL weighted FTS (embedding outage must not drop FTS)
+            dense_outcome, fts_outcome = await asyncio.gather(
+                self._search_dense(
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    query=cleaned,
+                ),
+                self._memory_store.search_chunks_fts(
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    query_text=cleaned,
+                    limit=self._fts_limit,
+                ),
+                return_exceptions=True,
             )
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(
-                "Reranker unavailable (%s); falling back to verified PG FTS only.",
-                type(exc).__name__,
+            if isinstance(dense_outcome, asyncio.CancelledError):
+                raise dense_outcome
+            if isinstance(fts_outcome, BaseException):
+                raise fts_outcome
+            fts_hits: list[dict[str, Any]] = fts_outcome
+            if isinstance(dense_outcome, BaseException):
+                if isinstance(dense_outcome, (NvidiaAuthError, NvidiaRateLimitError)) and not fts_hits:
+                    raise dense_outcome
+                logger.warning(
+                    "Dense retrieval unavailable (%s); falling back to verified PG FTS only.",
+                    type(dense_outcome).__name__,
+                )
+                return await self._build_fts_only_fallback(
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    fts_hits=fts_hits,
+                    dense_hit_count=0,
+                    fused_count=0,
+                    degraded_reason="embedding_unavailable",
+                )
+            dense_hits: list[VectorSearchHit] = dense_outcome
+            source_diagnostics = {
+                "dense_candidates": [
+                    {
+                        "point_id": hit.point_id,
+                        "chunk_id": str((hit.payload or {}).get("chunk_id") or ""),
+                        "score": round(float(hit.score), 6),
+                    }
+                    for hit in dense_hits
+                ],
+                "fts_candidates": [
+                    {"chunk_id": str(row["id"]), "score": round(float(row["fts_score"]), 6)}
+                    for row in fts_hits
+                ],
+            }
+
+            # 2. Deduplicate & fuse via RRF (top <= max_rerank_candidates)
+            fused = self._fuse_rrf(
+                dense_hits,
+                fts_hits,
+                top_n=min(self._rerank_top_n, self._max_rerank_candidates),
             )
-            return await self._build_fts_only_fallback(
+            source_diagnostics["fused_candidate_trace"] = [
+                {
+                    "chunk_id": cand.chunk_id,
+                    "version_id": cand.item_version_id,
+                    "chunk_index": cand.chunk_index,
+                    "score": round(cand.rrf_score, 6),
+                }
+                for cand in fused
+            ]
+            if not fused:
+                return RetrievalResult(
+                    dense_hits=len(dense_hits),
+                    fts_hits=len(fts_hits),
+                    fused_candidates=0,
+                    stage_diagnostics=source_diagnostics,
+                )
+
+            # 3. Authoritative PostgreSQL verification (ownership, workspace, current_version_id, INDEXED)
+            chunk_ids: list[str] = []
+            version_ids_for_lookup: list[str] = []
+            seen_chunk_ids: set[str] = set()
+            seen_version_ids: set[str] = set()
+            for cand in fused:
+                if cand.chunk_id and cand.chunk_id not in seen_chunk_ids:
+                    seen_chunk_ids.add(cand.chunk_id)
+                    chunk_ids.append(cand.chunk_id)
+                if cand.item_version_id not in seen_version_ids:
+                    seen_version_ids.add(cand.item_version_id)
+                    version_ids_for_lookup.append(cand.item_version_id)
+
+            verified_rows = await self._memory_store.verify_indexed_chunks(
                 workspace_id=workspace_id,
                 user_id=user_id,
-                fts_hits=fts_hits,
-                dense_hit_count=len(dense_hits),
-                fused_count=len(fused),
-                degraded_reason="rerank_unavailable",
+                chunk_ids=chunk_ids,
+                item_version_ids=version_ids_for_lookup,
             )
+            if not verified_rows:
+                return RetrievalResult(
+                    dense_hits=len(dense_hits),
+                    fts_hits=len(fts_hits),
+                    fused_candidates=len(fused),
+                    verified_candidates=0,
+                    stage_diagnostics=source_diagnostics,
+                )
+
+            by_chunk_id: dict[str, dict[str, Any]] = {}
+            by_version_chunk: dict[tuple[str, int], dict[str, Any]] = {}
+            first_by_version: dict[str, dict[str, Any]] = {}
+            for row in verified_rows:
+                cid = str(row["id"])
+                vid = str(row["item_version_id"])
+                cidx = int(row["chunk_index"])
+                by_chunk_id[cid] = row
+                by_version_chunk[(vid, cidx)] = row
+                if vid not in first_by_version or cidx < int(first_by_version[vid]["chunk_index"]):
+                    first_by_version[vid] = row
+
+            verified_candidates: list[tuple[_RrfCandidate, dict[str, Any]]] = []
+            dedup_verified_keys: set[tuple[str, int]] = set()
+            for cand in fused:
+                matched_row = None
+                if cand.chunk_id and cand.chunk_id in by_chunk_id:
+                    matched_row = by_chunk_id[cand.chunk_id]
+                elif (cand.item_version_id, cand.chunk_index) in by_version_chunk:
+                    matched_row = by_version_chunk[(cand.item_version_id, cand.chunk_index)]
+                elif cand.is_summary_hit and cand.item_version_id in first_by_version:
+                    matched_row = first_by_version[cand.item_version_id]
+
+                if matched_row is None:
+                    continue
+
+                resolved_key = (
+                    str(matched_row["item_version_id"]),
+                    int(matched_row["chunk_index"]),
+                )
+                if resolved_key in dedup_verified_keys:
+                    continue
+                dedup_verified_keys.add(resolved_key)
+                verified_candidates.append((cand, matched_row))
+
+            verified_candidates = verified_candidates[: self._max_rerank_candidates]
+            if not verified_candidates:
+                return RetrievalResult(
+                    dense_hits=len(dense_hits),
+                    fts_hits=len(fts_hits),
+                    fused_candidates=len(fused),
+                    verified_candidates=0,
+                    stage_diagnostics=source_diagnostics,
+                )
+
+            candidate_ids = [str(row["id"]) for _, row in verified_candidates]
+
+            # 4. Rerank verified passages via RERANK_MODEL with title/section header context
+            # (fall back to PG FTS-only on outage)
+            rerank_texts: list[str] = []
+            for _, row in verified_candidates:
+                header_parts = [
+                    str(part).strip()
+                    for part in (row.get("item_title") or row.get("title"), row.get("section_heading"))
+                    if part and str(part).strip()
+                ]
+                body = str(row.get("chunk_text") or "")
+                if header_parts and body:
+                    rerank_texts.append(f"[{' | '.join(header_parts)}]\n{body[:1400]}")
+                else:
+                    rerank_texts.append((body or " | ".join(header_parts))[:1400])
+            try:
+                rerank_results = await self._rerank_model.rerank_passages(
+                    cleaned,
+                    rerank_texts,
+                    model=self._rerank_model_name,
+                    top_n=len(rerank_texts),
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "Reranker unavailable (%s); falling back to verified PG FTS only.",
+                    type(exc).__name__,
+                )
+                return await self._build_fts_only_fallback(
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    fts_hits=fts_hits,
+                    dense_hit_count=len(dense_hits),
+                    fused_count=len(fused),
+                    degraded_reason="rerank_unavailable",
+                )
+        finally:
+            if prewarm_task is not None:
+                if not prewarm_task.done():
+                    prewarm_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await prewarm_task
 
         # 5. Filter by RERANK_RELEVANCE_THRESHOLD
         rerank_scores = [

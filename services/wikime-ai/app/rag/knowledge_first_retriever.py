@@ -15,6 +15,7 @@ complete ordered sections from PostgreSQL for lists, counts, status checks, and 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 import uuid
@@ -649,6 +650,19 @@ def full_coverage_ratio(hits: int, total: int) -> float:
     return (hits / total) if total > 0 else 0.0
 
 
+async def _safe_prewarm(rerank_model: Any, timeout_seconds: float | None) -> None:
+    try:
+        coro = rerank_model.prewarm()
+        if timeout_seconds is not None and timeout_seconds > 0.0:
+            await asyncio.wait_for(coro, timeout=timeout_seconds)
+        else:
+            await coro
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Reranker prewarm failed (%s).", exc.__class__.__name__)
+
+
 class KnowledgeFirstRetriever:
     """Scoped multi-route retriever combining heading, exact, FTS, dense, rerank & section scans."""
 
@@ -664,7 +678,12 @@ class KnowledgeFirstRetriever:
         rerank_model_name: str | None = None,
         relevance_threshold: float = 0.02,
         max_sections: int = 8,
+        max_rerank_candidates: int | None = None,
+        prewarm_enabled: bool | None = None,
+        prewarm_timeout_seconds: float | None = None,
     ) -> None:
+        from app.config import settings as _settings
+
         self._embedding_model = embedding_model
         self._rerank_model = rerank_model
         self._vector_index = vector_index
@@ -674,6 +693,25 @@ class KnowledgeFirstRetriever:
         self._rerank_model_name = rerank_model_name
         self._relevance_threshold = float(relevance_threshold)
         self._max_sections = max(1, int(max_sections))
+        resolved_cap = (
+            max_rerank_candidates
+            if max_rerank_candidates is not None
+            else getattr(_settings, "MAX_RERANK_CANDIDATES", 50)
+        )
+        self._max_rerank_candidates = max(1, int(resolved_cap))
+        self._prewarm_enabled = (
+            bool(prewarm_enabled)
+            if prewarm_enabled is not None
+            else bool(getattr(_settings, "RERANK_PREWARM_ENABLED", False))
+        )
+        resolved_prewarm_timeout = (
+            prewarm_timeout_seconds
+            if prewarm_timeout_seconds is not None
+            else getattr(_settings, "RERANK_PREWARM_TIMEOUT_SECONDS", 90.0)
+        )
+        self._prewarm_timeout_seconds = (
+            float(resolved_prewarm_timeout) if resolved_prewarm_timeout is not None else None
+        )
 
     async def _load_active_workspace_sections(
         self,
@@ -953,222 +991,237 @@ class KnowledgeFirstRetriever:
                 stage_diagnostics={"active_sections": 0},
             )
 
-        # Parallel dense + FTS route for the primary search query (plus content-token query)
-        fts_query = " ".join(analyzed.content_tokens) or analyzed.search_query
-        dense_verified, fts_rows, degraded_reason = await self._run_dense_and_fts_routes(
-            workspace_id=workspace_id,
-            user_id=user_id,
-            query_text=fts_query,
-        )
+        # Fire non-blocking reranker prewarm concurrently with embed_texts/dense/FTS search.
+        prewarm_task: asyncio.Task[None] | None = None
+        if self._prewarm_enabled and callable(getattr(self._rerank_model, "prewarm", None)):
+            prewarm_task = asyncio.create_task(
+                _safe_prewarm(self._rerank_model, self._prewarm_timeout_seconds)
+            )
 
-        # Map verified dense & FTS chunk char ranges back to active lossless sections.
-        # Handles both start/end (publish_memory) and char_start/char_end (ingest_source_index)
-        # and avoids lighting up every unrelated section of a short multi-section whole-note chunk.
-        sections_by_vid: dict[str, list[_SectionDescriptor]] = {}
-        doc_max_end_by_vid: dict[str, int] = {}
-        for sec in all_sections:
-            sections_by_vid.setdefault(sec.item_version_id, []).append(sec)
-            prev_end = doc_max_end_by_vid.get(sec.item_version_id, 0)
-            if sec.char_end > prev_end:
-                doc_max_end_by_vid[sec.item_version_id] = sec.char_end
+        try:
+            # Parallel dense + FTS route for the primary search query (plus content-token query)
+            fts_query = " ".join(analyzed.content_tokens) or analyzed.search_query
+            dense_verified, fts_rows, degraded_reason = await self._run_dense_and_fts_routes(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                query_text=fts_query,
+            )
 
-        q_tok_set = {
-            t.casefold()
-            for t in (analyzed.content_tokens or extract_content_tokens(analyzed.search_query))
-            if len(t) >= 2
-        }
-
-        def _map_chunk_rows_to_sections(
-            rows: Sequence[Mapping[str, Any]],
-            target_set: set[tuple[str, int, int]],
-        ) -> None:
-            for row in rows:
-                vid = str(row.get("item_version_id") or "")
-                ver_secs = sections_by_vid.get(vid)
-                if not ver_secs:
-                    continue
-                cs = row.get("char_start")
-                ce = row.get("char_end")
-                if (cs is None or ce is None) and row.get("source_spans"):
-                    bounds = _span_char_bounds(row["source_spans"])
-                    if bounds is not None:
-                        cs, ce = bounds
-                if cs is None or ce is None:
-                    continue
-                try:
-                    cs_i, ce_i = int(cs), int(ce)
-                except (TypeError, ValueError):
-                    continue
-                overlapping = [
-                    sec for sec in ver_secs if sec.char_end > cs_i and sec.char_start < ce_i
-                ]
-                if not overlapping:
-                    continue
-                max_end = doc_max_end_by_vid.get(vid, 0)
-                is_whole_note_span = (
-                    len(ver_secs) >= 2 and max_end > 0 and (ce_i - cs_i) >= max_end * 0.85
-                )
-                if is_whole_note_span and q_tok_set:
-                    focused = [
-                        sec
-                        for sec in overlapping
-                        if any(
-                            tok in f"{sec.heading_display}\n{sec.exact_text}".casefold()
-                            for tok in q_tok_set
-                        )
-                    ]
-                    if focused:
-                        overlapping = focused
-                for sec in overlapping:
-                    target_set.add((sec.item_version_id, sec.char_start, sec.char_end))
-
-        dense_section_keys: set[tuple[str, int, int]] = set()
-        fts_section_keys: set[tuple[str, int, int]] = set()
-        _map_chunk_rows_to_sections(dense_verified, dense_section_keys)
-        _map_chunk_rows_to_sections(fts_rows, fts_section_keys)
-
-        # Per-subquestion heading + exact + FTS + dense scoring
-        subqs = analyzed.subquestions or [analyzed.search_query]
-        selected_by_subq: dict[str, list[tuple[_SectionDescriptor, float, float, bool, list[str]]]] = {}
-        candidate_pool_map: dict[tuple[str, int, int], tuple[_SectionDescriptor, float, float, bool, list[str], str]] = {}
-
-        heading_hits_total = 0
-        exact_hits_total = 0
-
-        prior_item_set = {str(x) for x in (analyzed.prior_item_ids or ()) if str(x)}
-        prior_heading_set = {
-            _normalize_phrase(h) for h in (analyzed.prior_heading_paths or ()) if _normalize_phrase(h)
-        }
-        prior_leaf_set = {
-            _normalize_phrase(h.split(">")[-1])
-            for h in (analyzed.prior_heading_paths or ())
-            if _normalize_phrase(h.split(">")[-1])
-        }
-
-        for sq in subqs:
-            sq_scored: list[tuple[_SectionDescriptor, float, float, bool, list[str]]] = []
+            # Map verified dense & FTS chunk char ranges back to active lossless sections.
+            # Handles both start/end (publish_memory) and char_start/char_end (ingest_source_index)
+            # and avoids lighting up every unrelated section of a short multi-section whole-note chunk.
+            sections_by_vid: dict[str, list[_SectionDescriptor]] = {}
+            doc_max_end_by_vid: dict[str, int] = {}
             for sec in all_sections:
-                key = (sec.item_version_id, sec.char_start, sec.char_end)
-                h_score, strong_h = score_section_against_query(
-                    sec,
-                    sq,
-                    exact_terms=analyzed.exact_terms,
-                )
-                routes: list[str] = []
-                if h_score >= 0.45:
-                    routes.append("heading")
-                if strong_h and h_score >= 0.85:
-                    routes.append("exact")
-                if key in fts_section_keys:
-                    routes.append("fts")
-                if key in dense_section_keys:
-                    routes.append("dense")
-                sec_leaf_norm = _normalize_phrase(
-                    sec.heading_path[-1] if sec.heading_path else sec.title
-                )
-                sec_full_norm = _normalize_phrase(" > ".join(sec.heading_path))
-                prior_boost = 0.0
-                if analyzed.is_followup and (prior_item_set or prior_heading_set):
-                    heading_anchor_hit = (
-                        (sec_full_norm and sec_full_norm in prior_heading_set)
-                        or (sec_leaf_norm and sec_leaf_norm in prior_leaf_set)
+                sections_by_vid.setdefault(sec.item_version_id, []).append(sec)
+                prev_end = doc_max_end_by_vid.get(sec.item_version_id, 0)
+                if sec.char_end > prev_end:
+                    doc_max_end_by_vid[sec.item_version_id] = sec.char_end
+
+            q_tok_set = {
+                t.casefold()
+                for t in (analyzed.content_tokens or extract_content_tokens(analyzed.search_query))
+                if len(t) >= 2
+            }
+
+            def _map_chunk_rows_to_sections(
+                rows: Sequence[Mapping[str, Any]],
+                target_set: set[tuple[str, int, int]],
+            ) -> None:
+                for row in rows:
+                    vid = str(row.get("item_version_id") or "")
+                    ver_secs = sections_by_vid.get(vid)
+                    if not ver_secs:
+                        continue
+                    cs = row.get("char_start")
+                    ce = row.get("char_end")
+                    if (cs is None or ce is None) and row.get("source_spans"):
+                        bounds = _span_char_bounds(row["source_spans"])
+                        if bounds is not None:
+                            cs, ce = bounds
+                    if cs is None or ce is None:
+                        continue
+                    try:
+                        cs_i, ce_i = int(cs), int(ce)
+                    except (TypeError, ValueError):
+                        continue
+                    overlapping = [
+                        sec for sec in ver_secs if sec.char_end > cs_i and sec.char_start < ce_i
+                    ]
+                    if not overlapping:
+                        continue
+                    max_end = doc_max_end_by_vid.get(vid, 0)
+                    is_whole_note_span = (
+                        len(ver_secs) >= 2 and max_end > 0 and (ce_i - cs_i) >= max_end * 0.85
                     )
-                    item_anchor_hit = bool(sec.item_id in prior_item_set)
-                    if heading_anchor_hit and (item_anchor_hit or not prior_item_set):
-                        prior_boost = 0.50
-                        h_score = max(h_score, 0.90)
-                        strong_h = True
-                        routes.append("followup_anchor")
-                    elif item_anchor_hit and not prior_heading_set:
-                        prior_boost = 0.35
-                        h_score = max(h_score, 0.78)
-                        strong_h = True
-                        routes.append("followup_anchor")
+                    if is_whole_note_span and q_tok_set:
+                        focused = [
+                            sec
+                            for sec in overlapping
+                            if any(
+                                tok in f"{sec.heading_display}\n{sec.exact_text}".casefold()
+                                for tok in q_tok_set
+                            )
+                        ]
+                        if focused:
+                            overlapping = focused
+                    for sec in overlapping:
+                        target_set.add((sec.item_version_id, sec.char_start, sec.char_end))
 
-                if routes:
-                    # Keep raw heading score separate from effective ranking score so
-                    # parent_penalty never breaks the >= 0.72 bypass or degraded floors.
-                    parent_penalty = 0.08 if len(sec.exact_text) > 4500 else 0.0
-                    effective = h_score + prior_boost - parent_penalty
-                    if "fts" in routes:
-                        effective += 0.06
-                    if "dense" in routes:
-                        effective += 0.05
-                    sq_scored.append((sec, effective, h_score, strong_h, routes))
+            dense_section_keys: set[tuple[str, int, int]] = set()
+            fts_section_keys: set[tuple[str, int, int]] = set()
+            _map_chunk_rows_to_sections(dense_verified, dense_section_keys)
+            _map_chunk_rows_to_sections(fts_rows, fts_section_keys)
 
-            sq_scored.sort(key=lambda item: (-item[1], len(item[0].exact_text), item[0].char_start))
-            top_strong = [item for item in sq_scored if item[3]]
-            if top_strong:
-                heading_hits_total += len(top_strong)
-                if any("exact" in item[4] for item in top_strong):
-                    exact_hits_total += 1
-                # Keep all top strong matches within 0.28 of best (captures duplicate lists like
-                # Startup -> Some Helping Tools AND the AI Team when both match!)
-                best_score = top_strong[0][1]
-                kept = [
-                    item
-                    for item in top_strong
-                    if item[1] >= best_score - 0.28
-                ][:3]
-            else:
-                kept = sq_scored[:3]
+            # Per-subquestion heading + exact + FTS + dense scoring
+            subqs = analyzed.subquestions or [analyzed.search_query]
+            selected_by_subq: dict[str, list[tuple[_SectionDescriptor, float, float, bool, list[str]]]] = {}
+            candidate_pool_map: dict[tuple[str, int, int], tuple[_SectionDescriptor, float, float, bool, list[str], str]] = {}
 
-            selected_by_subq[sq] = kept
-            for sec, score_val, raw_h, is_strong, routes in kept:
-                key = (sec.item_version_id, sec.char_start, sec.char_end)
-                prev = candidate_pool_map.get(key)
-                if prev is None or score_val > prev[1]:
-                    candidate_pool_map[key] = (sec, score_val, raw_h, is_strong, routes, sq)
+            heading_hits_total = 0
+            exact_hits_total = 0
 
-        # Cross-encoder rerank over candidate sections per matched subquestion.
-        # Do NOT skip a healthy reranker when only embedding failed!
-        rerank_scores_by_key: dict[tuple[str, int, int], float] = {}
-        ordered_pool = list(candidate_pool_map.items())
-        if ordered_pool and self._rerank_model is not None:
-            pool_by_sq: dict[str, list[tuple[tuple[str, int, int], _SectionDescriptor]]] = {}
-            for k, (sec, _eff, _raw_h, _st, _rt, sq_label) in ordered_pool:
-                target_sq = sq_label or analyzed.search_query
-                pool_by_sq.setdefault(target_sq, []).append((k, sec))
-            try:
-                for target_sq, items in pool_by_sq.items():
-                    passages_for_rerank: list[str] = []
-                    for _k, sec in items:
-                        header_parts = list(sec.heading_path)
-                        if sec.sibling_headings:
-                            if len(header_parts) >= 2:
-                                header_parts = (
-                                    header_parts[:-1]
-                                    + list(sec.sibling_headings)
-                                    + [header_parts[-1]]
-                                )
-                            else:
-                                header_parts = list(sec.sibling_headings) + header_parts
-                        header = " > ".join(header_parts) if header_parts else sec.title
-                        passages_for_rerank.append(
-                            f"{header}\n{sec.exact_text[:1400]}".strip()
+            prior_item_set = {str(x) for x in (analyzed.prior_item_ids or ()) if str(x)}
+            prior_heading_set = {
+                _normalize_phrase(h) for h in (analyzed.prior_heading_paths or ()) if _normalize_phrase(h)
+            }
+            prior_leaf_set = {
+                _normalize_phrase(h.split(">")[-1])
+                for h in (analyzed.prior_heading_paths or ())
+                if _normalize_phrase(h.split(">")[-1])
+            }
+
+            for sq in subqs:
+                sq_scored: list[tuple[_SectionDescriptor, float, float, bool, list[str]]] = []
+                for sec in all_sections:
+                    key = (sec.item_version_id, sec.char_start, sec.char_end)
+                    h_score, strong_h = score_section_against_query(
+                        sec,
+                        sq,
+                        exact_terms=analyzed.exact_terms,
+                    )
+                    routes: list[str] = []
+                    if h_score >= 0.45:
+                        routes.append("heading")
+                    if strong_h and h_score >= 0.85:
+                        routes.append("exact")
+                    if key in fts_section_keys:
+                        routes.append("fts")
+                    if key in dense_section_keys:
+                        routes.append("dense")
+                    sec_leaf_norm = _normalize_phrase(
+                        sec.heading_path[-1] if sec.heading_path else sec.title
+                    )
+                    sec_full_norm = _normalize_phrase(" > ".join(sec.heading_path))
+                    prior_boost = 0.0
+                    if analyzed.is_followup and (prior_item_set or prior_heading_set):
+                        heading_anchor_hit = (
+                            (sec_full_norm and sec_full_norm in prior_heading_set)
+                            or (sec_leaf_norm and sec_leaf_norm in prior_leaf_set)
                         )
-                    rr_results = await self._rerank_model.rerank_passages(
-                        target_sq,
-                        passages_for_rerank,
-                        model=self._rerank_model_name,
-                        top_n=len(passages_for_rerank),
+                        item_anchor_hit = bool(sec.item_id in prior_item_set)
+                        if heading_anchor_hit and (item_anchor_hit or not prior_item_set):
+                            prior_boost = 0.50
+                            h_score = max(h_score, 0.90)
+                            strong_h = True
+                            routes.append("followup_anchor")
+                        elif item_anchor_hit and not prior_heading_set:
+                            prior_boost = 0.35
+                            h_score = max(h_score, 0.78)
+                            strong_h = True
+                            routes.append("followup_anchor")
+
+                    if routes:
+                        # Keep raw heading score separate from effective ranking score so
+                        # parent_penalty never breaks the >= 0.72 bypass or degraded floors.
+                        parent_penalty = 0.08 if len(sec.exact_text) > 4500 else 0.0
+                        effective = h_score + prior_boost - parent_penalty
+                        if "fts" in routes:
+                            effective += 0.06
+                        if "dense" in routes:
+                            effective += 0.05
+                        sq_scored.append((sec, effective, h_score, strong_h, routes))
+
+                sq_scored.sort(key=lambda item: (-item[1], len(item[0].exact_text), item[0].char_start))
+                top_strong = [item for item in sq_scored if item[3]]
+                if top_strong:
+                    heading_hits_total += len(top_strong)
+                    if any("exact" in item[4] for item in top_strong):
+                        exact_hits_total += 1
+                    # Keep all top strong matches within 0.28 of best (captures duplicate lists like
+                    # Startup -> Some Helping Tools AND the AI Team when both match!)
+                    best_score = top_strong[0][1]
+                    kept = [
+                        item
+                        for item in top_strong
+                        if item[1] >= best_score - 0.28
+                    ][:3]
+                else:
+                    kept = sq_scored[:3]
+
+                selected_by_subq[sq] = kept
+                for sec, score_val, raw_h, is_strong, routes in kept:
+                    key = (sec.item_version_id, sec.char_start, sec.char_end)
+                    prev = candidate_pool_map.get(key)
+                    if prev is None or score_val > prev[1]:
+                        candidate_pool_map[key] = (sec, score_val, raw_h, is_strong, routes, sq)
+
+            # Cross-encoder rerank over candidate sections per matched subquestion.
+            # Do NOT skip a healthy reranker when only embedding failed!
+            rerank_scores_by_key: dict[tuple[str, int, int], float] = {}
+            ordered_pool = list(candidate_pool_map.items())
+            if ordered_pool and self._rerank_model is not None:
+                pool_by_sq: dict[str, list[tuple[tuple[str, int, int], _SectionDescriptor]]] = {}
+                for k, (sec, _eff, _raw_h, _st, _rt, sq_label) in ordered_pool:
+                    target_sq = sq_label or analyzed.search_query
+                    pool_by_sq.setdefault(target_sq, []).append((k, sec))
+                try:
+                    for target_sq, items in pool_by_sq.items():
+                        capped_items = items[: self._max_rerank_candidates]
+                        passages_for_rerank: list[str] = []
+                        for _k, sec in capped_items:
+                            header_parts = list(sec.heading_path)
+                            if sec.sibling_headings:
+                                if len(header_parts) >= 2:
+                                    header_parts = (
+                                        header_parts[:-1]
+                                        + list(sec.sibling_headings)
+                                        + [header_parts[-1]]
+                                    )
+                                else:
+                                    header_parts = list(sec.sibling_headings) + header_parts
+                            header = " > ".join(header_parts) if header_parts else sec.title
+                            passages_for_rerank.append(
+                                f"{header}\n{sec.exact_text[:1400]}".strip()
+                            )
+                        rr_results = await self._rerank_model.rerank_passages(
+                            target_sq,
+                            passages_for_rerank,
+                            model=self._rerank_model_name,
+                            top_n=len(passages_for_rerank),
+                        )
+                        for res in rr_results:
+                            if 0 <= res.index < len(capped_items):
+                                k = capped_items[res.index][0]
+                                rerank_scores_by_key[k] = float(res.score)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    degraded_reason = (
+                        f"{degraded_reason}; rerank_unavailable"
+                        if degraded_reason
+                        else "rerank_unavailable"
                     )
-                    for res in rr_results:
-                        if 0 <= res.index < len(items):
-                            k = items[res.index][0]
-                            rerank_scores_by_key[k] = float(res.score)
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001
-                degraded_reason = (
-                    f"{degraded_reason}; rerank_unavailable"
-                    if degraded_reason
-                    else "rerank_unavailable"
-                )
-                logger.warning(
-                    "Knowledge-first reranker degraded (%s); preserving PG heading+FTS matches.",
-                    type(exc).__name__,
-                )
+                    logger.warning(
+                        "Knowledge-first reranker degraded (%s); preserving PG heading+FTS matches.",
+                        type(exc).__name__,
+                    )
+        finally:
+            if prewarm_task is not None:
+                if not prewarm_task.done():
+                    prewarm_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await prewarm_task
 
         # Filter survivors: strong heading/exact matches survive even if global rerank score dips;
         # non-strong matches honor self._relevance_threshold directly (no hidden 0.25 floor!).

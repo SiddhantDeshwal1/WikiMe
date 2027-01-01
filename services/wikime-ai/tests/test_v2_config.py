@@ -71,7 +71,7 @@ def test_v2_feature_flag_and_locked_budget_defaults(monkeypatch: pytest.MonkeyPa
     assert cfg.SUMMARY_CANDIDATES_PER_VARIANT == 5
     assert cfg.CHILD_CANDIDATES_PER_SUMMARY == 8
     assert cfg.RRF_K == 60
-    assert cfg.MAX_RERANK_CANDIDATES == 80
+    assert cfg.MAX_RERANK_CANDIDATES == 50
     assert cfg.MAX_EVIDENCE_PASSAGES == 12
     assert cfg.MAX_EVIDENCE_TOKENS == 10_000
     assert cfg.MAX_JSON_FORMAT_REPAIRS == 1

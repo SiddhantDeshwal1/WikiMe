@@ -169,7 +169,10 @@ class _RecordingRerankModel:
 # ---------------------------------------------------------------------------
 
 
-def test_select_candidates_preserves_minority_subquestion_under_dominant_flooding() -> None:
+def test_select_candidates_preserves_minority_subquestion_under_dominant_flooding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "MAX_RERANK_CANDIDATES", 80)
     sq1 = "How does token rotation work?"
     sq2 = "What is the backup retention policy?"
 
@@ -209,7 +212,7 @@ def test_select_candidates_preserves_minority_subquestion_under_dominant_floodin
 
 
 def test_select_candidates_clamps_to_settings_max_and_deduplicates_canonical_identity() -> None:
-    # Requesting above settings.MAX_RERANK_CANDIDATES (80) is hard-clamped to 80.
+    # Requesting above settings.MAX_RERANK_CANDIDATES (default 50) is hard-clamped.
     candidates = [
         _make_candidate(f"c-{i}", rrf_score=0.5 - (i * 0.001))
         for i in range(120)
@@ -255,7 +258,10 @@ def test_select_candidates_handles_empty_or_overlapping_subquestions() -> None:
 
 
 @pytest.mark.asyncio
-async def test_reranker_batches_80_candidates_at_limit_40_and_maps_indices() -> None:
+async def test_reranker_batches_80_candidates_at_limit_40_and_maps_indices(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "MAX_RERANK_CANDIDATES", 80)
     candidates = [
         _make_candidate(
             f"cand-{i:03d}",
