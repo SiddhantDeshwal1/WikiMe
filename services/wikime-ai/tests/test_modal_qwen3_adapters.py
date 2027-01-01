@@ -433,6 +433,49 @@ async def test_composite_model_provider_independent_routing_and_prewarm() -> Non
         pass
 
 
+@pytest.mark.asyncio
+async def test_build_model_provider_without_reranker_skips_rerank_secrets() -> None:
+    modal_embed_only = build_model_provider(
+        Settings(
+            _env_file=None,
+            NVIDIA_API_KEY="nv-test",
+            EMBEDDING_PROVIDER="modal-qwen3",
+            RERANK_PROVIDER="modal-qwen3",
+            EMBEDDING_API_BASE_URL="https://embed.modal.test",
+            EMBEDDING_API_KEY="emb-key",
+            RERANK_API_BASE_URL="https://rerank.modal.test",
+            RERANK_API_KEY="",
+        ),
+        include_reranker=False,
+    )
+    assert isinstance(modal_embed_only, CompositeModelProvider)
+    assert isinstance(modal_embed_only._embedding, ModalEmbeddingAdapter)
+    assert modal_embed_only._rerank is None
+    assert modal_embed_only.score_format == "disabled"
+    assert await modal_embed_only.prewarm_reranker() is False
+    with pytest.raises(RuntimeError, match="Reranker is disabled"):
+        await modal_embed_only.rerank_passages("atlas", ["p0"])
+    await modal_embed_only.aclose()
+
+    nvidia_embed_cf_rerank = build_model_provider(
+        Settings(
+            _env_file=None,
+            NVIDIA_API_KEY="nv-test",
+            EMBEDDING_PROVIDER="nvidia-nim",
+            RERANK_PROVIDER="cloudflare",
+            CLOUDFLARE_ACCOUNT_ID="",
+            CLOUDFLARE_API_TOKEN="",
+        ),
+        include_reranker=False,
+    )
+    assert isinstance(nvidia_embed_cf_rerank, CompositeModelProvider)
+    assert nvidia_embed_cf_rerank._rerank is None
+    assert nvidia_embed_cf_rerank._closables == []
+    with pytest.raises(RuntimeError, match="Reranker is disabled"):
+        await nvidia_embed_cf_rerank.rerank_passages("atlas", ["p0"])
+    await nvidia_embed_cf_rerank.aclose()
+
+
 def test_config_defaults_fingerprint_and_scoring_config() -> None:
     cfg_default = Settings(_env_file=None)
     assert cfg_default.EMBEDDING_PROVIDER == "nvidia-nim"

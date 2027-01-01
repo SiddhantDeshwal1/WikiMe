@@ -1074,7 +1074,7 @@ async def main_async(cfg: Settings | None = None) -> None:
         collection_name=resolved_cfg.QDRANT_COLLECTION_NAME,
         dimension=resolved_cfg.EMBEDDING_DIMENSION,
     )
-    provider = build_model_provider(resolved_cfg)
+    provider = build_model_provider(resolved_cfg, include_reranker=False)
     runner = KnowledgeWorkerRunner(
         cfg=resolved_cfg,
         pool=pool,
