@@ -126,6 +126,9 @@ class Settings(BaseSettings):
     WORKER_CONCURRENCY: int = Field(default=1, ge=1)
     MAX_ACTIVE_WORKER_TASKS: int = Field(default=1, ge=1, le=64)
     WORKER_JOB_DEADLINE_SECONDS: float = Field(default=300.0, gt=0.0)
+    ENRICH_CONCURRENCY: int = Field(default=4, ge=1, le=16)
+    ENRICH_MODEL: str = ""
+    ENRICH_DEADLINE_BUFFER_SECONDS: float = Field(default=30.0, ge=0.0)
     KNOWLEDGE_WORKER_POLL_SECONDS: float = Field(default=2.0, ge=0.05)
     KNOWLEDGE_WORKER_IDLE_POLL_SECONDS: float = Field(default=360.0, ge=0.05)
     RERANK_RELEVANCE_THRESHOLD: float = Field(default=0.35, ge=0.0, le=1.0)

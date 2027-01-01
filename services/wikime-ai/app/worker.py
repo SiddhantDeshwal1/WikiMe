@@ -407,6 +407,7 @@ class KnowledgeWorkerRunner:
         user_prompt: str,
         *,
         temperature: float = 0.0,
+        model: str | None = None,
     ) -> str:
         """Invoke model provider for plain text completion (supports generate_text or stream_chat)."""
         gen_text = getattr(self._provider, "generate_text", None)
@@ -425,7 +426,7 @@ class KnowledgeWorkerRunner:
         chunks: list[str] = []
         async for token in self._provider.stream_chat(
             messages=messages,
-            model=self._cfg.STRUCTURE_MODEL,
+            model=(model or self._cfg.STRUCTURE_MODEL),
             temperature=temperature,
             enable_thinking=False,
         ):
@@ -989,8 +990,33 @@ class KnowledgeWorkerRunner:
     async def _handle_ingest_source_index(self, job: Mapping[str, Any], stage_ref: list[str]) -> str:
         return await _ingest_source_index_handler._handle_ingest_source_index(self, job, stage_ref)
 
-    async def _enrich_build_sections(self, *, workspace_id: uuid.UUID | str, user_id: uuid.UUID | str, build_id: uuid.UUID | str, item_id: uuid.UUID | str, item_version_id: uuid.UUID | str, source_revision_id: uuid.UUID | str, sections: Sequence[Mapping[str, Any]], source_revision: Mapping[str, Any]) -> dict[str, Any]:
-        return await _enrich_source_units_handler._enrich_build_sections(self, workspace_id=workspace_id, user_id=user_id, build_id=build_id, item_id=item_id, item_version_id=item_version_id, source_revision_id=source_revision_id, sections=sections, source_revision=source_revision)
+    async def _enrich_build_sections(
+        self,
+        *,
+        workspace_id: uuid.UUID | str,
+        user_id: uuid.UUID | str,
+        build_id: uuid.UUID | str,
+        item_id: uuid.UUID | str,
+        item_version_id: uuid.UUID | str,
+        source_revision_id: uuid.UUID | str,
+        sections: Sequence[Mapping[str, Any]],
+        source_revision: Mapping[str, Any],
+        job_id: uuid.UUID | str | None = None,
+        checkpoint_json: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return await _enrich_source_units_handler._enrich_build_sections(
+            self,
+            workspace_id=workspace_id,
+            user_id=user_id,
+            build_id=build_id,
+            item_id=item_id,
+            item_version_id=item_version_id,
+            source_revision_id=source_revision_id,
+            sections=sections,
+            source_revision=source_revision,
+            job_id=job_id,
+            checkpoint_json=checkpoint_json,
+        )
 
     async def _handle_enrich_source_units(self, job: Mapping[str, Any], stage_ref: list[str]) -> str:
         return await _enrich_source_units_handler._handle_enrich_source_units(self, job, stage_ref)
