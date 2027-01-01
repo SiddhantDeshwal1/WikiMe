@@ -115,18 +115,20 @@ Server names follow `<namespace>-<role>-<index>`. The WikiMe production host is 
 
 #### Active WikiMe Runtime Keys (in `infra/config/oci-secrets.json`)
 
-> **Live Provider Note:** Production cut over to Neon (`POSTGRES_PROVIDER=neon`) in `V1_033` Phase 3 (`2026-12-11`), configured Qdrant Cloud (`ap-northeast-2`, `QDRANT_PROVIDER=cloud`, `QDRANT_ENABLED=true`, no local `wikime-qdrant` container) in `V1_045`, and enabled the v1 AI/RAG pipeline (`AI_ENABLED=true`, `KNOWLEDGE_RAG_ENABLED=true`, `KNOWLEDGE_ACCURACY_V2_ENABLED=false`) in `V1_047`. Per the active-only rule, `infra/config/oci-secrets.json` maps the 9 active keys below (`NEON_APP_PASSWORD`, `NEON_MIGRATE_PASSWORD`, `JWT_SECRET`, `OWNER_PASSWORD_HASH`, `RESEND_API_KEY`, `GOOGLE_CLIENT_SECRET`, `QDRANT_API_KEY`, `NVIDIA_API_KEY`, and `AI_INTERNAL_TOKEN`). Local `alpha-home-01-wikime-postgres-password` is retained in `alpha-vault-01` during the 14-day `wikime_postgres_data` hold.
+> **Live Provider Note (`V1_056` Cutover Complete `2027-01-01`):** Production runs local PostgreSQL 18 (`POSTGRES_PROVIDER=local`), local Qdrant `v1.21.0` (`QDRANT_PROVIDER=local`, `QDRANT_ENABLED=true`, collection `wikime_memories_qwen3_8b_1024`), and Modal `wikime-inference` (`EMBEDDING_PROVIDER=modal-qwen3`, `RERANK_PROVIDER=modal-qwen3`). Per the active-only rule, `infra/config/oci-secrets.json` maps the **11 active runtime keys** below (`POSTGRES_PASSWORD`, `JWT_SECRET`, `OWNER_PASSWORD_HASH`, `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`, `GOOGLE_CLIENT_SECRET`, `QDRANT_API_KEY`, `NVIDIA_API_KEY`, `EMBEDDING_API_KEY`, `RERANK_API_KEY`, and `AI_INTERNAL_TOKEN`). All existing `alpha-vault-01` secrets (`NEON_*`, `CLOUDFLARE_API_TOKEN`, etc.) remain `ACTIVE` and untouched in Vault; they are simply unmapped from `oci-secrets.json`.
 
 | OCI Secret Name | Env Var | `required` Rule | Container Targets | Notes |
 | --- | --- | --- | --- | --- |
-| `alpha-home-01-wikime-neon-app-password` | `NEON_APP_PASSWORD` | `when:POSTGRES_PROVIDER=neon` | `backend`, `worker` | Derives runtime `POSTGRES_URL` (`wikime_app`, `sslmode=verify-full`) for `backend`, `worker`, `ai`, `knowledge_worker` |
-| `alpha-home-01-wikime-neon-migrate-password` | `NEON_MIGRATE_PASSWORD` | `when:POSTGRES_PROVIDER=neon` | `migrate` | Derives DDL `POSTGRES_URL` (`wikime_migrate`, `sslmode=verify-full`) for `migrate` |
+| `alpha-home-01-wikime-postgres-password` | `POSTGRES_PASSWORD` | `when:POSTGRES_PROVIDER=local` | `postgres`, `migrate`, `backend`, `worker`, `ai`, `knowledge_worker` | Reused for local PG 18 (`wikime` role); derives `POSTGRES_URL` (`wikime-postgres:5432`) |
 | `alpha-home-01-wikime-jwt-secret` | `JWT_SECRET` | `always` | `backend`, `worker` | Minimum 32 characters |
 | `alpha-home-01-wikime-owner-password-hash` | `OWNER_PASSWORD_HASH` | `when_nonempty:OWNER_EMAIL` | `migrate` | Must be a valid `$argon2id$` hash with no whitespace |
 | `alpha-home-01-wikime-resend-api-key` | `RESEND_API_KEY` | `when:RESEND_ENABLED=true` | `backend`, `worker` | Resend sending key (`wikime_resend_enabled: "true"`) |
+| `alpha-home-01-wikime-resend-webhook-secret` | `RESEND_WEBHOOK_SECRET` | `when:RESEND_WEBHOOK_ENABLED=true` | `backend` | Resend Svix webhook signing secret (`wikime_resend_webhook_enabled: "true"`) |
 | `alpha-home-01-wikime-google-client-secret` | `GOOGLE_CLIENT_SECRET` | `when:GOOGLE_OAUTH_ENABLED=true` | `backend` | Google OIDC client secret for `alpha-home-01-wikime-web-client` |
-| `alpha-home-01-wikime-qdrant-01` | `QDRANT_API_KEY` | `when:QDRANT_ENABLED=true` | `migrate`, `backend`, `ai`, `knowledge_worker` | Qdrant Cloud (`ap-northeast-2`, `https://80f72bc9-d7d3-4801-a148-8d0f9b1136fa.ap-northeast-2-0.aws.cloud.qdrant.io`, `wikime_memories_v1_2048`) under `QDRANT_PROVIDER=cloud` |
-| `alpha-home-01-wikime-nvidia-api-key` | `NVIDIA_API_KEY` | `when:AI_ENABLED=true` | `ai`, `knowledge_worker` | NVIDIA NIM key for Nemotron 3.5 structuring, conflict comparison, embedding, rerank, and RAG (`wikime_ai_enabled: "true"`) |
+| `alpha-home-01-wikime-qdrant-01` | `QDRANT_API_KEY` | `when:QDRANT_ENABLED=true` | `qdrant`, `migrate`, `backend`, `ai`, `knowledge_worker` | Reused for local `wikime-qdrant` (`v1.21.0`, `http://wikime-qdrant:6333`, `wikime_memories_qwen3_8b_1024`) |
+| `alpha-home-01-wikime-nvidia-api-key` | `NVIDIA_API_KEY` | `when:AI_ENABLED=true` | `ai`, `knowledge_worker` | NVIDIA NIM key for Nemotron 3.5 LLM/ASR (`wikime_ai_enabled: "true"`) |
+| `alpha-home-01-wikime-embedding-api-key` | `EMBEDDING_API_KEY` | `when:EMBEDDING_PROVIDER=modal-qwen3` | `ai`, `knowledge_worker` | Modal `EmbedWorker` Bearer token (`wikime-embed-api`) |
+| `alpha-home-01-wikime-rerank-api-key` | `RERANK_API_KEY` | `when:RERANK_PROVIDER=modal-qwen3` | `ai` | Modal `RerankWorker` Bearer token (`wikime-rerank-api`) |
 | `alpha-home-01-wikime-ai-internal-token` | `AI_INTERNAL_TOKEN` | `when:AI_ENABLED=true` | `backend`, `ai` | Constant-time `X-Internal-Service-Token` authenticating `wikime-backend` -> `wikime-ai` `/internal/v1/*` |
 
 #### Valid Non-WikiMe Global Key (Excluded from `oci-secrets.json`)

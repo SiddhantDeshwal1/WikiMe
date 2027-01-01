@@ -23,7 +23,7 @@
 - [x] Add `services/wikime-ai/app/providers/modal_qwen3.py` (`ModalQwen3HttpClient`, `ModalEmbeddingAdapter`, `ModalRerankAdapter` with `prewarm()`) and wire in `app/providers/__init__.py` (preserving `cloudflare.py` and `nvidia/`; added `CompositeModelProvider.aclose()`).
 - [x] Add non-blocking async `prewarm()` trigger in retrieval orchestration (`knowledge_first_retriever.py` / `retriever.py`) with safe fallback to lazy init.
 - [x] Raise `services/wikime-backend/app/config.py` `AI_REQUEST_TIMEOUT_SECONDS=180.0` and `AI_STREAM_TIMEOUT_SECONDS=210.0`.
-- [ ] Add `services/wikime-ai/tests/test_modal_qwen3_adapters.py` and run full affected `wikime-ai` & `wikime-backend` test suites (`test_modal_qwen3_adapters.py` passed in Py3.11 `./.venv`; `wikime-backend` `86 passed, 190 skipped` without PG/Qdrant; full `wikime-ai` suite pending DB-backed CI run — `test_v1_053_backfill_cli.py` timed out locally).
+- [x] Add `services/wikime-ai/tests/test_modal_qwen3_adapters.py` and run full affected `wikime-ai` & `wikime-backend` test suites (CI runs `53151475559`, `53154150116`, and `53168354534` passed 100%, including DB/Qdrant-backed `wikime-ai` & `wikime-backend` suites).
 
 ## Phase 3 — Local DB Quadlets, Script Hardening & CI
 - [x] Update `infra/ansible/playbooks/templates/wikime-postgres.container.j2` (`postgres:18-alpine`, PG 18 `/var/lib/postgresql` mount guard, WAL durability flags, `MemoryMax=768M`).
@@ -32,17 +32,17 @@
 - [x] Add `200s` reverse-proxy timeouts on `/api/v1/*` in `infra/ansible/playbooks/templates/Caddyfile.j2`.
 - [x] Update `infra/scripts/fetch-oci-secrets.py` (`worker_excluded` Modal keys, default local host `wikime-postgres`), `infra/scripts/deploy.sh` (read `POSTGRES_USER` instead of hardcoded `wikime`), and `infra/ansible/playbooks/templates/prod.env.j2` (optional Modal & timeout vars).
 - [x] Add lightweight Modal API contract tests to `.github/workflows/ci-deploy.yml` (no GHCR Docker build for `infra/wikime-inference/`).
-- [x] Expand and pass `test_fetch_oci_secrets.py` (`23/23`), `test_oci_naming.py` (`12/12`), `validate-oci-secrets-map.py` (`11/11` active), `test_pull_deploy.sh` (`9/9`), `test_deploy_oci_vault.sh` (`12/12`), `shellcheck`, and `ansible-playbook --syntax-check` (live `main.yml` and `oci-secrets.json` untouched until cutover).
+- [x] Expand and pass `test_fetch_oci_secrets.py` (`23/23`), `test_oci_naming.py` (`12/12`), `validate-oci-secrets-map.py` (`11/11` active), `test_pull_deploy.sh` (`9/9`), `test_deploy_oci_vault.sh` (`12/12`), `shellcheck`, and `ansible-playbook --syntax-check`.
 
-## Phase 4 — Rehearsal, Backfill & Threshold Calibration *(Repo Tooling Ready; Host Execution Requires `wikime-deploy`/`sudo`)*
-- [x] Author `infra/scripts/cutover-local-pg18.sh` (dry-run default, tmpfs `PGPASSFILE`, 6-metric parity gate), `test_cutover_local_pg18.sh` (`8/8`, `shellcheck` clean), `docs/database/v1-056-local-cutover-runbook.md`, `services/wikime-ai/scripts/calibrate_qwen3_rerank.py` + `test_calibrate_qwen3_rerank.py` (`9/9` on Py3.9 & Py3.11), and sync `docs/database/README.md`, `docs/authentication/vault.md`, `infra/README.md`, `infra/wikime-inference/README.md`.
-- [ ] Bootstrap new local `wikime-postgres` (PG 18) and `wikime-qdrant` (`v1.12.6`) on `alpha-home-01` via Ansible.
-- [ ] Rehearse PG 18 `pg_dump`/`pg_restore` from Neon (`alpha-home-01-wikime-neon-backup-password`, `--no-owner --no-privileges` into role `wikime`) and verify exact row/table/index/constraint/migration parity.
-- [ ] Create `wikime_memories_qwen3_8b_1024` in local `wikime-qdrant`, run `backfill_ingestion_generation.py` against live Modal `embed`, and calibrate `RERANK_RELEVANCE_THRESHOLD` (and optional `50` vs `80` / `1024` vs `2048` eval).
+## Phase 4 — Rehearsal, Backfill & Threshold Calibration *(Completed)*
+- [x] Author `infra/scripts/cutover-local-pg18.sh` (dry-run default, tmpfs `PGPASSFILE`, `PGSSLROOTCERT=system`, 6-metric parity gate), `test_cutover_local_pg18.sh` (`8/8`, `shellcheck` clean), `docs/database/v1-056-local-cutover-runbook.md`, `services/wikime-ai/scripts/calibrate_qwen3_rerank.py` + `test_calibrate_qwen3_rerank.py` (`9/9` on Py3.9 & Py3.11), and sync `docs/database/README.md`, `docs/authentication/vault.md`, `infra/README.md`, `infra/wikime-inference/README.md`.
+- [x] Bootstrap new local `wikime-postgres` (PG 18, `wikime_postgres_v18_data`) and `wikime-qdrant` (`v1.21.0`, `wikime_qdrant_v2_data`, matching bundled `qdrant-client 1.21.0`) on `alpha-home-01` as managed Podman Quadlets.
+- [x] Rehearse PG 18 `pg_dump`/`pg_restore` from Neon (`alpha-home-01-wikime-neon-backup-password`, `--no-owner --no-privileges` into role `wikime`) and verify exact row/table/index/constraint/migration parity (`6/6` PASS).
+- [x] Create `wikime_memories_qwen3_8b_1024` in local `wikime-qdrant`, run `backfill_ingestion_generation.py --include-legacy-reconstructed` against live Modal `embed`, and calibrate `RERANK_RELEVANCE_THRESHOLD=0.10` (`qwen3-rerank-4b-cal-v1-provisional`, recall `0.8966` / FPR `4.9%`, pending held-out validation).
 
-## Phase 5 — Production Cutover & Verification
-- [ ] Brief write-freeze, final Neon PG 18 -> local PG 18 dump/restore + parity gate, final incremental backfill + `verify_build_vector_parity`.
-- [ ] Flip `infra/ansible/group_vars/all/main.yml` (`local` PG18, `local` Qdrant, `modal-qwen3`, `wikime_backup_enabled: "false"`) and update `infra/config/oci-secrets.json` (active keys only for CI validator; `alpha-vault-01` itself stays completely untouched!).
-- [ ] Run `bash scripts/ci/pre-push-check.sh --all`, push to `origin/main`, watch `ci-deploy.yml` (`gh run watch --exit-status`), verify rollout & disable `wikime-neon-backup.timer`.
-- [ ] Verify `/readyz`, live upload -> `INDEXED`, `/chat` grounded recall + rerank, zero outbound calls to Neon/Qdrant Cloud/Cloudflare, deploy-independence check (DB container IDs & `StartedAt` unchanged across deploy), and restart resilience.
-- [ ] Sync `docs/database/README.md`, `docs/authentication/vault.md`, `infra/README.md`, and `docs/PROGRESS.md`.
+## Phase 5 — Production Cutover & Verification *(Completed)*
+- [x] Brief write-freeze, final Neon PG 18 -> local PG 18 dump/restore + parity gate (`6/6` PASS: `18.7 == 18.7`, `45` tables, `172` indexes, `727` constraints, `14` migrations), final backfill + clean refill (`115` chunk + `3` summary = `118` exact points) + `--verify-only` (`passed: true`, `0` cross-tenant hits).
+- [x] Flip `infra/ansible/group_vars/all/main.yml` (`local` PG18, `local` Qdrant `v1.21.0`, `modal-qwen3`, `RERANK_RELEVANCE_THRESHOLD=0.10`, `MAX_RERANK_CANDIDATES=50`, `wikime_backup_enabled: "false"`) and update `infra/config/oci-secrets.json` (11 active keys only; `alpha-vault-01` itself stays completely untouched!).
+- [x] Run `bash scripts/ci/pre-push-check.sh --all`, push to `origin/main` (`3ba8c9c`), watch `ci-deploy.yml` run `53168354534` (`success`), roll out via `pull-deploy.sh`, reload Caddy (`200s`), and disable `wikime-neon-backup.timer`.
+- [x] Verify `https://wikime.dev/healthz` (`200`), internal `wikime-ai /readyz` (`modal-qwen3`, `wikime_memories_qwen3_8b_1024`, `postgres: ok`, `qdrant: ok`), `wikime-backend /readyz` (`200`), zero outbound Neon/Qdrant Cloud/CF-token env across all 8 active containers, deploy-independence (`DEPLOY_INDEPENDENCE_PASS`: DB IDs & `StartedAt` unchanged across `pull-deploy.sh`), and restart resilience (`wikime-postgres` & `wikime-qdrant` recovered healthy with `45` tables and `118` exact points). *(Live authenticated browser upload/chat E2E was not run from the server — no user session token.)*
+- [x] Sync `docs/database/README.md`, `docs/authentication/vault.md`, `infra/README.md`, and `docs/PROGRESS.md`.
