@@ -29,6 +29,10 @@
 		}
 		reverse_proxy 127.0.0.1:{{ wikime_backend_port }} {
 			flush_interval -1
+			transport http {
+				response_header_timeout 200s
+				read_timeout 200s
+			}
 		}
 	}
 

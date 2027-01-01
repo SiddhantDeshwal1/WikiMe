@@ -1,13 +1,19 @@
 # Managed by Ansible - WikiMe PostgreSQL Quadlet unit
+{% set _pg_ref = wikime_postgres_image.split('@')[0] %}
+{% set _pg_name_tag = _pg_ref.split('/')[-1] %}
+{% set _pg_tag = _pg_name_tag.split(':')[-1] if ':' in _pg_name_tag else '' %}
+{% set _pg_major = _pg_tag.split('.')[0].split('-')[0] | int(0) %}
+{% set _pg_data_mount = wikime_postgres_data_mount | default('/var/lib/postgresql' if _pg_major >= 18 else '/var/lib/postgresql/data') %}
 [Unit]
-Description=WikiMe PostgreSQL 16 Database
+Description=WikiMe PostgreSQL 18 Database
 After=network-online.target
 
 [Container]
 ContainerName={{ wikime_postgres_container }}
 Image={{ wikime_postgres_image }}
 Network={{ wikime_podman_network }}
-Volume={{ wikime_postgres_volume }}:/var/lib/postgresql/data
+Volume={{ wikime_postgres_volume }}:{{ _pg_data_mount }}
+Exec={{ wikime_postgres_exec | default('postgres -c fsync=on -c full_page_writes=on -c synchronous_commit=on -c shared_buffers=128MB -c work_mem=4MB -c maintenance_work_mem=64MB -c max_connections=60') }}
 {% if wikime_oci_vault_enabled | bool %}
 EnvironmentFile=%t/wikime-pg/postgres.env
 {% else %}

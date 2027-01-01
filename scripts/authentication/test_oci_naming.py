@@ -443,6 +443,51 @@ class OciNamingTests(unittest.TestCase):
                 validator.validate_mapping(map_file, main_yml)
             self.assertIn("CLOUDFLARE_API_TOKEN", str(ctx_inactive.exception))
 
+    def test_modal_qwen3_conditional_rule_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            map_file = tmp_path / "oci-secrets-modal.json"
+            main_yml = tmp_path / "main.yml"
+            mapping = {
+                "schema_version": 1,
+                "vault_id_env": "OCI_VAULT_OCID",
+                "region_env": "OCI_REGION",
+                "secrets": {
+                    "EMBEDDING_API_KEY": {
+                        "secret_name": "alpha-home-01-wikime-embedding-api-key",
+                        "required": "when:EMBEDDING_PROVIDER=modal-qwen3",
+                        "targets": ["ai", "knowledge_worker"],
+                    },
+                    "RERANK_API_KEY": {
+                        "secret_name": "alpha-home-01-wikime-rerank-api-key",
+                        "required": "when:RERANK_PROVIDER=modal-qwen3",
+                        "targets": ["ai"],
+                    },
+                },
+                "derived": {},
+                "secret_keys": ["EMBEDDING_API_KEY", "RERANK_API_KEY"],
+                "web_allowed_keys": ["PORT", "NODE_ENV"],
+            }
+            map_file.write_text(json.dumps(mapping), encoding="utf-8")
+
+            main_yml.write_text(
+                'wikime_embedding_provider: "modal-qwen3"\n'
+                'wikime_rerank_provider: "modal-qwen3"\n',
+                encoding="utf-8",
+            )
+            validator.validate_mapping(map_file, main_yml)
+
+            main_yml.write_text(
+                'wikime_embedding_provider: "cloudflare"\n'
+                'wikime_rerank_provider: "cloudflare"\n',
+                encoding="utf-8",
+            )
+            with self.assertRaises(ValueError) as ctx_inactive:
+                validator.validate_mapping(map_file, main_yml)
+            err_text = str(ctx_inactive.exception)
+            self.assertIn("EMBEDDING_API_KEY", err_text)
+            self.assertIn("RERANK_API_KEY", err_text)
+
 
 if __name__ == "__main__":
     unittest.main()

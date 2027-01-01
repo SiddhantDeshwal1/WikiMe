@@ -46,6 +46,11 @@ jobs:
           bash infra/scripts/test_deploy_oci_vault.sh
           shellcheck scripts/ci/pre-push-check.sh infra/scripts/deploy.sh infra/scripts/pull-deploy.sh infra/scripts/healthcheck.sh scripts/authentication/check-host-secrets.sh
           ansible-playbook -i infra/ansible/inventory/hosts.example.yml infra/ansible/playbooks/bootstrap.yml --syntax-check
+      - name: Validate Modal inference API contracts (CPU-only)
+        run: |
+          python -m pip install fastapi pydantic pydantic-settings httpx pytest
+          python3 -m compileall -q infra/wikime-inference
+          pytest infra/wikime-inference/tests/test_api_contracts.py
 
   prepare-source:
     name: Format Check & Scan Secrets

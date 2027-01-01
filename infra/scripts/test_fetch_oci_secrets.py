@@ -1577,6 +1577,154 @@ class FetchOciSecretsTests(unittest.TestCase):
         self.assertEqual(ai_env.get("CLOUDFLARE_API_TOKEN"), "cf-tok-01")
         self.assertEqual(kw_env.get("CLOUDFLARE_API_TOKEN"), "cf-tok-01")
 
+    def test_modal_qwen3_secret_scoping_worker_exclusions_and_local_pg_derivation(self) -> None:
+        modal_config_values = {
+            "EMBEDDING_API_BASE_URL": "https://example.modal.run",
+            "EMBEDDING_MODEL_VERSION": "qwen3-embedding-0.6b-v1",
+            "EMBEDDING_QUERY_INSTRUCTION": "Instruct: Retrieve relevant memories",
+            "EMBEDDING_REQUEST_TIMEOUT_SECONDS": "30",
+            "EMBEDDING_MAX_BATCH_SIZE": "32",
+            "RERANK_API_BASE_URL": "https://example.modal.run",
+            "RERANK_MODEL_VERSION": "qwen3-reranker-0.6b-v1",
+            "RERANK_QUERY_INSTRUCTION": "Instruct: Judge relevance",
+            "RERANK_REQUEST_TIMEOUT_SECONDS": "45",
+            "RERANK_SCORING_METHOD": "yes_no_logits",
+            "RERANK_THRESHOLD_VERSION": "v1",
+            "RERANK_PREWARM_ENABLED": "true",
+            "RERANK_PREWARM_TIMEOUT_SECONDS": "60",
+            "MAX_RERANK_CANDIDATES": "20",
+            "AI_REQUEST_TIMEOUT_SECONDS": "120",
+            "AI_STREAM_TIMEOUT_SECONDS": "180",
+        }
+        base_lines = [
+            "POSTGRES_PROVIDER=local",
+            "POSTGRES_DB=wikime",
+            "POSTGRES_USER=wikime",
+            "PUBLIC_WEB_URL=https://wikime.dev",
+            "RESEND_ENABLED=true",
+            "RESEND_FROM_EMAIL=WikiMe <no-reply@wikime.dev>",
+            "GOOGLE_OAUTH_ENABLED=false",
+            "GITHUB_OAUTH_ENABLED=false",
+            "OWNER_EMAIL=owner@wikime.dev",
+            "DOMAIN=wikime.dev",
+            "WEB_HOST_PORT=3001",
+            "BACKEND_HOST_PORT=8100",
+            "AI_ENABLED=true",
+            "KNOWLEDGE_RAG_ENABLED=true",
+            "QDRANT_ENABLED=true",
+            "QDRANT_PROVIDER=cloud",
+            "QDRANT_URL=https://qdrant.example.invalid",
+            "EMBEDDING_PROVIDER=modal-qwen3",
+            "RERANK_PROVIDER=modal-qwen3",
+        ]
+        base_lines.extend(f"{k}={v}" for k, v in modal_config_values.items())
+        modal_base_env = self.root / "prod-modal-local-pg.env"
+        modal_base_env.write_text("\n".join(base_lines) + "\n", encoding="utf-8")
+
+        modal_map = self._write_local_map(include_ai=True)
+        map_data = json.loads(modal_map.read_text(encoding="utf-8"))
+        map_data["secrets"]["EMBEDDING_API_KEY"] = {
+            "secret_name": "alpha-home-01-wikime-embedding-api-key",
+            "required": "when:EMBEDDING_PROVIDER=modal-qwen3",
+            "targets": ["ai", "knowledge_worker"],
+        }
+        map_data["secrets"]["RERANK_API_KEY"] = {
+            "secret_name": "alpha-home-01-wikime-rerank-api-key",
+            "required": "when:RERANK_PROVIDER=modal-qwen3",
+            "targets": ["ai"],
+        }
+        map_data["secret_keys"].extend(["EMBEDDING_API_KEY", "RERANK_API_KEY"])
+        modal_map.write_text(json.dumps(map_data), encoding="utf-8")
+
+        secrets = dict(self.valid_secrets)
+        secrets.update(
+            {
+                "alpha-home-01-wikime-nvidia-api-key": _b64("nvapi-modal-test-01"),
+                "alpha-home-01-wikime-ai-internal-token": _b64("ai-internal-modal-01"),
+                "alpha-home-01-wikime-qdrant-api-key": _b64("qdrant-modal-01"),
+                "alpha-home-01-wikime-embedding-api-key": _b64("embed-modal-secret-01"),
+                "alpha-home-01-wikime-rerank-api-key": _b64("rerank-modal-secret-01"),
+            }
+        )
+        fake_oci, _ = _make_fake_oci(secrets)
+
+        stdout_buf = io.StringIO()
+        stderr_buf = io.StringIO()
+        with mock.patch.dict(sys.modules, {"oci": fake_oci}), redirect_stdout(stdout_buf), redirect_stderr(stderr_buf):
+            rc = fetcher.main(
+                [
+                    "--base-env", str(modal_base_env),
+                    "--map", str(modal_map),
+                    "--vault-env", str(self.vault_env),
+                    "--write-dir", str(self.out_dir),
+                ]
+            )
+        self.assertEqual(rc, 0, stderr_buf.getvalue())
+        combined_out = stdout_buf.getvalue() + stderr_buf.getvalue()
+        for sensitive in ("embed-modal-secret-01", "rerank-modal-secret-01", "p@ss/w:ord+123"):
+            self.assertNotIn(sensitive, combined_out)
+
+        expected_dsn = "postgresql://wikime:p%40ss%2Fw%3Aord%2B123@wikime-postgres:5432/wikime"
+        ai_env = fetcher.parse_env_file(self.out_dir / "ai.env")
+        kw_env = fetcher.parse_env_file(self.out_dir / "knowledge_worker.env")
+        backend_env = fetcher.parse_env_file(self.out_dir / "backend.env")
+        worker_env = fetcher.parse_env_file(self.out_dir / "worker.env")
+        migrate_env = fetcher.parse_env_file(self.out_dir / "migrate.env")
+        web_env = fetcher.parse_env_file(self.out_dir / "web.env")
+        postgres_env = fetcher.parse_env_file(self.out_dir / "postgres.env")
+
+        # Local Postgres derivation and postgres.env population
+        self.assertEqual(postgres_env.get("POSTGRES_PASSWORD"), "p@ss/w:ord+123")
+        self.assertEqual(postgres_env.get("POSTGRES_USER"), "wikime")
+        self.assertEqual(postgres_env.get("POSTGRES_DB"), "wikime")
+        self.assertNotIn("EMBEDDING_API_KEY", postgres_env)
+        self.assertNotIn("RERANK_API_KEY", postgres_env)
+        for target_env in (backend_env, worker_env, migrate_env, ai_env, kw_env):
+            self.assertEqual(target_env.get("POSTGRES_URL"), expected_dsn)
+
+        # EMBEDDING_API_KEY -> ai + knowledge_worker only; RERANK_API_KEY -> ai only
+        self.assertEqual(ai_env.get("EMBEDDING_API_KEY"), "embed-modal-secret-01")
+        self.assertEqual(kw_env.get("EMBEDDING_API_KEY"), "embed-modal-secret-01")
+        self.assertEqual(ai_env.get("RERANK_API_KEY"), "rerank-modal-secret-01")
+        self.assertNotIn("RERANK_API_KEY", kw_env)
+        for non_target in (backend_env, worker_env, migrate_env, web_env):
+            self.assertNotIn("EMBEDDING_API_KEY", non_target)
+            self.assertNotIn("RERANK_API_KEY", non_target)
+
+        # All new Modal/retrieval/timeout config keys excluded from worker.env
+        for cfg_key, cfg_val in modal_config_values.items():
+            self.assertNotIn(cfg_key, worker_env)
+            self.assertEqual(ai_env.get(cfg_key), cfg_val)
+
+        # When providers are not modal-qwen3, conditional Modal secrets are skipped
+        cf_base_env = self.root / "prod-cf.env"
+        cf_base_env.write_text(
+            modal_base_env.read_text(encoding="utf-8").replace(
+                "EMBEDDING_PROVIDER=modal-qwen3", "EMBEDDING_PROVIDER=cloudflare"
+            ).replace(
+                "RERANK_PROVIDER=modal-qwen3", "RERANK_PROVIDER=cloudflare"
+            ),
+            encoding="utf-8",
+        )
+        no_modal_secrets = dict(secrets)
+        no_modal_secrets.pop("alpha-home-01-wikime-embedding-api-key")
+        no_modal_secrets.pop("alpha-home-01-wikime-rerank-api-key")
+        fake_oci_cf, calls_cf = _make_fake_oci(no_modal_secrets)
+        cf_out = self.root / "cf-out"
+        with mock.patch.dict(sys.modules, {"oci": fake_oci_cf}), redirect_stdout(io.StringIO()):
+            rc_cf = fetcher.main(
+                [
+                    "--base-env", str(cf_base_env),
+                    "--map", str(modal_map),
+                    "--vault-env", str(self.vault_env),
+                    "--write-dir", str(cf_out),
+                ]
+            )
+        self.assertEqual(rc_cf, 0)
+        fetched_cf = [name for name, _ in calls_cf["gets"]]
+        self.assertNotIn("alpha-home-01-wikime-embedding-api-key", fetched_cf)
+        self.assertNotIn("alpha-home-01-wikime-rerank-api-key", fetched_cf)
+
 
 if __name__ == "__main__":
     unittest.main()

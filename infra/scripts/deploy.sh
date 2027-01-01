@@ -694,20 +694,36 @@ set_database_role_password() {
     return 0
   fi
   local password="$1"
+  local pg_user="wikime"
+  if [[ -n "$OCI_TMP_DIR" && -f "${OCI_TMP_DIR}/postgres.env" ]]; then
+    local configured_user
+    configured_user="$(read_env_key "${OCI_TMP_DIR}/postgres.env" "POSTGRES_USER")"
+    if [[ -n "$configured_user" ]]; then
+      pg_user="$configured_user"
+    fi
+  fi
+  if [[ ! "$pg_user" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+    err "Invalid PostgreSQL username in postgres.env; refusing to rotate role password."
+    return 1
+  fi
   local sql_file
   sql_file="$(mktemp "${OCI_TMP_DIR}/.rotate-db.XXXXXX")"
   chmod 600 "$sql_file"
-  # Pass the password through the child environment, never an argv item or log.
-  WIKIME_ROTATE_PASSWORD="$password" python3 - "$sql_file" <<'PY'
+  # Pass the password and role name through the child environment, never an argv item or log.
+  WIKIME_ROTATE_PASSWORD="$password" WIKIME_ROTATE_USER="$pg_user" python3 - "$sql_file" <<'PY'
 import os
+import re
 import sys
 
+user = os.environ["WIKIME_ROTATE_USER"]
+if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", user):
+    raise ValueError("Invalid PostgreSQL role name")
 password = os.environ["WIKIME_ROTATE_PASSWORD"]
 escaped = password.replace("'", "''")
 with open(sys.argv[1], "w", encoding="utf-8") as out:
-    out.write("ALTER ROLE wikime PASSWORD '" + escaped + "';\n")
+    out.write(f"ALTER ROLE {user} PASSWORD '{escaped}';\n")
 PY
-  if ! podman exec -i "$POSTGRES_CONTAINER" psql -U wikime -d postgres -v ON_ERROR_STOP=1 < "$sql_file" >/dev/null 2>&1; then
+  if ! podman exec -i "$POSTGRES_CONTAINER" psql -U "$pg_user" -d postgres -v ON_ERROR_STOP=1 < "$sql_file" >/dev/null 2>&1; then
     rm -f "$sql_file"
     return 1
   fi
