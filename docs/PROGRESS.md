@@ -14,6 +14,13 @@ The former multimodal blueprint, high-level specifications, and PHASE/STEP check
 
 # Roadmap & Tasks
 
+- [ ] **V1_056: Modal `wikime-inference` (`Qwen3-Embedding-8B` + `Qwen3-Reranker-4B`) & Full Local DB Migration** ([active plan](plans/ongoing/plan_v1_056_modal_qwen3_and_local_dbs.md))
+  - [ ] Build `infra/wikime-inference/` Modal app (two independent L4 functions: `embed` BF16 24 GiB RAM + `rerank` BF16 16 GiB RAM, Volume v2 `wikime-model-cache`, separate secrets, `POST /warm`, `raw_score` + `probability`, `50` cap, `scaledown_window=5s`).
+  - [ ] Add `modal-qwen3` embedding/rerank adapters, async non-blocking reranker pre-warming, versioned scoring config, and `150s`/`150s`/`180s`/`210s`/`200s` timeout chain across `wikime-ai`, `wikime-backend`, and Caddy (keeping `cloudflare.py` and `nvidia/` intact).
+  - [ ] Prepare fault-tolerant local DB Quadlets (`postgres:18-alpine` new volume `wikime_postgres_v18_data`, `qdrant:v1.12.6` new volume `wikime_qdrant_v2_data`, disposable `wikime-redis`), `fetch-oci-secrets.py` + `deploy.sh` updates, CI contract test step, and passing local test suites.
+  - [ ] Deploy Modal from operator laptop, migrate Neon PG 18.7 -> local PG 18, re-embed into local `wikime_memories_qwen3_8b_1024`, recalibrate `RERANK_RELEVANCE_THRESHOLD`, cut over `main.yml` + `oci-secrets.json` (leaving `alpha-vault-01` and cloud resources untouched/disconnected), disable `wikime-neon-backup.timer`, and run deploy-independence + restart verification.
+  - NOTE: Added alongside active `V1_053` and `V1_055` at the user's explicit request. Off-host backups deferred per user instruction.
+
 - [ ] **V1_055: Four-Service Low Level Design Refactor** ([active plan](plans/ongoing/plan_v1_055_four_service_lld_refactor.md))
   - [ ] Freeze behavior and contract baselines across database, backend, AI, and web.
   - [ ] Refactor proven design hotspots behind stable public interfaces, one verified service at a time.

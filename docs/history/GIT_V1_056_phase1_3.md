@@ -1,0 +1,14 @@
+# [V1_056] Modal `wikime-inference` & Local DB Migration — Phase 0–3 Checkpoint
+
+- **Task ID & Title:** `[V1_056]` Modal `wikime-inference` (`Qwen3-Embedding-8B` + `Qwen3-Reranker-4B`) & Full Local DB Migration
+- **Status:** In Progress (Phases 0–3 implemented; Modal deployed & live-verified on `A10G`; Phase 4–5 cutover next)
+
+## Changes Summary
+- **Modal inference service (`infra/wikime-inference/`):** Built `wikime-inference` app with Volume v2 `wikime-model-cache`, CPU-only SHA-pinning `download_models()`, and two independent GPU classes (`EmbedWorker`: `Qwen/Qwen3-Embedding-8B`, 4 CPU, 24 GiB RAM; `RerankWorker`: `Qwen/Qwen3-Reranker-4B`, 2 CPU, 16 GiB RAM) using `gpu=["A10G", "L4"]`, `scaledown_window=5`, `concurrent=1`, `timeout=180`, separate Bearer secrets, BF16 + `sdpa` + `low_cpu_mem_usage=True`, MRL 1,024 + post-truncation L2 norm, micro-batched ChatML yes/no logit diff (`raw_score` + `probability`, cap 50), and real model-initializing `POST /warm`.
+- **AI & backend integration (`services/wikime-ai/`, `services/wikime-backend/app/config.py`):** Added `modal-qwen3` provider, `ModalQwen3HttpClient` / `ModalEmbeddingAdapter` / `ModalRerankAdapter` (with `prewarm()`), `CompositeModelProvider.aclose()`, non-blocking async reranker pre-warming in both retrievers, `MAX_RERANK_CANDIDATES=50`, versioned `RerankScoringConfig`, instruction-hashed `EmbeddingFingerprint`, and `150s`/`150s`/`180s`/`210s` timeouts. Kept `cloudflare.py` and `app/nvidia/` intact.
+- **Infra, Quadlets & CI (`infra/`, `.github/workflows/ci-deploy.yml`, `scripts/authentication/`):** Updated `wikime-postgres.container.j2` (PG 18 durability flags + dynamic `/var/lib/postgresql` mount guard for PG >= 18), `Caddyfile.j2` (`200s` proxy timeout on `/api/v1/*`), `prod.env.j2` (optional Modal/timeout vars), `fetch-oci-secrets.py` (`worker_excluded` Modal keys), `deploy.sh` (validated dynamic `POSTGRES_USER`), CI CPU-only Modal contract test step, and expanded unit tests. Kept live `main.yml`, `oci-secrets.json`, and `alpha-vault-01` untouched pending Phase 5 cutover.
+
+## Verification
+- Live Modal deploy: `EmbedWorker` cold `/healthz` `200` (`25.5s`, `14,442.3 MiB` peak VRAM, unauth `401` `0.62s`); `RerankWorker` `/healthz` `200` (`0.80s`, `7,733.5 MiB` peak VRAM, `yes=9693`/`no=2152`, unauth `401` `0.68s`).
+- Local host checks: `py_compile`/`compileall`, `12/12` stdlib Modal helper tests (`11` FastAPI/Pydantic tests skipped pending venv/CI), `validate-oci-secrets-map.py` (`11/11` active), `test_oci_naming.py` (`12/12`), `test_fetch_oci_secrets.py` (`23/23`), `test_pull_deploy.sh` (`9/9`), `test_deploy_oci_vault.sh` (`12/12`), `shellcheck`, `ansible-playbook --syntax-check`, Jinja2 render & `caddy validate`.
+- Unrun locally (no Python 3.11+ project venv on host): full `services/wikime-ai` & `services/wikime-backend` `pytest`, 11 FastAPI/Pydantic Modal tests, and authenticated `test_smoke_modal.py`.

@@ -1,5 +1,26 @@
 # Current Sprint
 
+## V1_056 — Modal `wikime-inference` (`Qwen3-Embedding-8B` + `Qwen3-Reranker-4B`) & Full Local DB Migration
+
+- **Author/Assignee:** @siddhantdeshwal1
+- **Task:** V1_056 - Modal `wikime-inference` (`Qwen3-Embedding-8B` + `Qwen3-Reranker-4B`) & Full Local DB Migration
+- **Started:** 2027-01-01 09:28:00
+- **Plan:** `docs/plans/ongoing/plan_v1_056_modal_qwen3_and_local_dbs.md`
+- **Assignment:** Added alongside `V1_053` and `V1_055` at the user's explicit request.
+
+### Sprint Checklist (`V1_056`)
+
+- [x] Phase 0: Register `V1_056` in `docs/PROGRESS.md`, add to `SPRINT.md`, and save plan to `docs/plans/ongoing/`.
+- [x] Phase 1: Build `infra/wikime-inference/` Modal app & contract tests, download pinned models into Volume v2, deploy `wikime-inference` live (`gpu=["A10G", "L4"]`), and verify `/healthz` + `401` auth.
+- NOTE (2027-01-01): Live deployed URLs: Embed `https://siddhantdeshwalwork--wikime-inference-embedworker-serve.us-east.modal.run` (`Qwen/Qwen3-Embedding-8B` @ `1d8ad4ca9b3dd8059ad90a75d4983776a23d44af`, cold `/healthz` `25.5s`, `14.4 GiB` VRAM, unauth `401` `0.62s`); Rerank `https://siddhantdeshwalwork--wikime-inference-rerankworker-serve.us-east.modal.run` (`Qwen/Qwen3-Reranker-4B` @ `22e683669bc0f0bd69640a1354a6d0aebcfeede5`, `/healthz` `0.80s`, `7.7 GiB` VRAM, `yes=9693`/`no=2152`, unauth `401` `0.68s`). L4 & T4 timed out in scheduling so `modal_app.py` uses `gpu=["A10G", "L4"]`. Authenticated `test_smoke_modal.py` (batch 10/100, 4K, rerank 20/30/50, `POST /warm`) pending operator env keys.
+- [ ] Phase 2: Add `modal-qwen3` adapters, async `POST /warm`, versioned scoring config, and `150s`/`150s`/`180s`/`210s`/`200s` timeout chain in `wikime-ai`, `wikime-backend`, and Caddy.
+- [x] Phase 3: Prepare local PG 18 & Qdrant Quadlets, `fetch-oci-secrets.py`, `deploy.sh`, `prod.env.j2`, CI tests, and verify infra/unit suites.
+- NOTE (2027-01-01): Code complete for Phases 1–3 (`infra/wikime-inference/`, `modal-qwen3` adapters + `prewarm()` + `CompositeModelProvider.aclose()`, `150s`/`150s`/`180s`/`210s`/`200s` timeouts, PG 18 `/var/lib/postgresql` mount guard, `deploy.sh` dynamic `POSTGRES_USER`, CI contract step). Infra tests all passed (`validate-oci-secrets-map`, `12/12` naming, `23/23` fetch, `9/9` pull_deploy, `12/12` deploy_oci_vault, `shellcheck`, `ansible-playbook --syntax-check`, `caddy validate`). Remaining unrun checks/actions: full Python 3.11+ `pytest` (`wikime-ai`, `wikime-backend`, and 11 FastAPI/Pydantic Modal tests skipped on host Python 3.9), operator-laptop Modal deploy + `test_smoke_modal.py`, Phase 4 host PG 18 rehearsal/backfill/threshold calibration, and Phase 5 cutover (`main.yml` + `oci-secrets.json` + live `alpha-home-01` untouched).
+- [ ] Phase 4: Rehearse Neon PG 18.7 -> local PG 18 migration, re-embed `wikime_memories_qwen3_8b_1024`, recalibrate `RERANK_RELEVANCE_THRESHOLD` (pending Modal URLs & host cutover approval).
+- [ ] Phase 5: Cut over `main.yml` + `oci-secrets.json`, disable `wikime-neon-backup.timer`, verify deploy independence & restart resilience, sync docs.
+
+---
+
 ## V1_055 — Four-Service Low Level Design Refactor
 
 - **Author/Assignee:** @siddhantdeshwal1
