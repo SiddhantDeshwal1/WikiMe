@@ -191,6 +191,7 @@ psql_source() {
   "$PODMAN_BIN" run --rm --userns=keep-id \
     -e "PGPASSFILE=/run/secrets/pgpass" \
     -e "PGSSLMODE=${SOURCE_SSLMODE}" \
+    -e "PGSSLROOTCERT=system" \
     -v "${SOURCE_PGPASS}:/run/secrets/pgpass:ro,Z" \
     "$PG_IMAGE" \
     psql -h "$SOURCE_HOST" -p "$SOURCE_PORT" -U "$SOURCE_USER" -d "$SOURCE_DB" \
@@ -514,6 +515,7 @@ main() {
     "$PODMAN_BIN" run --rm --userns=keep-id \
       -e "PGPASSFILE=/run/secrets/pgpass" \
       -e "PGSSLMODE=${SOURCE_SSLMODE}" \
+      -e "PGSSLROOTCERT=system" \
       -v "${SOURCE_PGPASS}:/run/secrets/pgpass:ro,Z" \
       "$PG_IMAGE" \
       pg_dump -h "$SOURCE_HOST" -p "$SOURCE_PORT" -U "$SOURCE_USER" -d "$SOURCE_DB" \
