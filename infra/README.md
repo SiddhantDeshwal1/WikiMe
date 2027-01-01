@@ -17,6 +17,16 @@ Production runs on a single Oracle Linux 9 VPS (`alpha-home-01`) using **rootles
 - `wikime-auto-deploy.timer` polling GHCR and OCI Vault every 2 minutes via `wikime-auto-deploy.service` -> `/opt/wikime/bin/pull-deploy.sh` -> `/opt/wikime/bin/deploy.sh`
 - `wikime-neon-backup.timer` daily `03:30 UTC` encrypted Neon PG 18 backup via `wikime-neon-backup.service` -> `/opt/wikime-backup/neon-backup-dataops.py` (verified `tmpfs` `pgpass`, streamed `pg_dump | gpg`, download SHA-256 verification, delete-marker pruning + 30-day OCI lifecycle rule on `alpha-database-backups`)
 
+> **`V1_056` Modal `wikime-inference` & Staged Local DB Cutover (Not Yet Receiving Prod Traffic):**
+>
+> Live Modal app `wikime-inference` is deployed standalone and currently receives **0 production traffic** until the `V1_056` cutover:
+>
+> - **`EmbedWorker`**: `https://siddhantdeshwalwork--wikime-inference-embedworker-serve.us-east.modal.run` (`Qwen/Qwen3-Embedding-8B` @ `1d8ad4ca9b3dd8059ad90a75d4983776a23d44af`, `gpu=["A10G", "L4"]`, `14,442.3 MiB` peak VRAM, cold `/healthz` `25.5s`)
+> - **`RerankWorker`**: `https://siddhantdeshwalwork--wikime-inference-rerankworker-serve.us-east.modal.run` (`Qwen/Qwen3-Reranker-4B` @ `22e683669bc0f0bd69640a1354a6d0aebcfeede5`, `gpu=["A10G", "L4"]`, `7,733.5 MiB` peak VRAM, `POST /warm`, `raw_score` + `probability`)
+> - **Timeout chain prepared in repo:** `150s` embed / `150s` rerank / `180s` backend / `210s` stream / `200s` Caddy.
+> - **Local PG 18 cutover guards prepared in repo:** `/var/lib/postgresql` mount guard in `wikime-postgres.container.j2` and dynamic `POSTGRES_USER` in `deploy.sh`.
+> - See [`infra/wikime-inference/README.md`](./wikime-inference/README.md) and [`docs/database/v1-056-local-cutover-runbook.md`](../docs/database/v1-056-local-cutover-runbook.md).
+
 Host directory layout under `/opt/wikime`:
 
 - `/opt/wikime/bootstrap.version` (`BOOTSTRAP_VERSION=1`)

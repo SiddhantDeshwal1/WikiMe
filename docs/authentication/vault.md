@@ -150,6 +150,8 @@ Provision in `alpha-vault-01` and add to `infra/config/oci-secrets.json` **only*
 | Neon Backup (DataOps) | `alpha-home-01-wikime-neon-backup-password` | `wikime_backup` read-only role | Provisioned in Vault; consumed by DataOps worker only (excluded from WikiMe `oci-secrets.json`) |
 | Neon Admin (Break-Glass) | `alpha-home-01-wikime-neon-owner-password` | `wikime_owner` project owner (`alpha-home-01-wikime-postgres`) | Optional operator break-glass secret in `alpha-vault-01`; excluded from `oci-secrets.json` |
 | Legacy Local PG (Hold) | `alpha-home-01-wikime-postgres-password` | `POSTGRES_PASSWORD` (pre-cutover) | Unmapped from `oci-secrets.json` after Phase 3 cutover; retain during 14-day local volume hold (`2026-12-25`) |
+| Modal Inference (`V1_056`) | `alpha-home-01-wikime-embedding-api-key` | `EMBEDDING_API_KEY` (`when:EMBEDDING_PROVIDER=modal-qwen3`, `targets: ["ai", "knowledge_worker"]`) | Already created in `alpha-vault-01`; map in `oci-secrets.json` only at `V1_056` Phase 5 cutover |
+| Modal Inference (`V1_056`) | `alpha-home-01-wikime-rerank-api-key` | `RERANK_API_KEY` (`when:RERANK_PROVIDER=modal-qwen3`, `targets: ["ai"]`) | Already created in `alpha-vault-01`; map in `oci-secrets.json` only at `V1_056` Phase 5 cutover |
 | Email Webhooks (`V1_046`) | `alpha-home-01-wikime-resend-webhook-secret` | `RESEND_WEBHOOK_SECRET` (`backend` only) | Deploy verified `/api/v1/webhooks/resend` endpoint first (`wikime_resend_webhook_enabled: "false"`); provision from laptop, map in `oci-secrets.json` (`targets: ["backend"]`, `required: "when:RESEND_WEBHOOK_ENABLED=true"`), flip `wikime_resend_webhook_enabled: "true"`, then activate Resend webhook subscription |
 | OAuth | `alpha-home-01-wikime-github-client-secret` | `GITHUB_CLIENT_SECRET` | Enable only when `wikime_github_oauth_enabled: "true"` |
 | Databases (Deferred) | `alpha-home-01-wikime-mongodb-password` | `MONGODB_PASSWORD` | Deferred; requires [`docs/database/atlas-contract.md`](../database/atlas-contract.md) & owning feature |
@@ -158,6 +160,8 @@ Provision in `alpha-vault-01` and add to `infra/config/oci-secrets.json` **only*
 | Vector / Cache / Search | `alpha-home-01-wikime-elasticsearch-password` | `ELASTICSEARCH_PASSWORD` | Future only |
 | Global AI | `alpha-global-gemini-api-key` | Non-WikiMe / future global scope | Shared global key (excluded from `oci-secrets.json`) |
 | Global AI | `alpha-global-openai-api-key` | Non-WikiMe / future global scope | Shared global key (excluded from `oci-secrets.json`) |
+
+> **`V1_056` Vault Continuity Note:** Existing `alpha-vault-01` secrets (`NEON_*`, `CLOUDFLARE_API_TOKEN`, `alpha-home-01-wikime-postgres-password`, and `alpha-home-01-wikime-qdrant-01`) remain `ACTIVE` and untouched. At `V1_056` cutover, local PostgreSQL 18 reuses `alpha-home-01-wikime-postgres-password` and local `wikime-qdrant` reuses `alpha-home-01-wikime-qdrant-01`.
 
 ---
 

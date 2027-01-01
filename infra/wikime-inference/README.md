@@ -1,11 +1,24 @@
 # WikiMe Modal Inference (`wikime-inference`)
 
-Hosts two independent scale-to-zero L4 GPU workers on Modal (1.0+ API):
+Hosts two independent scale-to-zero GPU workers on Modal (1.0+ API, `gpu=["A10G", "L4"]`):
 
 - **`EmbedWorker`**: `Qwen/Qwen3-Embedding-8B` (BF16, 4 vCPU, 24 GiB RAM, `max_inputs=1`, `scaledown_window=5s`, `timeout=180s`, secret `wikime-embed-api`). Returns MRL-truncated (default `1024`, bounds `32..4096`) post-truncation L2-normalized vectors.
 - **`RerankWorker`**: `Qwen/Qwen3-Reranker-4B` (BF16, 2 vCPU, 16 GiB RAM, `max_inputs=1`, `scaledown_window=5s`, `timeout=180s`, secret `wikime-rerank-api`). Uses the ChatML `yes`/`no` logit-difference template (`yes_no_logit_diff_v1`), returns both `raw_score` and `probability`, caps candidates at `50`, and exposes authenticated `POST /warm` to initialize the model without dummy reranking.
 
 Both workers mount the shared Modal Volume v2 `wikime-model-cache` read-only at runtime after a CPU-only download job pins exact Hugging Face commit SHAs into `download_meta.json`.
+
+### Verified Live Deployment Facts
+
+| Item | Verified Value |
+| --- | --- |
+| `EmbedWorker.serve` URL | `https://siddhantdeshwalwork--wikime-inference-embedworker-serve.us-east.modal.run` |
+| `RerankWorker.serve` URL | `https://siddhantdeshwalwork--wikime-inference-rerankworker-serve.us-east.modal.run` |
+| Pinned `Qwen/Qwen3-Embedding-8B` SHA | `1d8ad4ca9b3dd8059ad90a75d4983776a23d44af` |
+| Pinned `Qwen/Qwen3-Reranker-4B` SHA | `22e683669bc0f0bd69640a1354a6d0aebcfeede5` |
+| GPU scheduling | `gpu=["A10G", "L4"]` (`L4`/`T4` timed out in scheduling; `A10G` booted in `<5s`) |
+| Measured VRAM | `14,442.3 MiB` embed / `7,733.5 MiB` rerank |
+| Measured cold start | `25.5s` embed `/healthz` |
+| Builder version pin | `MODAL_IMAGE_BUILDER_VERSION=2025.06` (required with Modal `1.2.6` / Python `3.9` on laptop) |
 
 ---
 
@@ -132,5 +145,5 @@ unset EMBEDDING_API_KEY RERANK_API_KEY
 - **Billing & GPU usage**:
   Open the Modal web dashboard -> **Usage / Billing** and filter by app `wikime-inference` to verify:
   - `download_models` ran on CPU only.
-  - `EmbedWorker` and `RerankWorker` bill L4 GPU seconds strictly during cold start + request handling + 5s scaledown window.
+  - `EmbedWorker` and `RerankWorker` bill `A10G`/`L4` GPU seconds strictly during cold start + request handling + 5s scaledown window.
   - No stray idle containers remain running.
